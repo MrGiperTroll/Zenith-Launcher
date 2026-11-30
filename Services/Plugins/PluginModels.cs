@@ -6,10 +6,12 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Avalonia.Controls;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
+using ZenithLauncher.PluginApi;
 
 namespace ZenithLauncher.Services.Plugins;
 
@@ -25,15 +27,6 @@ public enum PluginLoadStatus
     Loaded,
     NeedsTrustConfirmation,
     Error
-}
-
-public enum PluginSettingKind
-{
-    Bool,
-    String,
-    Number,
-    Select,
-    Button
 }
 
 public enum PluginAuditOutcome
@@ -102,6 +95,21 @@ public static class PluginPermissions
     };
 }
 
+public static class PluginInstanceMapper
+{
+    public static PluginInstanceInfo FromModel(InstanceModel model) => new()
+    {
+        Id = model.Id ?? string.Empty,
+        Name = model.Name ?? string.Empty,
+        Version = model.Version ?? string.Empty,
+        LoaderType = model.LoaderType ?? "Vanilla",
+        LoaderVersion = model.LoaderVersion ?? string.Empty,
+        Path = model.Path ?? string.Empty,
+        Group = model.Group ?? string.Empty,
+        IsRunning = model.IsRunning
+    };
+}
+
 public sealed class PluginManifest
 {
     public string Id { get; init; } = string.Empty;
@@ -114,20 +122,6 @@ public sealed class PluginManifest
     public string SourcePath { get; init; } = string.Empty;
     public string FileName { get; init; } = string.Empty;
     public string FileHash { get; init; } = string.Empty;
-}
-
-public sealed class PluginSettingSchema
-{
-    public string Key { get; init; } = string.Empty;
-    public PluginSettingKind Kind { get; init; }
-    public string Title { get; init; } = string.Empty;
-    public string? Description { get; init; }
-    public object? DefaultValue { get; init; }
-    public double? Min { get; init; }
-    public double? Max { get; init; }
-    public double? Step { get; init; }
-    public IReadOnlyList<string> Options { get; init; } = Array.Empty<string>();
-    public string? ButtonText { get; init; }
 }
 
 public sealed class PluginProfileActionDefinition
@@ -156,52 +150,6 @@ public sealed class PluginProfileMenuItem : ObservableObject
     public string ActionId { get; }
     public string Title { get; }
     public IRelayCommand<object?> ExecuteCommand { get; }
-}
-
-public sealed class PluginInstanceInfo
-{
-    public string Id { get; init; } = string.Empty;
-    public string Name { get; init; } = string.Empty;
-    public string Version { get; init; } = string.Empty;
-    public string LoaderType { get; init; } = "Vanilla";
-    public string LoaderVersion { get; init; } = string.Empty;
-    public string Path { get; init; } = string.Empty;
-    public string Group { get; init; } = string.Empty;
-    public bool IsRunning { get; init; }
-
-    public static PluginInstanceInfo FromModel(InstanceModel model) => new()
-    {
-        Id = model.Id ?? string.Empty,
-        Name = model.Name ?? string.Empty,
-        Version = model.Version ?? string.Empty,
-        LoaderType = model.LoaderType ?? "Vanilla",
-        LoaderVersion = model.LoaderVersion ?? string.Empty,
-        Path = model.Path ?? string.Empty,
-        Group = model.Group ?? string.Empty,
-        IsRunning = model.IsRunning
-    };
-}
-
-public sealed class PluginAccountInfo
-{
-    public string Username { get; init; } = string.Empty;
-    public string AccountType { get; init; } = string.Empty;
-}
-
-public sealed class PluginAccountListEntry
-{
-    public string Id { get; init; } = string.Empty;
-    public string Username { get; init; } = string.Empty;
-    public string AccountType { get; init; } = string.Empty;
-    public bool IsActive { get; init; }
-}
-
-public sealed class BeforeLaunchContext
-{
-    public required InstanceModel Instance { get; init; }
-    public List<string> ExtraJvmArgs { get; } = new();
-    public bool Cancel { get; set; }
-    public string? CancelReason { get; set; }
 }
 
 public sealed class BeforeLaunchResult
@@ -256,6 +204,7 @@ public sealed class PluginTrustRequest
     public required string FileName { get; init; }
     public required string SourcePath { get; init; }
     public required string FileHash { get; init; }
+    public PluginRuntimeKind RuntimeKind { get; init; } = PluginRuntimeKind.Js;
     public bool IsFileInstall { get; init; }
     public bool IsHashChanged { get; init; }
     public bool HasNewPermissions { get; init; }
@@ -498,15 +447,21 @@ public partial class PluginEntryViewModel : ObservableObject
 
     private readonly Func<string, bool, Task> _onToggleRequested;
     private readonly Action<string> _onRemoveRequested;
+    private readonly Action<string>? _onClearAuditRequested;
+    private readonly Action? _onFilterStateInvalidated;
     private bool _suppressToggle;
 
     public PluginEntryViewModel(
         PluginManifest manifest,
         Func<string, bool, Task> onToggleRequested,
-        Action<string> onRemoveRequested)
+        Action<string> onRemoveRequested,
+        Action<string>? onClearAuditRequested = null,
+        Action? onFilterStateInvalidated = null)
     {
         _onToggleRequested = onToggleRequested;
         _onRemoveRequested = onRemoveRequested;
+        _onClearAuditRequested = onClearAuditRequested;
+        _onFilterStateInvalidated = onFilterStateInvalidated;
         ApplyManifest(manifest);
     }
 
@@ -522,26 +477,46 @@ public partial class PluginEntryViewModel : ObservableObject
 
     [ObservableProperty] private bool _isEnabled;
     [ObservableProperty] private bool _isExpanded;
-    [ObservableProperty] private bool _isAuditExpanded;
     [ObservableProperty] private bool _needsTrust;
     [ObservableProperty] private PluginLoadStatus _status = PluginLoadStatus.Disabled;
     [ObservableProperty] private string? _lastError;
+    [ObservableProperty] private string _activeInnerSection = "Settings";
+    [ObservableProperty] private Control? _customSettingsView;
 
     public ObservableCollection<PluginSettingItem> Settings { get; } = new();
     public ObservableCollection<PluginPermissionItem> Permissions { get; } = new();
     public ObservableCollection<PluginAuditEntry> AuditEntries { get; } = new();
 
-    public string RuntimeLabel => RuntimeKind == PluginRuntimeKind.Js ? "JS" : ".DLL";
+    public string RuntimeKindKey => RuntimeKind == PluginRuntimeKind.Js ? "js" : "dotnet";
+    public string RuntimeLabel => RuntimeKind == PluginRuntimeKind.Js ? "JS" : ".NET";
+    public bool IsJsPlugin => RuntimeKind == PluginRuntimeKind.Js;
+    public bool IsManagedDll => RuntimeKind == PluginRuntimeKind.ManagedDll;
     public bool HasAuthor => !string.IsNullOrWhiteSpace(Author);
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
     public bool HasError => !string.IsNullOrWhiteSpace(LastError);
     public bool HasSettings => Settings.Count > 0;
+    public bool HasCustomSettingsView => CustomSettingsView != null;
+    public bool HasDeclarativeOrCustomSettings => HasCustomSettingsView || HasSettings;
+    public bool ShowNoSettingsPlaceholder => !HasCustomSettingsView && !HasSettings;
     public bool HasPermissions => Permissions.Count > 0;
+    public bool ShowNoJsPermissionsPlaceholder => IsJsPlugin && !HasPermissions;
     public bool HasAuditEntries => AuditEntries.Count > 0;
     public int AuditCount => AuditEntries.Count;
-    public bool CanExpandSettings => IsEnabled && Status == PluginLoadStatus.Loaded && (HasSettings || HasPermissions || HasAuditEntries);
+    public bool CanExpandSettings => true;
     public bool IsErrorStatus => Status == PluginLoadStatus.Error;
     public bool IsLoadedStatus => Status == PluginLoadStatus.Loaded;
+
+    public bool IsSectionSettings => ActiveInnerSection == "Settings";
+    public bool IsSectionPermissions => ActiveInnerSection == "Permissions";
+    public bool IsSectionAudit => ActiveInnerSection == "Audit";
+
+    public string VersionAndAuthorDisplay =>
+        HasAuthor ? $"{Version} · {Author}" : Version;
+
+    public string AuditTabLabel =>
+        HasAuditEntries
+            ? $"{L10n.T("plugins_tab_audit")} ({AuditCount})"
+            : L10n.T("plugins_tab_audit");
 
     public string StatusText => Status switch
     {
@@ -552,9 +527,27 @@ public partial class PluginEntryViewModel : ObservableObject
     };
 
     partial void OnNameChanged(string value) => OnPropertyChanged(nameof(HasAuthor));
-    partial void OnAuthorChanged(string value) => OnPropertyChanged(nameof(HasAuthor));
+    partial void OnVersionChanged(string value) => OnPropertyChanged(nameof(VersionAndAuthorDisplay));
+    partial void OnAuthorChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasAuthor));
+        OnPropertyChanged(nameof(VersionAndAuthorDisplay));
+    }
     partial void OnDescriptionChanged(string value) => OnPropertyChanged(nameof(HasDescription));
     partial void OnLastErrorChanged(string? value) => OnPropertyChanged(nameof(HasError));
+    partial void OnCustomSettingsViewChanged(Control? value)
+    {
+        OnPropertyChanged(nameof(HasCustomSettingsView));
+        OnPropertyChanged(nameof(HasDeclarativeOrCustomSettings));
+        OnPropertyChanged(nameof(ShowNoSettingsPlaceholder));
+    }
+
+    partial void OnActiveInnerSectionChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsSectionSettings));
+        OnPropertyChanged(nameof(IsSectionPermissions));
+        OnPropertyChanged(nameof(IsSectionAudit));
+    }
 
     partial void OnStatusChanged(PluginLoadStatus value)
     {
@@ -568,13 +561,36 @@ public partial class PluginEntryViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(CanExpandSettings));
         if (!value)
-        {
             IsExpanded = false;
-            IsAuditExpanded = false;
-        }
+
+        _onFilterStateInvalidated?.Invoke();
 
         if (!_suppressToggle)
             _ = _onToggleRequested(Id, value);
+    }
+
+    public bool MatchesFilter(string? query, string filterMode)
+    {
+        var matchesMode = filterMode switch
+        {
+            "Enabled" => IsEnabled,
+            "Js" => RuntimeKind == PluginRuntimeKind.Js,
+            "DotNet" => RuntimeKind == PluginRuntimeKind.ManagedDll,
+            _ => true
+        };
+
+        if (!matchesMode)
+            return false;
+
+        var q = query?.Trim();
+        if (string.IsNullOrEmpty(q))
+            return true;
+
+        return Name.Contains(q, StringComparison.OrdinalIgnoreCase)
+            || Author.Contains(q, StringComparison.OrdinalIgnoreCase)
+            || Description.Contains(q, StringComparison.OrdinalIgnoreCase)
+            || Id.Contains(q, StringComparison.OrdinalIgnoreCase)
+            || FileName.Contains(q, StringComparison.OrdinalIgnoreCase);
     }
 
     public void ApplyManifest(PluginManifest manifest)
@@ -589,6 +605,11 @@ public partial class PluginEntryViewModel : ObservableObject
         FileHash = manifest.FileHash;
         RuntimeKind = manifest.RuntimeKind;
         OnPropertyChanged(nameof(RuntimeLabel));
+        OnPropertyChanged(nameof(RuntimeKindKey));
+        OnPropertyChanged(nameof(IsJsPlugin));
+        OnPropertyChanged(nameof(IsManagedDll));
+        OnPropertyChanged(nameof(VersionAndAuthorDisplay));
+        OnPropertyChanged(nameof(ShowNoJsPermissionsPlaceholder));
     }
 
     public void SetEnabledSilent(bool enabled)
@@ -617,6 +638,7 @@ public partial class PluginEntryViewModel : ObservableObject
 
         OnPropertyChanged(nameof(HasAuditEntries));
         OnPropertyChanged(nameof(AuditCount));
+        OnPropertyChanged(nameof(AuditTabLabel));
         OnPropertyChanged(nameof(CanExpandSettings));
     }
 
@@ -628,15 +650,21 @@ public partial class PluginEntryViewModel : ObservableObject
 
         OnPropertyChanged(nameof(HasAuditEntries));
         OnPropertyChanged(nameof(AuditCount));
+        OnPropertyChanged(nameof(AuditTabLabel));
         OnPropertyChanged(nameof(CanExpandSettings));
     }
 
     public void RefreshSettingsUiState()
     {
         OnPropertyChanged(nameof(HasSettings));
+        OnPropertyChanged(nameof(HasCustomSettingsView));
+        OnPropertyChanged(nameof(HasDeclarativeOrCustomSettings));
+        OnPropertyChanged(nameof(ShowNoSettingsPlaceholder));
         OnPropertyChanged(nameof(HasPermissions));
+        OnPropertyChanged(nameof(ShowNoJsPermissionsPlaceholder));
         OnPropertyChanged(nameof(HasAuditEntries));
         OnPropertyChanged(nameof(AuditCount));
+        OnPropertyChanged(nameof(AuditTabLabel));
         OnPropertyChanged(nameof(CanExpandSettings));
         OnPropertyChanged(nameof(StatusText));
         foreach (var perm in Permissions)
@@ -644,17 +672,19 @@ public partial class PluginEntryViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void ToggleExpand()
+    private void ToggleExpand() => IsExpanded = !IsExpanded;
+
+    [RelayCommand]
+    private void SelectInnerSection(string section)
     {
-        if (CanExpandSettings)
-            IsExpanded = !IsExpanded;
+        if (!string.IsNullOrWhiteSpace(section))
+            ActiveInnerSection = section;
     }
 
     [RelayCommand]
-    private void ToggleAuditExpand()
+    private void ClearAuditLog()
     {
-        if (HasAuditEntries)
-            IsAuditExpanded = !IsAuditExpanded;
+        _onClearAuditRequested?.Invoke(Id);
     }
 
     [RelayCommand]
@@ -665,10 +695,7 @@ public partial class PluginEntryViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void Remove()
-    {
-        _onRemoveRequested(Id);
-    }
+    private void Remove() => _onRemoveRequested(Id);
 }
 
 internal static class PluginUiDispatch

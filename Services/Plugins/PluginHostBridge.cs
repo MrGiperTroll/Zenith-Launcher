@@ -8,6 +8,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using ZenithLauncher.Models;
+using ZenithLauncher.PluginApi;
 
 namespace ZenithLauncher.Services.Plugins;
 
@@ -64,12 +65,12 @@ public sealed class PluginHostBridge : IPluginHost
     public string PluginsDirectory => ZenithPaths.PluginsDir;
 
     public IReadOnlyList<PluginInstanceInfo> GetInstances() =>
-        _instanceService.GetInstances().Select(PluginInstanceInfo.FromModel).ToList();
+        _instanceService.GetInstances().Select(PluginInstanceMapper.FromModel).ToList();
 
     public PluginInstanceInfo? GetSelectedInstance()
     {
         var selected = _instanceService.GetSelectedInstance();
-        return selected == null ? null : PluginInstanceInfo.FromModel(selected);
+        return selected == null ? null : PluginInstanceMapper.FromModel(selected);
     }
 
     public PluginInstanceInfo? GetInstanceById(string instanceId)
@@ -79,7 +80,7 @@ public sealed class PluginHostBridge : IPluginHost
 
         var match = _instanceService.GetInstances()
             .FirstOrDefault(i => string.Equals(i.Id, instanceId, StringComparison.OrdinalIgnoreCase));
-        return match == null ? null : PluginInstanceInfo.FromModel(match);
+        return match == null ? null : PluginInstanceMapper.FromModel(match);
     }
 
     public PluginAccountInfo? GetActiveAccount()

@@ -230,7 +230,10 @@
                             <TextBlock Text="{Binding PluginTrustHash}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" FontFamily="Consolas, Cascadia Code, Courier New"/>
                         </StackPanel>
                     </Border>
-                    <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
+                    <Border IsVisible="{Binding PluginTrustIsManagedDll}" Background="{DynamicResource DangerBgDeepBrush}" BorderBrush="{DynamicResource DangerBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
+                        <TextBlock Text="{l10n:Tr Key=plugins_trust_dll_warning}" TextWrapping="Wrap" Foreground="{DynamicResource DangerLightBrush}" FontSize="12" LineHeight="17" FontFamily="{DynamicResource AppFontFamily}"/>
+                    </Border>
+                    <Border IsVisible="{Binding !PluginTrustIsManagedDll}" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
                         <StackPanel Spacing="8">
                             <TextBlock Text="{l10n:Tr Key=plugins_trust_perms_header}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
                             <TextBlock Text="{l10n:Tr Key=plugins_trust_base_only}" IsVisible="{Binding !PluginTrustHasPermissions}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" FontFamily="{DynamicResource AppFontFamily}"/>

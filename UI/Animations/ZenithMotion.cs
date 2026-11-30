@@ -9,6 +9,7 @@ using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Rendering.Composition;
 using Avalonia.Rendering.Composition.Animations;
@@ -57,6 +58,15 @@ public static class ZenithMotion
     public static readonly AttachedProperty<bool> SubmenuPopupMotionProperty =
         AvaloniaProperty.RegisterAttached<Popup, bool>("SubmenuPopupMotion", typeof(ZenithMotion));
 
+    public static readonly AttachedProperty<bool> ExpandOpenProperty =
+        AvaloniaProperty.RegisterAttached<Control, bool>("ExpandOpen", typeof(ZenithMotion), defaultValue: true);
+
+    public static readonly AttachedProperty<bool> ChevronExpandedProperty =
+        AvaloniaProperty.RegisterAttached<Control, bool>("ChevronExpanded", typeof(ZenithMotion), defaultValue: false);
+
+    public static readonly AttachedProperty<double> ChevronExpandedAngleProperty =
+        AvaloniaProperty.RegisterAttached<Control, double>("ChevronExpandedAngle", typeof(ZenithMotion), defaultValue: 180.0);
+
     public static readonly AttachedProperty<MotionCategory> CategoryProperty =
         AvaloniaProperty.RegisterAttached<Control, MotionCategory>("Category", typeof(ZenithMotion), MotionCategory.Auto);
 
@@ -104,6 +114,14 @@ public static class ZenithMotion
         public Func<double, double> OpacityCurve = Linear;
         public Action? CleanupPending;
         public Control? SecondaryTarget;
+        public bool IsExpandTrack;
+        public bool IsExpandAnimating;
+        public uint ExpandGen;
+        public double CurrentExpandHeight = double.NaN;
+        public bool IsChevronTrack;
+        public bool HasInitializedChevron;
+        public bool IsChevronExpanded;
+        public uint ChevronGen;
     }
 
     private static readonly ConditionalWeakTable<Control, MotionTrack> Tracks = new();
@@ -133,6 +151,12 @@ public static class ZenithMotion
             HandleToastOpenChanged(ctrl, e.GetNewValue<bool>()));
         RevealOnAttachProperty.Changed.AddClassHandler<Control>(OnRevealOnAttachChanged);
         SubmenuPopupMotionProperty.Changed.AddClassHandler<Popup>(OnSubmenuPopupMotionChanged);
+        ExpandOpenProperty.Changed.AddClassHandler<Control>((ctrl, e) =>
+            HandleExpandOpenChanged(ctrl, e.GetNewValue<bool>()));
+        ChevronExpandedProperty.Changed.AddClassHandler<Control>((ctrl, e) =>
+            HandleChevronExpandedChanged(ctrl, e.GetNewValue<bool>()));
+        ChevronExpandedAngleProperty.Changed.AddClassHandler<Control>((ctrl, _) =>
+            RefreshChevronTargetAngle(ctrl));
     }
 
     public static bool GetModalOpen(Control control) => control.GetValue(ModalOpenProperty);
@@ -153,6 +177,18 @@ public static class ZenithMotion
     public static bool GetSubmenuPopupMotion(Popup popup) => popup.GetValue(SubmenuPopupMotionProperty);
     public static void SetSubmenuPopupMotion(Popup popup, bool value) =>
         popup.SetValue(SubmenuPopupMotionProperty, value);
+
+    public static bool GetExpandOpen(Control control) => control.GetValue(ExpandOpenProperty);
+    public static void SetExpandOpen(Control control, bool value) =>
+        control.SetValue(ExpandOpenProperty, value);
+
+    public static bool GetChevronExpanded(Control control) => control.GetValue(ChevronExpandedProperty);
+    public static void SetChevronExpanded(Control control, bool value) =>
+        control.SetValue(ChevronExpandedProperty, value);
+
+    public static double GetChevronExpandedAngle(Control control) => control.GetValue(ChevronExpandedAngleProperty);
+    public static void SetChevronExpandedAngle(Control control, double value) =>
+        control.SetValue(ChevronExpandedAngleProperty, value);
 
     public static MotionCategory GetCategory(Control control) => control.GetValue(CategoryProperty);
     public static void SetCategory(Control control, MotionCategory value) =>
@@ -1095,6 +1131,373 @@ public static class ZenithMotion
         return null;
     }
 
+    /// <summary>
+    /// Smoothly reveals or collapses an inline accordion/section container by animating bounded
+    /// MaxHeight + Opacity + subtle vertical travel, then releasing MaxHeight to Infinity when open.
+    /// </summary>
+    public static void HandleExpandOpenChanged(Control? control, bool isExpanded)
+    {
+        if (control == null) return;
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => HandleExpandOpenChanged(control, isExpanded));
+            return;
+        }
+
+        var track = GetOrCreateTrack(control);
+        track.IsExpandTrack = true;
+        track.Category = ResolveCategory(control, MotionCategory.InternalTabs);
+        track.ControlsVisibility = true;
+
+        bool wasInitialized = track.HasInitializedOpen;
+        if (!wasInitialized)
+        {
+            track.HasInitializedOpen = true;
+            if (!isExpanded && (!control.IsAttachedToVisualTree() || control.Bounds.Height <= 0))
+            {
+                SnapExpandState(control, track, isOpen: false);
+                return;
+            }
+            if (isExpanded && !control.IsAttachedToVisualTree())
+            {
+                SnapExpandState(control, track, isOpen: true);
+                return;
+            }
+            track.IsOpen = !isExpanded;
+        }
+        else if (track.IsOpen == isExpanded)
+        {
+            return;
+        }
+
+        track.IsOpen = isExpanded;
+        uint expandGen = ++track.ExpandGen;
+        CancelPending(track);
+
+        if (!IsCategoryEnabled(track.Category))
+        {
+            SnapExpandState(control, track, isExpanded);
+            return;
+        }
+
+        if (isExpanded)
+        {
+            StartExpandAnimation(control, track, expandGen);
+        }
+        else
+        {
+            StartCollapseAnimation(control, track, expandGen);
+        }
+    }
+
+    private static void StartExpandAnimation(Control control, MotionTrack track, uint expandGen)
+    {
+        double fromH = track.IsExpandAnimating && double.IsFinite(track.CurrentExpandHeight)
+            ? Math.Max(0.0, track.CurrentExpandHeight)
+            : 0.0;
+        double fromOp = track.IsExpandAnimating ? Math.Clamp(control.Opacity, 0.0, 1.0) : 0.0;
+
+        control.IsVisible = true;
+        control.IsHitTestVisible = true;
+        control.ClipToBounds = true;
+
+        double targetH = Math.Max(fromH, MeasureExpandedHeight(control));
+        if (targetH <= 0.5)
+        {
+            control.MaxHeight = fromH;
+            control.Opacity = fromOp;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (track.ExpandGen != expandGen || !track.IsOpen)
+                    return;
+
+                double deferredH = MeasureExpandedHeight(control);
+                if (deferredH <= 0.5 || !IsCategoryEnabled(track.Category))
+                {
+                    SnapExpandState(control, track, isOpen: true);
+                    return;
+                }
+
+                RunExpandFrameLoop(control, track, expandGen, fromH, deferredH, fromOp, toOpen: true, durationMs: 185);
+            }, DispatcherPriority.Loaded);
+            return;
+        }
+
+        RunExpandFrameLoop(control, track, expandGen, fromH, targetH, fromOp, toOpen: true, durationMs: 185);
+    }
+
+    private static void StartCollapseAnimation(Control control, MotionTrack track, uint expandGen)
+    {
+        double fromH = double.IsFinite(track.CurrentExpandHeight) && track.IsExpandAnimating
+            ? track.CurrentExpandHeight
+            : (control.Bounds.Height > 0 ? control.Bounds.Height : MeasureExpandedHeight(control));
+
+        if (!control.IsVisible || fromH <= 0.5)
+        {
+            SnapExpandState(control, track, isOpen: false);
+            return;
+        }
+
+        double fromOp = Math.Clamp(control.Opacity, 0.0, 1.0);
+        control.IsHitTestVisible = false;
+        control.ClipToBounds = true;
+        RunExpandFrameLoop(control, track, expandGen, fromH, 0.0, fromOp, toOpen: false, durationMs: 165);
+    }
+
+    private static void RunExpandFrameLoop(
+        Control control,
+        MotionTrack track,
+        uint expandGen,
+        double fromH,
+        double toH,
+        double fromOp,
+        bool toOpen,
+        int durationMs)
+    {
+        var topLevel = TopLevel.GetTopLevel(control);
+        if (topLevel == null || !IsCategoryEnabled(track.Category))
+        {
+            SnapExpandState(control, track, toOpen);
+            return;
+        }
+
+        track.IsExpandAnimating = true;
+        track.CurrentExpandHeight = fromH;
+        control.MaxHeight = Math.Max(0.0, fromH);
+        control.Opacity = fromOp;
+
+        var comp = control.IsAttachedToVisualTree() ? ElementComposition.GetElementVisual(control) : null;
+        double startOffsetY = toOpen ? -5.0 * (1.0 - fromOp) : 0.0;
+        double endOffsetY = toOpen ? 0.0 : -4.0;
+        if (comp != null)
+            comp.Translation = new Vector3D(0, startOffsetY, 0);
+
+        long startTicks = Stopwatch.GetTimestamp();
+        MotionCategory capturedCategory = track.Category;
+
+        void Step(TimeSpan _)
+        {
+            if (track.ExpandGen != expandGen || track.IsOpen != toOpen)
+                return;
+
+            if (!IsCategoryEnabled(capturedCategory))
+            {
+                SnapExpandState(control, track, toOpen);
+                return;
+            }
+
+            var tl = TopLevel.GetTopLevel(control);
+            if (tl == null)
+            {
+                SnapExpandState(control, track, toOpen);
+                return;
+            }
+
+            double elapsedMs = Stopwatch.GetElapsedTime(startTicks).TotalMilliseconds;
+            double rawT = Math.Clamp(elapsedMs / durationMs, 0.0, 1.0);
+            if (rawT >= 1.0)
+            {
+                SnapExpandState(control, track, toOpen);
+                return;
+            }
+
+            double eased = (toOpen ? FluidEnter : SpatialGlide).Ease(rawT);
+            double h = Math.Max(0.0, fromH + (toH - fromH) * eased);
+            track.CurrentExpandHeight = h;
+            control.MaxHeight = h;
+
+            double op = toOpen
+                ? fromOp + (1.0 - fromOp) * SilkFade.Ease(rawT)
+                : fromOp * Math.Clamp(1.0 - rawT * 1.18, 0.0, 1.0);
+            control.Opacity = Math.Clamp(op, 0.0, 1.0);
+
+            var currentComp = control.IsAttachedToVisualTree() ? ElementComposition.GetElementVisual(control) : null;
+            if (currentComp != null)
+            {
+                double offsetY = startOffsetY + (endOffsetY - startOffsetY) * eased;
+                currentComp.Translation = new Vector3D(0, offsetY, 0);
+            }
+
+            tl.RequestAnimationFrame(Step);
+        }
+
+        topLevel.RequestAnimationFrame(Step);
+    }
+
+    private static void SnapExpandState(Control control, MotionTrack track, bool isOpen)
+    {
+        track.IsExpandTrack = true;
+        track.IsOpen = isOpen;
+        track.IsExpandAnimating = false;
+        track.CurrentExpandHeight = double.NaN;
+
+        control.IsVisible = isOpen;
+        control.IsHitTestVisible = isOpen;
+        control.MaxHeight = double.PositiveInfinity;
+        control.ClipToBounds = false;
+        control.Opacity = 1.0;
+
+        var comp = control.IsAttachedToVisualTree() ? ElementComposition.GetElementVisual(control) : null;
+        if (comp != null)
+        {
+            comp.StopAnimation("Translation");
+            comp.Translation = ZeroTranslation;
+        }
+    }
+
+    private static double ResolveMeasureWidth(Control control)
+    {
+        if (control.Bounds.Width > 0)
+            return control.Bounds.Width;
+
+        Visual? cursor = control.GetVisualParent();
+        while (cursor != null)
+        {
+            if (cursor.Bounds.Width > 0)
+            {
+                double width = cursor.Bounds.Width;
+                if (cursor is Decorator dec)
+                    width -= dec.Padding.Left + dec.Padding.Right;
+                else if (cursor is TemplatedControl tc)
+                    width -= tc.Padding.Left + tc.Padding.Right;
+
+                width -= control.Margin.Left + control.Margin.Right;
+                return Math.Max(1.0, width);
+            }
+
+            cursor = cursor.GetVisualParent();
+        }
+
+        return double.PositiveInfinity;
+    }
+
+    private static double MeasureExpandedHeight(Control control)
+    {
+        double prevMaxH = control.MaxHeight;
+        bool prevVisible = control.IsVisible;
+        control.IsVisible = true;
+        control.MaxHeight = double.PositiveInfinity;
+        control.Measure(new Size(ResolveMeasureWidth(control), double.PositiveInfinity));
+        double height = control.DesiredSize.Height;
+        control.MaxHeight = prevMaxH;
+        control.IsVisible = prevVisible;
+        return height;
+    }
+
+    /// <summary>
+    /// Rotates a section chevron smoothly between collapsed (0 deg) and expanded angles
+    /// (default 180 deg, or 90 deg for right-pointing chevrons via ChevronExpandedAngle).
+    /// </summary>
+    public static void HandleChevronExpandedChanged(Control? chevron, bool isExpanded)
+    {
+        if (chevron == null) return;
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => HandleChevronExpandedChanged(chevron, isExpanded));
+            return;
+        }
+
+        var track = GetOrCreateTrack(chevron);
+        track.IsChevronTrack = true;
+        track.Category = ResolveCategory(chevron, MotionCategory.InternalTabs);
+        track.IsChevronExpanded = isExpanded;
+
+        double targetAngle = isExpanded ? GetChevronExpandedAngle(chevron) : 0.0;
+        var rotate = EnsureChevronRotateTransform(chevron);
+
+        bool firstInit = !track.HasInitializedChevron;
+        track.HasInitializedChevron = true;
+
+        uint chevronGen = ++track.ChevronGen;
+        if ((firstInit && !chevron.IsAttachedToVisualTree()) || !IsCategoryEnabled(track.Category))
+        {
+            rotate.Angle = targetAngle;
+            return;
+        }
+
+        AnimateChevronAngle(chevron, track, chevronGen, rotate, targetAngle, durationMs: 175);
+    }
+
+    private static void RefreshChevronTargetAngle(Control? chevron)
+    {
+        if (chevron == null) return;
+        if (!Tracks.TryGetValue(chevron, out var track) || !track.IsChevronTrack || !track.IsChevronExpanded)
+            return;
+
+        track.ChevronGen++;
+        EnsureChevronRotateTransform(chevron).Angle = GetChevronExpandedAngle(chevron);
+    }
+
+    private static RotateTransform EnsureChevronRotateTransform(Control chevron)
+    {
+        chevron.RenderTransformOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative);
+        if (chevron.RenderTransform is RotateTransform existing)
+            return existing;
+
+        var created = new RotateTransform(0.0);
+        chevron.RenderTransform = created;
+        return created;
+    }
+
+    private static void AnimateChevronAngle(
+        Control chevron,
+        MotionTrack track,
+        uint chevronGen,
+        RotateTransform rotate,
+        double targetAngle,
+        int durationMs)
+    {
+        double startAngle = rotate.Angle;
+        if (Math.Abs(targetAngle - startAngle) < 0.1)
+        {
+            rotate.Angle = targetAngle;
+            return;
+        }
+
+        var topLevel = TopLevel.GetTopLevel(chevron);
+        if (topLevel == null)
+        {
+            rotate.Angle = targetAngle;
+            return;
+        }
+
+        long startTicks = Stopwatch.GetTimestamp();
+        MotionCategory capturedCategory = track.Category;
+
+        void Step(TimeSpan _)
+        {
+            if (track.ChevronGen != chevronGen)
+                return;
+
+            if (!IsCategoryEnabled(capturedCategory))
+            {
+                rotate.Angle = track.IsChevronExpanded ? GetChevronExpandedAngle(chevron) : 0.0;
+                return;
+            }
+
+            var tl = TopLevel.GetTopLevel(chevron);
+            if (tl == null)
+            {
+                rotate.Angle = targetAngle;
+                return;
+            }
+
+            double elapsedMs = Stopwatch.GetElapsedTime(startTicks).TotalMilliseconds;
+            double rawT = Math.Clamp(elapsedMs / durationMs, 0.0, 1.0);
+            if (rawT >= 1.0)
+            {
+                rotate.Angle = targetAngle;
+                return;
+            }
+
+            double eased = FluidEnter.Ease(rawT);
+            rotate.Angle = startAngle + (targetAngle - startAngle) * eased;
+            tl.RequestAnimationFrame(Step);
+        }
+
+        topLevel.RequestAnimationFrame(Step);
+    }
+
     private static void RunWhenReady(
         Control target,
         MotionTrack track,
@@ -1469,16 +1872,29 @@ public static class ZenithMotion
 
             track.Generation++;
             track.OpacityGeneration++;
+            track.ExpandGen++;
+            track.ChevronGen++;
             CancelPending(track);
 
-            if (track.ControlsVisibility && track.HasInitializedOpen)
+            if (track.IsExpandTrack)
+            {
+                SnapExpandState(control, track, track.HasInitializedOpen ? track.IsOpen : control.IsVisible);
+            }
+            else if (track.ControlsVisibility && track.HasInitializedOpen)
             {
                 control.IsVisible = track.IsOpen;
                 if (track.SecondaryTarget != null || !track.IsOpen)
                     control.IsHitTestVisible = track.IsOpen;
             }
 
-            SnapToRest(control, track);
+            if (track.IsChevronTrack)
+            {
+                EnsureChevronRotateTransform(control).Angle =
+                    track.IsChevronExpanded ? GetChevronExpandedAngle(control) : 0.0;
+            }
+
+            if (!track.IsExpandTrack)
+                SnapToRest(control, track);
         }
     }
 

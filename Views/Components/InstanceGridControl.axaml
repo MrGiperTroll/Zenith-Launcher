@@ -9,6 +9,7 @@
              xmlns:converters="using:ZenithLauncher.Converters"
              xmlns:l10n="using:ZenithLauncher.Extensions"
              xmlns:plugins="using:ZenithLauncher.Services.Plugins"
+             xmlns:zenith="using:ZenithLauncher.UI.Animations"
              x:Class="ZenithLauncher.Views.Components.InstanceGridControl"
              x:DataType="vm:MainWindowViewModel"
              mc:Ignorable="d">
@@ -183,17 +184,12 @@
                                             <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8" Background="Transparent"
                                                   Cursor="Hand" Tapped="OnGroupSectionHeaderTapped">
                                                 <PathIcon Grid.Column="0"
-                                                          Data="M7 10l5 5 5-5z"
-                                                          Width="11" Height="11"
-                                                          Foreground="{DynamicResource TextSecondaryBrush}"
-                                                          IsVisible="{Binding IsExpanded}"
-                                                          VerticalAlignment="Center"/>
-                                                <PathIcon Grid.Column="0"
                                                           Data="M10 17l5-5-5-5v10z"
                                                           Width="11" Height="11"
-                                                          Foreground="{DynamicResource TextMutedBrush}"
-                                                          IsVisible="{Binding !IsExpanded}"
-                                                          VerticalAlignment="Center"/>
+                                                          Foreground="{DynamicResource TextSecondaryBrush}"
+                                                          VerticalAlignment="Center"
+                                                          zenith:ZenithMotion.ChevronExpanded="{Binding IsExpanded}"
+                                                          zenith:ZenithMotion.ChevronExpandedAngle="90"/>
                                                 <Panel Grid.Column="1" VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding HeaderTitle}" FontSize="12.5" FontWeight="SemiBold"
                                                                Foreground="{DynamicResource TextSecondaryBrush}"
@@ -207,7 +203,7 @@
 
                                             <ItemsControl ItemsSource="{Binding Items}"
                                                           ItemTemplate="{StaticResource InstanceCardTemplate}"
-                                                          IsVisible="{Binding IsExpanded}">
+                                                          zenith:ZenithMotion.ExpandOpen="{Binding IsExpanded}">
                                                 <ItemsControl.ItemsPanel>
                                                     <ItemsPanelTemplate>
                                                         <controls:AnimatedWrapPanel/>

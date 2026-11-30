@@ -219,4 +219,15 @@ public partial class LauncherSettingsView : UserControl
             vm.SaveCustomThemeImmediately();
         }
     }
+
+    private void OnPluginCardHeaderPointerPressed(object? sender, Avalonia.Input.PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            return;
+
+        if (sender is Control { DataContext: Services.Plugins.PluginEntryViewModel plugin })
+            plugin.ToggleExpandCommand.Execute(null);
+
+        e.Handled = true;
+    }
 }

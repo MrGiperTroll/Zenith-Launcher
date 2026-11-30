@@ -7,15 +7,17 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Controls;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
+using ZenithLauncher.PluginApi;
 
 namespace ZenithLauncher.Services.Plugins;
 
 /// <summary>
-/// Central coordinator for plugin discovery, capability trust verification, runtime audit log,
-/// lifecycle hooks, settings persistence, and UI synchronization.
+/// Central coordinator for plugin discovery (.js and .dll), capability &amp; trust verification,
+/// runtime audit log, lifecycle hooks, settings persistence, and UI synchronization.
 /// </summary>
 public sealed partial class PluginManager : ObservableObject, IDisposable
 {
@@ -41,7 +43,11 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
 
     public PluginManager(IReadOnlyList<IPluginRuntime>? runtimes = null)
     {
-        _runtimes = runtimes ?? new IPluginRuntime[] { new JsPluginRuntime() };
+        _runtimes = runtimes ?? new IPluginRuntime[]
+        {
+            new JsPluginRuntime(),
+            new DotNetPluginRuntime()
+        };
         ExecuteProfileActionCommand = new RelayCommand<object?>(OnExecuteProfileActionCommand);
     }
 
@@ -56,6 +62,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
 
     public Func<PluginTrustRequest, Task<bool>>? TrustConfirmationHandler { get; set; }
     public Func<InstanceModel?>? ResolveFallbackContextInstance { get; set; }
+    public event Action? PluginFilterStateInvalidated;
 
     public void Initialize(IPluginHost host)
     {
@@ -72,6 +79,23 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
                 ? list.ToList()
                 : Array.Empty<PluginAuditEntry>();
         }
+    }
+
+    public void ClearAuditLog(string pluginId)
+    {
+        if (string.IsNullOrWhiteSpace(pluginId))
+            return;
+
+        lock (_auditLock)
+        {
+            _auditLogs.Remove(pluginId);
+        }
+
+        PluginUiDispatch.Run(() =>
+        {
+            var vm = Plugins.FirstOrDefault(p => string.Equals(p.Id, pluginId, StringComparison.OrdinalIgnoreCase));
+            vm?.SyncAuditEntries(Array.Empty<PluginAuditEntry>());
+        });
     }
 
     public bool IsPermissionGranted(string pluginId, string permission)
@@ -99,6 +123,13 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
 
         lock (_stateLock)
         {
+            // Release any custom Avalonia controls owned by collectible ALCs on the UI thread before unloading
+            PluginUiDispatch.Run(() =>
+            {
+                foreach (var p in Plugins)
+                    p.CustomSettingsView = null;
+            });
+
             UnloadAllInstancesLocked();
             _stateStore = LoadStateStore();
 
@@ -131,6 +162,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
 
                 ApplyProfileMenuItems(menuItems);
                 NotifyCollectionSummaries();
+                PluginFilterStateInvalidated?.Invoke();
             });
         }
     }
@@ -149,7 +181,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             return false;
         }
 
-        // Probe statically without executing untrusted JS!
+        // Probe statically without executing untrusted JS or loading untrusted .NET assemblies!
         var probe = runtime.ProbeMetadata(fullSource);
         var manifest = probe.Manifest;
         var requestedPerms = PluginPermissions.Normalize(manifest.Permissions);
@@ -160,6 +192,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             manifest.FileName,
             fullSource,
             manifest.FileHash,
+            manifest.RuntimeKind,
             isFileInstall: true,
             isHashChanged: false,
             hasNewPermissions: requestedPerms.Count > 0,
@@ -173,6 +206,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         if (!string.Equals(fullSource, Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase))
         {
             File.Copy(fullSource, destPath, overwrite: true);
+            CopySidecarFilesIfManaged(fullSource, destPath, manifest.RuntimeKind);
         }
 
         var installedHash = JsPluginRuntime.ComputeFileSha256(destPath);
@@ -206,6 +240,8 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
 
         if (!enabled)
         {
+            PluginUiDispatch.Run(() => vm.CustomSettingsView = null);
+
             IReadOnlyList<PluginProfileMenuItem> menuItems;
             lock (_stateLock)
             {
@@ -217,6 +253,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
 
                 if (_loadedInstances.Remove(vm.Id, out var loaded))
                 {
+                    PluginUiDispatch.Run(() => vm.CustomSettingsView = null);
                     try { loaded.Dispose(); } catch { /* ignore dispose errors */ }
                 }
 
@@ -229,9 +266,11 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
                 vm.Status = PluginLoadStatus.Disabled;
                 vm.LastError = null;
                 vm.Settings.Clear();
+                vm.Permissions.Clear();
                 vm.RefreshSettingsUiState();
                 ApplyProfileMenuItems(menuItems);
                 NotifyCollectionSummaries();
+                PluginFilterStateInvalidated?.Invoke();
             });
             return true;
         }
@@ -289,6 +328,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
                 vm.FileName,
                 vm.SourcePath,
                 currentHash,
+                vm.RuntimeKind,
                 isFileInstall: false,
                 isHashChanged: hashChanged,
                 hasNewPermissions: hasNewPerms,
@@ -303,16 +343,9 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             _stateStore = LoadStateStore();
             _stateStore.Plugins.TryGetValue(vm.Id, out var prev);
 
-            // Preserve user's explicit permission toggles if trust wasn't freshly reset; otherwise grant requested permissions.
-            List<string> finalGranted;
-            if (!needsTrustPrompt && prev != null)
-            {
-                finalGranted = PluginPermissions.Normalize(prev.GrantedPermissions);
-            }
-            else
-            {
-                finalGranted = new List<string>(requestedPerms);
-            }
+            List<string> finalGranted = !needsTrustPrompt && prev != null
+                ? PluginPermissions.Normalize(prev.GrantedPermissions)
+                : new List<string>(requestedPerms);
 
             _stateStore.Plugins[vm.Id] = new PluginStateEntry
             {
@@ -377,7 +410,10 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         {
             vm = Plugins.FirstOrDefault(p => string.Equals(p.Id, pluginId, StringComparison.OrdinalIgnoreCase));
             if (vm != null)
+            {
+                PluginUiDispatch.Run(() => vm.CustomSettingsView = null);
                 sourcePath = vm.SourcePath;
+            }
 
             if (_loadedInstances.Remove(pluginId, out var active))
             {
@@ -425,11 +461,12 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         var combinedArgs = new List<string>();
         bool cancelled = false;
         string? cancelReason = null;
+        var instanceInfo = PluginInstanceMapper.FromModel(instance);
 
         foreach (var plugin in active)
         {
             ct.ThrowIfCancellationRequested();
-            var perPluginCtx = new BeforeLaunchContext { Instance = instance };
+            var perPluginCtx = new BeforeLaunchContext { Instance = instanceInfo };
 
             try
             {
@@ -445,7 +482,9 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
                 continue;
             }
 
-            var hasJvmAdvanced = IsPermissionGranted(plugin.Manifest.Id, PluginPermissions.JvmAdvanced);
+            var hasJvmAdvanced = plugin.Manifest.RuntimeKind == PluginRuntimeKind.ManagedDll ||
+                                 IsPermissionGranted(plugin.Manifest.Id, PluginPermissions.JvmAdvanced);
+
             foreach (var rawArg in perPluginCtx.ExtraJvmArgs)
             {
                 if (string.IsNullOrWhiteSpace(rawArg))
@@ -530,7 +569,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         if (active.Count == 0)
             return;
 
-        var info = PluginInstanceInfo.FromModel(instance);
+        var info = PluginInstanceMapper.FromModel(instance);
         foreach (var plugin in active)
         {
             try
@@ -555,7 +594,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         if (active.Count == 0)
             return;
 
-        var info = PluginInstanceInfo.FromModel(instance);
+        var info = PluginInstanceMapper.FromModel(instance);
         foreach (var plugin in active)
         {
             try
@@ -603,7 +642,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         if (active.Count == 0)
             return;
 
-        var info = PluginInstanceInfo.FromModel(instance);
+        var info = PluginInstanceMapper.FromModel(instance);
         foreach (var plugin in active)
         {
             try
@@ -693,7 +732,9 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         var vm = new PluginEntryViewModel(
             manifest,
             SetPluginEnabledAsync,
-            RemovePlugin);
+            RemovePlugin,
+            ClearAuditLog,
+            () => PluginFilterStateInvalidated?.Invoke());
 
         var auditSnapshot = GetAuditLog(manifest.Id);
         vm.SyncAuditEntries(auditSnapshot);
@@ -766,12 +807,23 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
 
         try
         {
-            var scopedHost = CreateScopedHost(manifest.Id);
+            var scopedHost = CreateScopedHost(manifest.Id, manifest.RuntimeKind);
             var instance = runtime.Load(filePath, currentHash, scopedHost, RecordPluginRuntimeError);
             activeInstance = instance;
             vm.ApplyManifest(instance.Manifest);
             vm.Status = PluginLoadStatus.Loaded;
             vm.LastError = null;
+
+            Control? customView = null;
+            try
+            {
+                customView = instance.CreateCustomSettingsView();
+            }
+            catch (Exception viewEx)
+            {
+                RecordPluginRuntimeError(instance.Manifest.Id, viewEx);
+            }
+            vm.CustomSettingsView = customView;
 
             PopulateSettingsAndPermissionsUi(vm, instance, state);
         }
@@ -787,11 +839,15 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         return vm;
     }
 
-    private IPluginHost CreateScopedHost(string pluginId)
+    private IPluginHost CreateScopedHost(string pluginId, PluginRuntimeKind runtimeKind)
     {
         if (_host is PluginHostBridge bridge)
         {
-            return new PluginScopedHost(pluginId, bridge, IsPermissionGranted, RecordAudit);
+            return new PluginScopedHost(
+                pluginId,
+                bridge,
+                (pid, perm) => runtimeKind == PluginRuntimeKind.ManagedDll || IsPermissionGranted(pid, perm),
+                RecordAudit);
         }
         return _host!;
     }
@@ -928,6 +984,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         string fileName,
         string sourcePath,
         string fileHash,
+        PluginRuntimeKind runtimeKind,
         bool isFileInstall,
         bool isHashChanged,
         bool hasNewPermissions,
@@ -944,6 +1001,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             FileName = fileName,
             SourcePath = sourcePath,
             FileHash = fileHash,
+            RuntimeKind = runtimeKind,
             IsFileInstall = isFileInstall,
             IsHashChanged = isHashChanged,
             HasNewPermissions = hasNewPermissions,
@@ -952,6 +1010,22 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         };
 
         return await handler(request);
+    }
+
+    private static void CopySidecarFilesIfManaged(string sourceDll, string destDll, PluginRuntimeKind kind)
+    {
+        if (kind != PluginRuntimeKind.ManagedDll)
+            return;
+
+        foreach (var ext in new[] { ".plugin.json", ".deps.json", ".pdb" })
+        {
+            var srcSidecar = Path.ChangeExtension(sourceDll, ext);
+            if (File.Exists(srcSidecar))
+            {
+                var dstSidecar = Path.ChangeExtension(destDll, ext);
+                File.Copy(srcSidecar, dstSidecar, overwrite: true);
+            }
+        }
     }
 
     private List<(string FilePath, IPluginRuntime Runtime)> DiscoverPluginFiles(string directory)

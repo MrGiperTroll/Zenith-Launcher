@@ -59,34 +59,134 @@ public partial class LauncherSettingsViewModel : ViewModelBase
     [ObservableProperty] private bool _isSearchAppearanceVisible = true;
     [ObservableProperty] private bool _isSearchPluginsVisible = true;
 
+    [ObservableProperty] private string _pluginSearchQuery = string.Empty;
+    [ObservableProperty] private string _selectedPluginFilter = "All";
+
     private Services.Plugins.PluginManager? _pluginsManager;
     public Services.Plugins.PluginManager? PluginsManager
     {
         get => _pluginsManager;
         set
         {
+            if (_pluginsManager == value)
+                return;
+
+            if (_pluginsManager != null)
+            {
+                _pluginsManager.PropertyChanged -= OnPluginsManagerPropertyChanged;
+                _pluginsManager.Plugins.CollectionChanged -= OnPluginsCollectionChanged;
+                _pluginsManager.PluginFilterStateInvalidated -= OnPluginFilterStateInvalidated;
+            }
+
             if (SetProperty(ref _pluginsManager, value))
             {
                 if (_pluginsManager != null)
                 {
-                    _pluginsManager.PropertyChanged += (_, e) =>
-                    {
-                        if (e.PropertyName == nameof(Services.Plugins.PluginManager.HasPlugins))
-                            OnPropertyChanged(nameof(HasPlugins));
-                        else if (e.PropertyName == nameof(Services.Plugins.PluginManager.LoadedPluginsCount))
-                            OnPropertyChanged(nameof(LoadedPluginsCount));
-                    };
+                    _pluginsManager.PropertyChanged += OnPluginsManagerPropertyChanged;
+                    _pluginsManager.Plugins.CollectionChanged += OnPluginsCollectionChanged;
+                    _pluginsManager.PluginFilterStateInvalidated += OnPluginFilterStateInvalidated;
                 }
+
+                RefreshFilteredPlugins();
                 OnPropertyChanged(nameof(Plugins));
                 OnPropertyChanged(nameof(HasPlugins));
                 OnPropertyChanged(nameof(LoadedPluginsCount));
+                OnPropertyChanged(nameof(ShowNoFilteredPlugins));
             }
         }
     }
 
     public ObservableCollection<Services.Plugins.PluginEntryViewModel>? Plugins => PluginsManager?.Plugins;
+    public ObservableCollection<Services.Plugins.PluginEntryViewModel> FilteredPlugins { get; } = new();
     public bool HasPlugins => PluginsManager?.HasPlugins == true;
+    public bool HasFilteredPlugins => FilteredPlugins.Count > 0;
+    public bool ShowNoFilteredPlugins => HasPlugins && !HasFilteredPlugins;
     public int LoadedPluginsCount => PluginsManager?.LoadedPluginsCount ?? 0;
+
+    public bool IsPluginFilterAll => SelectedPluginFilter == "All";
+    public bool IsPluginFilterEnabled => SelectedPluginFilter == "Enabled";
+    public bool IsPluginFilterJs => SelectedPluginFilter == "Js";
+    public bool IsPluginFilterDotNet => SelectedPluginFilter == "DotNet";
+
+    partial void OnPluginSearchQueryChanged(string value) => RefreshFilteredPlugins();
+
+    partial void OnSelectedPluginFilterChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsPluginFilterAll));
+        OnPropertyChanged(nameof(IsPluginFilterEnabled));
+        OnPropertyChanged(nameof(IsPluginFilterJs));
+        OnPropertyChanged(nameof(IsPluginFilterDotNet));
+        RefreshFilteredPlugins();
+    }
+
+    private void OnPluginsManagerPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(Services.Plugins.PluginManager.HasPlugins))
+        {
+            OnPropertyChanged(nameof(HasPlugins));
+            OnPropertyChanged(nameof(ShowNoFilteredPlugins));
+        }
+        else if (e.PropertyName == nameof(Services.Plugins.PluginManager.LoadedPluginsCount))
+        {
+            OnPropertyChanged(nameof(LoadedPluginsCount));
+        }
+    }
+
+    private void OnPluginsCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+        => RefreshFilteredPlugins();
+
+    private void OnPluginFilterStateInvalidated()
+        => RefreshFilteredPlugins();
+
+    private void RefreshFilteredPlugins()
+    {
+        var source = _pluginsManager?.Plugins;
+        if (source == null || source.Count == 0)
+        {
+            if (FilteredPlugins.Count > 0)
+                FilteredPlugins.Clear();
+        }
+        else
+        {
+            var desired = source.Where(p => p.MatchesFilter(PluginSearchQuery, SelectedPluginFilter)).ToList();
+            // Avoid full reset when identical sequence already matches to preserve UI state and transitions.
+            bool same = desired.Count == FilteredPlugins.Count;
+            if (same)
+            {
+                for (int i = 0; i < desired.Count; i++)
+                {
+                    if (!ReferenceEquals(desired[i], FilteredPlugins[i]))
+                    {
+                        same = false;
+                        break;
+                    }
+                }
+            }
+
+            if (!same)
+            {
+                FilteredPlugins.Clear();
+                foreach (var entry in desired)
+                    FilteredPlugins.Add(entry);
+            }
+        }
+
+        OnPropertyChanged(nameof(HasFilteredPlugins));
+        OnPropertyChanged(nameof(ShowNoFilteredPlugins));
+    }
+
+    [RelayCommand]
+    private void SelectPluginFilter(string? filter)
+    {
+        SelectedPluginFilter = string.IsNullOrWhiteSpace(filter) ? "All" : filter;
+    }
+
+    [RelayCommand]
+    private void ResetPluginFilters()
+    {
+        PluginSearchQuery = string.Empty;
+        SelectedPluginFilter = "All";
+    }
 
     [RelayCommand]
     private async Task InstallPluginFromFileAsync()
@@ -106,9 +206,17 @@ public partial class LauncherSettingsViewModel : ViewModelBase
             AllowMultiple = false,
             FileTypeFilter =
             [
-                new FilePickerFileType("Zenith Plugin (*.js)")
+                new FilePickerFileType("Zenith Plugins (*.js, *.dll)")
+                {
+                    Patterns = ["*.js", "*.dll"]
+                },
+                new FilePickerFileType("JavaScript Plugin (*.js)")
                 {
                     Patterns = ["*.js"]
+                },
+                new FilePickerFileType("Managed .NET Plugin (*.dll)")
+                {
+                    Patterns = ["*.dll"]
                 }
             ]
         });
@@ -154,7 +262,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         IsSearchLanguageVisible = "language localization english russian язык".Contains(q);
         IsSearchDiscordVisible = "discord rich presence rpc дискорд статус".Contains(q);
         IsSearchAppearanceVisible = "appearance theme color accent name branding внешний вид тема цвет акцент оформление launcher лаунчер настройки scale масштаб интерфейс animations animation motion плавность анимации анимация анімації переходы particles snow leaves sakura image custom скролл прокрутка частицы снег листья сакура weather dynamic погода динамическая physics accumulation сугробы физика сніг".Contains(q);
-        IsSearchPluginsVisible = "plugins plugin beta script js extension плагины плагин скрипт скрипты расширения плагіни".Contains(q);
+        IsSearchPluginsVisible = "plugins plugin beta script js dll dotnet .net extension плагины плагин скрипт скрипты расширения плагіни".Contains(q);
     }
 
     // --- Tabs ---

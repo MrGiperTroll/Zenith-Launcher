@@ -20,6 +20,7 @@
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <NoWarn>AVLN3001</NoWarn>
+    <DefaultItemExcludes>$(DefaultItemExcludes);PluginApi\**;PluginExamples\DotNetSamplePlugin\**</DefaultItemExcludes>
     <!-- GC and Memory Optimization -->
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
@@ -53,6 +54,9 @@
     <PackageReference Include="DiscordRichPresence" Version="1.6.1.70" />
     <PackageReference Include="Jint" Version="4.18.1" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.11" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="PluginApi\ZenithLauncher.PluginApi.csproj" />
   </ItemGroup>
   <ItemGroup>
     <AvaloniaResource Include="Assets\Fonts\**" />

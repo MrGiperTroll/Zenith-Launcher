@@ -15,6 +15,7 @@ using Jint.Native;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
+using ZenithLauncher.PluginApi;
 
 namespace ZenithLauncher.Services.Plugins;
 
@@ -990,7 +991,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
                         try
                         {
                             _engine.Constraints.Reset();
-                            var instObj = ToJsInstanceObject(PluginInstanceInfo.FromModel(instance));
+                            var instObj = ToJsInstanceObject(PluginInstanceMapper.FromModel(instance));
                             _engine.Call(capturedCallback, new JsValue[] { instObj });
                         }
                         catch (Exception ex)
@@ -1015,7 +1016,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
                     if (_disposed)
                         return context;
 
-                    var info = PluginInstanceInfo.FromModel(context.Instance);
+                    var info = context.Instance;
                     foreach (var cb in _beforeLaunchHandlers)
                     {
                         ct.ThrowIfCancellationRequested();

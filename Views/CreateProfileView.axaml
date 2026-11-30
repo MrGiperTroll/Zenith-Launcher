@@ -7,6 +7,7 @@
              xmlns:services="using:ZenithLauncher.Services"
              xmlns:conv="using:Avalonia.Data.Converters"
              xmlns:l10n="using:ZenithLauncher.Extensions"
+             xmlns:zenith="using:ZenithLauncher.UI.Animations"
              x:Class="ZenithLauncher.Views.CreateProfileView"
              x:DataType="vm:CreateProfileViewModel"
              Background="Transparent">
@@ -237,12 +238,17 @@
                                                         </Border>
                                                     </StackPanel>
                                                     <!-- Minimalist Vector Chevron -->
-                                                    <PathIcon Grid.Column="2" Data="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z" Width="12" Height="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" IsVisible="{Binding IsExpanded}"/>
-                                                    <PathIcon Grid.Column="2" Data="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z" Width="12" Height="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" IsVisible="{Binding !IsExpanded}"/>
+                                                    <PathIcon Grid.Column="2"
+                                                              Data="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"
+                                                              Width="12" Height="12"
+                                                              Foreground="{DynamicResource TextMutedBrush}"
+                                                              VerticalAlignment="Center"
+                                                              zenith:ZenithMotion.ChevronExpanded="{Binding IsExpanded}"
+                                                              zenith:ZenithMotion.ChevronExpandedAngle="90"/>
                                                 </Grid>
                                             </Button>
 
-                                            <ItemsControl IsVisible="{Binding IsExpanded}" ItemsSource="{Binding Versions}" Margin="0,4,0,0">
+                                            <ItemsControl zenith:ZenithMotion.ExpandOpen="{Binding IsExpanded}" ItemsSource="{Binding Versions}" Margin="0,4,0,0">
                                                 <ItemsControl.ItemsPanel>
                                                     <ItemsPanelTemplate>
                                                         <WrapPanel Orientation="Horizontal"/>

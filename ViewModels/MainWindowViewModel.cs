@@ -741,6 +741,7 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty] private bool _pluginTrustIsHashChanged;
     [ObservableProperty] private bool _pluginTrustHasPermissions;
     [ObservableProperty] private bool _pluginTrustHasNewPermissions;
+    [ObservableProperty] private bool _pluginTrustIsManagedDll;
     public ObservableCollection<Services.Plugins.PluginTrustPermissionItem> PluginTrustPermissions { get; } = new();
     private TaskCompletionSource<bool>? _pendingPluginTrustTcs;
 
@@ -1107,6 +1108,7 @@ public partial class MainWindowViewModel : ViewModelBase
                 PluginTrustHash = request.FileHash;
                 PluginTrustIsHashChanged = request.IsHashChanged;
                 PluginTrustHasNewPermissions = request.HasNewPermissions;
+                PluginTrustIsManagedDll = request.RuntimeKind == Services.Plugins.PluginRuntimeKind.ManagedDll;
                 PluginTrustPermissions.Clear();
                 foreach (var perm in request.RequestedPermissions)
                     PluginTrustPermissions.Add(new Services.Plugins.PluginTrustPermissionItem(perm));

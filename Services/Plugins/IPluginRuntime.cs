@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Controls;
+using ZenithLauncher.PluginApi;
 
 namespace ZenithLauncher.Services.Plugins;
 
@@ -34,6 +36,8 @@ public interface IPluginInstance : IDisposable
     IReadOnlyList<PluginSettingSchema> SettingsSchema { get; }
     IReadOnlyList<PluginProfileActionDefinition> ProfileActions { get; }
     bool SubscribesToLogReceived { get; }
+
+    Control? CreateCustomSettingsView() => null;
 
     Task<BeforeLaunchContext> InvokeBeforeGameLaunchAsync(BeforeLaunchContext context, CancellationToken ct = default);
     Task InvokeGameLaunchedAsync(PluginInstanceInfo instance);

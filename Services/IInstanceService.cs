@@ -7,6 +7,8 @@ namespace ZenithLauncher.Services;
 public interface IInstanceService
 {
     event System.Action? InstancesChanged;
+    event System.Action<InstanceModel>? InstanceCreated;
+    event System.Action<string>? InstanceDeleted;
     IReadOnlyList<InstanceModel> GetInstances();
     InstanceModel? GetSelectedInstance();
     void SetSelectedInstance(string instanceId);

@@ -57,6 +57,81 @@ public partial class LauncherSettingsViewModel : ViewModelBase
     [ObservableProperty] private bool _isSearchLanguageVisible = true;
     [ObservableProperty] private bool _isSearchDiscordVisible = true;
     [ObservableProperty] private bool _isSearchAppearanceVisible = true;
+    [ObservableProperty] private bool _isSearchPluginsVisible = true;
+
+    private Services.Plugins.PluginManager? _pluginsManager;
+    public Services.Plugins.PluginManager? PluginsManager
+    {
+        get => _pluginsManager;
+        set
+        {
+            if (SetProperty(ref _pluginsManager, value))
+            {
+                if (_pluginsManager != null)
+                {
+                    _pluginsManager.PropertyChanged += (_, e) =>
+                    {
+                        if (e.PropertyName == nameof(Services.Plugins.PluginManager.HasPlugins))
+                            OnPropertyChanged(nameof(HasPlugins));
+                        else if (e.PropertyName == nameof(Services.Plugins.PluginManager.LoadedPluginsCount))
+                            OnPropertyChanged(nameof(LoadedPluginsCount));
+                    };
+                }
+                OnPropertyChanged(nameof(Plugins));
+                OnPropertyChanged(nameof(HasPlugins));
+                OnPropertyChanged(nameof(LoadedPluginsCount));
+            }
+        }
+    }
+
+    public ObservableCollection<Services.Plugins.PluginEntryViewModel>? Plugins => PluginsManager?.Plugins;
+    public bool HasPlugins => PluginsManager?.HasPlugins == true;
+    public int LoadedPluginsCount => PluginsManager?.LoadedPluginsCount ?? 0;
+
+    [RelayCommand]
+    private async Task InstallPluginFromFileAsync()
+    {
+        if (PluginsManager == null)
+            return;
+
+        var topLevel = Avalonia.Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
+            ? desktop.MainWindow
+            : null;
+        if (topLevel?.StorageProvider == null)
+            return;
+
+        var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = L10n.T("plugins_pick_file_title"),
+            AllowMultiple = false,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("Zenith Plugin (*.js)")
+                {
+                    Patterns = ["*.js"]
+                }
+            ]
+        });
+
+        if (files.Count == 0)
+            return;
+
+        var localPath = files[0].TryGetLocalPath();
+        if (!string.IsNullOrWhiteSpace(localPath))
+            await PluginsManager.InstallFromFileAsync(localPath);
+    }
+
+    [RelayCommand]
+    private void OpenPluginsFolder()
+    {
+        FolderOpener.EnsureAndOpen(ZenithPaths.PluginsDir);
+    }
+
+    [RelayCommand]
+    private void ReloadPlugins()
+    {
+        PluginsManager?.ReloadPlugins();
+    }
 
     private void UpdateSearchVisibility()
     {
@@ -65,7 +140,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         {
             IsSearchMemoryVisible = IsSearchResolutionVisible = IsSearchFullscreenVisible = IsSearchJavaVisible = true;
             IsSearchDirectoryVisible = IsSearchVersionFiltersVisible = IsSearchJvmArgsVisible = true;
-            IsSearchLanguageVisible = IsSearchDiscordVisible = IsSearchAppearanceVisible = true;
+            IsSearchLanguageVisible = IsSearchDiscordVisible = IsSearchAppearanceVisible = IsSearchPluginsVisible = true;
             return;
         }
 
@@ -79,6 +154,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         IsSearchLanguageVisible = "language localization english russian язык".Contains(q);
         IsSearchDiscordVisible = "discord rich presence rpc дискорд статус".Contains(q);
         IsSearchAppearanceVisible = "appearance theme color accent name branding внешний вид тема цвет акцент оформление launcher лаунчер настройки scale масштаб интерфейс animations animation motion плавность анимации анимация анімації переходы particles snow leaves sakura image custom скролл прокрутка частицы снег листья сакура weather dynamic погода динамическая physics accumulation сугробы физика сніг".Contains(q);
+        IsSearchPluginsVisible = "plugins plugin beta script js extension плагины плагин скрипт скрипты расширения плагіни".Contains(q);
     }
 
     // --- Tabs ---
@@ -87,6 +163,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
     public bool IsSettingsTabJava => CurrentSettingsTab == "Java";
     public bool IsSettingsTabGeneral => CurrentSettingsTab is "General" or "Launcher";
     public bool IsSettingsTabAppearance => CurrentSettingsTab == "Appearance";
+    public bool IsSettingsTabPlugins => CurrentSettingsTab == "Plugins";
     public bool IsSettingsTabTheme => false;
     public bool IsSettingsTabLauncher => IsSettingsTabGeneral;
 
@@ -98,6 +175,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsSettingsTabJava));
         OnPropertyChanged(nameof(IsSettingsTabGeneral));
         OnPropertyChanged(nameof(IsSettingsTabAppearance));
+        OnPropertyChanged(nameof(IsSettingsTabPlugins));
         OnPropertyChanged(nameof(IsSettingsTabTheme));
         OnPropertyChanged(nameof(IsSettingsTabLauncher));
     }

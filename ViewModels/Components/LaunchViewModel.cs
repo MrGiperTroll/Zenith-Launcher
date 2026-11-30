@@ -43,6 +43,7 @@ public partial class LaunchViewModel : ViewModelBase
     public Action? OnLauncherSettingsUpdateJavaDisplayRequested { get; set; }
     public Action<InstanceModel>? SelectInstanceRequested { get; set; }
     public Func<IEnumerable<InstanceModel>>? GetInstances { get; set; }
+    public Func<InstanceModel, CancellationToken, Task<Services.Plugins.BeforeLaunchResult>>? BeforeGameLaunchHook { get; set; }
 
     [ObservableProperty]
     private bool _isLaunching;
@@ -310,8 +311,25 @@ public partial class LaunchViewModel : ViewModelBase
                 return;
             }
 
+            IReadOnlyList<string>? pluginJvmArgs = null;
+            if (BeforeGameLaunchHook != null)
+            {
+                var beforeLaunch = await BeforeGameLaunchHook(instance, ct);
+                if (beforeLaunch.Cancelled)
+                {
+                    StatusText = string.IsNullOrWhiteSpace(beforeLaunch.CancelReason)
+                        ? L10n.T("plugins_launch_cancelled")
+                        : string.Format(L10n.T("plugins_launch_cancelled_reason"), beforeLaunch.CancelReason);
+                    LauncherLog.Info($"Launch of '{instance.Name}' cancelled by plugin: {beforeLaunch.CancelReason}");
+                    return;
+                }
+
+                if (beforeLaunch.ExtraJvmArgs.Count > 0)
+                    pluginJvmArgs = beforeLaunch.ExtraJvmArgs;
+            }
+
             ct.ThrowIfCancellationRequested();
-            var process = await Task.Run(() => _launchService.LaunchAsync(instance, account, extraArgs, ct), ct);
+            var process = await Task.Run(() => _launchService.LaunchAsync(instance, account, extraArgs, ct, pluginJvmArgs), ct);
             if (ct.IsCancellationRequested)
             {
                 _launchService.KillProcess(instance.Id);

@@ -66,6 +66,14 @@ public partial class InstanceGridControl : UserControl
         this.FindControl<Button>("GroupFilterBtn")?.Flyout?.Hide();
     }
 
+    private void OnProfileContextMenuOpening(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (sender is ContextMenu { DataContext: InstanceModel instance } && DataContext is MainWindowViewModel vm)
+        {
+            vm.ContextMenuTargetInstance = instance;
+        }
+    }
+
     private void OnGroupSectionHeaderTapped(object? sender, TappedEventArgs e)
     {
         if (sender is Control { DataContext: ViewModels.Components.InstanceGroupSection section })

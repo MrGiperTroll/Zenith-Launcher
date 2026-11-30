@@ -378,6 +378,7 @@ public partial class MainWindowViewModel : ViewModelBase
         "Java" => "Java",
         "General" or "Launcher" => "Launcher",
         "Appearance" => "Appearance",
+        "Plugins" => "Plugins",
         _ => "Game"
     };
     public bool IsProfilesView => Navigation.IsProfilesView;
@@ -728,6 +729,59 @@ public partial class MainWindowViewModel : ViewModelBase
         ZenithTheme.RestartLauncher();
     }
 
+    public Services.Plugins.PluginManager PluginsManager { get; } = new();
+    public ObservableCollection<Services.Plugins.PluginProfileMenuItem> PluginProfileActions => PluginsManager.ProfileMenuItems;
+    public bool HasPluginProfileActions => PluginsManager.HasProfileMenuItems;
+    public InstanceModel? ContextMenuTargetInstance { get; set; }
+
+    [ObservableProperty] private bool _isPluginTrustModalOpen;
+    [ObservableProperty] private string _pluginTrustName = string.Empty;
+    [ObservableProperty] private string _pluginTrustFileName = string.Empty;
+    [ObservableProperty] private string _pluginTrustHash = string.Empty;
+    [ObservableProperty] private bool _pluginTrustIsHashChanged;
+    private TaskCompletionSource<bool>? _pendingPluginTrustTcs;
+
+    [RelayCommand]
+    public void ConfirmPluginTrust()
+    {
+        IsPluginTrustModalOpen = false;
+        var tcs = _pendingPluginTrustTcs;
+        _pendingPluginTrustTcs = null;
+        tcs?.TrySetResult(true);
+    }
+
+    [RelayCommand]
+    public void CancelPluginTrust()
+    {
+        IsPluginTrustModalOpen = false;
+        var tcs = _pendingPluginTrustTcs;
+        _pendingPluginTrustTcs = null;
+        tcs?.TrySetResult(false);
+    }
+
+    private static void CopyPluginTextToClipboard(string text) => _ = CopyPluginTextToClipboardAsync(text);
+
+    private static async Task CopyPluginTextToClipboardAsync(string text)
+    {
+        try
+        {
+            if (Avalonia.Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } window })
+            {
+                var topLevel = Avalonia.Controls.TopLevel.GetTopLevel(window);
+                if (topLevel?.Clipboard != null)
+                {
+                    var transfer = new Avalonia.Input.DataTransfer();
+                    transfer.Add(Avalonia.Input.DataTransferItem.CreateText(text));
+                    await topLevel.Clipboard.SetDataAsync(transfer);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"Plugin clipboard copy failed: {ex.Message}");
+        }
+    }
+
     private readonly IAccountService _accountService;
 
     private readonly IInstanceService _instanceService;
@@ -1038,8 +1092,40 @@ public partial class MainWindowViewModel : ViewModelBase
         _instanceService = instanceService ?? new InstanceService();
         _launchService = launchService ?? new LaunchService((IInstanceService)_instanceService);
 
+        PluginsManager.ResolveFallbackContextInstance = () => ContextMenuTargetInstance ?? SelectedInstance;
+        PluginsManager.TrustConfirmationHandler = request =>
+        {
+            Services.Plugins.PluginUiDispatch.Run(() =>
+            {
+                _pendingPluginTrustTcs?.TrySetResult(false);
+                _pendingPluginTrustTcs = request.Completion;
+                PluginTrustName = string.IsNullOrWhiteSpace(request.DisplayName) ? request.PluginId : request.DisplayName;
+                PluginTrustFileName = request.FileName;
+                PluginTrustHash = request.FileHash;
+                PluginTrustIsHashChanged = request.IsHashChanged;
+                IsPluginTrustModalOpen = true;
+            });
+            return request.Completion.Task;
+        };
+        PluginsManager.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(Services.Plugins.PluginManager.HasProfileMenuItems))
+                OnPropertyChanged(nameof(HasPluginProfileActions));
+        };
+
+        var pluginHost = new Services.Plugins.PluginHostBridge(
+            _instanceService,
+            _accountService,
+            showToast: msg => ShowToast(msg),
+            showDialog: (title, msg) => ShowInfoDialog(title, msg),
+            copyToClipboard: CopyPluginTextToClipboard,
+            onConfigUpdated: (id, key, val) => PluginsManager.SyncExternalConfigUpdate(id, key, val),
+            getLauncherVersion: () => WindowTitle);
+        PluginsManager.Initialize(pluginHost);
+
         Launch = new LaunchViewModel(_launchService, _accountService, _instanceService, Console)
         {
+            BeforeGameLaunchHook = (inst, ct) => PluginsManager.InvokeBeforeGameLaunchAsync(inst, ct),
             GetSelectedInstance = () => SelectedInstance ?? _instanceService.GetSelectedInstance(),
             GetSelectedAccount = () => SelectedAccount,
             GetActiveAccountName = () => ActiveAccountName,
@@ -1173,6 +1259,8 @@ public partial class MainWindowViewModel : ViewModelBase
         LauncherSettingsVm = new LauncherSettingsViewModel(ThemeSettingsVm)
 
         {
+
+            PluginsManager = PluginsManager,
 
             SaveConfigRequested = () =>
             {
@@ -1336,6 +1424,8 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             Navigation.RebuildActiveBreadcrumbs();
             CreateServerVm?.UpdatePluginsTabTitle();
+            foreach (var p in PluginsManager.Plugins)
+                p.RefreshSettingsUiState();
         };
 
         // Console log lines are enqueued cheaply from any (reader) thread and flushed
@@ -1374,12 +1464,15 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         _launchService.GameLaunched += (instance, accountType) =>
-
+        {
             Services.DiscordPresenceService.SetPlaying(instance.Name, instance.Version, accountType, DateTime.UtcNow);
+            _ = PluginsManager.InvokeGameLaunchedAsync(instance);
+        };
 
-        _launchService.GameExited += (_, _) =>
+        _launchService.GameExited += (instance, exitCode) =>
         {
             Services.DiscordPresenceService.SetBrowsingProfiles();
+            _ = PluginsManager.InvokeGameExitedAsync(instance, exitCode);
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
                 if (!IsConsoleDialogOpen)
@@ -1388,6 +1481,10 @@ public partial class MainWindowViewModel : ViewModelBase
                 }
             });
         };
+
+        _launchService.LogReceived += line => PluginsManager.InvokeLogReceived(line);
+        _instanceService.InstanceCreated += inst => _ = PluginsManager.InvokeInstanceCreatedAsync(inst);
+        _instanceService.InstanceDeleted += id => _ = PluginsManager.InvokeInstanceDeletedAsync(id);
 
         
 
@@ -2349,6 +2446,9 @@ public partial class MainWindowViewModel : ViewModelBase
 
         if (IsHardwareAccelConfirmOpen)
             CancelHardwareAccelRestart();
+
+        if (IsPluginTrustModalOpen)
+            CancelPluginTrust();
 
         IsCloneDialogOpen = false;
 

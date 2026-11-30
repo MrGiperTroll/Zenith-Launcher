@@ -63,6 +63,8 @@ public class InstanceService : IInstanceService
     }
 
     public event Action? InstancesChanged;
+    public event Action<InstanceModel>? InstanceCreated;
+    public event Action<string>? InstanceDeleted;
 
     private void BeginSuppressWatcher()
     {
@@ -274,12 +276,14 @@ public class InstanceService : IInstanceService
             SaveInstances();
         }
 
+        InstanceCreated?.Invoke(instance);
         return Task.FromResult<InstanceModel?>(instance);
     }
 
     public void DeleteInstance(string instanceId)
     {
         string? pathToDel = null;
+        bool removed = false;
         lock (_lock)
         {
             var inst = _instances.FirstOrDefault(i => i.Id == instanceId);
@@ -287,6 +291,7 @@ public class InstanceService : IInstanceService
             {
                 _instances.Remove(inst);
                 pathToDel = inst.Path;
+                removed = true;
                 if (_selectedInstanceId == instanceId)
                     _selectedInstanceId = _instances.FirstOrDefault()?.Id;
 
@@ -310,11 +315,15 @@ public class InstanceService : IInstanceService
                 EndSuppressWatcher();
             }
         }
+
+        if (removed)
+            InstanceDeleted?.Invoke(instanceId);
     }
 
     public async Task DeleteInstanceAsync(string instanceId)
     {
         string? pathToDel = null;
+        bool removed = false;
         lock (_lock)
         {
             var inst = _instances.FirstOrDefault(i => i.Id == instanceId);
@@ -322,6 +331,7 @@ public class InstanceService : IInstanceService
             {
                 _instances.Remove(inst);
                 pathToDel = inst.Path;
+                removed = true;
                 if (_selectedInstanceId == instanceId)
                     _selectedInstanceId = _instances.FirstOrDefault()?.Id;
 
@@ -348,6 +358,9 @@ public class InstanceService : IInstanceService
                 }
             }).ConfigureAwait(false);
         }
+
+        if (removed)
+            InstanceDeleted?.Invoke(instanceId);
     }
 
     public async Task SaveInstanceAsync(InstanceModel instance)

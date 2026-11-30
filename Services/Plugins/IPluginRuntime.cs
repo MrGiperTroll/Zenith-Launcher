@@ -1,0 +1,46 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ZenithLauncher.Services.Plugins;
+
+/// <summary>
+/// Abstraction for a plugin execution backend (JavaScript via Jint in Stage 1, .NET AssemblyLoadContext in Stage 2).
+/// </summary>
+public interface IPluginRuntime : IDisposable
+{
+    PluginRuntimeKind Kind { get; }
+    bool CanHandle(string filePath);
+
+    /// <summary>
+    /// Reads manifest and declarative settings schema safely without executing active plugin hooks.
+    /// </summary>
+    PluginMetadataProbeResult ProbeMetadata(string filePath);
+
+    /// <summary>
+    /// Instantiates and registers an active plugin instance.
+    /// </summary>
+    IPluginInstance Load(
+        string filePath,
+        string fileHash,
+        IPluginHost host,
+        Action<string, Exception> onRuntimeError);
+}
+
+public interface IPluginInstance : IDisposable
+{
+    PluginManifest Manifest { get; }
+    IReadOnlyList<PluginSettingSchema> SettingsSchema { get; }
+    IReadOnlyList<PluginProfileActionDefinition> ProfileActions { get; }
+    bool SubscribesToLogReceived { get; }
+
+    Task<BeforeLaunchContext> InvokeBeforeGameLaunchAsync(BeforeLaunchContext context, CancellationToken ct = default);
+    Task InvokeGameLaunchedAsync(PluginInstanceInfo instance);
+    Task InvokeGameExitedAsync(PluginInstanceInfo instance, int exitCode);
+    void InvokeLogReceived(string line);
+    Task InvokeInstanceCreatedAsync(PluginInstanceInfo instance);
+    Task InvokeInstanceDeletedAsync(string instanceId);
+    void NotifySettingChanged(string key, object? value);
+    Task InvokeSettingButtonAsync(string key);
+}

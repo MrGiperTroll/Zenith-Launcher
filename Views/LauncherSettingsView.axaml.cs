@@ -22,6 +22,7 @@ public partial class LauncherSettingsView : UserControl
         TabJavaPanel.PropertyChanged += OnTabPanelPropertyChanged;
         TabGeneralPanel.PropertyChanged += OnTabPanelPropertyChanged;
         TabAppearancePanel.PropertyChanged += OnTabPanelPropertyChanged;
+        TabPluginsPanel.PropertyChanged += OnTabPanelPropertyChanged;
 
         DataContextChanged += OnViewDataContextChanged;
         DetachedFromVisualTree += (_, _) =>
@@ -34,6 +35,7 @@ public partial class LauncherSettingsView : UserControl
             ZenithMotion.CancelControl(TabJavaPanel);
             ZenithMotion.CancelControl(TabGeneralPanel);
             ZenithMotion.CancelControl(TabAppearancePanel);
+            ZenithMotion.CancelControl(TabPluginsPanel);
         };
     }
 
@@ -75,6 +77,7 @@ public partial class LauncherSettingsView : UserControl
         "java" => 1,
         "general" or "launcher" => 2,
         "appearance" => 3,
+        "plugins" => 4,
         _ => 0
     };
 

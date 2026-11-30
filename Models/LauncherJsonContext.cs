@@ -48,6 +48,11 @@ public sealed class AccountsStore
 [JsonSerializable(typeof(Dictionary<string, Dictionary<string, float[]>>))]
 [JsonSerializable(typeof(Dictionary<string, float[]>))]
 [JsonSerializable(typeof(float[]))]
+[JsonSerializable(typeof(System.Text.Json.JsonElement))]
+[JsonSerializable(typeof(Dictionary<string, System.Text.Json.JsonElement>))]
+[JsonSerializable(typeof(ZenithLauncher.Services.Plugins.PluginStateEntry))]
+[JsonSerializable(typeof(Dictionary<string, ZenithLauncher.Services.Plugins.PluginStateEntry>))]
+[JsonSerializable(typeof(ZenithLauncher.Services.Plugins.PluginsStateStore))]
 internal partial class LauncherJsonContext : JsonSerializerContext
 {
     private static readonly LauncherJsonContext CompactContext = new(new JsonSerializerOptions

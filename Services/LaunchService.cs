@@ -280,7 +280,7 @@ public class LaunchService : ILaunchService
         }
     }
 
-    public async Task<Process?> LaunchAsync(InstanceModel instance, AccountModel account, string? extraGameArgs = null, CancellationToken cancellationToken = default)
+    public async Task<Process?> LaunchAsync(InstanceModel instance, AccountModel account, string? extraGameArgs = null, CancellationToken cancellationToken = default, IReadOnlyList<string>? extraJvmArgs = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -469,6 +469,15 @@ public class LaunchService : ILaunchService
                 .Select(a => new MArgument(a))
                 .ToArray();
             jvmArgs.AddRange(args);
+        }
+
+        if (extraJvmArgs is { Count: > 0 })
+        {
+            foreach (var pluginArg in extraJvmArgs)
+            {
+                if (!string.IsNullOrWhiteSpace(pluginArg))
+                    jvmArgs.Add(new MArgument(pluginArg.Trim()));
+            }
         }
 
         // For Forge/NeoForge 1.18+, add --add-opens to fix InaccessibleObjectException

@@ -8,6 +8,7 @@
              xmlns:controls="using:ZenithLauncher.Controls"
              xmlns:converters="using:ZenithLauncher.Converters"
              xmlns:l10n="using:ZenithLauncher.Extensions"
+             xmlns:plugins="using:ZenithLauncher.Services.Plugins"
              x:Class="ZenithLauncher.Views.Components.InstanceGridControl"
              x:DataType="vm:MainWindowViewModel"
              mc:Ignorable="d">
@@ -25,7 +26,7 @@
                     Tapped="OnInstanceCardTapped"
                     DoubleTapped="OnInstanceCardDoubleTapped">
                 <Border.ContextMenu>
-                    <ContextMenu Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}">
+                    <ContextMenu Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" Opening="OnProfileContextMenuOpening">
                         <MenuItem Header="{l10n:Tr Key=mi_launch}" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).LaunchSpecificInstanceCommand}" CommandParameter="{Binding}" FontWeight="Bold"/>
                         <MenuItem Header="{l10n:Tr Key=btn_edit_instance}" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).EditInstanceCommand}" CommandParameter="{Binding}"/>
                         <Separator Background="{DynamicResource BorderStrongBrush}"/>
@@ -49,6 +50,19 @@
                             <MenuItem Header="{l10n:Tr Key=exp_curseforge}" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ExportCurseForgeCommand}" CommandParameter="{Binding}"/>
                             <MenuItem Header="Modrinth (.mrpack)" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ExportModrinthCommand}" CommandParameter="{Binding}"/>
                             <MenuItem Header="{l10n:Tr Key=exp_prism}" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ExportPrismCommand}" CommandParameter="{Binding}"/>
+                        </MenuItem>
+                        <Separator Background="{DynamicResource BorderStrongBrush}"
+                                   IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).HasPluginProfileActions}"/>
+                        <MenuItem Header="{l10n:Tr Key=set_plugins}"
+                                  IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).HasPluginProfileActions}"
+                                  ItemsSource="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).PluginProfileActions}">
+                            <MenuItem.ItemContainerTheme>
+                                <ControlTheme TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}" x:DataType="plugins:PluginProfileMenuItem">
+                                    <Setter Property="Header" Value="{Binding Title}"/>
+                                    <Setter Property="Command" Value="{Binding ExecuteCommand}"/>
+                                    <Setter Property="CommandParameter" Value="{Binding $parent[ContextMenu].DataContext}"/>
+                                </ControlTheme>
+                            </MenuItem.ItemContainerTheme>
                         </MenuItem>
                         <Separator Background="{DynamicResource BorderStrongBrush}"/>
                         <MenuItem Header="{l10n:Tr Key=btn_kill}" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).KillInstanceCommand}" CommandParameter="{Binding}" IsEnabled="{Binding IsRunning}"/>

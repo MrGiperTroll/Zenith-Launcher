@@ -709,9 +709,9 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
             }
             else
             {
-                var logsFolder = Path.Combine(Instance.Path, "logs");
-                Directory.CreateDirectory(logsFolder);
-                Process.Start(new ProcessStartInfo(logsFolder) { UseShellExecute = true });
+                var baseDir = FolderOpener.ResolveInstanceFolderPath(Instance);
+                if (!string.IsNullOrWhiteSpace(baseDir))
+                    FolderOpener.EnsureAndOpen(Path.Combine(baseDir, "logs"));
             }
         }
         catch { }
@@ -1140,8 +1140,14 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
     {
         try
         {
-            Directory.CreateDirectory(Instance.Path);
-            Process.Start(new ProcessStartInfo { FileName = Instance.Path, UseShellExecute = true, Verb = "open" });
+            var targetDir = FolderOpener.ResolveInstanceFolderPath(Instance);
+            if (!FolderOpener.EnsureAndOpen(targetDir))
+            {
+                ReportError("Instance folder path is not set.");
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(Instance.Path) && !string.IsNullOrWhiteSpace(targetDir))
+                Instance.Path = targetDir;
         }
         catch (Exception ex)
         {
@@ -1167,9 +1173,14 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
                 ReportError("Select a world first.");
                 return;
             }
-            var folder = Path.Combine(Instance.Path, "saves", SelectedWorld, "datapacks");
-            Directory.CreateDirectory(folder);
-            Process.Start(new ProcessStartInfo { FileName = folder, UseShellExecute = true, Verb = "open" });
+            var baseDir = FolderOpener.ResolveInstanceFolderPath(Instance);
+            if (string.IsNullOrWhiteSpace(baseDir))
+            {
+                ReportError("Instance folder path is not set.");
+                return;
+            }
+            var folder = Path.Combine(baseDir, "saves", SelectedWorld, "datapacks");
+            FolderOpener.EnsureAndOpen(folder);
         }
         catch (Exception ex)
         {
@@ -1312,15 +1323,10 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     public void OpenWorldFolder(InstanceFileEntry? world)
     {
-        if (world == null || !Directory.Exists(world.FullPath)) return;
+        if (world == null || string.IsNullOrWhiteSpace(world.FullPath)) return;
         try
         {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = world.FullPath,
-                UseShellExecute = true,
-                Verb = "open"
-            });
+            FolderOpener.EnsureAndOpen(world.FullPath);
         }
         catch (Exception ex)
         {

@@ -58,6 +58,7 @@ public partial class InstancesViewModel : ViewModelBase
     public Action? RefreshStateRequested { get; set; }
     public Action? UpdateJavaDisplayRequested { get; set; }
     public Func<string>? GetCurseForgeApiKey { get; set; }
+    internal Action<string>? FolderOpenHandler { get; set; }
     public Action? CloseDialogsRequested { get; set; }
 
     [ObservableProperty] private bool _showReleases = true;
@@ -856,9 +857,21 @@ public partial class InstancesViewModel : ViewModelBase
     public void OpenProfileFolder(InstanceModel instance)
     {
         var inst = instance ?? SelectedInstance;
-        if (inst != null && Directory.Exists(inst.Path))
+        var targetDir = FolderOpener.ResolveInstanceFolderPath(inst);
+        if (string.IsNullOrWhiteSpace(targetDir)) return;
+
+        try
         {
-            Process.Start(new ProcessStartInfo { FileName = inst.Path, UseShellExecute = true, Verb = "open" });
+            if (FolderOpener.EnsureAndOpen(targetDir, FolderOpenHandler)
+                && inst != null
+                && string.IsNullOrWhiteSpace(inst.Path))
+            {
+                inst.Path = targetDir;
+            }
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Error($"Failed to open profile folder '{targetDir}': {ex.Message}");
         }
     }
 
@@ -949,13 +962,12 @@ public partial class InstancesViewModel : ViewModelBase
     public void OpenInstanceSubfolder(InstanceModel? instance, string subfolder)
     {
         var inst = instance ?? SelectedInstance;
-        if (inst == null || string.IsNullOrWhiteSpace(inst.Path)) return;
+        var baseDir = FolderOpener.ResolveInstanceFolderPath(inst);
+        if (string.IsNullOrWhiteSpace(baseDir)) return;
         try
         {
-            var targetDir = Path.Combine(inst.Path, subfolder);
-            if (!Directory.Exists(targetDir))
-                Directory.CreateDirectory(targetDir);
-            Process.Start(new ProcessStartInfo { FileName = targetDir, UseShellExecute = true, Verb = "open" });
+            var targetDir = Path.Combine(baseDir, subfolder);
+            FolderOpener.EnsureAndOpen(targetDir, FolderOpenHandler);
         }
         catch (Exception ex)
         {
@@ -1053,9 +1065,14 @@ public partial class InstancesViewModel : ViewModelBase
     [RelayCommand]
     public void OpenRootDirectory()
     {
-        var dir = ZenithPaths.AppDataDir;
-        Directory.CreateDirectory(dir);
-        Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true, Verb = "open" });
+        try
+        {
+            FolderOpener.EnsureAndOpen(ZenithPaths.AppDataDir, FolderOpenHandler);
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Error($"Failed to open root directory: {ex.Message}");
+        }
     }
 
     [RelayCommand]

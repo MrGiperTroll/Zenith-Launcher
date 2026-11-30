@@ -1352,8 +1352,7 @@ public partial class CreateServerViewModel : ObservableObject, IDisposable
 
         try
         {
-            Directory.CreateDirectory(dir);
-            Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
+            FolderOpener.EnsureAndOpen(dir);
         }
         catch (Exception ex)
         {
@@ -1913,11 +1912,13 @@ public partial class CreateServerViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public void OpenCurrentFolderInExplorer()
     {
-        var target = Directory.Exists(CurrentBrowsePath) ? CurrentBrowsePath : ActiveServerDirectory;
-        if (string.IsNullOrWhiteSpace(target) || !Directory.Exists(target)) return;
+        var target = !string.IsNullOrWhiteSpace(CurrentBrowsePath) && Directory.Exists(CurrentBrowsePath)
+            ? CurrentBrowsePath
+            : (!string.IsNullOrWhiteSpace(CurrentBrowsePath) ? CurrentBrowsePath : ActiveServerDirectory);
+        if (string.IsNullOrWhiteSpace(target)) return;
         try
         {
-            Process.Start(new ProcessStartInfo { FileName = target, UseShellExecute = true });
+            FolderOpener.EnsureAndOpen(target);
         }
         catch (Exception ex)
         {
@@ -2031,8 +2032,7 @@ public partial class CreateServerViewModel : ObservableObject, IDisposable
         var dirToOpen = Directory.Exists(pluginsDir) ? pluginsDir : Directory.Exists(modsDir) ? modsDir : ActiveServerDirectory;
         try
         {
-            Directory.CreateDirectory(dirToOpen);
-            Process.Start(new ProcessStartInfo { FileName = dirToOpen, UseShellExecute = true });
+            FolderOpener.EnsureAndOpen(dirToOpen);
         }
         catch (Exception ex)
         {
@@ -2166,8 +2166,7 @@ public partial class CreateServerViewModel : ObservableObject, IDisposable
         var worldDir = Path.Combine(ActiveServerDirectory, string.IsNullOrWhiteSpace(PropsLevelName) ? "world" : PropsLevelName);
         try
         {
-            Directory.CreateDirectory(worldDir);
-            Process.Start(new ProcessStartInfo { FileName = worldDir, UseShellExecute = true });
+            FolderOpener.EnsureAndOpen(worldDir);
         }
         catch (Exception ex)
         {

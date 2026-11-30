@@ -457,8 +457,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     {
         try
         {
-            Directory.CreateDirectory(_folder);
-            Process.Start(new ProcessStartInfo { FileName = _folder, UseShellExecute = true, Verb = "open" });
+            if (!FolderOpener.EnsureAndOpen(_folder))
+                _reportError("Folder path is empty or invalid.");
         }
         catch (Exception ex)
         {

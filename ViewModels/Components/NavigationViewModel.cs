@@ -355,11 +355,12 @@ public partial class NavigationViewModel : ViewModelBase
     {
         try
         {
-            var dir = ServerCreatorService.DefaultServersDirectory;
-            Directory.CreateDirectory(dir);
-            Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true, Verb = "open" });
+            FolderOpener.EnsureAndOpen(ServerCreatorService.DefaultServersDirectory);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LauncherLog.Error("Failed to open servers directory", ex);
+        }
     }
 
     private void NavigateBackToInstance(HistoryEntry entry, string? tab = null)

@@ -179,8 +179,6 @@ internal static class LocaleTr
         ["particles_snow_persist_hint"] = "Biriken kar ve yaprakları oturumlar arasında saklayın.",
         ["particles_snow_rate"] = "Birikme hızı",
         ["particles_snow_rate_hint"] = "Yüzeye düşen her parçacığın eklediği birikinti miktarı.",
-        ["particles_snow_height"] = "Maksimum birikinti yüksekliği",
-        ["particles_snow_height_hint"] = "Kartlar, düğmeler ve alt kenardaki birikintinin maksimum kalınlığı.",
         ["particles_clear_snow"] = "Birikintiyi temizle",
         ["particles_clear_snow_hint"] = "Tüm sekmelerdeki hava durumu birikintilerini sıfırlar ve kaydedilen verileri temizler.",
         ["set_integrations"] = "Harici Entegrasyonlar",

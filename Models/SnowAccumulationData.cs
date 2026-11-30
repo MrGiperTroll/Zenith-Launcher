@@ -44,8 +44,9 @@ public struct SettledLeaf
 /// </summary>
 public sealed class WeatherAccumulationData
 {
-    public int Version { get; set; } = 3;
+    public int Version { get; set; } = 5;
     public Dictionary<string, Dictionary<string, Dictionary<string, byte[]>>> Modes { get; set; } = new(StringComparer.Ordinal);
+    public Dictionary<string, Dictionary<string, Dictionary<string, float[]>>> FloatModes { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, Dictionary<string, Dictionary<string, List<SettledLeaf>>>> LeafModes { get; set; } = new(StringComparer.Ordinal);
 }
 
@@ -67,6 +68,7 @@ public static class WeatherAccumulationStore
                     if (data != null)
                     {
                         data.Modes ??= new Dictionary<string, Dictionary<string, Dictionary<string, byte[]>>>(StringComparer.Ordinal);
+                        data.FloatModes ??= new Dictionary<string, Dictionary<string, Dictionary<string, float[]>>>(StringComparer.Ordinal);
                         data.LeafModes ??= new Dictionary<string, Dictionary<string, Dictionary<string, List<SettledLeaf>>>>(StringComparer.Ordinal);
                         return data;
                     }

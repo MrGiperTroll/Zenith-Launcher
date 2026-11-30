@@ -179,8 +179,6 @@ internal static class LocaleFr
         ["particles_snow_persist_hint"] = "Enregistrer les particules accumulées entre les sessions.",
         ["particles_snow_rate"] = "Vitesse d'accumulation",
         ["particles_snow_rate_hint"] = "Quantité ajoutée par chaque particule qui se pose.",
-        ["particles_snow_height"] = "Hauteur maximale d'accumulation",
-        ["particles_snow_height_hint"] = "Épaisseur maximale des dépôts sur les cartes, boutons et le bas de la fenêtre.",
         ["particles_clear_snow"] = "Effacer l'accumulation",
         ["particles_clear_snow_hint"] = "Réinitialise l'accumulation météo sur tous les onglets et efface le fichier sauvegardé.",
         ["set_integrations"] = "Intégrations externes",

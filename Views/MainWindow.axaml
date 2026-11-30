@@ -199,7 +199,9 @@
         SnowCursorInteractionEnabled="{Binding LauncherSettingsVm.SnowCursorInteractionEnabled}"
         SnowPersistenceEnabled="{Binding LauncherSettingsVm.SnowPersistenceEnabled}"
         SnowAccumulationRate="{Binding LauncherSettingsVm.SnowAccumulationRate}"
-        SnowMaxHeight="{Binding LauncherSettingsVm.SnowMaxHeight}"
+        ClearingToolAccentBrush="{DynamicResource AccentBrush}"
+        ClearingToolBorderBrush="{DynamicResource TextPrimaryBrush}"
+        ClearingToolFillBrush="{DynamicResource AccentTranslucentBrush}"
         ActivePageKey="{Binding CurrentWeatherContextKey}"
         IsHitTestVisible="False"/>
     </Panel>

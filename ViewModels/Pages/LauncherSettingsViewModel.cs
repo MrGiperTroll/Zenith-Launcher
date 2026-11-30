@@ -535,7 +535,6 @@ public partial class LauncherSettingsViewModel : ViewModelBase
     [ObservableProperty] private bool _snowCursorInteractionEnabled = true;
     [ObservableProperty] private bool _snowPersistenceEnabled = true;
     [ObservableProperty] private double _snowAccumulationRate = 1.0;
-    [ObservableProperty] private double _snowMaxHeight = 11.0;
     [ObservableProperty] private bool _isParticlesDetailsExpanded = false;
     [ObservableProperty] private bool _isSnowPhysicsDetailsExpanded = false;
 
@@ -563,7 +562,6 @@ public partial class LauncherSettingsViewModel : ViewModelBase
     public string ParticleSizeText => ParticleSize.ToString("0.0x", CultureInfo.InvariantCulture);
     public string ParticleOpacityText => $"{Math.Round(ParticleOpacity * 100):0}%";
     public string SnowAccumulationRateText => SnowAccumulationRate.ToString("0.0x", CultureInfo.InvariantCulture);
-    public string SnowMaxHeightText => $"{Math.Round(SnowMaxHeight):0} px";
 
     partial void OnMinimizeToTrayOnCloseChanged(bool value)
     {
@@ -706,7 +704,6 @@ public partial class LauncherSettingsViewModel : ViewModelBase
     }
 
     partial void OnSnowAccumulationRateChanged(double value) => OnPropertyChanged(nameof(SnowAccumulationRateText));
-    partial void OnSnowMaxHeightChanged(double value) => OnPropertyChanged(nameof(SnowMaxHeightText));
 
     [RelayCommand]
     private void ToggleParticlesDetails()
@@ -1425,7 +1422,6 @@ public partial class LauncherSettingsViewModel : ViewModelBase
             SnowCursorInteractionEnabled = cfg.SnowCursorInteractionEnabled;
             SnowPersistenceEnabled = cfg.SnowPersistenceEnabled;
             SnowAccumulationRate = Math.Clamp(cfg.SnowAccumulationRate > 0 ? cfg.SnowAccumulationRate : 1.0, 0.3, 3.0);
-            SnowMaxHeight = Math.Clamp(cfg.SnowMaxHeight > 0 ? cfg.SnowMaxHeight : 11.0, 4.0, 24.0);
             _isSyncingHardwareAccel = true;
             try
             {
@@ -1620,7 +1616,6 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         cfg.SnowCursorInteractionEnabled = SnowCursorInteractionEnabled;
         cfg.SnowPersistenceEnabled = SnowPersistenceEnabled;
         cfg.SnowAccumulationRate = SnowAccumulationRate;
-        cfg.SnowMaxHeight = SnowMaxHeight;
         cfg.HardwareAcceleration = HardwareAcceleration;
         cfg.CurseForgeApiKey = CurseForgeApiKey;
         cfg.LauncherScale = LauncherScale;

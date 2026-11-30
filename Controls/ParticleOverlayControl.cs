@@ -92,8 +92,14 @@ public class ParticleOverlayControl : Control
     public static readonly StyledProperty<double> SnowAccumulationRateProperty =
         AvaloniaProperty.Register<ParticleOverlayControl, double>(nameof(SnowAccumulationRate), 1.0);
 
-    public static readonly StyledProperty<double> SnowMaxHeightProperty =
-        AvaloniaProperty.Register<ParticleOverlayControl, double>(nameof(SnowMaxHeight), 11.0);
+    public static readonly StyledProperty<IBrush?> ClearingToolAccentBrushProperty =
+        AvaloniaProperty.Register<ParticleOverlayControl, IBrush?>(nameof(ClearingToolAccentBrush));
+
+    public static readonly StyledProperty<IBrush?> ClearingToolBorderBrushProperty =
+        AvaloniaProperty.Register<ParticleOverlayControl, IBrush?>(nameof(ClearingToolBorderBrush));
+
+    public static readonly StyledProperty<IBrush?> ClearingToolFillBrushProperty =
+        AvaloniaProperty.Register<ParticleOverlayControl, IBrush?>(nameof(ClearingToolFillBrush));
 
     public static readonly StyledProperty<string> ActivePageKeyProperty =
         AvaloniaProperty.Register<ParticleOverlayControl, string>(nameof(ActivePageKey), "Profiles");
@@ -197,10 +203,22 @@ public class ParticleOverlayControl : Control
         set => SetValue(SnowAccumulationRateProperty, value);
     }
 
-    public double SnowMaxHeight
+    public IBrush? ClearingToolAccentBrush
     {
-        get => GetValue(SnowMaxHeightProperty);
-        set => SetValue(SnowMaxHeightProperty, value);
+        get => GetValue(ClearingToolAccentBrushProperty);
+        set => SetValue(ClearingToolAccentBrushProperty, value);
+    }
+
+    public IBrush? ClearingToolBorderBrush
+    {
+        get => GetValue(ClearingToolBorderBrushProperty);
+        set => SetValue(ClearingToolBorderBrushProperty, value);
+    }
+
+    public IBrush? ClearingToolFillBrush
+    {
+        get => GetValue(ClearingToolFillBrushProperty);
+        set => SetValue(ClearingToolFillBrushProperty, value);
     }
 
     public string ActivePageKey
@@ -319,7 +337,9 @@ public class ParticleOverlayControl : Control
               || p == SnowBottomAccumulationEnabledProperty
               || p == SnowCursorInteractionEnabledProperty
               || p == SnowAccumulationRateProperty
-              || p == SnowMaxHeightProperty
+              || p == ClearingToolAccentBrushProperty
+              || p == ClearingToolBorderBrushProperty
+              || p == ClearingToolFillBrushProperty
               || p == ActivePageKeyProperty
               || p == IsModalOccludedProperty)
         {
@@ -330,6 +350,8 @@ public class ParticleOverlayControl : Control
             }
             else if (p == IsModalOccludedProperty)
             {
+                if (IsModalOccluded)
+                    _bridge.ReleaseRightButton();
                 ScheduleColliderSync();
             }
             PushStateToHandler();
@@ -442,6 +464,8 @@ public class ParticleOverlayControl : Control
                 SnowColliderRegistry.IsCollectionActive = true;
                 SnowColliderRegistry.LayoutDirty += OnColliderLayoutDirty;
                 _hostWindow.LayoutUpdated += OnHostWindowLayoutUpdated;
+                _hostWindow.AddHandler(PointerPressedEvent, OnHostPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+                _hostWindow.AddHandler(PointerReleasedEvent, OnHostPointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
                 _hostWindow.AddHandler(PointerMovedEvent, OnHostPointerMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
                 _hostWindow.AddHandler(PointerExitedEvent, OnHostPointerExited, RoutingStrategies.Tunnel, handledEventsToo: true);
             }
@@ -471,6 +495,8 @@ public class ParticleOverlayControl : Control
         if (_hostWindow != null)
         {
             _hostWindow.LayoutUpdated -= OnHostWindowLayoutUpdated;
+            _hostWindow.RemoveHandler(PointerPressedEvent, OnHostPointerPressed);
+            _hostWindow.RemoveHandler(PointerReleasedEvent, OnHostPointerReleased);
             _hostWindow.RemoveHandler(PointerMovedEvent, OnHostPointerMoved);
             _hostWindow.RemoveHandler(PointerExitedEvent, OnHostPointerExited);
         }
@@ -547,11 +573,29 @@ public class ParticleOverlayControl : Control
         _bridge.PublishSnapshots(_stagingSnapshots);
     }
 
+    private void OnHostPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!IsSnowPhysicsActive || IsModalOccluded) return;
+        var pt = e.GetCurrentPoint(this);
+        if (pt.Properties.IsRightButtonPressed)
+        {
+            _bridge.PublishPointer((float)pt.Position.X, (float)pt.Position.Y, active: true, rightButtonDown: true);
+        }
+    }
+
+    private void OnHostPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!IsSnowPhysicsActive) return;
+        var pt = e.GetCurrentPoint(this);
+        _bridge.PublishPointer((float)pt.Position.X, (float)pt.Position.Y, active: true, rightButtonDown: pt.Properties.IsRightButtonPressed && !IsModalOccluded);
+    }
+
     private void OnHostPointerMoved(object? sender, PointerEventArgs e)
     {
         if (!IsSnowPhysicsActive) return;
-        var pos = e.GetPosition(this);
-        _bridge.PublishPointer((float)pos.X, (float)pos.Y, active: true);
+        var pt = e.GetCurrentPoint(this);
+        bool rightButtonDown = pt.Properties.IsRightButtonPressed && !IsModalOccluded;
+        _bridge.PublishPointer((float)pt.Position.X, (float)pt.Position.Y, active: true, rightButtonDown: rightButtonDown);
     }
 
     private void OnHostPointerExited(object? sender, PointerEventArgs e)
@@ -695,13 +739,25 @@ public class ParticleOverlayControl : Control
             SnowCursorInteractionEnabled,
             SnowPersistenceEnabled,
             (float)Math.Clamp(SnowAccumulationRate, 0.3, 3.0),
-            (float)Math.Clamp(SnowMaxHeight, 4.0, 24.0),
             ActivePageKey ?? "Profiles",
             IsModalOccluded,
             hasBitmapUpdate,
-            bitmapTransfer);
+            bitmapTransfer,
+            BrushToSkColor(ClearingToolAccentBrush, new SKColor(139, 92, 246, 255)),
+            BrushToSkColor(ClearingToolBorderBrush, new SKColor(255, 255, 255, 255)),
+            BrushToSkColor(ClearingToolFillBrush, new SKColor(139, 92, 246, 34)));
 
         _customVisual.SendHandlerMessage(msg);
+    }
+
+    private static SKColor BrushToSkColor(IBrush? brush, SKColor fallback)
+    {
+        if (brush is ISolidColorBrush solid)
+        {
+            var c = solid.Color;
+            return new SKColor(c.R, c.G, c.B, c.A);
+        }
+        return fallback;
     }
 
     private static ParticleKind ParseKind(string? type) => (type ?? "").Trim().ToLowerInvariant() switch
@@ -756,7 +812,7 @@ public class ParticleOverlayControl : Control
     /// Lock-protected double-buffered bridge between UI thread and render thread.
     /// Eliminates per-frame and per-pointer-move heap allocations.
     /// </summary>
-    private sealed class SharedPhysicsBridge
+    internal sealed class SharedPhysicsBridge
     {
         private readonly object _snapshotLock = new();
         private ColliderSnapshot[] _buffer = new ColliderSnapshot[64];
@@ -767,6 +823,7 @@ public class ParticleOverlayControl : Control
         private float _cursorX;
         private float _cursorY;
         private bool _cursorActive;
+        private bool _rightButtonDown;
         private bool _cursorResetPending;
         private long _lastPointerPublishTicks;
         private int _cursorVersion;
@@ -816,7 +873,7 @@ public class ParticleOverlayControl : Control
             }
         }
 
-        public void PublishPointer(float x, float y, bool active)
+        public void PublishPointer(float x, float y, bool active, bool rightButtonDown)
         {
             long now = Stopwatch.GetTimestamp();
             lock (_pointerLock)
@@ -828,8 +885,21 @@ public class ParticleOverlayControl : Control
                 _cursorX = x;
                 _cursorY = y;
                 _cursorActive = active;
+                _rightButtonDown = active && rightButtonDown;
                 _lastPointerPublishTicks = active ? now : 0;
                 _cursorVersion++;
+            }
+        }
+
+        public void ReleaseRightButton()
+        {
+            lock (_pointerLock)
+            {
+                if (_rightButtonDown)
+                {
+                    _rightButtonDown = false;
+                    _cursorVersion++;
+                }
             }
         }
 
@@ -840,7 +910,10 @@ public class ParticleOverlayControl : Control
                 _cursorResetPending = true;
                 _lastPointerPublishTicks = 0;
                 if (deactivate)
+                {
                     _cursorActive = false;
+                    _rightButtonDown = false;
+                }
                 _cursorVersion++;
             }
         }
@@ -850,7 +923,7 @@ public class ParticleOverlayControl : Control
             ResetCursorMotion(deactivate: true);
         }
 
-        public bool TryReadPointer(ref int lastVersion, out float x, out float y, out bool active, out bool resetVelocity)
+        public bool TryReadPointer(ref int lastVersion, out float x, out float y, out bool active, out bool rightButtonDown, out bool resetVelocity)
         {
             lock (_pointerLock)
             {
@@ -859,6 +932,7 @@ public class ParticleOverlayControl : Control
                     x = _cursorX;
                     y = _cursorY;
                     active = _cursorActive;
+                    rightButtonDown = _rightButtonDown;
                     resetVelocity = false;
                     return false;
                 }
@@ -867,6 +941,7 @@ public class ParticleOverlayControl : Control
                 x = _cursorX;
                 y = _cursorY;
                 active = _cursorActive;
+                rightButtonDown = _rightButtonDown;
                 resetVelocity = _cursorResetPending;
                 _cursorResetPending = false;
                 return true;
@@ -922,6 +997,7 @@ public class ParticleOverlayControl : Control
         public float Angle;
         public float SpinRate;
         public float AlphaScale;
+        public float FadeRate;
         public float Cooldown;
         public float Mass;
         public byte PaletteIndex;
@@ -948,11 +1024,13 @@ public class ParticleOverlayControl : Control
         public readonly bool SnowCursorInteractionEnabled;
         public readonly bool SnowPersistenceEnabled;
         public readonly float SnowAccumulationRate;
-        public readonly float SnowMaxHeight;
         public readonly string ActivePageKey;
         public readonly bool IsModalOccluded;
         public readonly bool HasBitmapUpdate;
         public readonly SKBitmap? CustomBitmap;
+        public readonly SKColor ClearingToolAccentColor;
+        public readonly SKColor ClearingToolBorderColor;
+        public readonly SKColor ClearingToolFillColor;
 
         public ConfigMsg(
             ParticleKind kind,
@@ -970,11 +1048,13 @@ public class ParticleOverlayControl : Control
             bool snowCursorInteractionEnabled,
             bool snowPersistenceEnabled,
             float snowAccumulationRate,
-            float snowMaxHeight,
             string activePageKey,
             bool isModalOccluded,
             bool hasBitmapUpdate,
-            SKBitmap? customBitmap)
+            SKBitmap? customBitmap,
+            SKColor clearingToolAccentColor,
+            SKColor clearingToolBorderColor,
+            SKColor clearingToolFillColor)
         {
             Kind = kind;
             LeafPalette = leafPalette;
@@ -991,11 +1071,13 @@ public class ParticleOverlayControl : Control
             SnowCursorInteractionEnabled = snowCursorInteractionEnabled;
             SnowPersistenceEnabled = snowPersistenceEnabled;
             SnowAccumulationRate = snowAccumulationRate;
-            SnowMaxHeight = snowMaxHeight;
             ActivePageKey = activePageKey;
             IsModalOccluded = isModalOccluded;
             HasBitmapUpdate = hasBitmapUpdate;
             CustomBitmap = customBitmap;
+            ClearingToolAccentColor = clearingToolAccentColor;
+            ClearingToolBorderColor = clearingToolBorderColor;
+            ClearingToolFillColor = clearingToolFillColor;
         }
     }
 
@@ -1053,12 +1135,13 @@ public class ParticleOverlayControl : Control
         private ShutdownMsg() { }
     }
 
-    private sealed class DriftSurface
+    internal sealed class DriftSurface
     {
         public string PageKey = string.Empty;
         public string SurfaceId = string.Empty;
         public int SurfaceIdHash;
         public float[]? Heights;
+        public float[]? PendingSavedFloats;
         public byte[]? PendingSavedBytes;
         public int PendingSavedVersion = 1;
         public List<SettledLeaf>? Leaves;
@@ -1091,19 +1174,20 @@ public class ParticleOverlayControl : Control
         public float FadeOpacity = 1.0f;
 
         public bool HasLeaves => (Leaves is { Count: > 0 }) || (PendingSavedLeaves is { Count: > 0 });
-        public bool HasSnow => MaxHeight > 0.25f || (PendingSavedBytes is { Length: > 0 }) || HasLeaves;
+        public bool HasSnow => MaxHeight > 0.25f || (PendingSavedFloats is { Length: > 0 }) || (PendingSavedBytes is { Length: > 0 }) || HasLeaves;
     }
 
-    private sealed class ParticleVisualHandler : CompositionCustomVisualHandler
+    internal sealed class ParticleVisualHandler : CompositionCustomVisualHandler
     {
-        private const float CellWidthPx = 4.0f;
+        internal const float CellWidthPx = 4.0f;
         private const float LegacyDriftHeightPx = 11.0f;
         private const float PersistenceMaxHeightPx = 24.0f;
         private const float PersistenceMaxHeightV4Px = 38.0f;
         private const float MaxSlopePerCell = 1.65f;
         private const float AirwakeRadiusPx = 54.0f;
         private const float BrushRadiusPx = 11.0f;
-        private const float BaseSnowDeposit = 3.25f;
+        internal const float ClearBrushRadiusPx = 24.0f;
+        internal const float BaseSnowDeposit = 3.25f;
         private const int CursorPixelSlots = 16;
         private const float CursorPixelMaxSnow = 3.2f;
 
@@ -1212,8 +1296,12 @@ public class ParticleOverlayControl : Control
         private bool _snowCursorInteractionEnabled = true;
         private bool _snowPersistenceEnabled = true;
         private float _snowAccumulationRate = 1.0f;
-        private float _snowMaxHeightPx = 11.0f;
         private bool _isModalOccluded;
+        private SKColor _clearAccentColor = new(139, 92, 246, 255);
+        private SKColor _clearBorderColor = new(255, 255, 255, 255);
+        private SKColor _clearFillColor = new(139, 92, 246, 34);
+        private bool _isRmbClearing;
+        private float _clearToolAlpha;
         private string _activePageKey = "Profiles";
         private float _tabTransitionGraceSec;
         private bool _awaitingAtomicSwap;
@@ -1250,6 +1338,7 @@ public class ParticleOverlayControl : Control
 
         private SKPaint? _spritePaint;
         private SKPaint? _driftPaint;
+        private SKPaint? _clearToolPaint;
         private SKPath? _driftPath;
         private SKPath? _driftInnerPath;
         private SKImage? _snowPuffImage;
@@ -1259,7 +1348,7 @@ public class ParticleOverlayControl : Control
         private SKBitmap? _customBitmap;
         private SKImage? _customImage;
 
-        public ParticleVisualHandler(SharedPhysicsBridge bridge)
+        internal ParticleVisualHandler(SharedPhysicsBridge bridge)
         {
             _bridge = bridge;
             _lastSaveTicks = Stopwatch.GetTimestamp();
@@ -1336,8 +1425,6 @@ public class ParticleOverlayControl : Control
                 ReleaseActiveVisibleState(releaseStores: false);
             }
 
-            bool maxHeightShrank = cfg.SnowMaxHeight < _snowMaxHeightPx - 0.1f;
-
             _kind = cfg.Kind;
             _count = Math.Clamp(cfg.Count, 0, MaxParticles);
             _speed = cfg.Speed;
@@ -1350,7 +1437,9 @@ public class ParticleOverlayControl : Control
             _snowCursorInteractionEnabled = cfg.SnowCursorInteractionEnabled;
             _snowPersistenceEnabled = cfg.SnowPersistenceEnabled;
             _snowAccumulationRate = Math.Clamp(cfg.SnowAccumulationRate, 0.3f, 3.0f);
-            _snowMaxHeightPx = Math.Clamp(cfg.SnowMaxHeight, 4.0f, 24.0f);
+            _clearAccentColor = cfg.ClearingToolAccentColor;
+            _clearBorderColor = cfg.ClearingToolBorderColor;
+            _clearFillColor = cfg.ClearingToolFillColor;
             if (!string.Equals(_activePageKey, cfg.ActivePageKey, StringComparison.Ordinal))
             {
                 _tabTransitionGraceSec = 0.42f;
@@ -1359,16 +1448,16 @@ public class ParticleOverlayControl : Control
             }
             _activePageKey = cfg.ActivePageKey;
             _isModalOccluded = cfg.IsModalOccluded;
+            if (_isModalOccluded)
+            {
+                _isRmbClearing = false;
+                _clearToolAlpha = 0f;
+            }
 
             if (!_snowCursorInteractionEnabled && _cursorPixelMax > 0f)
             {
                 Array.Clear(_cursorPixelSnow);
                 _cursorPixelMax = 0f;
-            }
-
-            if (maxHeightShrank && nowPhysicsActive)
-            {
-                ClampAllSurfacesToMaxHeight();
             }
 
             string normalizedPalette = (cfg.LeafPalette ?? "Autumn").Trim().ToLowerInvariant();
@@ -1540,6 +1629,11 @@ public class ParticleOverlayControl : Control
             {
                 RenderSnowChunks(canvas);
             }
+
+            if (_snowPhysicsEnabled && !_isModalOccluded && IsWeatherPhysicsKind(_kind) && _clearToolAlpha > 0.01f)
+            {
+                RenderClearingTool(canvas);
+            }
         }
 
         private void StepParticlesSimple(float dt)
@@ -1605,23 +1699,39 @@ public class ParticleOverlayControl : Control
             }
 
             _suppressCursorStepThisFrame = false;
-            if (_snowCursorInteractionEnabled)
+            UpdateCursorKinematics(dt);
+
+            bool clearingToolActive = _isRmbClearing && _cursorActive && !_isModalOccluded;
+            float targetClearAlpha = clearingToolActive ? 1.0f : 0.0f;
+            float clearLerpRate = clearingToolActive ? 18.0f : 14.0f;
+            _clearToolAlpha += (targetClearAlpha - _clearToolAlpha) * (1.0f - MathF.Exp(-clearLerpRate * dt));
+            if (!clearingToolActive && _clearToolAlpha < 0.01f)
+                _clearToolAlpha = 0.0f;
+
+            if (clearingToolActive && !_suppressCursorStepThisFrame)
             {
-                UpdateCursorKinematics(dt);
-
-                if (!_suppressCursorStepThisFrame && !_isModalOccluded && _cursorActive)
+                if (_cursorPixelMax > 0f)
                 {
-                    if (_kind == ParticleKind.Snow)
-                        UpdateCursorSnowShedding(dt);
+                    Array.Clear(_cursorPixelSnow);
+                    _cursorPixelMax = 0f;
+                }
 
-                    if (_hasPrevCursor)
+                float segStartX = _hasPrevCursor ? _prevCursorX : _cursorX;
+                float segStartY = _hasPrevCursor ? _prevCursorY : _cursorY;
+                ClearDriftsAlongCursorSegment(segStartX, segStartY, _cursorX, _cursorY, dt);
+            }
+            else if (_snowCursorInteractionEnabled && !_suppressCursorStepThisFrame && !_isModalOccluded && _cursorActive)
+            {
+                if (_kind == ParticleKind.Snow)
+                    UpdateCursorSnowShedding(dt);
+
+                if (_hasPrevCursor)
+                {
+                    float moveDistSq = (_cursorX - _prevCursorX) * (_cursorX - _prevCursorX)
+                                     + (_cursorY - _prevCursorY) * (_cursorY - _prevCursorY);
+                    if (moveDistSq > 0.36f)
                     {
-                        float moveDistSq = (_cursorX - _prevCursorX) * (_cursorX - _prevCursorX)
-                                         + (_cursorY - _prevCursorY) * (_cursorY - _prevCursorY);
-                        if (moveDistSq > 0.36f)
-                        {
-                            BrushDriftsAlongCursorSegment(_prevCursorX, _prevCursorY, _cursorX, _cursorY);
-                        }
+                        BrushDriftsAlongCursorSegment(_prevCursorX, _prevCursorY, _cursorX, _cursorY);
                     }
                 }
             }
@@ -1637,8 +1747,8 @@ public class ParticleOverlayControl : Control
             float drag = MathF.Exp(-3.4f * dt);
             float cursorSpeedSq = _cursorVx * _cursorVx + _cursorVy * _cursorVy;
             float wakeThresholdSq = _kind == ParticleKind.Snow ? 3000f : 180f;
-            bool hasCursorWake = !_suppressCursorStepThisFrame && _snowCursorInteractionEnabled && _cursorActive && cursorSpeedSq > wakeThresholdSq;
-            bool canLandOnCursor = _kind == ParticleKind.Snow && !_suppressCursorStepThisFrame && _snowCursorInteractionEnabled && _cursorActive && !_isModalOccluded && cursorSpeedSq < (420f * 420f);
+            bool hasCursorWake = !clearingToolActive && !_suppressCursorStepThisFrame && _snowCursorInteractionEnabled && _cursorActive && cursorSpeedSq > wakeThresholdSq;
+            bool canLandOnCursor = !clearingToolActive && _kind == ParticleKind.Snow && !_suppressCursorStepThisFrame && _snowCursorInteractionEnabled && _cursorActive && !_isModalOccluded && cursorSpeedSq < (420f * 420f);
 
             // Step ambient particles
             for (int i = 0; i < _count; i++)
@@ -1688,6 +1798,16 @@ public class ParticleOverlayControl : Control
             p.PrevY = p.Y;
             if (p.Cooldown > 0f)
                 p.Cooldown = MathF.Max(0f, p.Cooldown - dt);
+
+            if (p.FadeRate > 0f)
+            {
+                p.AlphaScale -= p.FadeRate * dt;
+                if (p.AlphaScale <= 0.015f)
+                {
+                    p.IsActive = false;
+                    return;
+                }
+            }
 
             bool isLeafOrSakura = _kind is ParticleKind.Leaves or ParticleKind.Sakura;
 
@@ -2239,34 +2359,21 @@ public class ParticleOverlayControl : Control
                     if (p.IsDynamic && p.Mass <= 0.01f)
                         return true;
 
-                    float sculptCap = GetSculptMaxHeightPx();
-                    float maxDepositCap = p.IsDynamic ? sculptCap : _snowMaxHeightPx;
                     float totalVolume = p.IsChunk
                         ? BaseSnowDeposit * Math.Clamp(p.Mass, 0.35f, 1.85f)
                         : BaseSnowDeposit * _snowAccumulationRate * Math.Clamp(p.Mass, 0.18f, 1.8f)
                             * (0.95f + 0.35f * p.SizeScale)
                             * Math.Clamp(_size, 0.5f, 1.8f);
 
-                    if (DepositGaussian(s, cell, totalVolume, maxDepositCap, useNaturalShape: !p.IsDynamic))
+                    if (DepositGaussian(s, cell, totalVolume))
                     {
                         s.NeedsRelaxation = true;
-                        RelaxLocal(s, cell, p.IsDynamic ? sculptCap : _snowMaxHeightPx * 1.24f);
+                        RelaxLocal(s, cell);
                         _persistenceDirty = true;
                         return true;
                     }
 
-                    // Saturated right under impact: absorb on floor surfaces; gently roll down local slope on elevated cards
-                    if (s.IsSynthetic)
-                        return true;
-
-                    var hArr = s.Heights;
-                    float leftH = (hArr != null && cell > 0) ? hArr[cell - 1] : float.MaxValue;
-                    float rightH = (hArr != null && cell + 1 < s.CellCount) ? hArr[cell + 1] : float.MaxValue;
-                    float slideSide = leftH < rightH ? -1f : (rightH < leftH ? 1f : (p.X < (s.Left + s.Right) * 0.5f ? -1f : 1f));
-                    p.Vx = Math.Clamp(p.Vx * 0.45f + slideSide * (p.IsChunk ? 16f : 14f), -52f, 52f);
-                    p.Vy = p.IsChunk ? MathF.Min(p.Vy * 0.15f, 22f) : MathF.Min(p.Vy * 0.35f, 28f);
-                    p.Cooldown = 0.08f;
-                    return false;
+                    return s.IsSynthetic;
                 }
             }
 
@@ -2325,22 +2432,10 @@ public class ParticleOverlayControl : Control
                 return false;
             }
 
-            float maxStack = MathF.Max(2.0f, _snowMaxHeightPx * 0.92f);
-            if (stackTopY > maxStack)
-            {
-                if (s.IsSynthetic)
-                    return true;
-
-                float slideSide = relX < s.Width * 0.5f ? -1f : 1f;
-                p.Vx = Math.Clamp(p.Vx + slideSide * 24f, -85f, 85f);
-                p.Cooldown = 0.12f;
-                return false;
-            }
-
             s.Leaves ??= new List<SettledLeaf>(32);
             int maxLeaves = s.IsSynthetic
-                ? Math.Clamp((int)(s.Width / 3.5f * (_snowMaxHeightPx / 11.0f)), 48, 220)
-                : Math.Clamp((int)(s.Width / 4.5f * (_snowMaxHeightPx / 11.0f)), 14, 110);
+                ? Math.Clamp((int)(s.Width * 1.15f), 80, 480)
+                : Math.Clamp((int)(s.Width * 0.75f), 24, 220);
 
             if (s.Leaves.Count >= maxLeaves)
             {
@@ -2353,7 +2448,7 @@ public class ParticleOverlayControl : Control
                 ? (currentAngle >= 0f ? MathF.PI : -MathF.PI)
                 : 0f;
             float targetRotation = baseHoriz + Math.Clamp((currentAngle - baseHoriz) * 0.34f, -0.52f, 0.52f);
-            float targetOffsetY = Math.Clamp(stackTopY + (float)_rng.NextDouble() * 0.85f, 0f, maxStack);
+            float targetOffsetY = MathF.Max(0f, stackTopY + (float)_rng.NextDouble() * 0.85f);
             float startOffsetY = Math.Clamp(s.Top - restAnchorOffset - p.Y, targetOffsetY, targetOffsetY + 5.0f);
 
             s.Leaves.Add(new SettledLeaf
@@ -2382,7 +2477,6 @@ public class ParticleOverlayControl : Control
             float cursorSpeedSq = _cursorVx * _cursorVx + _cursorVy * _cursorVy;
             bool cursorRustle = _snowCursorInteractionEnabled && _cursorActive && !_isModalOccluded && cursorSpeedSq > 45f * 45f;
             float cursorSpeed = cursorRustle ? MathF.Sqrt(cursorSpeedSq) : 0f;
-            float maxStack = MathF.Max(2.0f, _snowMaxHeightPx * 0.92f);
             float windAbs = MathF.Abs(_wind);
             bool windActive = windAbs > 0.08f;
 
@@ -2396,6 +2490,14 @@ public class ParticleOverlayControl : Control
                 float cornerPadL = MathF.Max(3.0f, s.CornerRadiusLeft * 0.35f);
                 float cornerPadR = MathF.Max(3.0f, s.CornerRadiusRight * 0.35f);
                 float maxRelX = MathF.Max(cornerPadL, s.Width - cornerPadR);
+                float maxStack = 0f;
+                if (cursorRustle)
+                {
+                    for (int k = 0; k < leaves.Count; k++)
+                    {
+                        if (leaves[k].OffsetY > maxStack) maxStack = leaves[k].OffsetY;
+                    }
+                }
                 bool surfaceNearCursor = cursorRustle
                     && _cursorX >= s.Left - 48f && _cursorX <= s.Right + 48f
                     && _cursorY >= s.Top - maxStack - 48f && _cursorY <= s.Top + 32f;
@@ -2494,88 +2596,33 @@ public class ParticleOverlayControl : Control
             }
         }
 
-        private float GetSculptMaxHeightPx() =>
-            MathF.Min(PersistenceMaxHeightV4Px, MathF.Max(_snowMaxHeightPx + 8.0f, _snowMaxHeightPx * 1.95f));
-
         private static float GetEffectiveSlopeLimit(float hA, float hB) =>
             MaxSlopePerCell + MathF.Min(0.85f, MathF.Max(hA, hB) * 0.042f);
 
-        private float GetNaturalDriftCap(DriftSurface s, int cell, float baseMaxHeightPx)
-        {
-            int n = Math.Max(1, s.CellCount);
-            float x = (cell + 0.5f) * CellWidthPx;
-            float u = (float)cell / Math.Max(1, n - 1);
-            float seed = (s.SurfaceIdHash & 0xFFFF) * 0.000191f;
-
-            float wave1 = MathF.Sin(x * 0.043f + seed * 6.283f);
-            float wave2 = MathF.Sin(x * 0.115f + seed * 11.7f + 1.3f) * 0.55f;
-            float wave3 = MathF.Cos(x * 0.021f - seed * 4.1f) * 0.45f;
-            float combined = (wave1 + wave2 + wave3) * 0.5f;
-
-            float windTilt = Math.Clamp(_wind, -1.0f, 1.0f) * (u - 0.5f) * 0.34f;
-            float edgeTaper = MathF.Sin(Math.Clamp(u, 0.04f, 0.96f) * MathF.PI);
-            float shapeFactor = 0.80f + 0.24f * combined + 0.14f * edgeTaper + windTilt;
-            return Math.Clamp(baseMaxHeightPx * shapeFactor, baseMaxHeightPx * 0.48f, baseMaxHeightPx * 1.24f);
-        }
-
-        private bool DepositGaussian(DriftSurface s, int centerCell, float totalVolume, float maxDriftHeightPx, bool useNaturalShape = false)
+        internal static bool DepositGaussian(DriftSurface s, int centerCell, float totalVolume)
         {
             EnsureHeightsAllocated(s);
             var h = s.Heights!;
             int n = s.CellCount;
-            float leftover = 0f;
-            bool depositedAny = false;
+            if (n <= 0 || totalVolume <= 0.001f)
+                return false;
 
+            bool depositedAny = false;
             for (int k = 0; k < DepositKernel.Length; k++)
             {
                 int idx = centerCell + (k - 2);
-                float share = totalVolume * DepositKernel[k];
                 if ((uint)idx >= (uint)n)
                 {
-                    leftover += share * 0.5f;
-                    continue;
+                    if (!s.IsSynthetic)
+                        continue;
+                    idx = Math.Clamp(idx, 0, n - 1);
                 }
 
-                float cellLimit = useNaturalShape ? GetNaturalDriftCap(s, idx, maxDriftHeightPx) : maxDriftHeightPx;
-                float cap = GetMaxHeightForCell(s, idx, cellLimit);
-                float room = MathF.Max(0f, cap - h[idx]);
-                float add = MathF.Min(share, room);
-                if (add > 0.001f)
+                float share = totalVolume * DepositKernel[k];
+                if (share > 0.001f)
                 {
-                    h[idx] += add;
+                    h[idx] += share;
                     depositedAny = true;
-                }
-                leftover += share - add;
-            }
-
-            // Settle remaining snow into nearby lower pockets without smearing wide
-            if (leftover > 0.05f)
-            {
-                int maxDist = s.IsSynthetic ? 6 : 4;
-                for (int dist = 1; dist <= maxDist && leftover > 0.05f; dist++)
-                {
-                    int idxL = centerCell - dist;
-                    int idxR = centerCell + dist;
-                    float hL = (uint)idxL < (uint)n ? h[idxL] : float.MaxValue;
-                    float hR = (uint)idxR < (uint)n ? h[idxR] : float.MaxValue;
-                    int firstSign = hL <= hR ? -1 : 1;
-
-                    for (int pass = 0; pass < 2 && leftover > 0.05f; pass++)
-                    {
-                        int sign = pass == 0 ? firstSign : -firstSign;
-                        int idx = centerCell + dist * sign;
-                        if ((uint)idx >= (uint)n) continue;
-                        float cellLimit = useNaturalShape ? GetNaturalDriftCap(s, idx, maxDriftHeightPx) : maxDriftHeightPx;
-                        float cap = GetMaxHeightForCell(s, idx, cellLimit);
-                        float room = MathF.Max(0f, cap - h[idx]);
-                        float add = MathF.Min(leftover, room);
-                        if (add > 0.001f)
-                        {
-                            h[idx] += add;
-                            leftover -= add;
-                            depositedAny = true;
-                        }
-                    }
                 }
             }
 
@@ -2585,7 +2632,147 @@ public class ParticleOverlayControl : Control
             return depositedAny;
         }
 
-        private float PushSnowIntoWave(DriftSurface s, int startCell, int dir, float amount, float maxHeightCap, bool allowEdgeSpill)
+        internal readonly struct ClearSegmentResult
+        {
+            public readonly bool Modified;
+            public readonly float ClearedMass;
+            public readonly float WeightedX;
+            public readonly float WeightedY;
+            public readonly int MinTouchedCell;
+            public readonly int MaxTouchedCell;
+
+            public ClearSegmentResult(bool modified, float clearedMass, float weightedX, float weightedY, int minTouchedCell, int maxTouchedCell)
+            {
+                Modified = modified;
+                ClearedMass = clearedMass;
+                WeightedX = weightedX;
+                WeightedY = weightedY;
+                MinTouchedCell = minTouchedCell;
+                MaxTouchedCell = maxTouchedCell;
+            }
+        }
+
+        internal static ClearSegmentResult ClearSnowSegment(
+            DriftSurface s,
+            float x0,
+            float y0,
+            float x1,
+            float y1,
+            float dt,
+            float radius = ClearBrushRadiusPx)
+        {
+            var hArr = s.Heights;
+            if (hArr == null || s.CellCount <= 0 || s.MaxHeight <= 0.12f)
+                return default;
+
+            float minX = MathF.Min(x0, x1) - radius;
+            float maxX = MathF.Max(x0, x1) + radius;
+            float minY = MathF.Min(y0, y1) - radius;
+            float maxY = MathF.Max(y0, y1) + radius;
+
+            if (s.Right < minX || s.Left > maxX)
+                return default;
+            if (s.Top + 8f < minY || s.Top - s.MaxHeight - 8f > maxY)
+                return default;
+
+            float dx = x1 - x0;
+            float dy = y1 - y0;
+            float segLen = MathF.Sqrt(dx * dx + dy * dy);
+            int steps = Math.Clamp((int)MathF.Ceiling(segLen / CellWidthPx), 1, 36);
+            float stepStrength = steps <= 1
+                ? Math.Clamp(0.42f + dt * 14.0f, 0.42f, 0.88f)
+                : 0.78f;
+
+            float rSq = radius * radius;
+            float invRSq = 1.0f / MathF.Max(1.0f, rSq);
+            bool modified = false;
+            float clearedMass = 0f;
+            float sumWx = 0f;
+            float sumWy = 0f;
+            int minTouched = int.MaxValue;
+            int maxTouched = int.MinValue;
+
+            for (int step = 0; step <= steps; step++)
+            {
+                float t = steps == 0 ? 1.0f : (float)step / steps;
+                float px = x0 + dx * t;
+                float py = y0 + dy * t;
+
+                if (py < s.Top - s.MaxHeight - radius || py > s.Top + radius)
+                    continue;
+                if (px < s.Left - radius || px > s.Right + radius)
+                    continue;
+
+                int cStart = Math.Clamp((int)MathF.Floor((px - radius - s.Left) / CellWidthPx), 0, s.CellCount - 1);
+                int cEnd = Math.Clamp((int)MathF.Ceiling((px + radius - s.Left) / CellWidthPx), 0, s.CellCount - 1);
+
+                for (int c = cStart; c <= cEnd; c++)
+                {
+                    float h = hArr[c];
+                    if (h <= 0.08f) continue;
+
+                    float cellCenterX = s.Left + (c + 0.5f) * CellWidthPx;
+                    float crestY = s.Top - h;
+                    float closestY = Math.Clamp(py, crestY, s.Top);
+                    float distX = cellCenterX - px;
+                    float distY = closestY - py;
+                    float distSq = distX * distX + distY * distY;
+                    if (distSq >= rSq) continue;
+
+                    float u2 = distSq * invRSq;
+                    float falloff = 1.0f - u2;
+                    falloff *= falloff;
+                    if (falloff <= 0.01f) continue;
+
+                    float desiredH = py >= s.Top - radius * 0.65f
+                        ? 0f
+                        : MathF.Max(0f, s.Top - (py + radius * 0.45f * falloff));
+
+                    float maxRemovable = MathF.Max(0f, h - desiredH);
+                    if (maxRemovable <= 0.02f) continue;
+
+                    float take = maxRemovable * Math.Clamp(stepStrength * falloff, 0f, 1f);
+                    float remaining = h - take;
+                    if (desiredH <= 0.05f && remaining < 0.14f && falloff > 0.35f)
+                    {
+                        take = h;
+                        remaining = 0f;
+                    }
+                    if (take <= 0.02f) continue;
+
+                    hArr[c] = remaining;
+                    modified = true;
+                    clearedMass += take;
+                    sumWx += cellCenterX * take;
+                    sumWy += MathF.Min(s.Top - 1.5f, crestY + take * 0.5f) * take;
+                    if (c < minTouched) minTouched = c;
+                    if (c > maxTouched) maxTouched = c;
+                }
+            }
+
+            if (!modified)
+                return default;
+
+            int midCell = (minTouched + maxTouched) / 2;
+            RelaxLocalRange(s, minTouched - 4, maxTouched + 4);
+            RecomputeMaxHeight(s);
+            if (s.MaxHeight < 0.12f)
+            {
+                Array.Clear(hArr);
+                s.MaxHeight = 0f;
+                s.NeedsRelaxation = false;
+            }
+            else
+            {
+                s.NeedsRelaxation = true;
+            }
+
+            float wx = clearedMass > 0.001f ? sumWx / clearedMass : x1;
+            float wy = clearedMass > 0.001f ? sumWy / clearedMass : y1;
+            return new ClearSegmentResult(true, clearedMass, wx, wy, minTouched, Math.Max(midCell, maxTouched));
+        }
+
+        private static float PushSnowIntoWave(DriftSurface s, int startCell, int dir, float amount, bool allowEdgeSpill)
         {
             if (amount <= 0.001f || s.Heights == null || s.CellCount <= 0)
                 return amount;
@@ -2604,24 +2791,16 @@ public class ParticleOverlayControl : Control
                     if (!allowEdgeSpill)
                     {
                         int edgeIdx = Math.Clamp(idx, 0, n - 1);
-                        float edgeCap = GetMaxHeightForCell(s, edgeIdx, maxHeightCap);
-                        float edgeRoom = MathF.Max(0f, edgeCap - h[edgeIdx]);
-                        float banked = MathF.Min(remaining, edgeRoom);
-                        h[edgeIdx] += banked;
-                        remaining -= banked;
+                        h[edgeIdx] += remaining;
+                        remaining = 0f;
                     }
                     break;
                 }
 
-                float cap = GetMaxHeightForCell(s, idx, maxHeightCap);
-                float room = MathF.Max(0f, cap - h[idx]);
-                if (room > 0.001f)
-                {
-                    float share = step < 3 ? 0.56f : 0.78f;
-                    float take = MathF.Min(remaining * share, room);
-                    h[idx] += take;
-                    remaining -= take;
-                }
+                float share = step < 3 ? 0.56f : 0.78f;
+                float take = remaining * share;
+                h[idx] += take;
+                remaining -= take;
             }
 
             return remaining;
@@ -2659,8 +2838,136 @@ public class ParticleOverlayControl : Control
             if (leftover > 0.01f && s.Heights != null && s.CellCount > 0)
             {
                 int edgeIdx = edgeSign < 0 ? 0 : s.CellCount - 1;
-                float cap = GetMaxHeightForCell(s, edgeIdx, GetSculptMaxHeightPx());
-                s.Heights[edgeIdx] = MathF.Min(cap, s.Heights[edgeIdx] + leftover);
+                s.Heights[edgeIdx] += leftover;
+            }
+        }
+
+        private void ClearDriftsAlongCursorSegment(float x0, float y0, float x1, float y1, float dt)
+        {
+            if (_kind is ParticleKind.Leaves or ParticleKind.Sakura)
+            {
+                ClearLeavesAlongCursorSegment(x0, y0, x1, y1);
+                return;
+            }
+
+            float dx = x1 - x0;
+            float dy = y1 - y0;
+            float cursorSpeed = MathF.Sqrt(_cursorVx * _cursorVx + _cursorVy * _cursorVy);
+            float moveDirX = cursorSpeed > 18f ? _cursorVx / cursorSpeed : (MathF.Abs(dx) > 0.5f ? MathF.Sign(dx) : 0f);
+            float moveDirY = cursorSpeed > 18f ? _cursorVy / cursorSpeed : 0f;
+            int burstSpawnBudget = 14;
+            int dustSpawnBudget = 8;
+
+            for (int i = 0; i < _visibleSurfaces.Count; i++)
+            {
+                var s = _visibleSurfaces[i];
+                var res = ClearSnowSegment(s, x0, y0, x1, y1, dt, ClearBrushRadiusPx);
+                if (!res.Modified)
+                    continue;
+
+                _persistenceDirty = true;
+
+                if (burstSpawnBudget <= 0 || res.ClearedMass < 0.12f)
+                    continue;
+
+                int chunkCount = Math.Clamp((int)MathF.Ceiling(res.ClearedMass * 0.55f), 1, Math.Min(6, burstSpawnBudget));
+                for (int k = 0; k < chunkCount && burstSpawnBudget > 0; k++)
+                {
+                    float frac = chunkCount == 1 ? 0.5f : (float)k / (chunkCount - 1);
+                    float sx = Math.Clamp(x0 + dx * frac + ((float)_rng.NextDouble() - 0.5f) * 18f, s.Left, s.Right);
+                    float sy = MathF.Min(s.Top - 2.5f, res.WeightedY + ((float)_rng.NextDouble() - 0.5f) * 8f);
+                    sy = ClampAboveSyntheticFloor(sx, sy);
+
+                    float speedBias = Math.Clamp(cursorSpeed * 0.46f, 24f, 340f);
+                    float spreadX = ((float)_rng.NextDouble() - 0.5f) * (95f + speedBias * 0.25f);
+                    float vx = (cursorSpeed > 25f ? _cursorVx * 0.46f : moveDirX * 70f) + spreadX;
+                    float vy = (cursorSpeed > 25f ? moveDirY * speedBias * 0.35f : 0f) - 42f - (float)_rng.NextDouble() * 72f;
+
+                    SpawnDynamicSnowflake(
+                        sx,
+                        sy,
+                        vx,
+                        vy,
+                        cooldown: 0.25f,
+                        mass: 0f,
+                        isChunk: true,
+                        sizeScale: 0.52f + (float)_rng.NextDouble() * 0.45f,
+                        fadeRate: 1.20f + (float)_rng.NextDouble() * 0.65f);
+                    burstSpawnBudget--;
+                }
+
+                int puffCount = Math.Clamp((int)MathF.Ceiling(res.ClearedMass * 0.40f), 1, Math.Min(4, dustSpawnBudget));
+                for (int k = 0; k < puffCount && dustSpawnBudget > 0; k++)
+                {
+                    float frac = (float)_rng.NextDouble();
+                    float sx = Math.Clamp(x0 + dx * frac + ((float)_rng.NextDouble() - 0.5f) * 24f, s.Left, s.Right);
+                    float sy = MathF.Min(s.Top - 2.0f, res.WeightedY + ((float)_rng.NextDouble() - 0.5f) * 12f);
+                    sy = ClampAboveSyntheticFloor(sx, sy);
+
+                    float vx = _cursorVx * 0.28f + ((float)_rng.NextDouble() - 0.5f) * 75f;
+                    float vy = _cursorVy * 0.16f - 22f - (float)_rng.NextDouble() * 48f;
+
+                    SpawnDynamicSnowflake(
+                        sx,
+                        sy,
+                        vx,
+                        vy,
+                        cooldown: 0.25f,
+                        mass: 0f,
+                        isChunk: false,
+                        sizeScale: 0.95f + (float)_rng.NextDouble() * 0.85f,
+                        fadeRate: 1.75f + (float)_rng.NextDouble() * 0.85f);
+                    dustSpawnBudget--;
+                }
+            }
+        }
+
+        private void ClearLeavesAlongCursorSegment(float x0, float y0, float x1, float y1)
+        {
+            float dx = x1 - x0;
+            float dy = y1 - y0;
+            float segLenSq = dx * dx + dy * dy;
+            float radius = ClearBrushRadiusPx;
+            float radiusSq = radius * radius;
+            float minX = MathF.Min(x0, x1) - radius;
+            float maxX = MathF.Max(x0, x1) + radius;
+            float cursorSpeed = MathF.Sqrt(_cursorVx * _cursorVx + _cursorVy * _cursorVy);
+
+            for (int i = 0; i < _visibleSurfaces.Count; i++)
+            {
+                var s = _visibleSurfaces[i];
+                var leaves = s.Leaves;
+                if (leaves == null || leaves.Count == 0)
+                    continue;
+                if (s.Right < minX || s.Left > maxX)
+                    continue;
+
+                bool modified = false;
+                for (int j = leaves.Count - 1; j >= 0; j--)
+                {
+                    var leaf = leaves[j];
+                    float wx = s.Left + leaf.RelX;
+                    float wy = s.Top - leaf.OffsetY - 2.0f;
+
+                    float t = segLenSq > 0.001f ? Math.Clamp(((wx - x0) * dx + (wy - y0) * dy) / segLenSq, 0f, 1f) : 1f;
+                    float cx = x0 + dx * t;
+                    float cy = y0 + dy * t;
+
+                    float ddx = wx - cx;
+                    float ddy = wy - cy;
+                    if (ddx * ddx + ddy * ddy > radiusSq)
+                        continue;
+
+                    leaves.RemoveAt(j);
+                    modified = true;
+
+                    float launchVx = Math.Clamp(_cursorVx * 0.45f + ddx * 3.5f + ((float)_rng.NextDouble() - 0.5f) * 90f, -320f, 320f);
+                    float launchVy = Math.Clamp(_cursorVy * 0.22f - 65f - cursorSpeed * 0.08f - (float)_rng.NextDouble() * 55f, -260f, -24f);
+                    SpawnDynamicLeafFromSettled(in leaf, wx, MathF.Min(s.Top - 2.5f, wy), launchVx, launchVy, cooldown: 0.20f, fadeRate: 1.15f);
+                }
+
+                if (modified)
+                    _persistenceDirty = true;
             }
         }
 
@@ -2685,7 +2992,6 @@ public class ParticleOverlayControl : Control
             float cursorSpeed = MathF.Sqrt(_cursorVx * _cursorVx + _cursorVy * _cursorVy);
             bool sharpFlick = IsSharpCursorFlick(cursorSpeed);
             bool isPressingDown = !sharpFlick && _cursorVy > 22f && MathF.Abs(_cursorVy) > MathF.Abs(_cursorVx) * 0.72f;
-            float sculptCap = GetSculptMaxHeightPx();
 
             // Cursor requires deliberate motion to push heavy snowbanks:
             // gentle touch lightly brushes the top, firm strokes plow snow forward with tangible weight.
@@ -2700,7 +3006,7 @@ public class ParticleOverlayControl : Control
 
                 if (s.Right < segMinX || s.Left > segMaxX)
                     continue;
-                if (s.Top + 6f < segMinY || s.Top - sculptCap - 6f > segMaxY)
+                if (s.Top + 6f < segMinY || s.Top - s.MaxHeight - 6f > segMaxY)
                     continue;
 
                 float radius = s.IsSynthetic ? 11.0f : BrushRadiusPx;
@@ -2793,7 +3099,7 @@ public class ParticleOverlayControl : Control
                             // Vertical press compresses and parts snow gently to both sides; any unplaceable snow stays in place
                             int side = cellCenterX < px ? -1 : 1;
                             int startSideCell = Math.Clamp(c + side * 2, 0, s.CellCount - 1);
-                            float unplaced = PushSnowIntoWave(s, startSideCell, side, disturbed * 0.88f, sculptCap, allowEdgeSpill: false);
+                            float unplaced = PushSnowIntoWave(s, startSideCell, side, disturbed * 0.88f, allowEdgeSpill: false);
                             s.Heights[c] += unplaced * 0.72f;
                             remainingShare = disturbed * 0.12f + unplaced * 0.28f;
                         }
@@ -2816,13 +3122,13 @@ public class ParticleOverlayControl : Control
                                 }
                                 else
                                 {
-                                    float unbanked = PushSnowIntoWave(s, Math.Clamp(targetStart, 0, s.CellCount - 1), -pushDir, plowAmount, sculptCap, allowEdgeSpill: false);
+                                    float unbanked = PushSnowIntoWave(s, Math.Clamp(targetStart, 0, s.CellCount - 1), -pushDir, plowAmount, allowEdgeSpill: false);
                                     s.Heights[c] += unbanked;
                                 }
                             }
                             else
                             {
-                                float overflow = PushSnowIntoWave(s, targetStart, pushDir, plowAmount, sculptCap, allowEdgeSpill: !s.IsSynthetic);
+                                float overflow = PushSnowIntoWave(s, targetStart, pushDir, plowAmount, allowEdgeSpill: !s.IsSynthetic);
                                 if (overflow > 0.01f)
                                 {
                                     if (!s.IsSynthetic && ((pushDir < 0 && targetStart <= 5) || (pushDir > 0 && targetStart >= s.CellCount - 6)))
@@ -2928,7 +3234,7 @@ public class ParticleOverlayControl : Control
                     if (ejectedMass > 0.01f)
                     {
                         // Conserve mass: return any unspawned snow back onto the drift
-                        DepositGaussian(s, lastHitCell, ejectedMass, sculptCap);
+                        DepositGaussian(s, lastHitCell, ejectedMass);
                     }
 
                     s.NeedsRelaxation = true;
@@ -2962,7 +3268,12 @@ public class ParticleOverlayControl : Control
 
                 if (s.Right < segMinX || s.Left > segMaxX)
                     continue;
-                if (s.Top + 8f < segMinY || s.Top - _snowMaxHeightPx - 10f > segMaxY)
+                float maxLeafH = 0f;
+                for (int k = 0; k < leaves.Count; k++)
+                {
+                    if (leaves[k].OffsetY > maxLeafH) maxLeafH = leaves[k].OffsetY;
+                }
+                if (s.Top + 8f < segMinY || s.Top - maxLeafH - 12f > segMaxY)
                     continue;
 
                 float cornerPadL = MathF.Max(3.0f, s.CornerRadiusLeft * 0.35f);
@@ -3052,7 +3363,7 @@ public class ParticleOverlayControl : Control
             }
         }
 
-        private void SpawnDynamicLeafFromSettled(in SettledLeaf leaf, float x, float y, float vx, float vy, float cooldown)
+        private void SpawnDynamicLeafFromSettled(in SettledLeaf leaf, float x, float y, float vx, float vy, float cooldown, float fadeRate = 0f)
         {
             if (_width <= 0 || _height <= 0) return;
             if (x < -30f || x > _width + 30f || y < -30f || y > _height + 30f) return;
@@ -3074,6 +3385,7 @@ public class ParticleOverlayControl : Control
             p.SizeScale = leaf.Scale;
             p.SpinRate = (float)((_rng.NextDouble() - 0.5) * 6.5);
             p.AlphaScale = Math.Clamp(leaf.Alpha / 255f, 0.15f, 1.0f);
+            p.FadeRate = fadeRate;
             p.Phase = (float)(_rng.NextDouble() * Math.PI * 2.0);
             p.SwayFreq = 1.1f + (float)_rng.NextDouble() * 1.4f;
             p.SwayAmp = 10.0f + (float)_rng.NextDouble() * 16.0f;
@@ -3189,7 +3501,8 @@ public class ParticleOverlayControl : Control
             float cooldown,
             float mass = 1.0f,
             bool isChunk = false,
-            float sizeScale = -1f)
+            float sizeScale = -1f,
+            float fadeRate = 0f)
         {
             if (_width <= 0 || _height <= 0) return false;
             if (x < -30f || x > _width + 30f || y < -30f || y > _height + 30f) return false;
@@ -3248,6 +3561,7 @@ public class ParticleOverlayControl : Control
                 p.SpinRate = (float)((_rng.NextDouble() - 0.5) * 6.5);
                 p.AlphaScale = 0.72f + (float)_rng.NextDouble() * 0.24f;
             }
+            p.FadeRate = fadeRate;
             p.Phase = (float)(_rng.NextDouble() * Math.PI * 2.0);
             p.SwayFreq = 1.1f + (float)_rng.NextDouble() * 1.4f;
             p.SwayAmp = 8.0f + (float)_rng.NextDouble() * 14.0f;
@@ -3265,8 +3579,9 @@ public class ParticleOverlayControl : Control
             _prevCursorVx = _cursorVx;
             _prevCursorVy = _cursorVy;
 
-            if (_bridge.TryReadPointer(ref _lastCursorVersion, out float nx, out float ny, out bool active, out bool resetVelocity))
+            if (_bridge.TryReadPointer(ref _lastCursorVersion, out float nx, out float ny, out bool active, out bool rightButtonDown, out bool resetVelocity))
             {
+                _isRmbClearing = active && rightButtonDown && !_isModalOccluded;
                 if (!active)
                 {
                     _cursorActive = false;
@@ -3408,7 +3723,13 @@ public class ParticleOverlayControl : Control
                 float width = MathF.Max(8f, snap.Right - snap.Left);
                 EnsureSurfaceWidth(s, width);
 
-                if (s.PendingSavedBytes != null)
+                if (s.PendingSavedFloats != null)
+                {
+                    UnpackFloatsIntoSurface(s, s.PendingSavedFloats);
+                    s.PendingSavedFloats = null;
+                    s.PendingSavedBytes = null;
+                }
+                else if (s.PendingSavedBytes != null)
                 {
                     UnpackBytesIntoSurface(s, s.PendingSavedBytes, s.PendingSavedVersion);
                     s.PendingSavedBytes = null;
@@ -3511,7 +3832,13 @@ public class ParticleOverlayControl : Control
             var bottomSurface = GetOrCreateSurface(bottomPage, bottomId);
             EnsureSurfaceWidth(bottomSurface, _width);
 
-            if (bottomSurface.PendingSavedBytes != null)
+            if (bottomSurface.PendingSavedFloats != null)
+            {
+                UnpackFloatsIntoSurface(bottomSurface, bottomSurface.PendingSavedFloats);
+                bottomSurface.PendingSavedFloats = null;
+                bottomSurface.PendingSavedBytes = null;
+            }
+            else if (bottomSurface.PendingSavedBytes != null)
             {
                 UnpackBytesIntoSurface(bottomSurface, bottomSurface.PendingSavedBytes, bottomSurface.PendingSavedVersion);
                 bottomSurface.PendingSavedBytes = null;
@@ -3549,50 +3876,6 @@ public class ParticleOverlayControl : Control
             }
             if (!present)
                 _visibleSurfaces.Add(bottomSurface);
-        }
-
-        private void ClampAllSurfacesToMaxHeight()
-        {
-            foreach (var pageDict in ActiveDriftStore.Values)
-            {
-                foreach (var s in pageDict.Values)
-                {
-                    var h = s.Heights;
-                    if (h != null && s.CellCount > 0)
-                    {
-                        bool changed = false;
-                        float clampCap = GetSculptMaxHeightPx();
-                        for (int i = 0; i < s.CellCount; i++)
-                        {
-                            float cap = GetMaxHeightForCell(s, i, clampCap);
-                            if (h[i] > cap)
-                            {
-                                h[i] = cap;
-                                changed = true;
-                            }
-                        }
-                        if (changed)
-                        {
-                            RecomputeMaxHeight(s);
-                            s.NeedsRelaxation = true;
-                            _persistenceDirty = true;
-                        }
-                    }
-
-                    if (s.Leaves is { Count: > 0 })
-                    {
-                        float maxStack = MathF.Max(2.0f, _snowMaxHeightPx * 0.92f);
-                        for (int j = s.Leaves.Count - 1; j >= 0; j--)
-                        {
-                            if (s.Leaves[j].OffsetY > maxStack)
-                            {
-                                s.Leaves.RemoveAt(j);
-                                _persistenceDirty = true;
-                            }
-                        }
-                    }
-                }
-            }
         }
 
         private bool IsPageKeyActiveForShedding(string pageKey)
@@ -3636,7 +3919,7 @@ public class ParticleOverlayControl : Control
             return s;
         }
 
-        private static void EnsureSurfaceWidth(DriftSurface s, float width)
+        internal static void EnsureSurfaceWidth(DriftSurface s, float width)
         {
             int newCells = Math.Max(2, (int)MathF.Ceiling(width / CellWidthPx));
             if (s.CellCount == newCells && MathF.Abs(s.Width - width) < 2f)
@@ -3676,7 +3959,7 @@ public class ParticleOverlayControl : Control
             s.CellCount = newCells;
         }
 
-        private static void EnsureHeightsAllocated(DriftSurface s)
+        internal static void EnsureHeightsAllocated(DriftSurface s)
         {
             if (s.Heights == null || s.Heights.Length != s.CellCount)
             {
@@ -3684,33 +3967,16 @@ public class ParticleOverlayControl : Control
             }
         }
 
-        private static float GetMaxHeightForCell(DriftSurface s, int cell, float maxDriftHeightPx)
-        {
-            int n = s.CellCount;
-            if (n <= 2) return maxDriftHeightPx * 0.55f;
+        internal static void RelaxLocal(DriftSurface s, int centerCell) =>
+            RelaxLocalRange(s, centerCell - 6, centerCell + 6);
 
-            float xLeft = (cell + 0.5f) * CellWidthPx;
-            float xRight = s.Width - xLeft;
-
-            float leftCap = 1.0f;
-            float crL = MathF.Max(5.0f, s.CornerRadiusLeft * 0.80f);
-            if (xLeft < crL)
-                leftCap = MathF.Pow(Math.Clamp(xLeft / crL, 0f, 1f), 1.15f) * 0.92f;
-
-            float rightCap = 1.0f;
-            float crR = MathF.Max(5.0f, s.CornerRadiusRight * 0.80f);
-            if (xRight < crR)
-                rightCap = MathF.Pow(Math.Clamp(xRight / crR, 0f, 1f), 1.15f) * 0.92f;
-
-            return maxDriftHeightPx * MathF.Min(leftCap, rightCap);
-        }
-
-        private static void RelaxLocal(DriftSurface s, int centerCell, float maxDriftHeightPx)
+        private static void RelaxLocalRange(DriftSurface s, int loCell, int hiCell)
         {
             var h = s.Heights;
-            if (h == null) return;
-            int lo = Math.Max(0, centerCell - 6);
-            int hi = Math.Min(s.CellCount - 1, centerCell + 6);
+            if (h == null || s.CellCount < 2) return;
+            int lo = Math.Max(0, loCell);
+            int hi = Math.Min(s.CellCount - 1, hiCell);
+            if (lo >= hi) return;
 
             for (int pass = 0; pass < 2; pass++)
             {
@@ -3726,18 +3992,14 @@ public class ParticleOverlayControl : Control
                     if (diff > slopeLimit)
                     {
                         float move = (diff - slopeLimit) * 0.34f;
-                        float cap = GetMaxHeightForCell(s, i + 1, maxDriftHeightPx);
-                        float actual = MathF.Min(move, MathF.Max(0f, cap - h[i + 1]));
-                        h[i] -= actual;
-                        h[i + 1] += actual;
+                        h[i] -= move;
+                        h[i + 1] += move;
                     }
                     else if (-diff > slopeLimit)
                     {
                         float move = (-diff - slopeLimit) * 0.34f;
-                        float cap = GetMaxHeightForCell(s, i, maxDriftHeightPx);
-                        float actual = MathF.Min(move, MathF.Max(0f, cap - h[i]));
-                        h[i + 1] -= actual;
-                        h[i] += actual;
+                        h[i + 1] -= move;
+                        h[i] += move;
                     }
                 }
             }
@@ -3746,18 +4008,18 @@ public class ParticleOverlayControl : Control
 
         private void RelaxSurface(DriftSurface s)
         {
+            if (!RelaxSurfaceStep(s, _relaxReversePass))
+                s.NeedsRelaxation = false;
+            _relaxReversePass = !_relaxReversePass;
+        }
+
+        internal static bool RelaxSurfaceStep(DriftSurface s, bool reverse)
+        {
             var h = s.Heights;
             if (h == null || s.CellCount < 2)
-            {
-                s.NeedsRelaxation = false;
-                return;
-            }
+                return false;
 
-            float maxDriftHeightPx = GetSculptMaxHeightPx();
             bool movedAny = false;
-            bool reverse = _relaxReversePass;
-            _relaxReversePass = !_relaxReversePass;
-
             int start = reverse ? s.CellCount - 2 : 0;
             int end = reverse ? -1 : s.CellCount - 1;
             int step = reverse ? -1 : 1;
@@ -3769,24 +4031,20 @@ public class ParticleOverlayControl : Control
                 if (diff > slopeLimit)
                 {
                     float move = (diff - slopeLimit) * 0.32f;
-                    float cap = GetMaxHeightForCell(s, i + 1, maxDriftHeightPx);
-                    float actual = MathF.Min(move, MathF.Max(0f, cap - h[i + 1]));
-                    if (actual > 0.02f)
+                    if (move > 0.02f)
                     {
-                        h[i] -= actual;
-                        h[i + 1] += actual;
+                        h[i] -= move;
+                        h[i + 1] += move;
                         movedAny = true;
                     }
                 }
                 else if (-diff > slopeLimit)
                 {
                     float move = (-diff - slopeLimit) * 0.32f;
-                    float cap = GetMaxHeightForCell(s, i, maxDriftHeightPx);
-                    float actual = MathF.Min(move, MathF.Max(0f, cap - h[i]));
-                    if (actual > 0.02f)
+                    if (move > 0.02f)
                     {
-                        h[i + 1] -= actual;
-                        h[i] += actual;
+                        h[i + 1] -= move;
+                        h[i] += move;
                         movedAny = true;
                     }
                 }
@@ -3801,41 +4059,17 @@ public class ParticleOverlayControl : Control
                     float avg = (h[i - 1] + h[i + 1]) * 0.5f;
                     float d = (h[i] - avg) * 0.22f;
                     h[i] -= d;
-                    h[i - 1] = MathF.Min(GetMaxHeightForCell(s, i - 1, maxDriftHeightPx), h[i - 1] + d * 0.5f);
-                    h[i + 1] = MathF.Min(GetMaxHeightForCell(s, i + 1, maxDriftHeightPx), h[i + 1] + d * 0.5f);
+                    h[i - 1] += d * 0.5f;
+                    h[i + 1] += d * 0.5f;
                     movedAny = true;
                 }
             }
 
-            // Spill excess edge snow over elevated card corners instead of vanishing into flat water
-            if (s.CellCount > 0)
-            {
-                float cap0 = GetMaxHeightForCell(s, 0, maxDriftHeightPx);
-                if (h[0] > cap0)
-                {
-                    float excess0 = h[0] - cap0;
-                    h[0] = cap0;
-                    if (!s.IsSynthetic && excess0 > 0.45f)
-                        EmitEdgeSpillParticles(s, -1, excess0);
-                }
-
-                int last = s.CellCount - 1;
-                float capLast = GetMaxHeightForCell(s, last, maxDriftHeightPx);
-                if (h[last] > capLast)
-                {
-                    float excessLast = h[last] - capLast;
-                    h[last] = capLast;
-                    if (!s.IsSynthetic && excessLast > 0.45f)
-                        EmitEdgeSpillParticles(s, 1, excessLast);
-                }
-            }
-
             RecomputeMaxHeight(s);
-            if (!movedAny)
-                s.NeedsRelaxation = false;
+            return movedAny;
         }
 
-        private static void RecomputeMaxHeight(DriftSurface s)
+        internal static void RecomputeMaxHeight(DriftSurface s)
         {
             var h = s.Heights;
             if (h == null)
@@ -4033,7 +4267,10 @@ public class ParticleOverlayControl : Control
                 if (!p.IsActive)
                     continue;
 
-                byte alpha = (byte)Math.Clamp((int)MathF.Round(baseOpacityFactor * p.AlphaScale * 255f), 115, 255);
+                int minAlpha = p.FadeRate > 0f ? 0 : 115;
+                byte alpha = (byte)Math.Clamp((int)MathF.Round(baseOpacityFactor * p.AlphaScale * 255f), minAlpha, 255);
+                if (alpha < 2)
+                    continue;
 
                 if (p.IsChunk)
                 {
@@ -4058,12 +4295,59 @@ public class ParticleOverlayControl : Control
                 else
                 {
                     // Tiny crisp white snow dust specks alongside clumps
-                    float r = Math.Clamp(p.SizeScale * 2.4f, 1.0f, 1.85f);
+                    float r = Math.Clamp(p.SizeScale * 2.4f, 1.0f, p.FadeRate > 0f ? 4.4f : 1.85f);
                     byte dustAlpha = (byte)(alpha * 0.85f);
                     paint.Color = new SKColor(255, 255, 255, dustAlpha);
                     canvas.DrawImage(img, new SKRect(p.X - r, p.Y - r, p.X + r, p.Y + r), LinearSampling, paint);
                 }
             }
+        }
+
+        private void RenderClearingTool(SKCanvas canvas)
+        {
+            if (!_cursorActive || _clearToolAlpha <= 0.01f)
+                return;
+
+            _clearToolPaint ??= new SKPaint { IsAntialias = true };
+            var paint = _clearToolPaint;
+
+            float speed = MathF.Sqrt(_cursorVx * _cursorVx + _cursorVy * _cursorVy);
+            float scale = 0.86f + 0.14f * _clearToolAlpha;
+            float r = ClearBrushRadiusPx * scale;
+
+            // Soft theme-tinted fill inside the clearing brush
+            byte fillA = (byte)Math.Clamp((int)MathF.Round(Math.Max((int)_clearFillColor.Alpha, 28) * _clearToolAlpha), 0, 72);
+            paint.Style = SKPaintStyle.Fill;
+            paint.StrokeWidth = 0f;
+            paint.Color = new SKColor(_clearAccentColor.Red, _clearAccentColor.Green, _clearAccentColor.Blue, fillA);
+            canvas.DrawCircle(_cursorX, _cursorY, r, paint);
+
+            // Crisp minimalist outer ring blended between theme border & accent
+            byte ringR = (byte)((_clearAccentColor.Red * 2 + _clearBorderColor.Red) / 3);
+            byte ringG = (byte)((_clearAccentColor.Green * 2 + _clearBorderColor.Green) / 3);
+            byte ringB = (byte)((_clearAccentColor.Blue * 2 + _clearBorderColor.Blue) / 3);
+            byte ringA = (byte)Math.Clamp((int)MathF.Round(185f * _clearToolAlpha), 0, 220);
+            paint.Style = SKPaintStyle.Stroke;
+            paint.StrokeCap = SKStrokeCap.Round;
+            paint.StrokeWidth = 1.35f;
+            paint.Color = new SKColor(ringR, ringG, ringB, ringA);
+            canvas.DrawCircle(_cursorX, _cursorY, r, paint);
+
+            // Subtle directional sweep arc when moving + minimal center point
+            if (speed > 36f)
+            {
+                float angleDeg = MathF.Atan2(_cursorVy, _cursorVx) * (180f / MathF.PI);
+                byte arcA = (byte)Math.Clamp((int)MathF.Round(215f * _clearToolAlpha), 0, 240);
+                paint.StrokeWidth = 2.0f;
+                paint.Color = new SKColor(_clearBorderColor.Red, _clearBorderColor.Green, _clearBorderColor.Blue, arcA);
+                var arcRect = new SKRect(_cursorX - (r - 2.5f), _cursorY - (r - 2.5f), _cursorX + (r - 2.5f), _cursorY + (r - 2.5f));
+                canvas.DrawArc(arcRect, angleDeg - 38f, 76f, false, paint);
+            }
+
+            byte dotA = (byte)Math.Clamp((int)MathF.Round(160f * _clearToolAlpha), 0, 200);
+            paint.Style = SKPaintStyle.Fill;
+            paint.Color = new SKColor(_clearBorderColor.Red, _clearBorderColor.Green, _clearBorderColor.Blue, dotA);
+            canvas.DrawCircle(_cursorX, _cursorY, 1.5f, paint);
         }
 
         private void DrawSmoothSnowPill(
@@ -4399,12 +4683,47 @@ public class ParticleOverlayControl : Control
             if (!_snowPersistenceEnabled)
                 return;
 
+            bool hasFloatModes = data.FloatModes is { Count: > 0 };
             bool hasHeightModes = data.Modes is { Count: > 0 };
             bool hasLeafModes = data.LeafModes is { Count: > 0 };
-            if (!hasHeightModes && !hasLeafModes)
+            if (!hasFloatModes && !hasHeightModes && !hasLeafModes)
                 return;
 
             int dataVersion = data.Version;
+            if (hasFloatModes)
+            {
+                foreach (var (modeName, pages) in data.FloatModes!)
+                {
+                    if (pages == null || pages.Count == 0) continue;
+                    var modeKind = ParseKind(modeName);
+                    if (modeKind != ParticleKind.Snow) continue;
+                    var store = GetStoreForKind(modeKind);
+
+                    foreach (var (pageKey, surfaces) in pages)
+                    {
+                        if (string.IsNullOrWhiteSpace(pageKey) || surfaces == null) continue;
+                        foreach (var (surfaceId, floats) in surfaces)
+                        {
+                            if (string.IsNullOrWhiteSpace(surfaceId) || floats == null || floats.Length == 0)
+                                continue;
+
+                            var s = GetOrCreateSurface(store, pageKey, surfaceId);
+                            if (s.CellCount > 0)
+                            {
+                                if (s.MaxHeight <= 0.25f)
+                                {
+                                    UnpackFloatsIntoSurface(s, floats);
+                                }
+                            }
+                            else
+                            {
+                                s.PendingSavedFloats = floats;
+                            }
+                        }
+                    }
+                }
+            }
+
             if (hasHeightModes)
             {
                 foreach (var (modeName, pages) in data.Modes!)
@@ -4423,6 +4742,9 @@ public class ParticleOverlayControl : Control
                                 continue;
 
                             var s = GetOrCreateSurface(store, pageKey, surfaceId);
+                            if (s.PendingSavedFloats != null)
+                                continue;
+
                             if (s.CellCount > 0)
                             {
                                 if (s.MaxHeight <= 0.25f)
@@ -4487,10 +4809,9 @@ public class ParticleOverlayControl : Control
             float cornerPadR = MathF.Max(3.0f, s.CornerRadiusRight * 0.35f);
             float minRelX = cornerPadL;
             float maxRelX = MathF.Max(minRelX, s.Width - cornerPadR);
-            float maxStack = MathF.Max(2.0f, _snowMaxHeightPx * 0.92f);
             int maxLeaves = s.IsSynthetic
-                ? Math.Clamp((int)(s.Width / 3.5f * (_snowMaxHeightPx / 11.0f)), 48, 220)
-                : Math.Clamp((int)(s.Width / 4.5f * (_snowMaxHeightPx / 11.0f)), 14, 110);
+                ? Math.Clamp((int)(s.Width * 1.15f), 80, 480)
+                : Math.Clamp((int)(s.Width * 0.75f), 24, 220);
 
             s.Leaves ??= new List<SettledLeaf>(Math.Min(saved.Count, maxLeaves));
             s.Leaves.Clear();
@@ -4500,7 +4821,7 @@ public class ParticleOverlayControl : Control
             {
                 var item = saved[i];
                 item.RelX = Math.Clamp(item.RelX, minRelX, maxRelX);
-                item.OffsetY = Math.Clamp(item.OffsetY, 0f, maxStack);
+                item.OffsetY = MathF.Max(0f, item.OffsetY);
                 item.Scale = Math.Clamp(item.Scale, 0.45f, 1.85f);
                 if (item.Alpha < 40) item.Alpha = 215;
                 item.TargetOffsetY = item.OffsetY;
@@ -4508,6 +4829,32 @@ public class ParticleOverlayControl : Control
                 item.IsSettling = false;
                 s.Leaves.Add(item);
             }
+        }
+
+        internal static void UnpackFloatsIntoSurface(DriftSurface s, float[] floats)
+        {
+            if (floats.Length == 0 || s.CellCount <= 0) return;
+            EnsureHeightsAllocated(s);
+
+            int n = s.CellCount;
+            int srcLen = floats.Length;
+            float max = 0f;
+
+            for (int i = 0; i < n; i++)
+            {
+                float srcPos = srcLen > 1 && n > 1
+                    ? (float)i / (n - 1) * (srcLen - 1)
+                    : 0f;
+                int lo = Math.Clamp((int)MathF.Floor(srcPos), 0, srcLen - 1);
+                int hi = Math.Clamp(lo + 1, 0, srcLen - 1);
+                float t = srcPos - lo;
+                float val = MathF.Max(0f, floats[lo] * (1f - t) + floats[hi] * t);
+                s.Heights![i] = val;
+                if (val > max) max = val;
+            }
+
+            s.MaxHeight = max;
+            s.NeedsRelaxation = max > 0.25f;
         }
 
         private void UnpackBytesIntoSurface(DriftSurface s, byte[] bytes, int dataVersion)
@@ -4525,7 +4872,6 @@ public class ParticleOverlayControl : Control
                 _ => LegacyDriftHeightPx
             };
             float scale = srcMaxHeight / 255.0f;
-            float sculptCap = GetSculptMaxHeightPx();
 
             for (int i = 0; i < n; i++)
             {
@@ -4536,8 +4882,6 @@ public class ParticleOverlayControl : Control
                 int hi = Math.Clamp(lo + 1, 0, srcLen - 1);
                 float t = srcPos - lo;
                 float val = (bytes[lo] * (1f - t) + bytes[hi] * t) * scale;
-                float cap = GetMaxHeightForCell(s, i, sculptCap);
-                val = MathF.Min(cap, val);
                 s.Heights![i] = val;
                 if (val > max) max = val;
             }
@@ -4548,9 +4892,9 @@ public class ParticleOverlayControl : Control
 
         private WeatherAccumulationData BuildPersistenceSnapshot()
         {
-            var result = new WeatherAccumulationData { Version = 4 };
+            var result = new WeatherAccumulationData { Version = 5 };
 
-            PackStoreIntoMode(result, "Snow", _snowStore);
+            PackFloatStoreIntoMode(result, "Snow", _snowStore);
             PackLeafStoreIntoMode(result, "Leaves", _leavesStore);
             PackLeafStoreIntoMode(result, "Sakura", _sakuraStore);
 
@@ -4600,55 +4944,69 @@ public class ParticleOverlayControl : Control
             }
         }
 
-        private static void PackStoreIntoMode(
+        internal static void PackFloatStoreIntoMode(
             WeatherAccumulationData target,
             string modeKey,
             Dictionary<string, Dictionary<string, DriftSurface>> store)
         {
             if (store.Count == 0) return;
 
-            Dictionary<string, Dictionary<string, byte[]>>? modePages = null;
+            Dictionary<string, Dictionary<string, float[]>>? modePages = null;
             foreach (var (pageKey, pageDict) in store)
             {
-                Dictionary<string, byte[]>? savedPage = null;
+                Dictionary<string, float[]>? savedPage = null;
                 foreach (var (surfaceId, s) in pageDict)
                 {
-                    byte[]? packed = null;
+                    float[]? packed = null;
                     if (s.Heights != null && s.MaxHeight > 0.25f && s.CellCount > 0)
                     {
-                        packed = new byte[s.CellCount];
-                        float invScale = 255.0f / PersistenceMaxHeightV4Px;
+                        packed = new float[s.CellCount];
                         bool anyNonZero = false;
                         for (int i = 0; i < s.CellCount; i++)
                         {
-                            byte q = (byte)Math.Clamp((int)MathF.Round(s.Heights[i] * invScale), 0, 255);
-                            packed[i] = q;
-                            if (q > 0) anyNonZero = true;
+                            float v = MathF.Round(MathF.Max(0f, s.Heights[i]), 2);
+                            packed[i] = v;
+                            if (v > 0.05f) anyNonZero = true;
                         }
                         if (!anyNonZero) packed = null;
                     }
-                    else if (s.PendingSavedBytes is { Length: > 0 })
+                    else if (s.PendingSavedFloats is { Length: > 0 })
                     {
-                        packed = s.PendingSavedBytes;
+                        packed = s.PendingSavedFloats;
+                    }
+                    else if (s.PendingSavedBytes is { Length: > 0 } legacyBytes)
+                    {
+                        float srcMaxHeight = s.PendingSavedVersion switch
+                        {
+                            >= 4 => PersistenceMaxHeightV4Px,
+                            >= 2 => PersistenceMaxHeightPx,
+                            _ => LegacyDriftHeightPx
+                        };
+                        float scale = srcMaxHeight / 255.0f;
+                        packed = new float[legacyBytes.Length];
+                        for (int i = 0; i < legacyBytes.Length; i++)
+                        {
+                            packed[i] = MathF.Round(legacyBytes[i] * scale, 2);
+                        }
                     }
 
                     if (packed != null)
                     {
-                        savedPage ??= new Dictionary<string, byte[]>(StringComparer.Ordinal);
+                        savedPage ??= new Dictionary<string, float[]>(StringComparer.Ordinal);
                         savedPage[surfaceId] = packed;
                     }
                 }
 
                 if (savedPage != null && savedPage.Count > 0)
                 {
-                    modePages ??= new Dictionary<string, Dictionary<string, byte[]>>(StringComparer.Ordinal);
+                    modePages ??= new Dictionary<string, Dictionary<string, float[]>>(StringComparer.Ordinal);
                     modePages[pageKey] = savedPage;
                 }
             }
 
             if (modePages != null && modePages.Count > 0)
             {
-                target.Modes[modeKey] = modePages;
+                target.FloatModes[modeKey] = modePages;
             }
         }
 
@@ -4724,6 +5082,7 @@ public class ParticleOverlayControl : Control
                 foreach (var s in pageDict.Values)
                 {
                     s.Heights = null;
+                    s.PendingSavedFloats = null;
                     s.PendingSavedBytes = null;
                     s.Leaves = null;
                     s.PendingSavedLeaves = null;
@@ -4741,6 +5100,8 @@ public class ParticleOverlayControl : Control
             _localSnapshotCount = 0;
             _lastSnapshotVersion = -1;
             _cursorActive = false;
+            _isRmbClearing = false;
+            _clearToolAlpha = 0f;
             _hasPrevCursor = false;
             Array.Clear(_cursorPixelSnow);
             _cursorPixelMax = 0f;
@@ -4846,6 +5207,12 @@ public class ParticleOverlayControl : Control
             {
                 try { _driftPaint.Dispose(); } catch { }
                 _driftPaint = null;
+            }
+
+            if (_clearToolPaint != null)
+            {
+                try { _clearToolPaint.Dispose(); } catch { }
+                _clearToolPaint = null;
             }
 
             if (_driftPath != null)

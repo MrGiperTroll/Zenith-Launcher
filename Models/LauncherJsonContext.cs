@@ -44,6 +44,10 @@ public sealed class AccountsStore
 [JsonSerializable(typeof(Dictionary<string, Dictionary<string, Dictionary<string, byte[]>>>))]
 [JsonSerializable(typeof(Dictionary<string, Dictionary<string, byte[]>>))]
 [JsonSerializable(typeof(Dictionary<string, byte[]>))]
+[JsonSerializable(typeof(Dictionary<string, Dictionary<string, Dictionary<string, float[]>>>))]
+[JsonSerializable(typeof(Dictionary<string, Dictionary<string, float[]>>))]
+[JsonSerializable(typeof(Dictionary<string, float[]>))]
+[JsonSerializable(typeof(float[]))]
 internal partial class LauncherJsonContext : JsonSerializerContext
 {
     private static readonly LauncherJsonContext CompactContext = new(new JsonSerializerOptions

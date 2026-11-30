@@ -220,8 +220,6 @@ internal static class LocaleEn
         ["particles_snow_persist_hint"] = "Save accumulated snow, leaves and petals between launches.",
         ["particles_snow_rate"] = "Accumulation speed",
         ["particles_snow_rate_hint"] = "Amount added to a surface by each landing weather particle.",
-        ["particles_snow_height"] = "Maximum pile height",
-        ["particles_snow_height_hint"] = "Maximum thickness of accumulated snow, leaf, and petal piles on UI surfaces.",
         ["particles_clear_snow"] = "Clear accumulation",
         ["particles_clear_snow_hint"] = "Resets weather accumulation on every tab and removes saved weather data.",
         ["ram_decrease"] = "Decrease RAM",

@@ -227,7 +227,7 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:VersionGroup">
                                     <Border Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="8" Margin="0,0,0,6" Padding="12,8">
-                                        <StackPanel Spacing="6">
+                                        <StackPanel Spacing="0">
                                             <Button Classes="groupHeaderBtn" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                                                     Command="{Binding $parent[UserControl].((vm:CreateProfileViewModel)DataContext).ToggleVersionGroupCommand}" CommandParameter="{Binding}">
                                                 <Grid ColumnDefinitions="*,Auto,Auto">
@@ -248,26 +248,28 @@
                                                 </Grid>
                                             </Button>
 
-                                            <ItemsControl zenith:ZenithMotion.ExpandOpen="{Binding IsExpanded}" ItemsSource="{Binding Versions}" Margin="0,4,0,0">
-                                                <ItemsControl.ItemsPanel>
-                                                    <ItemsPanelTemplate>
-                                                        <WrapPanel Orientation="Horizontal"/>
-                                                    </ItemsPanelTemplate>
-                                                </ItemsControl.ItemsPanel>
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <Button Classes="versionTile" Content="{Binding}" Margin="2.5" Cursor="Hand"
-                                                                Command="{Binding $parent[UserControl].((vm:CreateProfileViewModel)DataContext).SelectVersionCommand}" CommandParameter="{Binding}">
-                                                            <Classes.selected>
-                                                                <MultiBinding Converter="{x:Static converters:StringEqualityToBoolConverter.Instance}">
-                                                                    <Binding Path="$parent[UserControl].((vm:CreateProfileViewModel)DataContext).SelectedVersion"/>
-                                                                    <Binding Path="."/>
-                                                                </MultiBinding>
-                                                            </Classes.selected>
-                                                        </Button>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
+                                            <Border zenith:ZenithMotion.ExpandOpen="{Binding IsExpanded}" Margin="0" Padding="0">
+                                                <ItemsControl ItemsSource="{Binding Versions}" Margin="0,10,0,0">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate>
+                                                            <WrapPanel Orientation="Horizontal"/>
+                                                        </ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Button Classes="versionTile" Content="{Binding}" Margin="2.5" Cursor="Hand"
+                                                                    Command="{Binding $parent[UserControl].((vm:CreateProfileViewModel)DataContext).SelectVersionCommand}" CommandParameter="{Binding}">
+                                                                <Classes.selected>
+                                                                    <MultiBinding Converter="{x:Static converters:StringEqualityToBoolConverter.Instance}">
+                                                                        <Binding Path="$parent[UserControl].((vm:CreateProfileViewModel)DataContext).SelectedVersion"/>
+                                                                        <Binding Path="."/>
+                                                                    </MultiBinding>
+                                                                </Classes.selected>
+                                                            </Button>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </Border>
                                         </StackPanel>
                                     </Border>
                                 </DataTemplate>

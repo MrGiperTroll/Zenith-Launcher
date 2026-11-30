@@ -39,6 +39,17 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     public string EmptyHint { get; }
     public bool SupportsDisable => _supportsDisable;
 
+    public ObservableCollection<Services.Plugins.PluginInstanceActionItem> PluginToolbarActions { get; } = new();
+    public bool HasPluginToolbarActions => PluginToolbarActions.Count > 0;
+
+    public void RefreshPluginToolbarActions(IEnumerable<Services.Plugins.PluginInstanceActionItem> items)
+    {
+        PluginToolbarActions.Clear();
+        foreach (var item in items)
+            PluginToolbarActions.Add(item);
+        OnPropertyChanged(nameof(HasPluginToolbarActions));
+    }
+
     /// <summary>True when dropping a folder is meaningful for this section (worlds, resource packs, shader packs).</summary>
     public bool AcceptsFolders =>
         _worldTarget || _kind is InstanceFileKind.ResourcePack or InstanceFileKind.ShaderPack;

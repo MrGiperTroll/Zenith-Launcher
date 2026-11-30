@@ -499,6 +499,7 @@ public partial class PluginEntryViewModel : ObservableObject
     public bool HasDeclarativeOrCustomSettings => HasCustomSettingsView || HasSettings;
     public bool ShowNoSettingsPlaceholder => !HasCustomSettingsView && !HasSettings;
     public bool HasPermissions => Permissions.Count > 0;
+    public bool ShowPermissionsSectionTab => IsJsPlugin;
     public bool ShowNoJsPermissionsPlaceholder => IsJsPlugin && !HasPermissions;
     public bool HasAuditEntries => AuditEntries.Count > 0;
     public int AuditCount => AuditEntries.Count;
@@ -544,6 +545,12 @@ public partial class PluginEntryViewModel : ObservableObject
 
     partial void OnActiveInnerSectionChanged(string value)
     {
+        if (IsManagedDll && string.Equals(value, "Permissions", StringComparison.Ordinal))
+        {
+            ActiveInnerSection = "Settings";
+            return;
+        }
+
         OnPropertyChanged(nameof(IsSectionSettings));
         OnPropertyChanged(nameof(IsSectionPermissions));
         OnPropertyChanged(nameof(IsSectionAudit));
@@ -608,8 +615,11 @@ public partial class PluginEntryViewModel : ObservableObject
         OnPropertyChanged(nameof(RuntimeKindKey));
         OnPropertyChanged(nameof(IsJsPlugin));
         OnPropertyChanged(nameof(IsManagedDll));
+        OnPropertyChanged(nameof(ShowPermissionsSectionTab));
         OnPropertyChanged(nameof(VersionAndAuthorDisplay));
         OnPropertyChanged(nameof(ShowNoJsPermissionsPlaceholder));
+        if (IsManagedDll && IsSectionPermissions)
+            ActiveInnerSection = "Settings";
     }
 
     public void SetEnabledSilent(bool enabled)

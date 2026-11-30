@@ -68,7 +68,8 @@ public partial class MainWindow : Window
         ServerManagerPane,
         AccountsPane,
         CreateProfilePane,
-        CreateServerPane
+        CreateServerPane,
+        PluginPagePane
     ];
 
     private void OnMainDataContextChanged(object? sender, EventArgs e)
@@ -224,6 +225,7 @@ public partial class MainWindow : Window
         LauncherNavPage.Accounts => AccountsPane,
         LauncherNavPage.CreateProfile => CreateProfilePane,
         LauncherNavPage.CreateServer => CreateServerPane,
+        LauncherNavPage.PluginPage => PluginPagePane,
         _ => null
     };
 

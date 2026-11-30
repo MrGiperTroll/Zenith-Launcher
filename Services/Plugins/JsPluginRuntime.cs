@@ -583,9 +583,15 @@ public sealed class JsPluginRuntime : IPluginRuntime
         private readonly List<JsValue> _logReceivedHandlers = new();
         private readonly List<JsValue> _instanceCreatedHandlers = new();
         private readonly List<JsValue> _instanceDeletedHandlers = new();
+        private readonly List<JsValue> _instanceSelectedHandlers = new();
+        private readonly List<JsValue> _themeChangedHandlers = new();
+        private readonly List<JsValue> _languageChangedHandlers = new();
         private readonly List<JsValue> _settingChangedHandlers = new();
         private readonly Dictionary<string, JsValue> _settingButtonHandlers = new(StringComparer.Ordinal);
         private readonly List<PluginProfileActionDefinition> _profileActions = new();
+        private readonly Dictionary<int, CancellationTokenSource> _timers = new();
+        private readonly object _timersLock = new();
+        private int _nextTimerId;
         private bool _disposed;
 
         public JsPluginInstance(
@@ -662,6 +668,21 @@ public sealed class JsPluginRuntime : IPluginRuntime
                 Subscribe(_instanceDeletedHandlers, ArgAt(args, 0));
                 return JsValue.Undefined;
             });
+            var onInstanceSelectedFn = new ClrFunction(_engine, "onInstanceSelected", (_, args) =>
+            {
+                Subscribe(_instanceSelectedHandlers, ArgAt(args, 0));
+                return JsValue.Undefined;
+            });
+            var onThemeChangedFn = new ClrFunction(_engine, "onThemeChanged", (_, args) =>
+            {
+                Subscribe(_themeChangedHandlers, ArgAt(args, 0));
+                return JsValue.Undefined;
+            });
+            var onLanguageChangedFn = new ClrFunction(_engine, "onLanguageChanged", (_, args) =>
+            {
+                Subscribe(_languageChangedHandlers, ArgAt(args, 0));
+                return JsValue.Undefined;
+            });
             var onSettingChangedFn = new ClrFunction(_engine, "onSettingChanged", (_, args) =>
             {
                 Subscribe(_settingChangedHandlers, ArgAt(args, 0));
@@ -683,6 +704,9 @@ public sealed class JsPluginRuntime : IPluginRuntime
             api.Set("onLogReceived", onLogReceivedFn);
             api.Set("onInstanceCreated", onInstanceCreatedFn);
             api.Set("onInstanceDeleted", onInstanceDeletedFn);
+            api.Set("onInstanceSelected", onInstanceSelectedFn);
+            api.Set("onThemeChanged", onThemeChangedFn);
+            api.Set("onLanguageChanged", onLanguageChangedFn);
             api.Set("onSettingChanged", onSettingChangedFn);
             api.Set("onSettingButton", onSettingButtonFn);
 
@@ -693,9 +717,13 @@ public sealed class JsPluginRuntime : IPluginRuntime
             eventsObj.Set("onLogReceived", onLogReceivedFn);
             eventsObj.Set("onInstanceCreated", onInstanceCreatedFn);
             eventsObj.Set("onInstanceDeleted", onInstanceDeletedFn);
+            eventsObj.Set("onInstanceSelected", onInstanceSelectedFn);
+            eventsObj.Set("onThemeChanged", onThemeChangedFn);
+            eventsObj.Set("onLanguageChanged", onLanguageChangedFn);
             eventsObj.Set("onSettingChanged", onSettingChangedFn);
             eventsObj.Set("onSettingButton", onSettingButtonFn);
             api.Set("events", eventsObj);
+            api.Set("hooks", eventsObj);
 
             var registerActionFn = new ClrFunction(_engine, "registerProfileAction", (_, args) =>
             {
@@ -778,7 +806,17 @@ public sealed class JsPluginRuntime : IPluginRuntime
             profilesObj.Set("list", getInstancesFn);
             profilesObj.Set("getSelected", getSelectedFn);
             profilesObj.Set("getById", getByIdFn);
+            profilesObj.Set("openFolder", HostFn("openFolder", (_, args) =>
+            {
+                var idArg = ArgAt(args, 0);
+                var subArg = ArgAt(args, 1);
+                var id = IsNullOrUndef(idArg) ? string.Empty : idArg.ToString();
+                var sub = IsNullOrUndef(subArg) ? null : subArg.ToString();
+                _host.OpenInstanceFolder(id, sub);
+                return JsValue.Undefined;
+            }));
             api.Set("profiles", profilesObj);
+            api.Set("instances", profilesObj);
 
             var accountObj = new JsObject(_engine);
             accountObj.Set("getActive", getActiveAccountFn);
@@ -836,7 +874,11 @@ public sealed class JsPluginRuntime : IPluginRuntime
             uiObj.Set("copyText", copyTextFn);
             uiObj.Set("copyToClipboard", copyTextFn);
             uiObj.Set("addProfileMenuItem", registerActionFn);
+            AttachUiSlotsToJs(uiObj);
             api.Set("ui", uiObj);
+
+            api.Set("timers", BuildTimersApiObject());
+            api.Set("minecraft", BuildMinecraftApiObject());
 
             // api.log
             var logObj = new JsObject(_engine);
@@ -1114,6 +1156,15 @@ public sealed class JsPluginRuntime : IPluginRuntime
         public Task InvokeInstanceDeletedAsync(string instanceId) =>
             InvokeHandlersAsync(_instanceDeletedHandlers, () => new JsValue[] { new JsString(instanceId) });
 
+        public Task InvokeInstanceSelectedAsync(PluginInstanceInfo? instance) =>
+            InvokeHandlersAsync(_instanceSelectedHandlers, () => new JsValue[] { instance == null ? JsValue.Null : ToJsInstanceObject(instance) });
+
+        public Task InvokeThemeChangedAsync(string accentHex) =>
+            InvokeHandlersAsync(_themeChangedHandlers, () => new JsValue[] { new JsString(accentHex ?? string.Empty) });
+
+        public Task InvokeLanguageChangedAsync(string languageCode) =>
+            InvokeHandlersAsync(_languageChangedHandlers, () => new JsValue[] { new JsString(languageCode ?? string.Empty) });
+
         public void NotifySettingChanged(string key, object? value)
         {
             lock (_engineLock)
@@ -1244,6 +1295,8 @@ public sealed class JsPluginRuntime : IPluginRuntime
 
         public void Dispose()
         {
+            CancelAllTimers();
+
             lock (_engineLock)
             {
                 if (_disposed) return;
@@ -1254,11 +1307,598 @@ public sealed class JsPluginRuntime : IPluginRuntime
                 _logReceivedHandlers.Clear();
                 _instanceCreatedHandlers.Clear();
                 _instanceDeletedHandlers.Clear();
+                _instanceSelectedHandlers.Clear();
+                _themeChangedHandlers.Clear();
+                _languageChangedHandlers.Clear();
                 _settingChangedHandlers.Clear();
                 _settingButtonHandlers.Clear();
                 _profileActions.Clear();
                 _engine.Dispose();
             }
         }
+
+        private void CancelAllTimers()
+        {
+            List<CancellationTokenSource> toCancel;
+            lock (_timersLock)
+            {
+                toCancel = _timers.Values.ToList();
+                _timers.Clear();
+            }
+
+            foreach (var cts in toCancel)
+            {
+                try { cts.Cancel(); } catch { }
+                try { cts.Dispose(); } catch { }
+            }
+        }
+
+        private JsObject BuildTimersApiObject()
+        {
+            const int MinTimeoutMs = 50;
+            const int MinIntervalMs = 500;
+
+            var timersObj = new JsObject(_engine);
+            timersObj.Set("setTimeout", HostFn("setTimeout", (thisObj, args) =>
+            {
+                var cb = ArgAt(args, 0);
+                if (IsNullOrUndef(cb))
+                    return new JsNumber(0);
+
+                var msRaw = ArgAt(args, 1).IsNumber() ? (int)ArgAt(args, 1).AsNumber() : MinTimeoutMs;
+                int delayMs = Math.Max(MinTimeoutMs, msRaw);
+                int id = RegisterTimer(cts =>
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await Task.Delay(delayMs, cts.Token).ConfigureAwait(false);
+                            if (!cts.IsCancellationRequested && !_disposed)
+                                InvokeJsCallbackDirect(cb);
+                        }
+                        catch (OperationCanceledException) { }
+                        catch (Exception ex) { _onRuntimeError(Manifest.Id, ex); }
+                        finally { RemoveTimerById(cts); }
+                    });
+                });
+                return new JsNumber(id);
+            }));
+
+            timersObj.Set("setInterval", HostFn("setInterval", (thisObj, args) =>
+            {
+                var cb = ArgAt(args, 0);
+                if (IsNullOrUndef(cb))
+                    return new JsNumber(0);
+
+                var msRaw = ArgAt(args, 1).IsNumber() ? (int)ArgAt(args, 1).AsNumber() : MinIntervalMs;
+                int intervalMs = Math.Max(MinIntervalMs, msRaw);
+                int id = RegisterTimer(cts =>
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        using var periodic = new PeriodicTimer(TimeSpan.FromMilliseconds(intervalMs));
+                        try
+                        {
+                            while (await periodic.WaitForNextTickAsync(cts.Token).ConfigureAwait(false))
+                            {
+                                if (cts.IsCancellationRequested || _disposed)
+                                    break;
+                                InvokeJsCallbackDirect(cb);
+                            }
+                        }
+                        catch (OperationCanceledException) { }
+                        catch (Exception ex) { _onRuntimeError(Manifest.Id, ex); }
+                        finally { RemoveTimerById(cts); }
+                    });
+                });
+                return new JsNumber(id);
+            }));
+
+            var clearFn = HostFn("clearTimer", (_, args) =>
+            {
+                if (ArgAt(args, 0).IsNumber())
+                    CancelTimerById((int)ArgAt(args, 0).AsNumber());
+                return JsValue.Undefined;
+            });
+            timersObj.Set("clearTimeout", clearFn);
+            timersObj.Set("clearInterval", clearFn);
+            return timersObj;
+        }
+
+        private int RegisterTimer(Action<CancellationTokenSource> starter)
+        {
+            if (_disposed)
+                return 0;
+
+            var cts = new CancellationTokenSource();
+            int id;
+            lock (_timersLock)
+            {
+                if (_disposed)
+                {
+                    cts.Dispose();
+                    return 0;
+                }
+                id = ++_nextTimerId;
+                _timers[id] = cts;
+            }
+
+            starter(cts);
+            return id;
+        }
+
+        private void CancelTimerById(int id)
+        {
+            CancellationTokenSource? cts = null;
+            lock (_timersLock)
+            {
+                if (_timers.Remove(id, out var found))
+                    cts = found;
+            }
+
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch { }
+                try { cts.Dispose(); } catch { }
+            }
+        }
+
+        private void RemoveTimerById(CancellationTokenSource cts)
+        {
+            lock (_timersLock)
+            {
+                var key = _timers.FirstOrDefault(kv => ReferenceEquals(kv.Value, cts)).Key;
+                if (key != 0)
+                    _timers.Remove(key);
+            }
+            try { cts.Dispose(); } catch { }
+        }
+
+        private JsObject BuildMinecraftApiObject()
+        {
+            var mcObj = new JsObject(_engine);
+            mcObj.Set("pingServer", HostFn("pingServer", (thisObj, args) =>
+            {
+                var hostArg = ArgAt(args, 0);
+                var host = IsNullOrUndef(hostArg) ? string.Empty : hostArg.ToString();
+                int port = 25565;
+                int timeoutMs = 4000;
+                JsValue callback = JsValue.Undefined;
+
+                var a1 = ArgAt(args, 1);
+                var a2 = ArgAt(args, 2);
+                if (a1.IsNumber())
+                    port = (int)a1.AsNumber();
+                else if (a1.IsObject() && a1 is not JsArray)
+                    callback = a1;
+
+                if (a2.IsNumber())
+                    timeoutMs = (int)a2.AsNumber();
+                else if (!IsNullOrUndef(a2))
+                    callback = a2;
+
+                var promise = _engine.Advanced.RegisterPromise();
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var result = await _host.PingMinecraftServerAsync(host, port, timeoutMs).ConfigureAwait(false);
+                        lock (_engineLock)
+                        {
+                            if (_disposed) return;
+                            var jsRes = ToJsPingResult(result);
+                            promise.Resolve(jsRes);
+                            if (!IsNullOrUndef(callback))
+                            {
+                                _engine.Constraints.Reset();
+                                _engine.Call(callback, new JsValue[] { jsRes });
+                            }
+                            _engine.Advanced.ProcessTasks();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        lock (_engineLock)
+                        {
+                            if (_disposed) return;
+                            promise.Reject(new JsString(ex.Message));
+                            _engine.Advanced.ProcessTasks();
+                        }
+                    }
+                });
+
+                return promise.Promise;
+            }));
+            return mcObj;
+        }
+
+        private JsObject ToJsPingResult(PluginServerPingResult r)
+        {
+            var obj = new JsObject(_engine);
+            obj.Set("success", ToJsBool(r.Success));
+            obj.Set("motd", r.Motd ?? string.Empty);
+            obj.Set("version", r.Version ?? string.Empty);
+            obj.Set("onlinePlayers", r.OnlinePlayers);
+            obj.Set("maxPlayers", r.MaxPlayers);
+            obj.Set("online", r.OnlinePlayers);
+            obj.Set("max", r.MaxPlayers);
+            obj.Set("latencyMs", r.LatencyMs);
+            obj.Set("error", r.Error ?? string.Empty);
+            return obj;
+        }
+
+        private void AttachUiSlotsToJs(JsObject uiObj)
+        {
+            uiObj.Set("addSidebarPage", HostFn("addSidebarPage", (_, args) =>
+            {
+                if (ArgAt(args, 0) is not ObjectInstance opts)
+                    return JsValue.Undefined;
+
+                var id = ReadJsString(opts.Get("id")) ?? string.Empty;
+                var title = ReadJsString(opts.Get("title")) ?? id;
+                if (string.IsNullOrWhiteSpace(id) && string.IsNullOrWhiteSpace(title))
+                    return JsValue.Undefined;
+                var finalId = string.IsNullOrWhiteSpace(id) ? SanitizeFallbackId(title) : id;
+                var iconSvg = ReadJsString(opts.Get("icon")) ?? ReadJsString(opts.Get("iconSvg"));
+                var order = opts.Get("order").IsNumber() ? (int)opts.Get("order").AsNumber() : 100;
+                var renderFn = opts.Get("render");
+                var staticBlocks = ParseUiBlocksSafe(opts.Get("blocks"));
+
+                var surface = new PluginDeclarativeSurface(staticBlocks);
+                var handle = BuildSurfaceHandleObject(finalId, surface);
+
+                _host.RegisterSidebarPage(new PluginSidebarPageDescriptor
+                {
+                    Id = finalId,
+                    Title = string.IsNullOrWhiteSpace(title) ? finalId : title,
+                    IconSvgData = iconSvg,
+                    Order = order,
+                    Factory = () =>
+                    {
+                        if (!IsNullOrUndef(renderFn))
+                        {
+                            var initial = EvaluateRenderBlocks(renderFn, new JsValue[] { handle });
+                            if (initial.Count > 0)
+                                surface.Update(initial);
+                        }
+                        return surface.HostControl;
+                    }
+                });
+
+                return handle;
+            }));
+
+            uiObj.Set("addHomeWidget", HostFn("addHomeWidget", (_, args) =>
+            {
+                if (ArgAt(args, 0) is not ObjectInstance opts)
+                    return JsValue.Undefined;
+
+                var id = ReadJsString(opts.Get("id")) ?? string.Empty;
+                var title = ReadJsString(opts.Get("title")) ?? id;
+                if (string.IsNullOrWhiteSpace(id) && string.IsNullOrWhiteSpace(title))
+                    return JsValue.Undefined;
+                var finalId = string.IsNullOrWhiteSpace(id) ? SanitizeFallbackId(title) : id;
+                var placementStr = (ReadJsString(opts.Get("placement")) ?? "top").Trim().ToLowerInvariant();
+                var placement = placementStr == "bottom" ? HomeWidgetPlacement.Bottom : HomeWidgetPlacement.Top;
+                var order = opts.Get("order").IsNumber() ? (int)opts.Get("order").AsNumber() : 100;
+                var renderFn = opts.Get("render");
+                var staticBlocks = ParseUiBlocksSafe(opts.Get("blocks"));
+
+                var surface = new PluginDeclarativeSurface(staticBlocks);
+                var handle = BuildSurfaceHandleObject(finalId, surface);
+
+                if (!IsNullOrUndef(renderFn))
+                {
+                    var initial = EvaluateRenderBlocks(renderFn, new JsValue[] { handle });
+                    if (initial.Count > 0)
+                        surface.Update(initial);
+                }
+
+                _host.RegisterHomeWidget(new PluginHomeWidgetDescriptor
+                {
+                    Id = finalId,
+                    Title = string.IsNullOrWhiteSpace(title) ? finalId : title,
+                    Placement = placement,
+                    Order = order,
+                    Factory = () => surface.HostControl
+                });
+
+                return handle;
+            }));
+
+            uiObj.Set("addInstanceTab", HostFn("addInstanceTab", (_, args) =>
+            {
+                if (ArgAt(args, 0) is not ObjectInstance opts)
+                    return JsValue.Undefined;
+
+                var id = ReadJsString(opts.Get("id")) ?? string.Empty;
+                var title = ReadJsString(opts.Get("title")) ?? id;
+                if (string.IsNullOrWhiteSpace(id) && string.IsNullOrWhiteSpace(title))
+                    return JsValue.Undefined;
+                var finalId = string.IsNullOrWhiteSpace(id) ? SanitizeFallbackId(title) : id;
+                var iconSvg = ReadJsString(opts.Get("icon")) ?? ReadJsString(opts.Get("iconSvg"));
+                var order = opts.Get("order").IsNumber() ? (int)opts.Get("order").AsNumber() : 100;
+                var renderFn = opts.Get("render");
+                var staticBlocks = ParseUiBlocksSafe(opts.Get("blocks"));
+
+                _host.RegisterInstanceTab(new PluginInstanceTabDescriptor
+                {
+                    Id = finalId,
+                    Title = string.IsNullOrWhiteSpace(title) ? finalId : title,
+                    IconSvgData = iconSvg,
+                    Order = order,
+                    Factory = inst =>
+                    {
+                        var surface = new PluginDeclarativeSurface(staticBlocks);
+                        if (!IsNullOrUndef(renderFn))
+                        {
+                            IReadOnlyList<PluginUiBlock> initial = Array.Empty<PluginUiBlock>();
+                            lock (_engineLock)
+                            {
+                                if (!_disposed)
+                                {
+                                    var h = BuildSurfaceHandleObject(finalId, surface);
+                                    var jsInst = ToJsInstanceObject(inst);
+                                    h.Set("instance", jsInst);
+                                    initial = EvaluateRenderBlocksLocked(renderFn, new JsValue[] { jsInst, h });
+                                }
+                            }
+                            if (initial.Count > 0)
+                                surface.Update(initial);
+                        }
+                        return surface.HostControl;
+                    }
+                });
+
+                return new JsString(finalId);
+            }));
+
+            uiObj.Set("addInstanceAction", HostFn("addInstanceAction", (_, args) =>
+            {
+                if (ArgAt(args, 0) is not ObjectInstance opts)
+                    return JsValue.Undefined;
+
+                var id = ReadJsString(opts.Get("id")) ?? string.Empty;
+                var title = ReadJsString(opts.Get("title")) ?? id;
+                var cb = opts.Get("run");
+                if (cb.IsUndefined()) cb = opts.Get("handler");
+                if (cb.IsUndefined()) cb = opts.Get("onClick");
+                if (string.IsNullOrWhiteSpace(title) || IsNullOrUndef(cb))
+                    return JsValue.Undefined;
+
+                var finalId = string.IsNullOrWhiteSpace(id) ? SanitizeFallbackId(title) : id;
+                var placeStr = (ReadJsString(opts.Get("placement")) ?? "overview").Trim().ToLowerInvariant();
+                var placement = placeStr is "mods" or "modstoolbar"
+                    ? InstanceActionPlacement.ModsToolbar
+                    : InstanceActionPlacement.OverviewToolbar;
+                var order = opts.Get("order").IsNumber() ? (int)opts.Get("order").AsNumber() : 100;
+                var visibleFn = opts.Get("isVisible");
+
+                _host.RegisterInstanceAction(new PluginInstanceActionDescriptor
+                {
+                    Id = finalId,
+                    Title = title,
+                    Placement = placement,
+                    Order = order,
+                    IsVisible = IsNullOrUndef(visibleFn) ? null : inst =>
+                    {
+                        lock (_engineLock)
+                        {
+                            if (_disposed) return false;
+                            try
+                            {
+                                _engine.Constraints.Reset();
+                                return TypeConverter.ToBoolean(_engine.Call(visibleFn, new JsValue[] { ToJsInstanceObject(inst) }));
+                            }
+                            catch (Exception ex)
+                            {
+                                _onRuntimeError(Manifest.Id, ex);
+                                return false;
+                            }
+                        }
+                    },
+                    ExecuteAsync = inst => Task.Run(() =>
+                    {
+                        lock (_engineLock)
+                        {
+                            if (_disposed) return;
+                            try
+                            {
+                                _engine.Constraints.Reset();
+                                _engine.Call(cb, new JsValue[] { ToJsInstanceObject(inst) });
+                            }
+                            catch (Exception ex)
+                            {
+                                _onRuntimeError(Manifest.Id, ex);
+                            }
+                        }
+                    })
+                });
+
+                return new JsString(finalId);
+            }));
+
+            uiObj.Set("removeSlot", HostFn("removeSlot", (_, args) =>
+            {
+                var idArg = ArgAt(args, 0);
+                if (!IsNullOrUndef(idArg))
+                    _host.UnregisterUiSlot(idArg.ToString());
+                return JsValue.Undefined;
+            }));
+        }
+
+        private JsObject BuildSurfaceHandleObject(string slotId, PluginDeclarativeSurface surface)
+        {
+            var handle = new JsObject(_engine);
+            handle.Set("id", slotId);
+            handle.Set("update", HostFn("update", (_, fnArgs) =>
+            {
+                var blocks = ParseUiBlocksSafe(ArgAt(fnArgs, 0));
+                surface.Update(blocks);
+                return JsValue.Undefined;
+            }));
+            handle.Set("remove", HostFn("remove", (_, _) =>
+            {
+                _host.UnregisterUiSlot(slotId);
+                return JsValue.Undefined;
+            }));
+            return handle;
+        }
+
+        private IReadOnlyList<PluginUiBlock> EvaluateRenderBlocks(JsValue renderFn, JsValue[] args)
+        {
+            lock (_engineLock)
+            {
+                return _disposed ? Array.Empty<PluginUiBlock>() : EvaluateRenderBlocksLocked(renderFn, args);
+            }
+        }
+
+        private IReadOnlyList<PluginUiBlock> EvaluateRenderBlocksLocked(JsValue renderFn, JsValue[] args)
+        {
+            try
+            {
+                _engine.Constraints.Reset();
+                var res = _engine.Call(renderFn, args);
+                return ParseUiBlocksSafe(res);
+            }
+            catch (Exception ex)
+            {
+                _onRuntimeError(Manifest.Id, ex);
+                return Array.Empty<PluginUiBlock>();
+            }
+        }
+
+        private IReadOnlyList<PluginUiBlock> ParseUiBlocksSafe(JsValue val)
+        {
+            if (IsNullOrUndef(val) || !val.IsArray())
+                return Array.Empty<PluginUiBlock>();
+
+            var list = new List<PluginUiBlock>();
+            foreach (var item in val.AsArray())
+            {
+                if (item is ObjectInstance obj)
+                    list.Add(ParseSingleUiBlock(obj));
+            }
+            return list;
+        }
+
+        private PluginUiBlock ParseSingleUiBlock(ObjectInstance obj)
+        {
+            var type = ReadJsString(obj.Get("type")) ?? "text";
+            var text = ReadJsString(obj.Get("text")) ?? string.Empty;
+            var subtitle = ReadJsString(obj.Get("subtitle")) ?? ReadJsString(obj.Get("description")) ?? string.Empty;
+            var title = ReadJsString(obj.Get("title")) ?? string.Empty;
+            var label = ReadJsString(obj.Get("label")) ?? string.Empty;
+            var placeholder = ReadJsString(obj.Get("placeholder")) ?? string.Empty;
+            var style = ReadJsString(obj.Get("style")) ?? "sub";
+            var tone = ReadJsString(obj.Get("tone")) ?? "neutral";
+            var muted = !IsNullOrUndef(obj.Get("muted")) && TypeConverter.ToBoolean(obj.Get("muted"));
+
+            var valProp = obj.Get("value");
+            if (type.Equals("input", StringComparison.OrdinalIgnoreCase) || type.Equals("select", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!IsNullOrUndef(valProp) && string.IsNullOrEmpty(text))
+                    text = valProp.ToString();
+            }
+
+            bool boolVal = !IsNullOrUndef(valProp) && TypeConverter.ToBoolean(valProp);
+            double numVal = valProp.IsNumber() ? valProp.AsNumber() : 0.0;
+            double maxVal = obj.Get("max").IsNumber() ? obj.Get("max").AsNumber() : 100.0;
+            double spacing = obj.Get("spacing").IsNumber() ? obj.Get("spacing").AsNumber() : 8.0;
+            bool wrap = IsNullOrUndef(obj.Get("wrap")) || TypeConverter.ToBoolean(obj.Get("wrap"));
+
+            var options = new List<string>();
+            if (obj.Get("options") is JsArray optArr)
+            {
+                foreach (var opt in optArr)
+                {
+                    if (!IsNullOrUndef(opt))
+                        options.Add(opt.ToString());
+                }
+            }
+
+            var items = new List<PluginUiListItem>();
+            if (obj.Get("items") is JsArray itemsArr)
+            {
+                foreach (var el in itemsArr)
+                {
+                    if (el is ObjectInstance itemObj)
+                    {
+                        var itemCb = itemObj.Get("onClick");
+                        items.Add(new PluginUiListItem
+                        {
+                            Title = ReadJsString(itemObj.Get("title")) ?? string.Empty,
+                            Subtitle = ReadJsString(itemObj.Get("subtitle")) ?? string.Empty,
+                            RightText = ReadJsString(itemObj.Get("rightText")) ?? string.Empty,
+                            OnClick = IsNullOrUndef(itemCb) ? null : () => DispatchJsCallbackAsync(itemCb)
+                        });
+                    }
+                }
+            }
+
+            var children = ParseUiBlocksSafe(obj.Get("children"));
+            var onClickVal = obj.Get("onClick");
+            var onChangeVal = obj.Get("onChange");
+
+            return new PluginUiBlock
+            {
+                Type = type,
+                Text = text,
+                Subtitle = subtitle,
+                Title = title,
+                Label = label,
+                Placeholder = placeholder,
+                Style = style,
+                Tone = tone,
+                Muted = muted,
+                BoolValue = boolVal,
+                NumberValue = numVal,
+                MaxValue = maxVal,
+                Spacing = spacing,
+                Wrap = wrap,
+                Options = options,
+                Items = items,
+                Children = children,
+                OnClick = IsNullOrUndef(onClickVal) ? null : () => DispatchJsCallbackAsync(onClickVal),
+                OnChange = IsNullOrUndef(onChangeVal) ? null : v => DispatchJsCallbackAsync(onChangeVal, v)
+            };
+        }
+
+        private void DispatchJsCallbackAsync(JsValue fn, params object?[] args)
+        {
+            _ = Task.Run(() => InvokeJsCallbackDirect(fn, args));
+        }
+
+        private void InvokeJsCallbackDirect(JsValue fn, params object?[] args)
+        {
+            lock (_engineLock)
+            {
+                if (_disposed) return;
+                try
+                {
+                    _engine.Constraints.Reset();
+                    var jsArgs = args.Select(ClrToJsValue).ToArray();
+                    _engine.Call(fn, jsArgs);
+                    _engine.Advanced.ProcessTasks();
+                }
+                catch (Exception ex)
+                {
+                    _onRuntimeError(Manifest.Id, ex);
+                }
+            }
+        }
+
+        private JsValue ClrToJsValue(object? val) => val switch
+        {
+            null => JsValue.Null,
+            bool b => ToJsBool(b),
+            int i => new JsNumber(i),
+            long l => new JsNumber(l),
+            double d => new JsNumber(d),
+            float f => new JsNumber(f),
+            string s => new JsString(s),
+            _ => new JsString(val.ToString() ?? string.Empty)
+        };
     }
 }

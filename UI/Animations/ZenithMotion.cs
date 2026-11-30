@@ -67,6 +67,9 @@ public static class ZenithMotion
     public static readonly AttachedProperty<double> ChevronExpandedAngleProperty =
         AvaloniaProperty.RegisterAttached<Control, double>("ChevronExpandedAngle", typeof(ZenithMotion), defaultValue: 180.0);
 
+    public static readonly AttachedProperty<string?> TabSwitchKeyProperty =
+        AvaloniaProperty.RegisterAttached<Control, string?>("TabSwitchKey", typeof(ZenithMotion), defaultValue: null);
+
     public static readonly AttachedProperty<MotionCategory> CategoryProperty =
         AvaloniaProperty.RegisterAttached<Control, MotionCategory>("Category", typeof(ZenithMotion), MotionCategory.Auto);
 
@@ -122,6 +125,11 @@ public static class ZenithMotion
         public bool HasInitializedChevron;
         public bool IsChevronExpanded;
         public uint ChevronGen;
+        public bool IsTabSwitchTrack;
+        public bool HasInitializedTabSwitch;
+        public string? LastTabSwitchKey;
+        public uint TabSwitchGen;
+        public bool IsTabSwitchAnimating;
     }
 
     private static readonly ConditionalWeakTable<Control, MotionTrack> Tracks = new();
@@ -157,6 +165,8 @@ public static class ZenithMotion
             HandleChevronExpandedChanged(ctrl, e.GetNewValue<bool>()));
         ChevronExpandedAngleProperty.Changed.AddClassHandler<Control>((ctrl, _) =>
             RefreshChevronTargetAngle(ctrl));
+        TabSwitchKeyProperty.Changed.AddClassHandler<Control>((ctrl, e) =>
+            HandleTabSwitchKeyChanged(ctrl, e.GetNewValue<string?>()));
     }
 
     public static bool GetModalOpen(Control control) => control.GetValue(ModalOpenProperty);
@@ -189,6 +199,10 @@ public static class ZenithMotion
     public static double GetChevronExpandedAngle(Control control) => control.GetValue(ChevronExpandedAngleProperty);
     public static void SetChevronExpandedAngle(Control control, double value) =>
         control.SetValue(ChevronExpandedAngleProperty, value);
+
+    public static string? GetTabSwitchKey(Control control) => control.GetValue(TabSwitchKeyProperty);
+    public static void SetTabSwitchKey(Control control, string? value) =>
+        control.SetValue(TabSwitchKeyProperty, value);
 
     public static MotionCategory GetCategory(Control control) => control.GetValue(CategoryProperty);
     public static void SetCategory(Control control, MotionCategory value) =>
@@ -1267,10 +1281,10 @@ public static class ZenithMotion
         control.Opacity = fromOp;
 
         var comp = control.IsAttachedToVisualTree() ? ElementComposition.GetElementVisual(control) : null;
-        double startOffsetY = toOpen ? -5.0 * (1.0 - fromOp) : 0.0;
-        double endOffsetY = toOpen ? 0.0 : -4.0;
+        double startOffsetY = toOpen ? -4.0 * (1.0 - fromOp) : 0.0;
+        double endOffsetY = 0.0;
         if (comp != null)
-            comp.Translation = new Vector3D(0, startOffsetY, 0);
+            comp.Translation = startOffsetY != 0.0 ? new Vector3D(0, startOffsetY, 0) : ZeroTranslation;
 
         long startTicks = Stopwatch.GetTimestamp();
         MotionCategory capturedCategory = track.Category;
@@ -1374,11 +1388,14 @@ public static class ZenithMotion
     private static double MeasureExpandedHeight(Control control)
     {
         double prevMaxH = control.MaxHeight;
+        double prevH = control.Height;
         bool prevVisible = control.IsVisible;
         control.IsVisible = true;
+        control.Height = double.NaN;
         control.MaxHeight = double.PositiveInfinity;
         control.Measure(new Size(ResolveMeasureWidth(control), double.PositiveInfinity));
         double height = control.DesiredSize.Height;
+        control.Height = prevH;
         control.MaxHeight = prevMaxH;
         control.IsVisible = prevVisible;
         return height;
@@ -1496,6 +1513,125 @@ public static class ZenithMotion
         }
 
         topLevel.RequestAnimationFrame(Step);
+    }
+
+    /// <summary>
+    /// Smoothly interpolates container height and fades inner tab content when switching tabs
+    /// (e.g. plugin card Settings | Permissions | Audit) without vertical layout jumps.
+    /// </summary>
+    public static void HandleTabSwitchKeyChanged(Control? container, string? newKey)
+    {
+        if (container == null) return;
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => HandleTabSwitchKeyChanged(container, newKey));
+            return;
+        }
+
+        var track = GetOrCreateTrack(container);
+        track.IsTabSwitchTrack = true;
+        track.Category = ResolveCategory(container, MotionCategory.InternalTabs);
+
+        if (!track.HasInitializedTabSwitch)
+        {
+            track.HasInitializedTabSwitch = true;
+            track.LastTabSwitchKey = newKey;
+            return;
+        }
+
+        if (string.Equals(track.LastTabSwitchKey, newKey, StringComparison.Ordinal))
+            return;
+
+        track.LastTabSwitchKey = newKey;
+        uint tabGen = ++track.TabSwitchGen;
+
+        if (!container.IsVisible || !container.IsAttachedToVisualTree() || !IsCategoryEnabled(track.Category))
+        {
+            SnapTabSwitchRest(container, track);
+            return;
+        }
+
+        var topLevel = TopLevel.GetTopLevel(container);
+        double fromH = container.Bounds.Height;
+        if (topLevel == null || fromH <= 0.5)
+        {
+            SnapTabSwitchRest(container, track);
+            return;
+        }
+
+        double targetH = MeasureExpandedHeight(container);
+        if (targetH <= 0.5)
+        {
+            SnapTabSwitchRest(container, track);
+            return;
+        }
+
+        track.IsTabSwitchAnimating = true;
+        container.ClipToBounds = true;
+        container.Height = fromH;
+        container.Opacity = 0.0;
+
+        var comp = container.IsAttachedToVisualTree() ? ElementComposition.GetElementVisual(container) : null;
+        if (comp != null)
+            comp.Translation = new Vector3D(0, 4.0, 0);
+
+        const int durationMs = 170;
+        long startTicks = Stopwatch.GetTimestamp();
+        MotionCategory capturedCategory = track.Category;
+
+        void Step(TimeSpan _)
+        {
+            if (track.TabSwitchGen != tabGen)
+                return;
+
+            if (!IsCategoryEnabled(capturedCategory))
+            {
+                SnapTabSwitchRest(container, track);
+                return;
+            }
+
+            var tl = TopLevel.GetTopLevel(container);
+            if (tl == null)
+            {
+                SnapTabSwitchRest(container, track);
+                return;
+            }
+
+            double elapsedMs = Stopwatch.GetElapsedTime(startTicks).TotalMilliseconds;
+            double rawT = Math.Clamp(elapsedMs / durationMs, 0.0, 1.0);
+            if (rawT >= 1.0)
+            {
+                SnapTabSwitchRest(container, track);
+                return;
+            }
+
+            double eased = FluidEnter.Ease(rawT);
+            container.Height = Math.Max(0.0, fromH + (targetH - fromH) * eased);
+            container.Opacity = Math.Clamp(SilkFade.Ease(rawT), 0.0, 1.0);
+
+            var currentComp = container.IsAttachedToVisualTree() ? ElementComposition.GetElementVisual(container) : null;
+            if (currentComp != null)
+                currentComp.Translation = new Vector3D(0, 4.0 * (1.0 - eased), 0);
+
+            tl.RequestAnimationFrame(Step);
+        }
+
+        topLevel.RequestAnimationFrame(Step);
+    }
+
+    private static void SnapTabSwitchRest(Control container, MotionTrack track)
+    {
+        track.IsTabSwitchAnimating = false;
+        container.Height = double.NaN;
+        container.ClipToBounds = false;
+        container.Opacity = 1.0;
+
+        var comp = container.IsAttachedToVisualTree() ? ElementComposition.GetElementVisual(container) : null;
+        if (comp != null)
+        {
+            comp.StopAnimation("Translation");
+            comp.Translation = ZeroTranslation;
+        }
     }
 
     private static void RunWhenReady(
@@ -1874,11 +2010,16 @@ public static class ZenithMotion
             track.OpacityGeneration++;
             track.ExpandGen++;
             track.ChevronGen++;
+            track.TabSwitchGen++;
             CancelPending(track);
 
             if (track.IsExpandTrack)
             {
                 SnapExpandState(control, track, track.HasInitializedOpen ? track.IsOpen : control.IsVisible);
+            }
+            else if (track.IsTabSwitchTrack)
+            {
+                SnapTabSwitchRest(control, track);
             }
             else if (track.ControlsVisibility && track.HasInitializedOpen)
             {
@@ -1893,7 +2034,7 @@ public static class ZenithMotion
                     track.IsChevronExpanded ? GetChevronExpandedAngle(control) : 0.0;
             }
 
-            if (!track.IsExpandTrack)
+            if (!track.IsExpandTrack && !track.IsTabSwitchTrack)
                 SnapToRest(control, track);
         }
     }

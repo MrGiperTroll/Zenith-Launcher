@@ -7,6 +7,10 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using ZenithLauncher.Models;
 using ZenithLauncher.PluginApi;
 
@@ -29,6 +33,8 @@ public sealed class PluginHostBridge : IPluginHost
     private readonly Action<string, string, JsonElement>? _onConfigUpdated;
     private readonly Action? _onAccountsChanged;
     private readonly Func<string>? _getLauncherVersion;
+    private readonly Func<Window?>? _getMainWindow;
+    private PluginUiSlotRegistry? _slotRegistry;
 
     public PluginHostBridge(
         IInstanceService instanceService,
@@ -38,7 +44,8 @@ public sealed class PluginHostBridge : IPluginHost
         Action<string>? copyToClipboard = null,
         Action<string, string, JsonElement>? onConfigUpdated = null,
         Action? onAccountsChanged = null,
-        Func<string>? getLauncherVersion = null)
+        Func<string>? getLauncherVersion = null,
+        Func<Window?>? getMainWindow = null)
     {
         _instanceService = instanceService ?? throw new ArgumentNullException(nameof(instanceService));
         _accountService = accountService ?? throw new ArgumentNullException(nameof(accountService));
@@ -48,7 +55,10 @@ public sealed class PluginHostBridge : IPluginHost
         _onConfigUpdated = onConfigUpdated;
         _onAccountsChanged = onAccountsChanged;
         _getLauncherVersion = getLauncherVersion;
+        _getMainWindow = getMainWindow;
     }
+
+    internal void AttachSlotRegistry(PluginUiSlotRegistry registry) => _slotRegistry = registry;
 
     private static HttpClient CreateHttpClient()
     {
@@ -384,6 +394,91 @@ public sealed class PluginHostBridge : IPluginHost
     public void NotifyConfigUpdated(string pluginId, string key, JsonElement value) =>
         _onConfigUpdated?.Invoke(pluginId, key, value);
 
+    public Window? GetMainWindow()
+    {
+        if (_getMainWindow != null)
+            return _getMainWindow();
+
+        return Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
+            ? desktop.MainWindow
+            : null;
+    }
+
+    public void OpenInstanceFolder(string instanceId, string? subfolder = null)
+    {
+        var targetPath = ResolveSafeInstanceFolderPath(instanceId, subfolder);
+        FolderOpener.EnsureAndOpen(targetPath);
+    }
+
+    internal string ResolveSafeInstanceFolderPath(string instanceId, string? subfolder)
+    {
+        if (string.IsNullOrWhiteSpace(instanceId))
+            throw new ArgumentException("Instance ID cannot be empty.", nameof(instanceId));
+
+        var inst = _instanceService.GetInstances()
+            .FirstOrDefault(i => string.Equals(i.Id, instanceId, StringComparison.OrdinalIgnoreCase))
+            ?? throw new KeyNotFoundException($"Instance '{instanceId}' not found.");
+
+        if (string.IsNullOrWhiteSpace(inst.Path))
+            throw new InvalidOperationException($"Instance '{inst.Name}' has no valid directory path.");
+
+        var root = Path.GetFullPath(inst.Path.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (string.IsNullOrWhiteSpace(subfolder))
+            return root;
+
+        var combined = Path.GetFullPath(Path.Combine(root, subfolder.Trim().TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)))
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        if (!string.Equals(combined, root, StringComparison.OrdinalIgnoreCase) &&
+            !combined.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new UnauthorizedAccessException($"Subfolder '{subfolder}' escapes instance directory.");
+        }
+
+        return combined;
+    }
+
+    public async Task<PluginServerPingResult> PingMinecraftServerAsync(string host, int port = 25565, int timeoutMs = 4000)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+            return new PluginServerPingResult { Success = false, Error = "Host is empty." };
+
+        var clampedPort = port is > 0 and < 65536 ? port : 25565;
+        var clampedTimeout = Math.Clamp(timeoutMs, 500, 10000);
+        var hostArg = host.Contains(':') ? host.Trim() : $"{host.Trim()}:{clampedPort}";
+        var res = await MinecraftServerPinger.PingAsync(hostArg, clampedTimeout).ConfigureAwait(false);
+        if (res == null)
+            return new PluginServerPingResult { Success = false, Error = "Server unreachable or timed out." };
+
+        return new PluginServerPingResult
+        {
+            Success = true,
+            Motd = res.Motd,
+            Version = res.Version,
+            OnlinePlayers = res.Online,
+            MaxPlayers = res.Max,
+            LatencyMs = res.LatencyMs
+        };
+    }
+
+    public void RegisterSidebarPage(PluginSidebarPageDescriptor descriptor)
+        => _slotRegistry?.RegisterSidebarPage("host", descriptor);
+
+    public void RegisterHomeWidget(PluginHomeWidgetDescriptor descriptor)
+        => _slotRegistry?.RegisterHomeWidget("host", descriptor);
+
+    public void RegisterInstanceTab(PluginInstanceTabDescriptor descriptor)
+        => _slotRegistry?.RegisterInstanceTab("host", descriptor);
+
+    public void RegisterInstanceAction(PluginInstanceActionDescriptor descriptor)
+        => _slotRegistry?.RegisterInstanceAction("host", descriptor);
+
+    public void RegisterOverlayControl(PluginOverlayDescriptor descriptor)
+        => _slotRegistry?.RegisterOverlayControl("host", descriptor);
+
+    public void UnregisterUiSlot(string slotId)
+        => _slotRegistry?.UnregisterSlot("host", slotId);
+
     public static Uri ValidateHttpUrl(string url)
     {
         if (string.IsNullOrWhiteSpace(url) ||
@@ -436,17 +531,23 @@ internal sealed class PluginScopedHost : IPluginHost
     private readonly PluginHostBridge _inner;
     private readonly Func<string, string, bool> _hasPermission;
     private readonly Action<string, string, string, PluginAuditOutcome> _recordAudit;
+    private readonly PluginUiSlotRegistry? _slotRegistry;
+    private readonly bool _isFullTrust;
 
     public PluginScopedHost(
         string pluginId,
         PluginHostBridge inner,
         Func<string, string, bool> hasPermission,
-        Action<string, string, string, PluginAuditOutcome> recordAudit)
+        Action<string, string, string, PluginAuditOutcome> recordAudit,
+        PluginUiSlotRegistry? slotRegistry = null,
+        bool isFullTrust = false)
     {
         _pluginId = pluginId;
         _inner = inner;
         _hasPermission = hasPermission;
         _recordAudit = recordAudit;
+        _slotRegistry = slotRegistry;
+        _isFullTrust = isFullTrust;
     }
 
     public string LauncherVersion => _inner.LauncherVersion;
@@ -566,9 +667,59 @@ internal sealed class PluginScopedHost : IPluginHost
     public void SavePluginConfig(string pluginId, Dictionary<string, JsonElement> values) => _inner.SavePluginConfig(_pluginId, values);
     public void NotifyConfigUpdated(string pluginId, string key, JsonElement value) => _inner.NotifyConfigUpdated(_pluginId, key, value);
 
+    public Window? GetMainWindow()
+    {
+        if (!_isFullTrust)
+            return null;
+
+        return _inner.GetMainWindow();
+    }
+
+    public void OpenInstanceFolder(string instanceId, string? subfolder = null)
+    {
+        if (!_isFullTrust)
+            EnsurePermission(PluginPermissions.FsInstances, "instances.openFolder", $"Open '{instanceId}'/{subfolder}");
+
+        _inner.OpenInstanceFolder(instanceId, subfolder);
+    }
+
+    public Task<PluginServerPingResult> PingMinecraftServerAsync(string host, int port = 25565, int timeoutMs = 4000)
+    {
+        if (!_isFullTrust)
+            EnsurePermission(PluginPermissions.Network, "minecraft.pingServer", $"{host}:{port}");
+
+        return _inner.PingMinecraftServerAsync(host, port, timeoutMs);
+    }
+
+    public void RegisterSidebarPage(PluginSidebarPageDescriptor descriptor)
+        => _slotRegistry?.RegisterSidebarPage(_pluginId, descriptor);
+
+    public void RegisterHomeWidget(PluginHomeWidgetDescriptor descriptor)
+        => _slotRegistry?.RegisterHomeWidget(_pluginId, descriptor);
+
+    public void RegisterInstanceTab(PluginInstanceTabDescriptor descriptor)
+        => _slotRegistry?.RegisterInstanceTab(_pluginId, descriptor);
+
+    public void RegisterInstanceAction(PluginInstanceActionDescriptor descriptor)
+        => _slotRegistry?.RegisterInstanceAction(_pluginId, descriptor);
+
+    public void RegisterOverlayControl(PluginOverlayDescriptor descriptor)
+    {
+        if (!_isFullTrust)
+        {
+            _recordAudit(_pluginId, "ui.overlay", $"Denied overlay '{descriptor.Id}' (managed .dll only)", PluginAuditOutcome.Denied);
+            throw new UnauthorizedAccessException("Overlay UI controls are only supported for managed .NET (.dll) plugins.");
+        }
+
+        _slotRegistry?.RegisterOverlayControl(_pluginId, descriptor);
+    }
+
+    public void UnregisterUiSlot(string slotId)
+        => _slotRegistry?.UnregisterSlot(_pluginId, slotId);
+
     private void EnsurePermission(string permission, string action, string detail)
     {
-        if (_hasPermission(_pluginId, permission))
+        if (_isFullTrust || _hasPermission(_pluginId, permission))
         {
             _recordAudit(_pluginId, action, detail, PluginAuditOutcome.Allowed);
             return;
@@ -582,6 +733,9 @@ internal sealed class PluginScopedHost : IPluginHost
     {
         if (string.IsNullOrWhiteSpace(rawPath))
             throw new ArgumentException("Path cannot be empty.", nameof(rawPath));
+
+        if (_isFullTrust)
+            return;
 
         var fullPath = NormalizePath(rawPath);
         var resolvedTarget = ResolveLinkTargetIfPresent(fullPath);

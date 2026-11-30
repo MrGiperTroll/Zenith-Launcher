@@ -390,6 +390,7 @@ public partial class MainWindowViewModel : ViewModelBase
     public bool IsAccountsView => Navigation.IsAccountsView;
     public bool IsCreateProfileView => Navigation.IsCreateProfileView;
     public bool IsCreateServerView => Navigation.IsCreateServerView;
+    public bool IsPluginPageView => Navigation.IsPluginPageView;
     public bool IsLaunchBarVisible => Navigation.IsLaunchBarVisible;
 
     public bool IsSidebarExpanded
@@ -744,6 +745,66 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty] private bool _pluginTrustIsManagedDll;
     public ObservableCollection<Services.Plugins.PluginTrustPermissionItem> PluginTrustPermissions { get; } = new();
     private TaskCompletionSource<bool>? _pendingPluginTrustTcs;
+
+    public ObservableCollection<Services.Plugins.PluginSidebarPageItem> PluginSidebarPages => PluginsManager.SidebarPages;
+    public ObservableCollection<Services.Plugins.PluginHomeWidgetItem> PluginTopHomeWidgets => PluginsManager.TopHomeWidgets;
+    public ObservableCollection<Services.Plugins.PluginHomeWidgetItem> PluginBottomHomeWidgets => PluginsManager.BottomHomeWidgets;
+    public ObservableCollection<Services.Plugins.PluginOverlayItem> PluginOverlays => PluginsManager.Overlays;
+
+    public bool HasPluginSidebarPages => PluginsManager.HasSidebarPages;
+    public bool HasPluginTopHomeWidgets => PluginsManager.HasTopHomeWidgets;
+    public bool HasPluginBottomHomeWidgets => PluginsManager.HasBottomHomeWidgets;
+    public bool HasPluginOverlays => PluginsManager.HasOverlays;
+
+    [ObservableProperty] private Avalonia.Controls.Control? _activePluginSidebarContent;
+
+    [RelayCommand]
+    private void SelectPluginSidebarPage(Services.Plugins.PluginSidebarPageItem? item)
+    {
+        if (item == null)
+            return;
+
+        Navigation.NavigateToPluginPage(item.FullId, item.Title);
+    }
+
+    private void SyncActivePluginSidebarPage()
+    {
+        var activeId = Navigation?.IsPluginPageView == true ? Navigation.ActivePluginPageId : null;
+        if (string.IsNullOrEmpty(activeId))
+        {
+            foreach (var p in PluginsManager.SidebarPages)
+                p.IsActive = false;
+            ActivePluginSidebarContent = null;
+            return;
+        }
+
+        var match = PluginsManager.SidebarPages.FirstOrDefault(p =>
+            string.Equals(p.FullId, activeId, StringComparison.OrdinalIgnoreCase));
+        if (match == null)
+        {
+            foreach (var p in PluginsManager.SidebarPages)
+                p.IsActive = false;
+            ActivePluginSidebarContent = null;
+            if (Navigation?.IsPluginPageView == true)
+                Navigation.NavigateToProfiles();
+            return;
+        }
+
+        foreach (var p in PluginsManager.SidebarPages)
+            p.IsActive = ReferenceEquals(p, match);
+
+        ActivePluginSidebarContent = match.ResolveContent((pluginId, ex) =>
+            Services.LauncherLog.Error($"[Plugin:{pluginId}] Failed creating sidebar page: {ex}"));
+    }
+
+    private void OnPluginUiSlotsChanged()
+    {
+        OnPropertyChanged(nameof(HasPluginSidebarPages));
+        OnPropertyChanged(nameof(HasPluginTopHomeWidgets));
+        OnPropertyChanged(nameof(HasPluginBottomHomeWidgets));
+        OnPropertyChanged(nameof(HasPluginOverlays));
+        SyncActivePluginSidebarPage();
+    }
 
     [RelayCommand]
     public void ConfirmPluginTrust()
@@ -1121,7 +1182,16 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             if (e.PropertyName is nameof(Services.Plugins.PluginManager.HasProfileMenuItems))
                 OnPropertyChanged(nameof(HasPluginProfileActions));
+            else if (e.PropertyName is nameof(Services.Plugins.PluginManager.HasSidebarPages))
+                OnPropertyChanged(nameof(HasPluginSidebarPages));
+            else if (e.PropertyName is nameof(Services.Plugins.PluginManager.HasTopHomeWidgets))
+                OnPropertyChanged(nameof(HasPluginTopHomeWidgets));
+            else if (e.PropertyName is nameof(Services.Plugins.PluginManager.HasBottomHomeWidgets))
+                OnPropertyChanged(nameof(HasPluginBottomHomeWidgets));
+            else if (e.PropertyName is nameof(Services.Plugins.PluginManager.HasOverlays))
+                OnPropertyChanged(nameof(HasPluginOverlays));
         };
+        PluginsManager.UiSlotsChanged += OnPluginUiSlotsChanged;
 
         var pluginHost = new Services.Plugins.PluginHostBridge(
             _instanceService,
@@ -1189,6 +1259,7 @@ public partial class MainWindowViewModel : ViewModelBase
                 OnPropertyChanged(nameof(SelectedInstanceDetails));
                 OnPropertyChanged(nameof(SelectedInstanceId));
                 OnPropertyChanged(nameof(HasInstances));
+                _ = PluginsManager.InvokeInstanceSelectedAsync(SelectedInstance);
             }
             else if (e.PropertyName == nameof(InstancesManager.SelectedInstanceName))
                 OnPropertyChanged(nameof(SelectedInstanceName));
@@ -1366,7 +1437,13 @@ public partial class MainWindowViewModel : ViewModelBase
                 OnPropertyChanged(nameof(IsAccountsView));
                 OnPropertyChanged(nameof(IsCreateProfileView));
                 OnPropertyChanged(nameof(IsCreateServerView));
+                OnPropertyChanged(nameof(IsPluginPageView));
                 OnPropertyChanged(nameof(IsLaunchBarVisible));
+                SyncActivePluginSidebarPage();
+            }
+            else if (e.PropertyName == nameof(Navigation.ActivePluginPageId))
+            {
+                SyncActivePluginSidebarPage();
             }
             else if (e.PropertyName == nameof(Navigation.SidebarWidth))
                 OnPropertyChanged(nameof(SidebarWidth));

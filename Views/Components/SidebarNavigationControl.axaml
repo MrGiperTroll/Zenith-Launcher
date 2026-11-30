@@ -6,6 +6,7 @@
              xmlns:models="using:ZenithLauncher.Models"
              xmlns:controls="using:ZenithLauncher.Controls"
              xmlns:l10n="using:ZenithLauncher.Extensions"
+             xmlns:plugins="using:ZenithLauncher.Services.Plugins"
              x:Class="ZenithLauncher.Views.Components.SidebarNavigationControl"
              x:DataType="vm:MainWindowViewModel"
              controls:SnowCollider.PageKey="Chrome"
@@ -56,6 +57,27 @@
                                         <TextBlock Grid.Column="1" Text="{l10n:Tr Key=nav_settings}" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                     </Grid>
                                 </Button>
+
+                                <!-- Plugin-contributed Sidebar Pages -->
+                                <StackPanel Spacing="4" IsVisible="{Binding HasPluginSidebarPages}">
+                                    <Border Height="1" Background="{DynamicResource BorderDarkBrush}" Margin="2,8,2,8"/>
+                                    <ItemsControl ItemsSource="{Binding PluginSidebarPages}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="plugins:PluginSidebarPageItem">
+                                                <Button Classes="discordNavBtn" Classes.active="{Binding IsActive}"
+                                                        Margin="0,0,0,4"
+                                                        Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).SelectPluginSidebarPageCommand}"
+                                                        CommandParameter="{Binding}"
+                                                        ToolTip.Tip="{Binding Title}">
+                                                    <Grid ColumnDefinitions="30,*" VerticalAlignment="Center">
+                                                        <PathIcon Grid.Column="0" Data="{Binding IconGeometry}" Width="18" Height="18" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                    </Grid>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
                             </StackPanel>
 
                             <!-- Row 1: Pinned Discord User Account Bar (flush at bottom) -->

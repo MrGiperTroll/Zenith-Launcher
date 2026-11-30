@@ -12,6 +12,7 @@
         xmlns:dialogsView="using:ZenithLauncher.Views.Dialogs"
         xmlns:dialogs="using:ZenithLauncher.ViewModels.Dialogs"
         xmlns:l10n="using:ZenithLauncher.Extensions"
+        xmlns:plugins="using:ZenithLauncher.Services.Plugins"
         x:Class="ZenithLauncher.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="Zenith Launcher"
@@ -167,6 +168,12 @@
                     <Panel x:Name="CreateProfilePane" Classes="viewPane" IsVisible="{Binding IsCreateProfileView}" Margin="24,16,16,0"/>
 
                     <Panel x:Name="CreateServerPane" Classes="viewPane" IsVisible="{Binding IsCreateServerView}" Margin="24,16,16,0"/>
+
+                    <Panel x:Name="PluginPagePane" Classes="viewPane" IsVisible="{Binding IsPluginPageView}" Margin="0" UseLayoutRounding="True">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="24,16,16,16">
+                            <ContentControl Content="{Binding ActivePluginSidebarContent}"/>
+                        </ScrollViewer>
+                    </Panel>
                 </Grid>
 
                 <!-- Full-Width Bottom Launch Bar -->
@@ -196,6 +203,28 @@
             SnowAccumulationRate="{Binding LauncherSettingsVm.SnowAccumulationRate}"
             ActivePageKey="{Binding CurrentWeatherContextKey}"
             IsHitTestVisible="False"/>
+
+        <!-- Plugin Free Overlay Layer (.dll plugins, strictly below ConsoleDrawer and ModalsHost) -->
+        <ItemsControl x:Name="PluginOverlayHost"
+                      Grid.Row="0" Grid.RowSpan="2"
+                      ItemsSource="{Binding PluginOverlays}"
+                      IsVisible="{Binding HasPluginOverlays}"
+                      Background="{x:Null}"
+                      ZIndex="900">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <Grid/>
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="plugins:PluginOverlayItem">
+                    <ContentControl Content="{Binding Content}"
+                                    ZIndex="{Binding ZIndex}"
+                                    IsHitTestVisible="{Binding IsHitTestVisible}"
+                                    Background="{x:Null}"/>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
 
         <!-- MODAL: Console & Logs -->
         <components:GameConsoleDrawerControl x:Name="ConsoleDrawer" Grid.Row="0" Grid.RowSpan="2" />

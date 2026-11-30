@@ -12,6 +12,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
 using ZenithLauncher.PluginApi;
+using ZenithLauncher.UI.Theming;
 
 namespace ZenithLauncher.Services.Plugins;
 
@@ -32,6 +33,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
     ];
 
     private readonly IReadOnlyList<IPluginRuntime> _runtimes;
+    private readonly PluginUiSlotRegistry _slotRegistry;
     private readonly object _stateLock = new();
     private readonly object _auditLock = new();
     private readonly Dictionary<string, IPluginInstance> _loadedInstances = new(StringComparer.OrdinalIgnoreCase);
@@ -39,6 +41,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
 
     private IPluginHost? _host;
     private PluginsStateStore _stateStore = new();
+    private bool _eventsHooked;
     private bool _isDisposed;
 
     public PluginManager(IReadOnlyList<IPluginRuntime>? runtimes = null)
@@ -48,14 +51,24 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             new JsPluginRuntime(),
             new DotNetPluginRuntime()
         };
+        _slotRegistry = new PluginUiSlotRegistry(RecordPluginRuntimeError);
+        _slotRegistry.SlotsChanged += OnSlotRegistryChanged;
         ExecuteProfileActionCommand = new RelayCommand<object?>(OnExecuteProfileActionCommand);
     }
 
     public ObservableCollection<PluginEntryViewModel> Plugins { get; } = new();
     public ObservableCollection<PluginProfileMenuItem> ProfileMenuItems { get; } = new();
+    public ObservableCollection<PluginSidebarPageItem> SidebarPages => _slotRegistry.SidebarPages;
+    public ObservableCollection<PluginHomeWidgetItem> TopHomeWidgets => _slotRegistry.TopHomeWidgets;
+    public ObservableCollection<PluginHomeWidgetItem> BottomHomeWidgets => _slotRegistry.BottomHomeWidgets;
+    public ObservableCollection<PluginOverlayItem> Overlays => _slotRegistry.Overlays;
 
     public bool HasPlugins => Plugins.Count > 0;
     public bool HasProfileMenuItems => ProfileMenuItems.Count > 0;
+    public bool HasSidebarPages => SidebarPages.Count > 0;
+    public bool HasTopHomeWidgets => TopHomeWidgets.Count > 0;
+    public bool HasBottomHomeWidgets => BottomHomeWidgets.Count > 0;
+    public bool HasOverlays => Overlays.Count > 0;
     public int LoadedPluginsCount => _loadedInstances.Count;
 
     public IRelayCommand<object?> ExecuteProfileActionCommand { get; }
@@ -63,13 +76,52 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
     public Func<PluginTrustRequest, Task<bool>>? TrustConfirmationHandler { get; set; }
     public Func<InstanceModel?>? ResolveFallbackContextInstance { get; set; }
     public event Action? PluginFilterStateInvalidated;
+    public event Action? UiSlotsChanged;
 
     public void Initialize(IPluginHost host)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
+        if (host is PluginHostBridge bridge)
+            bridge.AttachSlotRegistry(_slotRegistry);
+
+        if (!_eventsHooked)
+        {
+            _eventsHooked = true;
+            ZenithTheme.ThemeApplied += OnHostThemeApplied;
+            L10n.LanguageChanged += OnHostLanguageChanged;
+        }
+
         Directory.CreateDirectory(ZenithPaths.PluginsDir);
         ReloadPlugins();
     }
+
+    public IReadOnlyList<PluginInstanceTabItem> GetInstanceTabs() =>
+        _slotRegistry.BuildInstanceTabs();
+
+    public IReadOnlyList<PluginInstanceActionItem> GetInstanceActions(
+        InstanceModel instance,
+        InstanceActionPlacement placement) =>
+        _slotRegistry.BuildInstanceActions(PluginInstanceMapper.FromModel(instance), placement);
+
+    private void OnSlotRegistryChanged()
+    {
+        NotifySlotCollections();
+        UiSlotsChanged?.Invoke();
+    }
+
+    private void NotifySlotCollections()
+    {
+        OnPropertyChanged(nameof(HasSidebarPages));
+        OnPropertyChanged(nameof(HasTopHomeWidgets));
+        OnPropertyChanged(nameof(HasBottomHomeWidgets));
+        OnPropertyChanged(nameof(HasOverlays));
+    }
+
+    private void OnHostThemeApplied(string accentHex)
+        => _ = InvokeThemeChangedAsync(accentHex);
+
+    private void OnHostLanguageChanged()
+        => _ = InvokeLanguageChangedAsync(L10n.CurrentLanguage);
 
     public IReadOnlyList<PluginAuditEntry> GetAuditLog(string pluginId)
     {
@@ -257,6 +309,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
                     try { loaded.Dispose(); } catch { /* ignore dispose errors */ }
                 }
 
+                _slotRegistry.ClearPluginSlots(vm.Id);
                 menuItems = BuildProfileMenuItemsLocked();
             }
 
@@ -419,6 +472,8 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             {
                 try { active.Dispose(); } catch { /* ignore */ }
             }
+
+            _slotRegistry.ClearPluginSlots(pluginId);
 
             _stateStore = LoadStateStore();
             _stateStore.Plugins.Remove(pluginId);
@@ -680,6 +735,79 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         }
     }
 
+    public async Task InvokeInstanceSelectedAsync(InstanceModel? instance)
+    {
+        List<IPluginInstance> active;
+        lock (_stateLock)
+        {
+            active = _loadedInstances.Values.ToList();
+        }
+
+        if (active.Count == 0)
+            return;
+
+        var info = instance == null ? null : PluginInstanceMapper.FromModel(instance);
+        foreach (var plugin in active)
+        {
+            try
+            {
+                await plugin.InvokeInstanceSelectedAsync(info);
+            }
+            catch (Exception ex)
+            {
+                RecordPluginRuntimeError(plugin.Manifest.Id, ex);
+            }
+        }
+    }
+
+    public async Task InvokeThemeChangedAsync(string accentHex)
+    {
+        List<IPluginInstance> active;
+        lock (_stateLock)
+        {
+            active = _loadedInstances.Values.ToList();
+        }
+
+        if (active.Count == 0)
+            return;
+
+        foreach (var plugin in active)
+        {
+            try
+            {
+                await plugin.InvokeThemeChangedAsync(accentHex);
+            }
+            catch (Exception ex)
+            {
+                RecordPluginRuntimeError(plugin.Manifest.Id, ex);
+            }
+        }
+    }
+
+    public async Task InvokeLanguageChangedAsync(string languageCode)
+    {
+        List<IPluginInstance> active;
+        lock (_stateLock)
+        {
+            active = _loadedInstances.Values.ToList();
+        }
+
+        if (active.Count == 0)
+            return;
+
+        foreach (var plugin in active)
+        {
+            try
+            {
+                await plugin.InvokeLanguageChangedAsync(languageCode);
+            }
+            catch (Exception ex)
+            {
+                RecordPluginRuntimeError(plugin.Manifest.Id, ex);
+            }
+        }
+    }
+
     public void SyncExternalConfigUpdate(string pluginId, string key, JsonElement value)
     {
         PluginUiDispatch.Run(() =>
@@ -847,7 +975,9 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
                 pluginId,
                 bridge,
                 (pid, perm) => runtimeKind == PluginRuntimeKind.ManagedDll || IsPermissionGranted(pid, perm),
-                RecordAudit);
+                RecordAudit,
+                _slotRegistry,
+                isFullTrust: runtimeKind == PluginRuntimeKind.ManagedDll);
         }
         return _host!;
     }
@@ -1086,6 +1216,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             try { instance.Dispose(); } catch { /* ignore dispose failure */ }
         }
         _loadedInstances.Clear();
+        _slotRegistry.ClearAll();
     }
 
     private void NotifyCollectionSummaries()
@@ -1093,6 +1224,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasPlugins));
         OnPropertyChanged(nameof(HasProfileMenuItems));
         OnPropertyChanged(nameof(LoadedPluginsCount));
+        NotifySlotCollections();
     }
 
     private void EnsureHost()
@@ -1105,6 +1237,13 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
     {
         if (_isDisposed) return;
         _isDisposed = true;
+        if (_eventsHooked)
+        {
+            _eventsHooked = false;
+            ZenithTheme.ThemeApplied -= OnHostThemeApplied;
+            L10n.LanguageChanged -= OnHostLanguageChanged;
+        }
+        _slotRegistry.SlotsChanged -= OnSlotRegistryChanged;
         lock (_stateLock)
         {
             UnloadAllInstancesLocked();

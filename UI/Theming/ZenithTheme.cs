@@ -11,6 +11,9 @@ public static class ZenithTheme
 
     public static string AccentHex { get; private set; } = DefaultAccent;
 
+    /// <summary>Raised after theme colors are applied (carries resolved accent hex).</summary>
+    public static event Action<string>? ThemeApplied;
+
     public static void ApplyFont(string? fontStyle, string? customFontPath = null)
     {
         if (Application.Current is not { } app) return;
@@ -277,6 +280,8 @@ public static class ZenithTheme
                 new GradientStop(pressed, 1)
             }
         };
+
+        try { ThemeApplied?.Invoke(AccentHex); } catch { /* isolate listeners */ }
     }
 
     private static void SetBrushColor(Avalonia.Controls.IResourceDictionary r, string key, Color color)

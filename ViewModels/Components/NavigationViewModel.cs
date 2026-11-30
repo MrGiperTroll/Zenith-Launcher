@@ -120,6 +120,10 @@ public partial class NavigationViewModel : ViewModelBase
     public bool IsAccountsView => CurrentPage == LauncherNavPage.Accounts;
     public bool IsCreateProfileView => CurrentPage == LauncherNavPage.CreateProfile;
     public bool IsCreateServerView => CurrentPage == LauncherNavPage.CreateServer;
+    public bool IsPluginPageView => CurrentPage == LauncherNavPage.PluginPage;
+
+    [ObservableProperty]
+    private string? _activePluginPageId;
 
     [ObservableProperty]
     private bool _isSidebarExpanded;
@@ -567,8 +571,26 @@ public partial class NavigationViewModel : ViewModelBase
         LauncherNavPage.Modpacks => 1,
         LauncherNavPage.Accounts => 2,
         LauncherNavPage.Settings => 3,
+        LauncherNavPage.PluginPage => 4,
         _ => 0
     };
+
+    public void NavigateToPluginPage(string pluginPageId, string title)
+    {
+        if (string.IsNullOrWhiteSpace(pluginPageId))
+            return;
+
+        if (CurrentPage == LauncherNavPage.PluginPage &&
+            string.Equals(ActivePluginPageId, pluginPageId, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        PushHistory(new HistoryEntry
+        {
+            Page = LauncherNavPage.PluginPage,
+            PluginPageId = pluginPageId,
+            Title = string.IsNullOrWhiteSpace(title) ? pluginPageId : title
+        });
+    }
 
     private void ApplyHistoryEntry(HistoryEntry entry)
     {
@@ -734,6 +756,7 @@ public partial class NavigationViewModel : ViewModelBase
         }
 
         CurrentPage = entry.Page;
+        ActivePluginPageId = entry.Page == LauncherNavPage.PluginPage ? entry.PluginPageId : null;
         CurrentEditInstanceVm = entry.EditInstanceVm;
         CurrentContentBrowserVm = entry.ContentBrowserVm;
         CurrentServerManagerVm = entry.ServerManagerVm;
@@ -771,6 +794,7 @@ public partial class NavigationViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsAccountsView));
         OnPropertyChanged(nameof(IsCreateProfileView));
         OnPropertyChanged(nameof(IsCreateServerView));
+        OnPropertyChanged(nameof(IsPluginPageView));
         OnPropertyChanged(nameof(IsLaunchBarVisible));
 
         RebuildBreadcrumbs(entry);
@@ -1060,6 +1084,14 @@ public partial class NavigationViewModel : ViewModelBase
                 Breadcrumbs.Add(new BreadcrumbItem
                 {
                     Title = L10n.T("tab_servers"),
+                    IsLast = true
+                });
+                break;
+
+            case LauncherNavPage.PluginPage:
+                Breadcrumbs.Add(new BreadcrumbItem
+                {
+                    Title = entry.Title,
                     IsLast = true
                 });
                 break;

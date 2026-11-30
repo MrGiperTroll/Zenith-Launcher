@@ -569,6 +569,48 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
             }
         }
 
+        public async Task InvokeInstanceSelectedAsync(PluginInstanceInfo? instance)
+        {
+            var plugin = _plugin;
+            if (_disposed || plugin == null) return;
+            try
+            {
+                await plugin.OnInstanceSelectedAsync(instance).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _onRuntimeError(Manifest.Id, ex);
+            }
+        }
+
+        public async Task InvokeThemeChangedAsync(string accentHex)
+        {
+            var plugin = _plugin;
+            if (_disposed || plugin == null) return;
+            try
+            {
+                await plugin.OnThemeChangedAsync(accentHex).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _onRuntimeError(Manifest.Id, ex);
+            }
+        }
+
+        public async Task InvokeLanguageChangedAsync(string languageCode)
+        {
+            var plugin = _plugin;
+            if (_disposed || plugin == null) return;
+            try
+            {
+                await plugin.OnLanguageChangedAsync(languageCode).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _onRuntimeError(Manifest.Id, ex);
+            }
+        }
+
         public void NotifySettingChanged(string key, object? value)
         {
             var plugin = _plugin;

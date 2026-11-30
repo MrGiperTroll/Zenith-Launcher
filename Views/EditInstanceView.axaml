@@ -7,6 +7,7 @@
         xmlns:views="using:ZenithLauncher.Views"
         xmlns:l10n="using:ZenithLauncher.Extensions"
         xmlns:anim="using:ZenithLauncher.UI.Animations"
+        xmlns:plugins="using:ZenithLauncher.Services.Plugins"
         x:Class="ZenithLauncher.Views.EditInstanceView"
         x:DataType="vm:EditInstanceViewModel"
         Background="{DynamicResource BgBrush}"
@@ -220,6 +221,30 @@
                                     <TextBlock Grid.Column="1" Text="{l10n:Tr Key=tab_settings}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="{Binding IsSettingsTab, Converter={x:Static converters:EditInstanceWindowConverters.ActiveText}}"/>
                                 </Grid>
                             </Button>
+
+                            <!-- Plugin Instance Tabs -->
+                            <StackPanel IsVisible="{Binding HasPluginTabs}" Spacing="2" Margin="0,4,0,0">
+                                <Border Height="1" Background="{DynamicResource BorderDarkBrush}" Margin="2,4"/>
+                                <ItemsControl ItemsSource="{Binding PluginTabs}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="plugins:PluginInstanceTabItem">
+                                            <Button Classes="sideTab" Classes.active="{Binding IsActive}"
+                                                    Command="{Binding $parent[UserControl].((vm:EditInstanceViewModel)DataContext).SelectPluginTabCommand}"
+                                                    CommandParameter="{Binding}">
+                                                <Grid ColumnDefinitions="Auto,*">
+                                                    <Border Width="30" Height="30" Background="{DynamicResource IconChipBrush}" CornerRadius="7" VerticalAlignment="Center">
+                                                        <PathIcon Data="{Binding IconGeometry}" Width="15" Height="15"
+                                                                  Foreground="{Binding IsActive, Converter={x:Static converters:EditInstanceWindowConverters.ActiveIcon}}"/>
+                                                    </Border>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
+                                                               VerticalAlignment="Center" Margin="10,0,0,0" TextTrimming="CharacterEllipsis"
+                                                               Foreground="{Binding IsActive, Converter={x:Static converters:EditInstanceWindowConverters.ActiveText}}"/>
+                                                </Grid>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
                         </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
@@ -234,7 +259,7 @@
                     <StackPanel Spacing="16" Margin="14,10,14,24">
                                                 <!-- Instance Hero Card -->
                         <Border Classes="zenSection" controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="ei_hero_card">
-                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" VerticalAlignment="Center">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" VerticalAlignment="Center">
                                 <!-- Instance Icon (Clickable, no border) -->
                                 <Button Command="{Binding ChangeIconCommand}" Cursor="Hand" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="16" ToolTip.Tip="{l10n:Tr Key=mi_change_icon}">
                                     <Border Width="72" Height="72" CornerRadius="16" ClipToBounds="True" Background="{DynamicResource ChipBrush}" BorderThickness="0">
@@ -272,9 +297,24 @@
                                                Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" HorizontalAlignment="Left"/>
                                 </StackPanel>
 
-                                <!-- Single Clean Open Folder Button next to instance details -->
-                                <Button Grid.Column="2" Classes="primaryBtn" Command="{Binding LaunchCommand}" IsEnabled="{Binding CanLaunch}" Content="{l10n:Tr Key=btn_launch}" Height="34" Padding="16,0" FontSize="12.5" VerticalAlignment="Center"/>
-                                <Button Grid.Column="3" Classes="subBtn" Command="{Binding OpenInstanceFolderCommand}" Content="{l10n:Tr Key=btn_open_folder}" Height="34" Padding="14,0" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" ToolTip.Tip="{l10n:Tr Key=btn_open_folder}"/>
+                                <!-- Actions Toolbar -->
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <Button Classes="primaryBtn" Command="{Binding LaunchCommand}" IsEnabled="{Binding CanLaunch}" Content="{l10n:Tr Key=btn_launch}" Height="34" Padding="16,0" FontSize="12.5" VerticalAlignment="Center"/>
+                                    <Button Classes="subBtn" Command="{Binding OpenInstanceFolderCommand}" Content="{l10n:Tr Key=btn_open_folder}" Height="34" Padding="14,0" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" ToolTip.Tip="{l10n:Tr Key=btn_open_folder}"/>
+                                    <ItemsControl ItemsSource="{Binding PluginOverviewActions}" IsVisible="{Binding HasPluginOverviewActions}" VerticalAlignment="Center">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <StackPanel Orientation="Horizontal" Spacing="8"/>
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="plugins:PluginInstanceActionItem">
+                                                <Button Classes="subBtn" Content="{Binding Title}" Command="{Binding ExecuteCommand}"
+                                                        Height="34" Padding="14,0" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
                             </Grid>
                         </Border>
 
@@ -834,6 +874,11 @@
                         </Border>
 
                     </StackPanel>
+                </ScrollViewer>
+
+                <!-- Plugin Custom Instance Tab Content -->
+                <ScrollViewer x:Name="PluginInstanceTabScroll" IsVisible="{Binding IsPluginTabActive}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ContentControl Content="{Binding ActivePluginTabContent}" Margin="16"/>
                 </ScrollViewer>
                 </Grid>
             </Border>

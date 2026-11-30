@@ -16,6 +16,7 @@ public enum LauncherNavPage
     Accounts,
     CreateProfile,
     CreateServer,
+    PluginPage,
 }
 
 public enum NavTransitionKind
@@ -47,4 +48,5 @@ public class HistoryEntry
     public ServerManagerViewModel? ServerManagerVm { get; set; }
     public CreateProfileViewModel? CreateProfileVm { get; set; }
     public CreateServerViewModel? CreateServerVm { get; set; }
+    public string? PluginPageId { get; set; }
 }

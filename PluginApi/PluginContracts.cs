@@ -97,6 +97,74 @@ public sealed class BeforeLaunchContext
     public string? CancelReason { get; set; }
 }
 
+public enum HomeWidgetPlacement
+{
+    Top,
+    Bottom
+}
+
+public enum InstanceActionPlacement
+{
+    OverviewToolbar,
+    ModsToolbar
+}
+
+public sealed class PluginSidebarPageDescriptor
+{
+    public string Id { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+    public string? IconSvgData { get; init; }
+    public int Order { get; init; } = 100;
+    public Func<Control?> Factory { get; init; } = static () => null;
+}
+
+public sealed class PluginHomeWidgetDescriptor
+{
+    public string Id { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+    public HomeWidgetPlacement Placement { get; init; } = HomeWidgetPlacement.Top;
+    public int Order { get; init; } = 100;
+    public Func<Control?> Factory { get; init; } = static () => null;
+}
+
+public sealed class PluginInstanceTabDescriptor
+{
+    public string Id { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+    public string? IconSvgData { get; init; }
+    public int Order { get; init; } = 100;
+    public Func<PluginInstanceInfo, Control?> Factory { get; init; } = static _ => null;
+}
+
+public sealed class PluginInstanceActionDescriptor
+{
+    public string Id { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+    public InstanceActionPlacement Placement { get; init; } = InstanceActionPlacement.OverviewToolbar;
+    public int Order { get; init; } = 100;
+    public Func<PluginInstanceInfo, bool>? IsVisible { get; init; }
+    public Func<PluginInstanceInfo, Task> ExecuteAsync { get; init; } = static _ => Task.CompletedTask;
+}
+
+public sealed class PluginOverlayDescriptor
+{
+    public string Id { get; init; } = string.Empty;
+    public int ZIndex { get; init; } = 0;
+    public bool IsHitTestVisible { get; init; } = false;
+    public Func<Control?> Factory { get; init; } = static () => null;
+}
+
+public sealed class PluginServerPingResult
+{
+    public bool Success { get; init; }
+    public string Motd { get; init; } = string.Empty;
+    public string Version { get; init; } = string.Empty;
+    public int OnlinePlayers { get; init; }
+    public int MaxPlayers { get; init; }
+    public long LatencyMs { get; init; }
+    public string? Error { get; init; }
+}
+
 /// <summary>
 /// Runtime-agnostic host API exposed to both JS plugins (Stage 1) and managed .NET plugins (Stage 2).
 /// </summary>
@@ -143,6 +211,17 @@ public interface IPluginHost
     Dictionary<string, JsonElement> LoadPluginConfig(string pluginId);
     void SavePluginConfig(string pluginId, Dictionary<string, JsonElement> values);
     void NotifyConfigUpdated(string pluginId, string key, JsonElement value);
+
+    Window? GetMainWindow();
+    void OpenInstanceFolder(string instanceId, string? subfolder = null);
+    Task<PluginServerPingResult> PingMinecraftServerAsync(string host, int port = 25565, int timeoutMs = 4000);
+
+    void RegisterSidebarPage(PluginSidebarPageDescriptor descriptor);
+    void RegisterHomeWidget(PluginHomeWidgetDescriptor descriptor);
+    void RegisterInstanceTab(PluginInstanceTabDescriptor descriptor);
+    void RegisterInstanceAction(PluginInstanceActionDescriptor descriptor);
+    void RegisterOverlayControl(PluginOverlayDescriptor descriptor);
+    void UnregisterUiSlot(string slotId);
 }
 
 /// <summary>
@@ -169,6 +248,9 @@ public interface IZenithPlugin : IDisposable
     void OnLogReceived(string line) { }
     Task OnInstanceCreatedAsync(PluginInstanceInfo instance) => Task.CompletedTask;
     Task OnInstanceDeletedAsync(string instanceId) => Task.CompletedTask;
+    Task OnInstanceSelectedAsync(PluginInstanceInfo? instance) => Task.CompletedTask;
+    Task OnThemeChangedAsync(string accentHex) => Task.CompletedTask;
+    Task OnLanguageChangedAsync(string languageCode) => Task.CompletedTask;
     void OnSettingChanged(string key, object? value) { }
     Task OnSettingButtonAsync(string key) => Task.CompletedTask;
     Task OnProfileActionAsync(string actionId, PluginInstanceInfo instance) => Task.CompletedTask;

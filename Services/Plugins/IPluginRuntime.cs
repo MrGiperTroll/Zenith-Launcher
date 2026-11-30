@@ -45,6 +45,9 @@ public interface IPluginInstance : IDisposable
     void InvokeLogReceived(string line);
     Task InvokeInstanceCreatedAsync(PluginInstanceInfo instance);
     Task InvokeInstanceDeletedAsync(string instanceId);
+    Task InvokeInstanceSelectedAsync(PluginInstanceInfo? instance) => Task.CompletedTask;
+    Task InvokeThemeChangedAsync(string accentHex) => Task.CompletedTask;
+    Task InvokeLanguageChangedAsync(string languageCode) => Task.CompletedTask;
     void NotifySettingChanged(string key, object? value);
     Task InvokeSettingButtonAsync(string key);
 }

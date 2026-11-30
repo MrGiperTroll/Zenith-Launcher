@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Platform.Storage;
@@ -13,7 +14,9 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
+using ZenithLauncher.PluginApi;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Plugins;
 using ZenithLauncher.ViewModels.Common;
 
 namespace ZenithLauncher.ViewModels;
@@ -147,8 +150,93 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
 
         // Notify IsRunning / CanLaunch when the underlying Instance model changes.
         Instance.PropertyChanged += OnInstancePropertyChanged;
+        if (_host.PluginsManager != null)
+            _host.PluginsManager.UiSlotsChanged += OnPluginUiSlotsChanged;
 
+        RefreshPluginUiSlots();
         Instance.RefreshTimeDisplays();
+    }
+
+    public ObservableCollection<PluginInstanceTabItem> PluginTabs { get; } = new();
+    public ObservableCollection<PluginInstanceActionItem> PluginOverviewActions { get; } = new();
+    public bool HasPluginTabs => PluginTabs.Count > 0;
+    public bool HasPluginOverviewActions => PluginOverviewActions.Count > 0;
+
+    [ObservableProperty] private string? _activePluginTabId;
+    [ObservableProperty] private Control? _activePluginTabContent;
+    public bool IsPluginTabActive => !string.IsNullOrEmpty(ActivePluginTabId);
+
+    partial void OnActivePluginTabIdChanged(string? value)
+    {
+        OnPropertyChanged(nameof(IsPluginTabActive));
+    }
+
+    private void OnPluginUiSlotsChanged() => RefreshPluginUiSlots();
+
+    private void RefreshPluginUiSlots()
+    {
+        var pm = _host.PluginsManager;
+        if (pm == null)
+            return;
+
+        PluginTabs.Clear();
+        foreach (var tab in pm.GetInstanceTabs())
+        {
+            tab.IsActive = string.Equals(tab.FullId, ActivePluginTabId, StringComparison.OrdinalIgnoreCase);
+            PluginTabs.Add(tab);
+        }
+
+        PluginOverviewActions.Clear();
+        foreach (var act in pm.GetInstanceActions(Instance, InstanceActionPlacement.OverviewToolbar))
+            PluginOverviewActions.Add(act);
+
+        ModList.RefreshPluginToolbarActions(pm.GetInstanceActions(Instance, InstanceActionPlacement.ModsToolbar));
+
+        OnPropertyChanged(nameof(HasPluginTabs));
+        OnPropertyChanged(nameof(HasPluginOverviewActions));
+
+        if (!string.IsNullOrEmpty(ActivePluginTabId))
+        {
+            var match = PluginTabs.FirstOrDefault(t => string.Equals(t.FullId, ActivePluginTabId, StringComparison.OrdinalIgnoreCase));
+            if (match == null)
+            {
+                ActivePluginTabId = null;
+                ActivePluginTabContent = null;
+                SelectTab("Overview");
+            }
+            else
+            {
+                ActivePluginTabContent = ResolvePluginTabContentSafe(match);
+            }
+        }
+    }
+
+    private Control? ResolvePluginTabContentSafe(PluginInstanceTabItem tab)
+    {
+        try
+        {
+            return tab.Factory(PluginInstanceMapper.FromModel(Instance));
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Error($"[Plugin:{tab.PluginId}] Failed creating instance tab '{tab.SlotId}': {ex}");
+            return null;
+        }
+    }
+
+    [RelayCommand]
+    private void SelectPluginTab(PluginInstanceTabItem? tab)
+    {
+        if (tab == null)
+            return;
+
+        foreach (var t in PluginTabs)
+            t.IsActive = ReferenceEquals(t, tab);
+
+        ActivePluginTabId = tab.FullId;
+        ActivePluginTabContent = ResolvePluginTabContentSafe(tab);
+        SelectedTab = $"plugin:{tab.FullId}";
+        _host.UpdateActiveInstanceTab(Instance.Name, tab.Title);
     }
 
     private void OnLogTimerTick(object? sender, EventArgs e) => RefreshLogs();
@@ -192,6 +280,8 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
         _logTimer.Stop();
         _host.PropertyChanged -= OnHostPropertyChanged;
         Instance.PropertyChanged -= OnInstancePropertyChanged;
+        if (_host.PluginsManager != null)
+            _host.PluginsManager.UiSlotsChanged -= OnPluginUiSlotsChanged;
 
         try { ModList?.Dispose(); } catch { }
         try { ResourcePackList?.Dispose(); } catch { }
@@ -368,6 +458,10 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
     {
         if (tab == "Mods" && !HasModsSupport) return;
         if (tab == "Shader Packs" && !HasShaderSupport) return;
+        ActivePluginTabId = null;
+        ActivePluginTabContent = null;
+        foreach (var t in PluginTabs)
+            t.IsActive = false;
         SelectedTab = tab;
         _host.UpdateActiveInstanceTab(Instance.Name, tab);
     }

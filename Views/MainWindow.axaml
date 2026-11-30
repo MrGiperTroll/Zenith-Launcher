@@ -174,6 +174,29 @@
             </Grid>
         </Grid>
 
+        <!-- Particle Layer: over Row 1 workspace content, strictly below TopHeader, ConsoleDrawer and ModalsHost -->
+        <controls:ParticleOverlayControl
+            x:Name="ParticleOverlay"
+            Grid.Row="1"
+            ParticleType="{Binding LauncherSettingsVm.ParticleType}"
+            LeafPalette="{Binding LauncherSettingsVm.ParticleLeafPalette}"
+            CustomImagePath="{Binding LauncherSettingsVm.ParticleCustomImagePath}"
+            ParticleCount="{Binding LauncherSettingsVm.ParticleCount}"
+            ParticleSpeed="{Binding LauncherSettingsVm.ParticleSpeed}"
+            ParticleWind="{Binding LauncherSettingsVm.ParticleWind}"
+            ParticleSize="{Binding LauncherSettingsVm.ParticleSize}"
+            ParticleOpacity="{Binding LauncherSettingsVm.ParticleOpacity}"
+            SnowPhysicsEnabled="{Binding LauncherSettingsVm.SnowPhysicsEnabled}"
+            WeatherSnowEnabled="{Binding LauncherSettingsVm.WeatherSnowEnabled}"
+            WeatherLeavesEnabled="{Binding LauncherSettingsVm.WeatherLeavesEnabled}"
+            WeatherSakuraEnabled="{Binding LauncherSettingsVm.WeatherSakuraEnabled}"
+            SnowBottomAccumulationEnabled="{Binding LauncherSettingsVm.SnowBottomAccumulationEnabled}"
+            SnowCursorInteractionEnabled="{Binding LauncherSettingsVm.SnowCursorInteractionEnabled}"
+            SnowPersistenceEnabled="{Binding LauncherSettingsVm.SnowPersistenceEnabled}"
+            SnowAccumulationRate="{Binding LauncherSettingsVm.SnowAccumulationRate}"
+            ActivePageKey="{Binding CurrentWeatherContextKey}"
+            IsHitTestVisible="False"/>
+
         <!-- MODAL: Console & Logs -->
         <components:GameConsoleDrawerControl x:Name="ConsoleDrawer" Grid.Row="0" Grid.RowSpan="2" />
 
@@ -181,29 +204,6 @@
         <dialogsView:ModalsHostControl x:Name="ModalsHost" Grid.Row="0" Grid.RowSpan="2" />
     </Grid>
     </LayoutTransformControl>
-    <controls:ParticleOverlayControl
-        x:Name="ParticleOverlay"
-        ParticleType="{Binding LauncherSettingsVm.ParticleType}"
-        LeafPalette="{Binding LauncherSettingsVm.ParticleLeafPalette}"
-        CustomImagePath="{Binding LauncherSettingsVm.ParticleCustomImagePath}"
-        ParticleCount="{Binding LauncherSettingsVm.ParticleCount}"
-        ParticleSpeed="{Binding LauncherSettingsVm.ParticleSpeed}"
-        ParticleWind="{Binding LauncherSettingsVm.ParticleWind}"
-        ParticleSize="{Binding LauncherSettingsVm.ParticleSize}"
-        ParticleOpacity="{Binding LauncherSettingsVm.ParticleOpacity}"
-        SnowPhysicsEnabled="{Binding LauncherSettingsVm.SnowPhysicsEnabled}"
-        WeatherSnowEnabled="{Binding LauncherSettingsVm.WeatherSnowEnabled}"
-        WeatherLeavesEnabled="{Binding LauncherSettingsVm.WeatherLeavesEnabled}"
-        WeatherSakuraEnabled="{Binding LauncherSettingsVm.WeatherSakuraEnabled}"
-        SnowBottomAccumulationEnabled="{Binding LauncherSettingsVm.SnowBottomAccumulationEnabled}"
-        SnowCursorInteractionEnabled="{Binding LauncherSettingsVm.SnowCursorInteractionEnabled}"
-        SnowPersistenceEnabled="{Binding LauncherSettingsVm.SnowPersistenceEnabled}"
-        SnowAccumulationRate="{Binding LauncherSettingsVm.SnowAccumulationRate}"
-        ClearingToolAccentBrush="{DynamicResource AccentBrush}"
-        ClearingToolBorderBrush="{DynamicResource TextPrimaryBrush}"
-        ClearingToolFillBrush="{DynamicResource AccentTranslucentBrush}"
-        ActivePageKey="{Binding CurrentWeatherContextKey}"
-        IsHitTestVisible="False"/>
     </Panel>
     </Border>
 </Window>

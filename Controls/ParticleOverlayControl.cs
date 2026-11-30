@@ -92,15 +92,6 @@ public class ParticleOverlayControl : Control
     public static readonly StyledProperty<double> SnowAccumulationRateProperty =
         AvaloniaProperty.Register<ParticleOverlayControl, double>(nameof(SnowAccumulationRate), 1.0);
 
-    public static readonly StyledProperty<IBrush?> ClearingToolAccentBrushProperty =
-        AvaloniaProperty.Register<ParticleOverlayControl, IBrush?>(nameof(ClearingToolAccentBrush));
-
-    public static readonly StyledProperty<IBrush?> ClearingToolBorderBrushProperty =
-        AvaloniaProperty.Register<ParticleOverlayControl, IBrush?>(nameof(ClearingToolBorderBrush));
-
-    public static readonly StyledProperty<IBrush?> ClearingToolFillBrushProperty =
-        AvaloniaProperty.Register<ParticleOverlayControl, IBrush?>(nameof(ClearingToolFillBrush));
-
     public static readonly StyledProperty<string> ActivePageKeyProperty =
         AvaloniaProperty.Register<ParticleOverlayControl, string>(nameof(ActivePageKey), "Profiles");
 
@@ -201,24 +192,6 @@ public class ParticleOverlayControl : Control
     {
         get => GetValue(SnowAccumulationRateProperty);
         set => SetValue(SnowAccumulationRateProperty, value);
-    }
-
-    public IBrush? ClearingToolAccentBrush
-    {
-        get => GetValue(ClearingToolAccentBrushProperty);
-        set => SetValue(ClearingToolAccentBrushProperty, value);
-    }
-
-    public IBrush? ClearingToolBorderBrush
-    {
-        get => GetValue(ClearingToolBorderBrushProperty);
-        set => SetValue(ClearingToolBorderBrushProperty, value);
-    }
-
-    public IBrush? ClearingToolFillBrush
-    {
-        get => GetValue(ClearingToolFillBrushProperty);
-        set => SetValue(ClearingToolFillBrushProperty, value);
     }
 
     public string ActivePageKey
@@ -337,9 +310,6 @@ public class ParticleOverlayControl : Control
               || p == SnowBottomAccumulationEnabledProperty
               || p == SnowCursorInteractionEnabledProperty
               || p == SnowAccumulationRateProperty
-              || p == ClearingToolAccentBrushProperty
-              || p == ClearingToolBorderBrushProperty
-              || p == ClearingToolFillBrushProperty
               || p == ActivePageKeyProperty
               || p == IsModalOccludedProperty)
         {
@@ -742,22 +712,9 @@ public class ParticleOverlayControl : Control
             ActivePageKey ?? "Profiles",
             IsModalOccluded,
             hasBitmapUpdate,
-            bitmapTransfer,
-            BrushToSkColor(ClearingToolAccentBrush, new SKColor(139, 92, 246, 255)),
-            BrushToSkColor(ClearingToolBorderBrush, new SKColor(255, 255, 255, 255)),
-            BrushToSkColor(ClearingToolFillBrush, new SKColor(139, 92, 246, 34)));
+            bitmapTransfer);
 
         _customVisual.SendHandlerMessage(msg);
-    }
-
-    private static SKColor BrushToSkColor(IBrush? brush, SKColor fallback)
-    {
-        if (brush is ISolidColorBrush solid)
-        {
-            var c = solid.Color;
-            return new SKColor(c.R, c.G, c.B, c.A);
-        }
-        return fallback;
     }
 
     private static ParticleKind ParseKind(string? type) => (type ?? "").Trim().ToLowerInvariant() switch
@@ -1028,9 +985,6 @@ public class ParticleOverlayControl : Control
         public readonly bool IsModalOccluded;
         public readonly bool HasBitmapUpdate;
         public readonly SKBitmap? CustomBitmap;
-        public readonly SKColor ClearingToolAccentColor;
-        public readonly SKColor ClearingToolBorderColor;
-        public readonly SKColor ClearingToolFillColor;
 
         public ConfigMsg(
             ParticleKind kind,
@@ -1051,10 +1005,7 @@ public class ParticleOverlayControl : Control
             string activePageKey,
             bool isModalOccluded,
             bool hasBitmapUpdate,
-            SKBitmap? customBitmap,
-            SKColor clearingToolAccentColor,
-            SKColor clearingToolBorderColor,
-            SKColor clearingToolFillColor)
+            SKBitmap? customBitmap)
         {
             Kind = kind;
             LeafPalette = leafPalette;
@@ -1075,9 +1026,6 @@ public class ParticleOverlayControl : Control
             IsModalOccluded = isModalOccluded;
             HasBitmapUpdate = hasBitmapUpdate;
             CustomBitmap = customBitmap;
-            ClearingToolAccentColor = clearingToolAccentColor;
-            ClearingToolBorderColor = clearingToolBorderColor;
-            ClearingToolFillColor = clearingToolFillColor;
         }
     }
 
@@ -1297,11 +1245,7 @@ public class ParticleOverlayControl : Control
         private bool _snowPersistenceEnabled = true;
         private float _snowAccumulationRate = 1.0f;
         private bool _isModalOccluded;
-        private SKColor _clearAccentColor = new(139, 92, 246, 255);
-        private SKColor _clearBorderColor = new(255, 255, 255, 255);
-        private SKColor _clearFillColor = new(139, 92, 246, 34);
         private bool _isRmbClearing;
-        private float _clearToolAlpha;
         private string _activePageKey = "Profiles";
         private float _tabTransitionGraceSec;
         private bool _awaitingAtomicSwap;
@@ -1338,7 +1282,6 @@ public class ParticleOverlayControl : Control
 
         private SKPaint? _spritePaint;
         private SKPaint? _driftPaint;
-        private SKPaint? _clearToolPaint;
         private SKPath? _driftPath;
         private SKPath? _driftInnerPath;
         private SKImage? _snowPuffImage;
@@ -1437,9 +1380,6 @@ public class ParticleOverlayControl : Control
             _snowCursorInteractionEnabled = cfg.SnowCursorInteractionEnabled;
             _snowPersistenceEnabled = cfg.SnowPersistenceEnabled;
             _snowAccumulationRate = Math.Clamp(cfg.SnowAccumulationRate, 0.3f, 3.0f);
-            _clearAccentColor = cfg.ClearingToolAccentColor;
-            _clearBorderColor = cfg.ClearingToolBorderColor;
-            _clearFillColor = cfg.ClearingToolFillColor;
             if (!string.Equals(_activePageKey, cfg.ActivePageKey, StringComparison.Ordinal))
             {
                 _tabTransitionGraceSec = 0.42f;
@@ -1451,7 +1391,6 @@ public class ParticleOverlayControl : Control
             if (_isModalOccluded)
             {
                 _isRmbClearing = false;
-                _clearToolAlpha = 0f;
             }
 
             if (!_snowCursorInteractionEnabled && _cursorPixelMax > 0f)
@@ -1629,11 +1568,6 @@ public class ParticleOverlayControl : Control
             {
                 RenderSnowChunks(canvas);
             }
-
-            if (_snowPhysicsEnabled && !_isModalOccluded && IsWeatherPhysicsKind(_kind) && _clearToolAlpha > 0.01f)
-            {
-                RenderClearingTool(canvas);
-            }
         }
 
         private void StepParticlesSimple(float dt)
@@ -1702,11 +1636,6 @@ public class ParticleOverlayControl : Control
             UpdateCursorKinematics(dt);
 
             bool clearingToolActive = _isRmbClearing && _cursorActive && !_isModalOccluded;
-            float targetClearAlpha = clearingToolActive ? 1.0f : 0.0f;
-            float clearLerpRate = clearingToolActive ? 18.0f : 14.0f;
-            _clearToolAlpha += (targetClearAlpha - _clearToolAlpha) * (1.0f - MathF.Exp(-clearLerpRate * dt));
-            if (!clearingToolActive && _clearToolAlpha < 0.01f)
-                _clearToolAlpha = 0.0f;
 
             if (clearingToolActive && !_suppressCursorStepThisFrame)
             {
@@ -4131,13 +4060,7 @@ public class ParticleOverlayControl : Control
                         continue;
                 }
 
-                bool clipped = false;
-                if (s.HasClipRect)
-                {
-                    canvas.Save();
-                    canvas.ClipRect(new SKRect(s.ClipLeft, s.ClipTop, s.ClipRight, s.ClipBottom));
-                    clipped = true;
-                }
+                bool clipped = TryBeginSurfaceClip(canvas, s, s.MaxHeight + 2.0f);
 
                 float baseY = s.Top + 1.5f;
                 int n = s.CellCount;
@@ -4303,51 +4226,55 @@ public class ParticleOverlayControl : Control
             }
         }
 
-        private void RenderClearingTool(SKCanvas canvas)
+        private bool TryBeginSurfaceClip(SKCanvas canvas, DriftSurface s, float maxAccumHeight)
         {
-            if (!_cursorActive || _clearToolAlpha <= 0.01f)
-                return;
-
-            _clearToolPaint ??= new SKPaint { IsAntialias = true };
-            var paint = _clearToolPaint;
-
-            float speed = MathF.Sqrt(_cursorVx * _cursorVx + _cursorVy * _cursorVy);
-            float scale = 0.86f + 0.14f * _clearToolAlpha;
-            float r = ClearBrushRadiusPx * scale;
-
-            // Soft theme-tinted fill inside the clearing brush
-            byte fillA = (byte)Math.Clamp((int)MathF.Round(Math.Max((int)_clearFillColor.Alpha, 28) * _clearToolAlpha), 0, 72);
-            paint.Style = SKPaintStyle.Fill;
-            paint.StrokeWidth = 0f;
-            paint.Color = new SKColor(_clearAccentColor.Red, _clearAccentColor.Green, _clearAccentColor.Blue, fillA);
-            canvas.DrawCircle(_cursorX, _cursorY, r, paint);
-
-            // Crisp minimalist outer ring blended between theme border & accent
-            byte ringR = (byte)((_clearAccentColor.Red * 2 + _clearBorderColor.Red) / 3);
-            byte ringG = (byte)((_clearAccentColor.Green * 2 + _clearBorderColor.Green) / 3);
-            byte ringB = (byte)((_clearAccentColor.Blue * 2 + _clearBorderColor.Blue) / 3);
-            byte ringA = (byte)Math.Clamp((int)MathF.Round(185f * _clearToolAlpha), 0, 220);
-            paint.Style = SKPaintStyle.Stroke;
-            paint.StrokeCap = SKStrokeCap.Round;
-            paint.StrokeWidth = 1.35f;
-            paint.Color = new SKColor(ringR, ringG, ringB, ringA);
-            canvas.DrawCircle(_cursorX, _cursorY, r, paint);
-
-            // Subtle directional sweep arc when moving + minimal center point
-            if (speed > 36f)
+            bool clipped = false;
+            if (s.HasClipRect)
             {
-                float angleDeg = MathF.Atan2(_cursorVy, _cursorVx) * (180f / MathF.PI);
-                byte arcA = (byte)Math.Clamp((int)MathF.Round(215f * _clearToolAlpha), 0, 240);
-                paint.StrokeWidth = 2.0f;
-                paint.Color = new SKColor(_clearBorderColor.Red, _clearBorderColor.Green, _clearBorderColor.Blue, arcA);
-                var arcRect = new SKRect(_cursorX - (r - 2.5f), _cursorY - (r - 2.5f), _cursorX + (r - 2.5f), _cursorY + (r - 2.5f));
-                canvas.DrawArc(arcRect, angleDeg - 38f, 76f, false, paint);
+                canvas.Save();
+                canvas.ClipRect(new SKRect(s.ClipLeft, s.ClipTop, s.ClipRight, s.ClipBottom));
+                clipped = true;
             }
 
-            byte dotA = (byte)Math.Clamp((int)MathF.Round(160f * _clearToolAlpha), 0, 200);
-            paint.Style = SKPaintStyle.Fill;
-            paint.Color = new SKColor(_clearBorderColor.Red, _clearBorderColor.Green, _clearBorderColor.Blue, dotA);
-            canvas.DrawCircle(_cursorX, _cursorY, 1.5f, paint);
+            float snowMinY = s.Top - maxAccumHeight;
+            float snowMaxY = s.Top + 2.0f;
+
+            for (int j = 0; j < _visibleSurfaces.Count; j++)
+            {
+                var other = _visibleSurfaces[j];
+                if (ReferenceEquals(other, s) || other.IsSynthetic)
+                    continue;
+                if (!IsSurfaceVisibleOnCurrentPage(other.PageKey))
+                    continue;
+
+                float oL = other.Left;
+                float oT = other.Top;
+                float oR = other.Right;
+                float oB = other.Bottom;
+
+                if (other.HasClipRect)
+                {
+                    oL = MathF.Max(oL, other.ClipLeft);
+                    oT = MathF.Max(oT, other.ClipTop);
+                    oR = MathF.Min(oR, other.ClipRight);
+                    oB = MathF.Min(oB, other.ClipBottom);
+                    if (oR <= oL || oB <= oT)
+                        continue;
+                }
+
+                if (oR <= s.Left || oL >= s.Right || oB <= snowMinY || oT >= snowMaxY)
+                    continue;
+
+                if (!clipped)
+                {
+                    canvas.Save();
+                    clipped = true;
+                }
+
+                canvas.ClipRect(new SKRect(oL, oT, oR, oB), SKClipOperation.Difference);
+            }
+
+            return clipped;
         }
 
         private void DrawSmoothSnowPill(
@@ -4488,13 +4415,12 @@ public class ParticleOverlayControl : Control
                         continue;
                 }
 
-                bool clipped = false;
-                if (s.HasClipRect)
+                float maxLeafH = 0f;
+                for (int k = 0; k < leaves.Count; k++)
                 {
-                    canvas.Save();
-                    canvas.ClipRect(new SKRect(s.ClipLeft, s.ClipTop, s.ClipRight, s.ClipBottom));
-                    clipped = true;
+                    if (leaves[k].OffsetY > maxLeafH) maxLeafH = leaves[k].OffsetY;
                 }
+                bool clipped = TryBeginSurfaceClip(canvas, s, maxLeafH + baseScale);
 
                 float windAbs = MathF.Abs(_wind);
                 float windMag = 0.025f + windAbs * 0.09f;
@@ -5101,7 +5027,6 @@ public class ParticleOverlayControl : Control
             _lastSnapshotVersion = -1;
             _cursorActive = false;
             _isRmbClearing = false;
-            _clearToolAlpha = 0f;
             _hasPrevCursor = false;
             Array.Clear(_cursorPixelSnow);
             _cursorPixelMax = 0f;
@@ -5207,12 +5132,6 @@ public class ParticleOverlayControl : Control
             {
                 try { _driftPaint.Dispose(); } catch { }
                 _driftPaint = null;
-            }
-
-            if (_clearToolPaint != null)
-            {
-                try { _clearToolPaint.Dispose(); } catch { }
-                _clearToolPaint = null;
             }
 
             if (_driftPath != null)

@@ -123,23 +123,14 @@ public partial class MainWindow : Window
         }
     }
 
-    private static bool HasVisibleModalOverlay(Control? host)
+    internal static bool HasVisibleModalOverlay(Control? host)
     {
-        if (host == null) return false;
-        foreach (var child in host.GetVisualChildren())
+        if (host == null || !host.IsVisible) return false;
+        foreach (var b in host.GetVisualDescendants().OfType<Border>())
         {
-            if (child is Panel panel)
+            if (b.IsEffectivelyVisible && ZenithMotion.GetModalOpen(b))
             {
-                foreach (var item in panel.Children)
-                {
-                    if (item is Border b
-                        && b.IsVisible
-                        && b.VerticalAlignment == Avalonia.Layout.VerticalAlignment.Stretch
-                        && !ZenithMotion.GetToastOpen(b))
-                    {
-                        return true;
-                    }
-                }
+                return true;
             }
         }
         return false;

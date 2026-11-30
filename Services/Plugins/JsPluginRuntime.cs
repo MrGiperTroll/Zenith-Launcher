@@ -20,6 +20,7 @@ namespace ZenithLauncher.Services.Plugins;
 
 /// <summary>
 /// Stage 1 JavaScript plugin runtime powered by Jint 4.18.1 with Acornima static AST probing.
+/// CLR interop is disabled and execution constraints reset before every hook invocation.
 /// </summary>
 public sealed class JsPluginRuntime : IPluginRuntime
 {
@@ -97,6 +98,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
         var version = "1.0.0";
         var author = string.Empty;
         var description = string.Empty;
+        var permissions = new List<string>();
         var settings = new List<PluginSettingSchema>();
 
         foreach (var stmt in program.Body)
@@ -117,7 +119,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
 
                     if (ident.Name == "manifest" && declarator.Init is ObjectExpression objExpr)
                     {
-                        ExtractManifestFromAst(objExpr, ref id, ref name, ref version, ref author, ref description);
+                        ExtractManifestFromAst(objExpr, ref id, ref name, ref version, ref author, ref description, permissions);
                     }
                     else if (ident.Name == "settings" && declarator.Init is ArrayExpression arrExpr)
                     {
@@ -133,7 +135,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
                         continue;
                     var key = GetPropertyKeyName(prop.Key);
                     if (key == "manifest" && prop.Value is ObjectExpression manifestObj)
-                        ExtractManifestFromAst(manifestObj, ref id, ref name, ref version, ref author, ref description);
+                        ExtractManifestFromAst(manifestObj, ref id, ref name, ref version, ref author, ref description, permissions);
                     else if (key == "settings" && prop.Value is ArrayExpression settingsArr)
                         ExtractSettingsFromAst(settingsArr, settings);
                 }
@@ -149,6 +151,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
                 Version = string.IsNullOrWhiteSpace(version) ? "1.0.0" : version,
                 Author = author,
                 Description = description,
+                Permissions = PluginPermissions.Normalize(permissions),
                 RuntimeKind = PluginRuntimeKind.Js,
                 SourcePath = fullPath,
                 FileName = fileName,
@@ -171,9 +174,13 @@ public sealed class JsPluginRuntime : IPluginRuntime
 
         var engine = new Engine(options =>
         {
-            options.TimeoutInterval(TimeSpan.FromSeconds(15));
+            options.Interop.Enabled = false;
+            options.Interop.AllowGetType = false;
+            options.Interop.AllowSystemReflection = false;
+            options.LimitRecursion(64);
+            options.TimeoutInterval(TimeSpan.FromSeconds(5));
             options.LimitMemory(64 * 1024 * 1024);
-            options.MaxStatements(2_000_000);
+            options.MaxStatements(500_000);
             options.Constraints.RegexTimeout = TimeSpan.FromSeconds(1);
         });
 
@@ -183,6 +190,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
             JsValue settingsExport = JsValue.Undefined;
             JsValue registerExport = JsValue.Undefined;
 
+            engine.Constraints.Reset();
             if (ExportKeywordRegex.IsMatch(source))
             {
                 var specifier = $"plugin://{Guid.NewGuid():N}/{Path.GetFileName(fullPath)}";
@@ -266,15 +274,30 @@ public sealed class JsPluginRuntime : IPluginRuntime
         ref string name,
         ref string version,
         ref string author,
-        ref string description)
+        ref string description,
+        List<string> permissions)
     {
         foreach (var node in obj.Properties)
         {
             if (node is not ObjectProperty prop)
                 continue;
             var key = GetPropertyKeyName(prop.Key);
+            if (key == null)
+                continue;
+
+            if (key == "permissions" && prop.Value is ArrayExpression permsArr)
+            {
+                foreach (var item in permsArr.Elements)
+                {
+                    var perm = TryGetAstString(item);
+                    if (!string.IsNullOrWhiteSpace(perm))
+                        permissions.Add(perm);
+                }
+                continue;
+            }
+
             var str = TryGetAstString(prop.Value);
-            if (key == null || str == null)
+            if (str == null)
                 continue;
 
             switch (key)
@@ -400,6 +423,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
         var version = "1.0.0";
         var author = string.Empty;
         var description = string.Empty;
+        var permissions = new List<string>();
 
         if (val is ObjectInstance obj)
         {
@@ -417,6 +441,16 @@ public sealed class JsPluginRuntime : IPluginRuntime
 
             var rawDesc = ReadJsString(obj.Get("description"));
             if (!string.IsNullOrWhiteSpace(rawDesc)) description = rawDesc;
+
+            var rawPerms = obj.Get("permissions");
+            if (!IsNullOrUndef(rawPerms) && rawPerms.IsArray())
+            {
+                foreach (var p in rawPerms.AsArray())
+                {
+                    if (p.IsString())
+                        permissions.Add(p.AsString());
+                }
+            }
         }
 
         return new PluginManifest
@@ -426,6 +460,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
             Version = version,
             Author = author,
             Description = description,
+            Permissions = PluginPermissions.Normalize(permissions),
             RuntimeKind = PluginRuntimeKind.Js,
             SourcePath = fullPath,
             FileName = Path.GetFileName(fullPath),
@@ -573,6 +608,19 @@ public sealed class JsPluginRuntime : IPluginRuntime
         public IReadOnlyList<PluginProfileActionDefinition> ProfileActions => _profileActions;
         public bool SubscribesToLogReceived => _logReceivedHandlers.Count > 0;
 
+        private ClrFunction HostFn(string name, Func<JsValue, JsValue[], JsValue> body) =>
+            new(_engine, name, (thisObj, fnArgs) =>
+            {
+                try
+                {
+                    return body(thisObj, fnArgs);
+                }
+                catch (Exception ex) when (ex is not JavaScriptException and not JintException and not OperationCanceledException)
+                {
+                    throw new JavaScriptException(_engine.Intrinsics.Error, ex.Message);
+                }
+            });
+
         public JsObject BuildApiObject()
         {
             var api = new JsObject(_engine);
@@ -637,7 +685,6 @@ public sealed class JsPluginRuntime : IPluginRuntime
             api.Set("onSettingChanged", onSettingChangedFn);
             api.Set("onSettingButton", onSettingButtonFn);
 
-            // Also mirror under api.events for convenience
             var eventsObj = new JsObject(_engine);
             eventsObj.Set("onBeforeGameLaunch", onBeforeLaunchFn);
             eventsObj.Set("onGameLaunched", onGameLaunchedFn);
@@ -649,15 +696,16 @@ public sealed class JsPluginRuntime : IPluginRuntime
             eventsObj.Set("onSettingButton", onSettingButtonFn);
             api.Set("events", eventsObj);
 
-            api.Set("registerProfileAction", new ClrFunction(_engine, "registerProfileAction", (_, args) =>
+            var registerActionFn = new ClrFunction(_engine, "registerProfileAction", (_, args) =>
             {
                 RegisterProfileActionFromJs(args);
                 return JsValue.Undefined;
-            }));
+            });
+            api.Set("registerProfileAction", registerActionFn);
 
             // api.config
             var configObj = new JsObject(_engine);
-            configObj.Set("get", new ClrFunction(_engine, "get", (_, args) =>
+            configObj.Set("get", HostFn("get", (_, args) =>
             {
                 var arg0 = ArgAt(args, 0);
                 var key = arg0.IsString() ? arg0.AsString() : string.Empty;
@@ -669,7 +717,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
 
                 return args.Length > 1 ? ArgAt(args, 1) : JsValue.Undefined;
             }));
-            configObj.Set("set", new ClrFunction(_engine, "set", (_, args) =>
+            configObj.Set("set", HostFn("set", (_, args) =>
             {
                 var arg0 = ArgAt(args, 0);
                 var key = arg0.IsString() ? arg0.AsString() : string.Empty;
@@ -682,7 +730,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
                 _host.NotifyConfigUpdated(Manifest.Id, key, elem);
                 return JsValue.Undefined;
             }));
-            configObj.Set("getAll", new ClrFunction(_engine, "getAll", (_, _) =>
+            configObj.Set("getAll", HostFn("getAll", (_, _) =>
             {
                 var all = new JsObject(_engine);
                 foreach (var kv in _configData)
@@ -691,7 +739,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
             }));
             api.Set("config", configObj);
 
-            // api.launcher / api.profiles / api.account
+            // api.launcher / api.profiles / api.account / api.accounts
             var launcherObj = new JsObject(_engine);
             launcherObj.Set("version", _host.LauncherVersion);
             launcherObj.Set("pluginsDir", _host.PluginsDirectory);
@@ -735,8 +783,39 @@ public sealed class JsPluginRuntime : IPluginRuntime
             accountObj.Set("getActive", getActiveAccountFn);
             api.Set("account", accountObj);
 
-            // api.ui
+            // Elevated capability: accounts.manage
+            var accountsObj = new JsObject(_engine);
+            accountsObj.Set("list", HostFn("list", (_, _) =>
+                new JsArray(_engine, _host.ListAccounts().Select(ToJsAccountListObject).ToArray<JsValue>())));
+            accountsObj.Set("addOffline", HostFn("addOffline", (_, args) =>
+            {
+                var arg0 = ArgAt(args, 0);
+                var username = IsNullOrUndef(arg0) ? string.Empty : arg0.ToString();
+                return ToJsAccountListObject(_host.AddOfflineAccount(username));
+            }));
+            accountsObj.Set("setActive", HostFn("setActive", (_, args) =>
+            {
+                var arg0 = ArgAt(args, 0);
+                var target = IsNullOrUndef(arg0) ? string.Empty : arg0.ToString();
+                return ToJsBool(_host.SetActiveAccount(target));
+            }));
+            accountsObj.Set("removeOffline", HostFn("removeOffline", (_, args) =>
+            {
+                var arg0 = ArgAt(args, 0);
+                var target = IsNullOrUndef(arg0) ? string.Empty : arg0.ToString();
+                return ToJsBool(_host.RemoveOfflineAccount(target));
+            }));
+            api.Set("accounts", accountsObj);
+
+            // api.ui (base)
             var uiObj = new JsObject(_engine);
+            var copyTextFn = new ClrFunction(_engine, "copyText", (_, args) =>
+            {
+                var arg0 = ArgAt(args, 0);
+                var text = IsNullOrUndef(arg0) ? string.Empty : arg0.ToString();
+                _host.CopyTextToClipboard(text);
+                return JsValue.Undefined;
+            });
             uiObj.Set("showToast", new ClrFunction(_engine, "showToast", (_, args) =>
             {
                 var arg0 = ArgAt(args, 0);
@@ -753,13 +832,9 @@ public sealed class JsPluginRuntime : IPluginRuntime
                 _host.ShowDialog(title, msg);
                 return JsValue.Undefined;
             }));
-            uiObj.Set("copyText", new ClrFunction(_engine, "copyText", (_, args) =>
-            {
-                var arg0 = ArgAt(args, 0);
-                var text = IsNullOrUndef(arg0) ? string.Empty : arg0.ToString();
-                _host.CopyTextToClipboard(text);
-                return JsValue.Undefined;
-            }));
+            uiObj.Set("copyText", copyTextFn);
+            uiObj.Set("copyToClipboard", copyTextFn);
+            uiObj.Set("addProfileMenuItem", registerActionFn);
             api.Set("ui", uiObj);
 
             // api.log
@@ -784,15 +859,15 @@ public sealed class JsPluginRuntime : IPluginRuntime
             }));
             api.Set("log", logObj);
 
-            // api.http
+            // api.http (requires capability: network)
             var httpObj = new JsObject(_engine);
-            httpObj.Set("get", new ClrFunction(_engine, "get", (_, args) =>
+            httpObj.Set("get", HostFn("get", (_, args) =>
             {
                 var arg0 = ArgAt(args, 0);
                 var url = IsNullOrUndef(arg0) ? string.Empty : arg0.ToString();
                 return new JsString(_host.HttpGetText(url));
             }));
-            httpObj.Set("postJson", new ClrFunction(_engine, "postJson", (_, args) =>
+            httpObj.Set("postJson", HostFn("postJson", (_, args) =>
             {
                 var arg0 = ArgAt(args, 0);
                 var url = IsNullOrUndef(arg0) ? string.Empty : arg0.ToString();
@@ -804,26 +879,26 @@ public sealed class JsPluginRuntime : IPluginRuntime
             }));
             api.Set("http", httpObj);
 
-            // api.fs
+            // api.fs (base inside own plugin folder; fs.instances / fs.full enforced in host)
             var fsObj = new JsObject(_engine);
-            fsObj.Set("dataDir", new ClrFunction(_engine, "dataDir", (_, _) =>
+            fsObj.Set("dataDir", HostFn("dataDir", (_, _) =>
                 new JsString(_host.GetPluginDataDir(Manifest.Id))));
-            fsObj.Set("exists", new ClrFunction(_engine, "exists", (_, args) =>
+            fsObj.Set("exists", HostFn("exists", (_, args) =>
             {
                 var arg0 = ArgAt(args, 0);
                 return ToJsBool(_host.FileExists(IsNullOrUndef(arg0) ? string.Empty : arg0.ToString()));
             }));
-            fsObj.Set("dirExists", new ClrFunction(_engine, "dirExists", (_, args) =>
+            fsObj.Set("dirExists", HostFn("dirExists", (_, args) =>
             {
                 var arg0 = ArgAt(args, 0);
                 return ToJsBool(_host.DirectoryExists(IsNullOrUndef(arg0) ? string.Empty : arg0.ToString()));
             }));
-            fsObj.Set("readText", new ClrFunction(_engine, "readText", (_, args) =>
+            fsObj.Set("readText", HostFn("readText", (_, args) =>
             {
                 var arg0 = ArgAt(args, 0);
                 return new JsString(_host.ReadFileText(IsNullOrUndef(arg0) ? string.Empty : arg0.ToString()));
             }));
-            fsObj.Set("writeText", new ClrFunction(_engine, "writeText", (_, args) =>
+            fsObj.Set("writeText", HostFn("writeText", (_, args) =>
             {
                 var arg0 = ArgAt(args, 0);
                 var arg1 = ArgAt(args, 1);
@@ -832,13 +907,13 @@ public sealed class JsPluginRuntime : IPluginRuntime
                 _host.WriteFileText(path, content);
                 return JsValue.Undefined;
             }));
-            fsObj.Set("createDir", new ClrFunction(_engine, "createDir", (_, args) =>
+            fsObj.Set("createDir", HostFn("createDir", (_, args) =>
             {
                 var arg0 = ArgAt(args, 0);
                 _host.CreateDirectory(IsNullOrUndef(arg0) ? string.Empty : arg0.ToString());
                 return JsValue.Undefined;
             }));
-            fsObj.Set("copyDir", new ClrFunction(_engine, "copyDir", (_, args) =>
+            fsObj.Set("copyDir", HostFn("copyDir", (_, args) =>
             {
                 var arg0 = ArgAt(args, 0);
                 var arg1 = ArgAt(args, 1);
@@ -848,7 +923,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
                 _host.CopyDirectory(src, dst, overwrite);
                 return JsValue.Undefined;
             }));
-            fsObj.Set("zipDir", new ClrFunction(_engine, "zipDir", (_, args) =>
+            fsObj.Set("zipDir", HostFn("zipDir", (_, args) =>
             {
                 var arg0 = ArgAt(args, 0);
                 var arg1 = ArgAt(args, 1);
@@ -857,14 +932,14 @@ public sealed class JsPluginRuntime : IPluginRuntime
                 _host.ZipDirectory(src, zipPath);
                 return JsValue.Undefined;
             }));
-            fsObj.Set("listDir", new ClrFunction(_engine, "listDir", (_, args) =>
+            fsObj.Set("listDir", HostFn("listDir", (_, args) =>
             {
                 var arg0 = ArgAt(args, 0);
                 var path = IsNullOrUndef(arg0) ? string.Empty : arg0.ToString();
                 var entries = _host.ListDirectory(path).Select(e => (JsValue)new JsString(e)).ToArray();
                 return new JsArray(_engine, entries);
             }));
-            fsObj.Set("join", new ClrFunction(_engine, "join", (_, args) =>
+            fsObj.Set("join", HostFn("join", (_, args) =>
             {
                 var parts = args.Where(a => !IsNullOrUndef(a)).Select(a => a.ToString()).ToArray();
                 return parts.Length == 0 ? new JsString(string.Empty) : new JsString(Path.Combine(parts));
@@ -1123,6 +1198,16 @@ public sealed class JsPluginRuntime : IPluginRuntime
             obj.Set("path", info.Path);
             obj.Set("group", info.Group);
             obj.Set("isRunning", ToJsBool(info.IsRunning));
+            return obj;
+        }
+
+        private JsObject ToJsAccountListObject(PluginAccountListEntry acc)
+        {
+            var obj = new JsObject(_engine);
+            obj.Set("id", acc.Id);
+            obj.Set("username", acc.Username);
+            obj.Set("accountType", acc.AccountType);
+            obj.Set("isActive", ToJsBool(acc.IsActive));
             return obj;
         }
 

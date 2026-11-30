@@ -6,7 +6,8 @@ export const manifest = {
     name: "Copy Mod List",
     version: "1.0.0",
     author: "Zenith Community",
-    description: "Adds a profile context menu action that copies the profile's mods list to the clipboard."
+    description: "Adds a profile context menu action that copies the profile's mods list to the clipboard.",
+    permissions: ["fs.instances"]
 };
 
 export const settings = [

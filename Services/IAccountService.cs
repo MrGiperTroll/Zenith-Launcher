@@ -11,6 +11,7 @@ public interface IAccountService
     IReadOnlyList<AccountModel> GetAccounts();
     AccountModel? GetActiveAccount();
     void SetActiveAccount(string accountId);
+    AccountModel AddOfflineAccount(string username);
     Task<AccountModel> AddOfflineAccountAsync(string username);
     /// <summary>Silent refresh first; falls back to the system-browser login.</summary>
     Task<AccountModel> AuthenticateMicrosoftAsync(CancellationToken ct = default);

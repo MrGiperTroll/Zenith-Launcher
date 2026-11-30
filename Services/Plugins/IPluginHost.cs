@@ -5,6 +5,7 @@ namespace ZenithLauncher.Services.Plugins;
 
 /// <summary>
 /// Runtime-agnostic host API exposed to both JS plugins (Stage 1) and managed .NET plugins (Stage 2).
+/// Sensitive operations enforce capability permissions inside the C# host implementation.
 /// </summary>
 public interface IPluginHost
 {
@@ -19,6 +20,11 @@ public interface IPluginHost
     /// Returns only public metadata of the active account (username and account type; never tokens or secrets).
     /// </summary>
     PluginAccountInfo? GetActiveAccount();
+
+    IReadOnlyList<PluginAccountListEntry> ListAccounts();
+    PluginAccountListEntry AddOfflineAccount(string username);
+    bool SetActiveAccount(string idOrUsername);
+    bool RemoveOfflineAccount(string idOrUsername);
 
     void ShowToast(string message);
     void ShowDialog(string title, string message);

@@ -6,7 +6,8 @@ export const manifest = {
     name: "Auto World Backup",
     version: "1.0.0",
     author: "Zenith Community",
-    description: "Creates a snapshot of profile worlds (saves/) before launch or from the profile context menu."
+    description: "Creates a snapshot of profile worlds (saves/) before launch or from the profile context menu.",
+    permissions: ["fs.instances"]
 };
 
 export const settings = [

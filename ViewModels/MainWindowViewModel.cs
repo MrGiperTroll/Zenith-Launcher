@@ -739,6 +739,9 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty] private string _pluginTrustFileName = string.Empty;
     [ObservableProperty] private string _pluginTrustHash = string.Empty;
     [ObservableProperty] private bool _pluginTrustIsHashChanged;
+    [ObservableProperty] private bool _pluginTrustHasPermissions;
+    [ObservableProperty] private bool _pluginTrustHasNewPermissions;
+    public ObservableCollection<Services.Plugins.PluginTrustPermissionItem> PluginTrustPermissions { get; } = new();
     private TaskCompletionSource<bool>? _pendingPluginTrustTcs;
 
     [RelayCommand]
@@ -1103,6 +1106,11 @@ public partial class MainWindowViewModel : ViewModelBase
                 PluginTrustFileName = request.FileName;
                 PluginTrustHash = request.FileHash;
                 PluginTrustIsHashChanged = request.IsHashChanged;
+                PluginTrustHasNewPermissions = request.HasNewPermissions;
+                PluginTrustPermissions.Clear();
+                foreach (var perm in request.RequestedPermissions)
+                    PluginTrustPermissions.Add(new Services.Plugins.PluginTrustPermissionItem(perm));
+                PluginTrustHasPermissions = PluginTrustPermissions.Count > 0;
                 IsPluginTrustModalOpen = true;
             });
             return request.Completion.Task;
@@ -1120,6 +1128,7 @@ public partial class MainWindowViewModel : ViewModelBase
             showDialog: (title, msg) => ShowInfoDialog(title, msg),
             copyToClipboard: CopyPluginTextToClipboard,
             onConfigUpdated: (id, key, val) => PluginsManager.SyncExternalConfigUpdate(id, key, val),
+            onAccountsChanged: () => RefreshState(),
             getLauncherVersion: () => WindowTitle);
         PluginsManager.Initialize(pluginHost);
 

@@ -32,6 +32,7 @@ public static class ZenithPaths
     public static string WeatherAccumulationFilePath => Path.Combine(AppDataDir, "weather_accumulation.json");
     public static string PluginsDir => Path.Combine(AppDataDir, "plugins");
     public static string PluginsStateFilePath => Path.Combine(AppDataDir, "plugins_state.json");
+    public static string AccountsFilePath => Path.Combine(AppDataDir, "accounts.json");
 
     private static bool _configMigrated;
 

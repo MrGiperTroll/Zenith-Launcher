@@ -158,6 +158,19 @@
         <!-- Flyout / Popup surface resources -->
         <SolidColorBrush x:Key="FlyoutPresenterBackground" Color="#1E1E22"/>
         <SolidColorBrush x:Key="FlyoutPresenterBorderBrush" Color="#2A2A30"/>
+        <SolidColorBrush x:Key="MenuFlyoutPresenterBackground" Color="#1B1C20"/>
+        <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush" Color="#2E3038"/>
+        <Thickness x:Key="MenuFlyoutPresenterBorderThemeThickness">1</Thickness>
+        <Thickness x:Key="MenuFlyoutPresenterThemePadding">4</Thickness>
+        <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPointerOver" Color="#242731"/>
+        <SolidColorBrush x:Key="MenuFlyoutItemBackgroundPressed" Color="#2D3240"/>
+        <SolidColorBrush x:Key="MenuFlyoutSubItemBackgroundPointerOver" Color="#242731"/>
+        <SolidColorBrush x:Key="MenuFlyoutSubItemBackgroundPressed" Color="#2D3240"/>
+        <SolidColorBrush x:Key="MenuFlyoutItemForeground" Color="#EAEAEA"/>
+        <SolidColorBrush x:Key="MenuFlyoutItemForegroundPointerOver" Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="MenuFlyoutItemForegroundPressed" Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="MenuFlyoutSubItemChevron" Color="#8E929B"/>
+        <SolidColorBrush x:Key="MenuFlyoutSubItemChevronPointerOver" Color="#EAEAEA"/>
         <!-- ComboBox Theme Overrides (Bans white top line, light highlights, and bright borders) -->
         <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#1E1E22"/>
         <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush" Color="#2A2A30"/>

@@ -36,6 +36,72 @@ public enum PluginSettingKind
     Button
 }
 
+public enum PluginAuditOutcome
+{
+    Allowed,
+    Denied,
+    Filtered,
+    Error
+}
+
+public static class PluginPermissions
+{
+    public const string FsInstances = "fs.instances";
+    public const string FsFull = "fs.full";
+    public const string Network = "network";
+    public const string JvmAdvanced = "jvm.advanced";
+    public const string AccountsManage = "accounts.manage";
+
+    public static readonly IReadOnlyList<string> AllElevated =
+    [
+        FsInstances,
+        FsFull,
+        Network,
+        JvmAdvanced,
+        AccountsManage
+    ];
+
+    public static List<string> Normalize(IEnumerable<string>? rawPermissions)
+    {
+        var result = new List<string>();
+        if (rawPermissions == null)
+            return result;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in rawPermissions)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                continue;
+
+            var normalized = raw.Trim().ToLowerInvariant();
+            if (seen.Add(normalized))
+                result.Add(normalized);
+        }
+
+        return result;
+    }
+
+    public static string GetDisplayTitle(string permission) => permission switch
+    {
+        FsInstances => L10n.T("perm_fs_instances_title"),
+        FsFull => L10n.T("perm_fs_full_title"),
+        Network => L10n.T("perm_network_title"),
+        JvmAdvanced => L10n.T("perm_jvm_advanced_title"),
+        AccountsManage => L10n.T("perm_accounts_manage_title"),
+        _ => permission
+    };
+
+    public static string GetDescription(string permission) => permission switch
+    {
+        FsInstances => L10n.T("perm_fs_instances_desc"),
+        FsFull => L10n.T("perm_fs_full_desc"),
+        Network => L10n.T("perm_network_desc"),
+        JvmAdvanced => L10n.T("perm_jvm_advanced_desc"),
+        AccountsManage => L10n.T("perm_accounts_manage_desc"),
+        _ => L10n.T("perm_unknown_desc")
+    };
+}
+
 public sealed class PluginManifest
 {
     public string Id { get; init; } = string.Empty;
@@ -43,6 +109,7 @@ public sealed class PluginManifest
     public string Version { get; init; } = "1.0.0";
     public string Author { get; init; } = string.Empty;
     public string Description { get; init; } = string.Empty;
+    public List<string> Permissions { get; init; } = new();
     public PluginRuntimeKind RuntimeKind { get; init; } = PluginRuntimeKind.Js;
     public string SourcePath { get; init; } = string.Empty;
     public string FileName { get; init; } = string.Empty;
@@ -121,6 +188,14 @@ public sealed class PluginAccountInfo
     public string AccountType { get; init; } = string.Empty;
 }
 
+public sealed class PluginAccountListEntry
+{
+    public string Id { get; init; } = string.Empty;
+    public string Username { get; init; } = string.Empty;
+    public string AccountType { get; init; } = string.Empty;
+    public bool IsActive { get; init; }
+}
+
 public sealed class BeforeLaunchContext
 {
     public required InstanceModel Instance { get; init; }
@@ -152,12 +227,26 @@ public sealed class PluginStateEntry
     public bool Enabled { get; set; }
     public bool TrustAccepted { get; set; }
     public string AcceptedHash { get; set; } = string.Empty;
+    public List<string> GrantedPermissions { get; set; } = new();
+    public List<string> RequestedPermissions { get; set; } = new();
 }
 
 public sealed class PluginsStateStore
 {
-    public int SchemaVersion { get; set; } = 1;
+    public int SchemaVersion { get; set; } = 2;
     public Dictionary<string, PluginStateEntry> Plugins { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed class PluginTrustPermissionItem
+{
+    public PluginTrustPermissionItem(string permission)
+    {
+        Permission = permission;
+    }
+
+    public string Permission { get; }
+    public string Title => PluginPermissions.GetDisplayTitle(Permission);
+    public string Description => PluginPermissions.GetDescription(Permission);
 }
 
 public sealed class PluginTrustRequest
@@ -169,7 +258,79 @@ public sealed class PluginTrustRequest
     public required string FileHash { get; init; }
     public bool IsFileInstall { get; init; }
     public bool IsHashChanged { get; init; }
+    public bool HasNewPermissions { get; init; }
+    public IReadOnlyList<string> RequestedPermissions { get; init; } = Array.Empty<string>();
     public required TaskCompletionSource<bool> Completion { get; init; }
+}
+
+public sealed class PluginAuditEntry
+{
+    public PluginAuditEntry(DateTime timestamp, string action, string detail, PluginAuditOutcome outcome)
+    {
+        Timestamp = timestamp;
+        Action = action;
+        Detail = detail;
+        Outcome = outcome;
+    }
+
+    public DateTime Timestamp { get; }
+    public string TimeDisplay => Timestamp.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+    public string Action { get; }
+    public string Detail { get; }
+    public PluginAuditOutcome Outcome { get; }
+    public bool IsAlertOutcome => Outcome is PluginAuditOutcome.Denied or PluginAuditOutcome.Filtered or PluginAuditOutcome.Error;
+
+    public string OutcomeLabel => Outcome switch
+    {
+        PluginAuditOutcome.Allowed => L10n.T("audit_allowed"),
+        PluginAuditOutcome.Denied => L10n.T("audit_denied"),
+        PluginAuditOutcome.Filtered => L10n.T("audit_filtered"),
+        _ => L10n.T("audit_error")
+    };
+}
+
+public partial class PluginPermissionItem : ObservableObject
+{
+    private readonly Action<string, bool> _onChanged;
+    private bool _suppressNotify;
+
+    public PluginPermissionItem(string permission, bool isGranted, Action<string, bool> onChanged)
+    {
+        Permission = permission;
+        _isGranted = isGranted;
+        _onChanged = onChanged;
+    }
+
+    public string Permission { get; }
+    public string Title => PluginPermissions.GetDisplayTitle(Permission);
+    public string Description => PluginPermissions.GetDescription(Permission);
+
+    [ObservableProperty] private bool _isGranted;
+
+    partial void OnIsGrantedChanged(bool value)
+    {
+        if (!_suppressNotify)
+            _onChanged(Permission, value);
+    }
+
+    public void SetGrantedSilent(bool granted)
+    {
+        _suppressNotify = true;
+        try
+        {
+            IsGranted = granted;
+        }
+        finally
+        {
+            _suppressNotify = false;
+        }
+    }
+
+    public void RefreshText()
+    {
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(Description));
+    }
 }
 
 public sealed class PluginMetadataProbeResult
@@ -333,6 +494,8 @@ public partial class PluginSettingItem : ObservableObject
 
 public partial class PluginEntryViewModel : ObservableObject
 {
+    public const int MaxAuditEntries = 30;
+
     private readonly Func<string, bool, Task> _onToggleRequested;
     private readonly Action<string> _onRemoveRequested;
     private bool _suppressToggle;
@@ -359,18 +522,24 @@ public partial class PluginEntryViewModel : ObservableObject
 
     [ObservableProperty] private bool _isEnabled;
     [ObservableProperty] private bool _isExpanded;
+    [ObservableProperty] private bool _isAuditExpanded;
     [ObservableProperty] private bool _needsTrust;
     [ObservableProperty] private PluginLoadStatus _status = PluginLoadStatus.Disabled;
     [ObservableProperty] private string? _lastError;
 
     public ObservableCollection<PluginSettingItem> Settings { get; } = new();
+    public ObservableCollection<PluginPermissionItem> Permissions { get; } = new();
+    public ObservableCollection<PluginAuditEntry> AuditEntries { get; } = new();
 
     public string RuntimeLabel => RuntimeKind == PluginRuntimeKind.Js ? "JS" : ".DLL";
     public bool HasAuthor => !string.IsNullOrWhiteSpace(Author);
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
     public bool HasError => !string.IsNullOrWhiteSpace(LastError);
     public bool HasSettings => Settings.Count > 0;
-    public bool CanExpandSettings => IsEnabled && HasSettings && Status == PluginLoadStatus.Loaded;
+    public bool HasPermissions => Permissions.Count > 0;
+    public bool HasAuditEntries => AuditEntries.Count > 0;
+    public int AuditCount => AuditEntries.Count;
+    public bool CanExpandSettings => IsEnabled && Status == PluginLoadStatus.Loaded && (HasSettings || HasPermissions || HasAuditEntries);
     public bool IsErrorStatus => Status == PluginLoadStatus.Error;
     public bool IsLoadedStatus => Status == PluginLoadStatus.Loaded;
 
@@ -399,7 +568,10 @@ public partial class PluginEntryViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(CanExpandSettings));
         if (!value)
+        {
             IsExpanded = false;
+            IsAuditExpanded = false;
+        }
 
         if (!_suppressToggle)
             _ = _onToggleRequested(Id, value);
@@ -435,11 +607,40 @@ public partial class PluginEntryViewModel : ObservableObject
         }
     }
 
+    public void SyncAuditEntries(IReadOnlyList<PluginAuditEntry> entries)
+    {
+        AuditEntries.Clear();
+        for (int i = entries.Count - 1; i >= 0; i--)
+        {
+            AuditEntries.Add(entries[i]);
+        }
+
+        OnPropertyChanged(nameof(HasAuditEntries));
+        OnPropertyChanged(nameof(AuditCount));
+        OnPropertyChanged(nameof(CanExpandSettings));
+    }
+
+    public void AppendAuditEntry(PluginAuditEntry entry)
+    {
+        AuditEntries.Insert(0, entry);
+        while (AuditEntries.Count > MaxAuditEntries)
+            AuditEntries.RemoveAt(AuditEntries.Count - 1);
+
+        OnPropertyChanged(nameof(HasAuditEntries));
+        OnPropertyChanged(nameof(AuditCount));
+        OnPropertyChanged(nameof(CanExpandSettings));
+    }
+
     public void RefreshSettingsUiState()
     {
         OnPropertyChanged(nameof(HasSettings));
+        OnPropertyChanged(nameof(HasPermissions));
+        OnPropertyChanged(nameof(HasAuditEntries));
+        OnPropertyChanged(nameof(AuditCount));
         OnPropertyChanged(nameof(CanExpandSettings));
         OnPropertyChanged(nameof(StatusText));
+        foreach (var perm in Permissions)
+            perm.RefreshText();
     }
 
     [RelayCommand]
@@ -447,6 +648,13 @@ public partial class PluginEntryViewModel : ObservableObject
     {
         if (CanExpandSettings)
             IsExpanded = !IsExpanded;
+    }
+
+    [RelayCommand]
+    private void ToggleAuditExpand()
+    {
+        if (HasAuditEntries)
+            IsAuditExpanded = !IsAuditExpanded;
     }
 
     [RelayCommand]

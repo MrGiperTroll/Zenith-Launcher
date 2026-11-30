@@ -246,6 +246,21 @@ public static class ZenithTheme
         SetBrushColor(r, "ToggleSwitchKnobFillOn", Colors.White);
         SetBrushColor(r, "ToggleSwitchKnobFillOnPointerOver", Colors.White);
 
+        // Menu / ContextMenu / Submenu dynamic overrides
+        var cardAlt = Blend(card, surface, 0.45f);
+        var menuPressed = Blend(accent, surface, 0.18f);
+        SetBrushColor(r, "MenuFlyoutPresenterBackground", cardAlt);
+        SetBrushColor(r, "MenuFlyoutPresenterBorderBrush", borderStrong);
+        SetBrushColor(r, "MenuFlyoutItemBackgroundPointerOver", hoverTint);
+        SetBrushColor(r, "MenuFlyoutItemBackgroundPressed", menuPressed);
+        SetBrushColor(r, "MenuFlyoutSubItemBackgroundPointerOver", hoverTint);
+        SetBrushColor(r, "MenuFlyoutSubItemBackgroundPressed", menuPressed);
+        SetBrushColor(r, "MenuFlyoutItemForeground", textPrimary);
+        SetBrushColor(r, "MenuFlyoutItemForegroundPointerOver", textPrimary);
+        SetBrushColor(r, "MenuFlyoutItemForegroundPressed", textPrimary);
+        SetBrushColor(r, "MenuFlyoutSubItemChevron", textSecondary);
+        SetBrushColor(r, "MenuFlyoutSubItemChevronPointerOver", textPrimary);
+
         // Gradients
         r["AccentGradientStart"] = hover;
         r["AccentGradientMid"] = accent;

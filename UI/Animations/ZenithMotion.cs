@@ -54,6 +54,9 @@ public static class ZenithMotion
     public static readonly AttachedProperty<bool> RevealOnAttachProperty =
         AvaloniaProperty.RegisterAttached<Control, bool>("RevealOnAttach", typeof(ZenithMotion));
 
+    public static readonly AttachedProperty<bool> SubmenuPopupMotionProperty =
+        AvaloniaProperty.RegisterAttached<Popup, bool>("SubmenuPopupMotion", typeof(ZenithMotion));
+
     public static readonly AttachedProperty<MotionCategory> CategoryProperty =
         AvaloniaProperty.RegisterAttached<Control, MotionCategory>("Category", typeof(ZenithMotion), MotionCategory.Auto);
 
@@ -129,6 +132,7 @@ public static class ZenithMotion
         ToastOpenProperty.Changed.AddClassHandler<Control>((ctrl, e) =>
             HandleToastOpenChanged(ctrl, e.GetNewValue<bool>()));
         RevealOnAttachProperty.Changed.AddClassHandler<Control>(OnRevealOnAttachChanged);
+        SubmenuPopupMotionProperty.Changed.AddClassHandler<Popup>(OnSubmenuPopupMotionChanged);
     }
 
     public static bool GetModalOpen(Control control) => control.GetValue(ModalOpenProperty);
@@ -145,6 +149,10 @@ public static class ZenithMotion
     public static bool GetRevealOnAttach(Control control) => control.GetValue(RevealOnAttachProperty);
     public static void SetRevealOnAttach(Control control, bool value) =>
         control.SetValue(RevealOnAttachProperty, value);
+
+    public static bool GetSubmenuPopupMotion(Popup popup) => popup.GetValue(SubmenuPopupMotionProperty);
+    public static void SetSubmenuPopupMotion(Popup popup, bool value) =>
+        popup.SetValue(SubmenuPopupMotionProperty, value);
 
     public static MotionCategory GetCategory(Control control) => control.GetValue(CategoryProperty);
     public static void SetCategory(Control control, MotionCategory value) =>
@@ -1008,6 +1016,73 @@ public static class ZenithMotion
         if (sender is Control control && IsCategoryEnabled(MotionCategory.Popups))
         {
             AnimateEntrance(control, offsetX: 0, offsetY: -8, startScale: 0.95, startOpacity: 0.0, durationMs: 205, category: MotionCategory.Popups);
+        }
+    }
+
+    private static void OnSubmenuPopupMotionChanged(Popup popup, AvaloniaPropertyChangedEventArgs e)
+    {
+        popup.Opened -= OnSubmenuPopupOpened;
+        popup.Closed -= OnSubmenuPopupClosed;
+
+        if (e.GetNewValue<bool>())
+        {
+            ApplySubmenuPopupStyle(popup);
+            popup.Opened += OnSubmenuPopupOpened;
+            popup.Closed += OnSubmenuPopupClosed;
+        }
+    }
+
+    private static void ApplySubmenuPopupStyle(Popup popup)
+    {
+        popup.SetCurrentValue(Popup.HorizontalOffsetProperty, 6.0);
+        if (popup.Child is not Border border)
+            return;
+
+        border[!Border.BackgroundProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("CardAltBrush");
+        border[!Border.BorderBrushProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("BorderStrongBrush");
+        border[!TextBlock.FontFamilyProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("AppFontFamily");
+        border.SetCurrentValue(Border.BorderThicknessProperty, new Thickness(1));
+        border.SetCurrentValue(Border.CornerRadiusProperty, new CornerRadius(10));
+        border.SetCurrentValue(Border.PaddingProperty, new Thickness(4));
+        border.SetCurrentValue(Border.BoxShadowProperty, BoxShadows.Parse("0 10 28 0 #50000000"));
+
+        if (border.Child is ScrollViewer scrollViewer)
+        {
+            scrollViewer.SetCurrentValue(ScrollViewer.BackgroundProperty, Brushes.Transparent);
+            scrollViewer.SetCurrentValue(ScrollViewer.BorderThicknessProperty, new Thickness(0));
+        }
+    }
+
+    private static void OnSubmenuPopupOpened(object? sender, EventArgs e)
+    {
+        if (sender is not Popup { Child: Control target } popup)
+            return;
+
+        ApplySubmenuPopupStyle(popup);
+
+        if (!IsCategoryEnabled(MotionCategory.Popups))
+        {
+            var track = GetOrCreateTrack(target);
+            CancelPending(track);
+            SnapToRest(target, track);
+            return;
+        }
+
+        AnimateEntrance(
+            target,
+            offsetX: -6,
+            offsetY: 0,
+            startScale: 0.96,
+            startOpacity: 0.0,
+            durationMs: 135,
+            category: MotionCategory.Popups);
+    }
+
+    private static void OnSubmenuPopupClosed(object? sender, EventArgs e)
+    {
+        if (sender is Popup { Child: Control target } && Tracks.TryGetValue(target, out var track))
+        {
+            CancelPending(track);
         }
     }
 

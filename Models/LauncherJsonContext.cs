@@ -48,6 +48,7 @@ public sealed class AccountsStore
 [JsonSerializable(typeof(Dictionary<string, Dictionary<string, float[]>>))]
 [JsonSerializable(typeof(Dictionary<string, float[]>))]
 [JsonSerializable(typeof(float[]))]
+[JsonSerializable(typeof(List<string>))]
 [JsonSerializable(typeof(System.Text.Json.JsonElement))]
 [JsonSerializable(typeof(Dictionary<string, System.Text.Json.JsonElement>))]
 [JsonSerializable(typeof(ZenithLauncher.Services.Plugins.PluginStateEntry))]

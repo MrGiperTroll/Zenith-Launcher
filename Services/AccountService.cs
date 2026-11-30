@@ -26,7 +26,7 @@ public class AccountService : IAccountService
     {
         var baseDir = ZenithPaths.AppDataDir;
         Directory.CreateDirectory(baseDir);
-        _accountsFilePath = Path.Combine(baseDir, "accounts.json");
+        _accountsFilePath = ZenithPaths.AccountsFilePath;
         LoadAccounts();
     }
 
@@ -55,7 +55,7 @@ public class AccountService : IAccountService
         }
     }
 
-    public Task<AccountModel> AddOfflineAccountAsync(string username)
+    public AccountModel AddOfflineAccount(string username)
     {
         var account = new AccountModel
         {
@@ -70,8 +70,11 @@ public class AccountService : IAccountService
             _activeAccountId = account.Id;
             SaveAccountsLocked();
         }
-        return Task.FromResult(account);
+        return account;
     }
+
+    public Task<AccountModel> AddOfflineAccountAsync(string username) =>
+        Task.FromResult(AddOfflineAccount(username));
 
     public async Task<AccountModel> AuthenticateMicrosoftAsync(CancellationToken ct = default)
     {

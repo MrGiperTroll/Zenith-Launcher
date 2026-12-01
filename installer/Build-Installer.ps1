@@ -50,6 +50,16 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed (exit $LASTEXITCODE)" }
 } finally { Pop-Location }
 
+# Ensure PLUGINS_AI_GUIDE.md and ZenithLauncher.PluginApi.dll ship alongside the app binary
+$guideSrc = Join-Path $root 'PLUGINS_AI_GUIDE.md'
+if (-not (Test-Path -LiteralPath $guideSrc)) { throw "Missing PLUGINS_AI_GUIDE.md at $guideSrc" }
+Copy-Item -LiteralPath $guideSrc -Destination (Join-Path $publishDir 'PLUGINS_AI_GUIDE.md') -Force
+
+$pluginApiDll = Join-Path $root 'PluginApi\bin\Release\net10.0\ZenithLauncher.PluginApi.dll'
+if (Test-Path -LiteralPath $pluginApiDll) {
+    Copy-Item -LiteralPath $pluginApiDll -Destination (Join-Path $publishDir 'ZenithLauncher.PluginApi.dll') -Force
+}
+
 # --- 2. Compile the installer -------------------------------------------------
 Write-Host "`n[2/2] Compiling installer -> Output\ZenithLauncher_Setup_v$Version.exe`n" -ForegroundColor Cyan
 # ISCC uses its own working directory; run from the installer folder so relative

@@ -58,6 +58,8 @@ Name: "startmenu";  Description: "Create a &Start Menu shortcut"
 
 [Files]
 Source: "..\publish\win-x64-singlefile\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\PLUGINS_AI_GUIDE.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\PLUGINS_AI_GUIDE.md"; DestDir: "{userappdata}\.zenith\plugins"; Flags: ignoreversion
 
 [Icons]
 Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon; IconFilename: "{app}\{#MyAppExeName}"

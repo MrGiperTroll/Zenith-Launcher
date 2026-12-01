@@ -161,35 +161,6 @@
         <Style Selector="Button.pluginFilterChip:pressed">
             <Setter Property="RenderTransform" Value="none"/>
         </Style>
-        <Style Selector="Button.pluginInnerTab">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
-            <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="6"/>
-            <Setter Property="Padding" Value="10,5"/>
-            <Setter Property="FontSize" Value="11.5"/>
-            <Setter Property="FontWeight" Value="Medium"/>
-            <Setter Property="Cursor" Value="Hand"/>
-        </Style>
-        <Style Selector="Button.pluginInnerTab:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
-            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-        </Style>
-        <Style Selector="Button.pluginInnerTab.active">
-            <Setter Property="Background" Value="{DynamicResource AccentDimBrush}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}"/>
-            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-        </Style>
-        <Style Selector="Button.pluginInnerTab.active /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource AccentDimBrush}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}"/>
-            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-        </Style>
-        <Style Selector="Button.pluginInnerTab:pressed">
-            <Setter Property="RenderTransform" Value="none"/>
-        </Style>
         <Style Selector="ScrollBar">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
@@ -1434,39 +1405,62 @@
                     <!-- ========================================================= -->
                     <!-- TAB 5: PLUGINS (Beta)                                     -->
                     <!-- ========================================================= -->
-                    <StackPanel x:Name="TabPluginsPanel" Spacing="16" IsVisible="{Binding IsSettingsTabPlugins}"
+                    <StackPanel x:Name="TabPluginsPanel" Spacing="14" IsVisible="{Binding IsSettingsTabPlugins}"
                                 controls:SnowCollider.PageKey="Settings:Plugins" controls:SnowCollider.IsPageScope="True">
 
-                        <!-- Header, actions & calm risk notice -->
+                        <!-- Calm unified header & compact empty state -->
                         <Border Classes="settingsCard" IsVisible="{Binding IsSearchPluginsVisible}"
                                 controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="settings_card_plugins_header">
                             <StackPanel Spacing="14">
-                                <StackPanel Spacing="3">
-                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                        <TextBlock Classes="sectionHeaderTitle" Text="{l10n:Tr set_plugins}" FontFamily="{DynamicResource AppFontFamily}"/>
-                                        <Border Background="{DynamicResource ChipBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="4" Padding="6,1" VerticalAlignment="Center">
-                                            <TextBlock Text="{l10n:Tr plugins_beta_tag}" FontSize="10.5" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
-                                        </Border>
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14" VerticalAlignment="Center">
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <TextBlock Classes="sectionHeaderTitle" Text="{l10n:Tr set_plugins}" FontFamily="{DynamicResource AppFontFamily}"/>
+                                            <Border Background="{DynamicResource ChipBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="4" Padding="6,1" VerticalAlignment="Center">
+                                                <TextBlock Text="{l10n:Tr plugins_beta_tag}" FontSize="10.5" FontWeight="Medium" Foreground="{DynamicResource TextMutedBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock Classes="sectionHeaderDesc" Text="{l10n:Tr plugins_subtitle}" TextWrapping="Wrap" FontFamily="{DynamicResource AppFontFamily}"/>
                                     </StackPanel>
-                                    <TextBlock Classes="sectionHeaderDesc" Text="{l10n:Tr plugins_subtitle}" TextWrapping="Wrap" FontFamily="{DynamicResource AppFontFamily}"/>
+
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Button Classes="primaryBtn" Content="{l10n:Tr plugins_install_short}"
+                                                Command="{Binding InstallPluginFromFileCommand}"
+                                                IsVisible="{Binding HasPlugins}"
+                                                Height="32" Padding="14,0"/>
+                                        <Button Classes="subBtn" Command="{Binding OpenPluginsFolderCommand}"
+                                                ToolTip.Tip="{l10n:Tr plugins_open_folder_btn}"
+                                                Width="32" Height="32" Padding="0">
+                                            <PathIcon Data="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"
+                                                      Width="14" Height="14" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                        </Button>
+                                        <Button Classes="subBtn" Command="{Binding ReloadPluginsCommand}"
+                                                ToolTip.Tip="{l10n:Tr plugins_reload_btn}"
+                                                Width="32" Height="32" Padding="0">
+                                            <PathIcon Data="M17.65 6.35A7.958 7.958 0 0012 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0112 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"
+                                                      Width="14" Height="14" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+
+                                <!-- Single compact empty state inside the unified card -->
+                                <StackPanel Spacing="12" IsVisible="{Binding !HasPlugins}">
+                                    <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14" VerticalAlignment="Center">
+                                        <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                            <TextBlock Classes="itemTitle" Text="{l10n:Tr plugins_empty_title}" FontFamily="{DynamicResource AppFontFamily}"/>
+                                            <TextBlock Classes="itemDesc" Text="{l10n:Tr plugins_empty_hint_simple}" TextWrapping="Wrap" FontFamily="{DynamicResource AppFontFamily}"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Classes="primaryBtn" Content="{l10n:Tr plugins_install_plugin_cta}"
+                                                Command="{Binding InstallPluginFromFileCommand}"
+                                                Height="34" Padding="16,0" VerticalAlignment="Center"/>
+                                    </Grid>
                                 </StackPanel>
-
-                                <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
-
-                                <WrapPanel Orientation="Horizontal">
-                                    <Button Classes="primaryBtn" Content="{l10n:Tr plugins_install_btn}" Command="{Binding InstallPluginFromFileCommand}" Height="34" Padding="14,0" Margin="0,0,8,0"/>
-                                    <Button Classes="subBtn" Content="{l10n:Tr plugins_open_folder_btn}" Command="{Binding OpenPluginsFolderCommand}" Height="34" Padding="12,0" Margin="0,0,8,0"/>
-                                    <Button Classes="subBtn" Content="{l10n:Tr plugins_reload_btn}" Command="{Binding ReloadPluginsCommand}" Height="34" Padding="12,0"/>
-                                </WrapPanel>
-
-                                <Border Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="8" Padding="12,9">
-                                    <TextBlock Text="{l10n:Tr plugins_beta_warning}" TextWrapping="Wrap" FontSize="12" LineHeight="17" Foreground="{DynamicResource TextSecondaryBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
-                                </Border>
                             </StackPanel>
                         </Border>
 
-                        <!-- Search & Filter Toolbar (shown when plugins exist) -->
-                        <Border Classes="settingsCard" Padding="14,12" IsVisible="{Binding HasPlugins}"
+                        <!-- Search & Filter Toolbar (shown only when >= 5 plugins are installed) -->
+                        <Border Classes="settingsCard" Padding="14,10" IsVisible="{Binding ShowPluginSearchBar}"
                                 controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="settings_card_plugins_filters">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" VerticalAlignment="Center">
                                 <TextBox Grid.Column="0" Classes="darkInput"
@@ -1475,30 +1469,15 @@
                                          Height="34" FontSize="12.5" Padding="10,0"
                                          VerticalContentAlignment="Center"
                                          FontFamily="{DynamicResource AppFontFamily}"/>
-                                <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <Button Classes="pluginFilterChip" Classes.active="{Binding IsPluginFilterAll}"
                                             Command="{Binding SelectPluginFilterCommand}" CommandParameter="All"
-                                            Content="{l10n:Tr plugins_filter_all}" Margin="0,0,6,0"/>
+                                            Content="{l10n:Tr plugins_filter_all}"/>
                                     <Button Classes="pluginFilterChip" Classes.active="{Binding IsPluginFilterEnabled}"
                                             Command="{Binding SelectPluginFilterCommand}" CommandParameter="Enabled"
-                                            Content="{l10n:Tr plugins_filter_enabled}" Margin="0,0,6,0"/>
-                                    <Button Classes="pluginFilterChip" Classes.active="{Binding IsPluginFilterJs}"
-                                            Command="{Binding SelectPluginFilterCommand}" CommandParameter="Js"
-                                            Content="{l10n:Tr plugins_filter_js}" Margin="0,0,6,0"/>
-                                    <Button Classes="pluginFilterChip" Classes.active="{Binding IsPluginFilterDotNet}"
-                                            Command="{Binding SelectPluginFilterCommand}" CommandParameter="DotNet"
-                                            Content="{l10n:Tr plugins_filter_dotnet}"/>
-                                </WrapPanel>
+                                            Content="{l10n:Tr plugins_filter_enabled}"/>
+                                </StackPanel>
                             </Grid>
-                        </Border>
-
-                        <!-- Empty state: no plugins installed -->
-                        <Border Classes="settingsCard" IsVisible="{Binding !HasPlugins}"
-                                controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="settings_card_plugins_empty">
-                            <StackPanel Spacing="4">
-                                <TextBlock Classes="itemTitle" Text="{l10n:Tr plugins_empty_title}" FontFamily="{DynamicResource AppFontFamily}"/>
-                                <TextBlock Classes="itemDesc" Text="{l10n:Tr plugins_empty_desc}" TextWrapping="Wrap" FontFamily="{DynamicResource AppFontFamily}"/>
-                            </StackPanel>
                         </Border>
 
                         <!-- Filtered empty state -->
@@ -1514,24 +1493,18 @@
                         <ItemsControl ItemsSource="{Binding FilteredPlugins}" IsVisible="{Binding HasFilteredPlugins}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="plugins:PluginEntryViewModel">
-                                    <Border Classes="settingsCard" Margin="0,0,0,10" Padding="16,14">
+                                    <Border Classes="settingsCard" Margin="0,0,0,10" Padding="16,13">
                                         <StackPanel Spacing="0">
-                                            <!-- Scannable collapsed header -->
+                                            <!-- Clean card header -->
                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" VerticalAlignment="Center">
                                                 <Border Grid.Column="0" Background="Transparent" Cursor="Hand"
                                                         PointerPressed="OnPluginCardHeaderPointerPressed">
-                                                    <StackPanel Spacing="4" VerticalAlignment="Center">
+                                                    <StackPanel Spacing="3" VerticalAlignment="Center">
                                                         <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                             <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold"
                                                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                                                        Margin="0,0,8,0" VerticalAlignment="Center"
                                                                        FontFamily="{DynamicResource AppFontFamily}"/>
-                                                            <Border Background="{DynamicResource ChipBrush}" BorderBrush="{DynamicResource BorderDarkBrush}"
-                                                                    BorderThickness="1" CornerRadius="4" Padding="6,1" Margin="0,0,8,0" VerticalAlignment="Center">
-                                                                <TextBlock Text="{Binding RuntimeLabel}" FontSize="10" FontWeight="SemiBold"
-                                                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                                                           FontFamily="{DynamicResource AppFontFamily}"/>
-                                                            </Border>
                                                             <TextBlock Text="{Binding VersionAndAuthorDisplay}" FontSize="11.5"
                                                                        Foreground="{DynamicResource TextMutedBrush}"
                                                                        VerticalAlignment="Center"
@@ -1544,32 +1517,62 @@
                                                     </StackPanel>
                                                 </Border>
 
-                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                                     <Border IsVisible="{Binding IsErrorStatus}" Background="{DynamicResource DangerBgDeepBrush}"
                                                             BorderBrush="{DynamicResource DangerBrush}" BorderThickness="1"
-                                                            CornerRadius="4" Padding="7,2" VerticalAlignment="Center">
+                                                            CornerRadius="4" Padding="7,2" VerticalAlignment="Center" Margin="0,0,2,0">
                                                         <TextBlock Text="{Binding StatusText}" FontSize="10.5" FontWeight="SemiBold"
                                                                    Foreground="{DynamicResource DangerLightBrush}"
                                                                    FontFamily="{DynamicResource AppFontFamily}"/>
                                                     </Border>
-                                                    <Button Classes="subBtn" Content="{l10n:Tr plugins_trust_enable_btn}"
+
+                                                    <!-- Single activation control: Confirm OR ToggleSwitch -->
+                                                    <Button Classes="subBtn" Content="{l10n:Tr plugins_trust_confirm_short}"
                                                             Command="{Binding RequestEnableWithTrustCommand}"
-                                                            IsVisible="{Binding NeedsTrust}" Height="30" Padding="10,0"/>
+                                                            IsVisible="{Binding NeedsTrust}" Height="30" Padding="12,0"/>
                                                     <ToggleSwitch IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                                                                  IsVisible="{Binding !NeedsTrust}"
                                                                   OnContent="{x:Null}" OffContent="{x:Null}" VerticalAlignment="Center"/>
-                                                    <Button Classes="pluginChevronBtn" Command="{Binding ToggleExpandCommand}">
+
+                                                    <!-- Chevron only when plugin exposes settings or has an error -->
+                                                    <Button Classes="pluginChevronBtn" Command="{Binding ToggleExpandCommand}"
+                                                            IsVisible="{Binding CanExpandSettings}">
                                                         <Path Data="M 1 1 L 5 5 L 9 1" Width="10" Height="6" Stretch="Uniform"
                                                               Classes="expandChevron" Classes.expanded="{Binding IsExpanded}"
                                                               StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
                                                               VerticalAlignment="Center" HorizontalAlignment="Center"
                                                               zenith:ZenithMotion.ChevronExpanded="{Binding IsExpanded}"/>
                                                     </Button>
+
+                                                    <!-- Overflow menu: Details & Audit modal + Delete -->
+                                                    <Button Classes="rowActionBtn" Width="28" Height="28">
+                                                        <PathIcon Data="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"
+                                                                  Width="14" Height="14"/>
+                                                        <Button.Flyout>
+                                                            <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                                                <MenuItem Header="{l10n:Tr plugins_details_audit_menu}"
+                                                                          Command="{Binding $parent[views:LauncherSettingsView].((pages:LauncherSettingsViewModel)DataContext).OpenPluginDetailsCommand}"
+                                                                          CommandParameter="{Binding}">
+                                                                    <MenuItem.Icon>
+                                                                        <PathIcon Data="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z" Width="13" Height="13"/>
+                                                                    </MenuItem.Icon>
+                                                                </MenuItem>
+                                                                <MenuItem Header="{l10n:Tr plugins_delete_btn}"
+                                                                          Foreground="{DynamicResource DangerBrush}"
+                                                                          Command="{Binding RemoveCommand}">
+                                                                    <MenuItem.Icon>
+                                                                        <PathIcon Data="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" Width="13" Height="13" Foreground="{DynamicResource DangerBrush}"/>
+                                                                    </MenuItem.Icon>
+                                                                </MenuItem>
+                                                            </MenuFlyout>
+                                                        </Button.Flyout>
+                                                    </Button>
                                                 </StackPanel>
                                             </Grid>
 
-                                            <!-- Smoothly expanded details area -->
+                                            <!-- Expandable area: strictly error banner (if any) + plugin settings -->
                                             <Border zenith:ZenithMotion.ExpandOpen="{Binding IsExpanded}" Margin="0" Padding="0">
-                                                <StackPanel Spacing="12" Margin="0,12,0,0">
+                                                <StackPanel Spacing="10" Margin="0,12,0,0">
                                                     <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
 
                                                     <Border IsVisible="{Binding HasError}" Background="{DynamicResource DangerBgDeepBrush}"
@@ -1578,118 +1581,28 @@
                                                                    TextWrapping="Wrap" FontFamily="{DynamicResource AppFontFamily}"/>
                                                     </Border>
 
-                                                    <!-- Inner section switcher -->
-                                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                                        <Button Classes="pluginInnerTab" Classes.active="{Binding IsSectionSettings}"
-                                                                Command="{Binding SelectInnerSectionCommand}" CommandParameter="Settings"
-                                                                Content="{l10n:Tr plugins_tab_settings}"/>
-                                                        <Button Classes="pluginInnerTab" Classes.active="{Binding IsSectionPermissions}"
-                                                                IsVisible="{Binding ShowPermissionsSectionTab}"
-                                                                Command="{Binding SelectInnerSectionCommand}" CommandParameter="Permissions"
-                                                                Content="{l10n:Tr plugins_tab_permissions}"/>
-                                                        <Button Classes="pluginInnerTab" Classes.active="{Binding IsSectionAudit}"
-                                                                Command="{Binding SelectInnerSectionCommand}" CommandParameter="Audit"
-                                                                Content="{Binding AuditTabLabel}"/>
-                                                    </StackPanel>
+                                                    <ContentControl IsVisible="{Binding HasCustomSettingsView}" Content="{Binding CustomSettingsView}"/>
 
-                                                    <!-- Animated inner tab content host -->
-                                                    <Panel zenith:ZenithMotion.TabSwitchKey="{Binding ActiveInnerSection}" ClipToBounds="True">
-                                                        <!-- Section 1: Settings -->
-                                                        <StackPanel IsVisible="{Binding IsSectionSettings}" Spacing="10">
-                                                            <ContentControl IsVisible="{Binding HasCustomSettingsView}" Content="{Binding CustomSettingsView}"/>
+                                                    <ItemsControl IsVisible="{Binding HasSettings}" ItemsSource="{Binding Settings}">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate x:DataType="plugins:PluginSettingItem">
+                                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14" Margin="0,4" VerticalAlignment="Center">
+                                                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                                                        <TextBlock Classes="itemTitle" Text="{Binding Title}" FontFamily="{DynamicResource AppFontFamily}"/>
+                                                                        <TextBlock Classes="itemDesc" Text="{Binding Description}" IsVisible="{Binding HasDescription}" TextWrapping="Wrap" FontFamily="{DynamicResource AppFontFamily}"/>
+                                                                    </StackPanel>
 
-                                                            <ItemsControl IsVisible="{Binding HasSettings}" ItemsSource="{Binding Settings}">
-                                                                <ItemsControl.ItemTemplate>
-                                                                    <DataTemplate x:DataType="plugins:PluginSettingItem">
-                                                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14" Margin="0,4" VerticalAlignment="Center">
-                                                                            <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
-                                                                                <TextBlock Classes="itemTitle" Text="{Binding Title}" FontFamily="{DynamicResource AppFontFamily}"/>
-                                                                                <TextBlock Classes="itemDesc" Text="{Binding Description}" IsVisible="{Binding HasDescription}" TextWrapping="Wrap" FontFamily="{DynamicResource AppFontFamily}"/>
-                                                                            </StackPanel>
-
-                                                                            <Panel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-                                                                                <ToggleSwitch IsVisible="{Binding IsBool}" IsChecked="{Binding BoolValue, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" VerticalAlignment="Center"/>
-                                                                                <TextBox IsVisible="{Binding IsString}" Classes="darkInput" Text="{Binding StringValue, Mode=TwoWay}" Width="240" Height="32" FontSize="12" VerticalContentAlignment="Center" FontFamily="{DynamicResource AppFontFamily}"/>
-                                                                                <NumericUpDown IsVisible="{Binding IsNumber}" Value="{Binding NumberValue, Mode=TwoWay}" Minimum="{Binding MinDecimal}" Maximum="{Binding MaxDecimal}" Increment="{Binding StepDecimal}" Width="140" Height="32" FontSize="12" Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" Foreground="{DynamicResource TextPrimaryBrush}" CornerRadius="6" VerticalAlignment="Center" FontFamily="{DynamicResource AppFontFamily}"/>
-                                                                                <ComboBox IsVisible="{Binding IsSelect}" Classes="darkCombo" ItemsSource="{Binding Options}" SelectedItem="{Binding SelectedOption, Mode=TwoWay}" Width="220" Height="32" FontSize="12" VerticalAlignment="Center"/>
-                                                                                <Button IsVisible="{Binding IsButton}" Classes="subBtn" Content="{Binding ButtonText}" Command="{Binding TriggerButtonCommand}" Height="32" Padding="12,0"/>
-                                                                            </Panel>
-                                                                        </Grid>
-                                                                    </DataTemplate>
-                                                                </ItemsControl.ItemTemplate>
-                                                            </ItemsControl>
-
-                                                            <TextBlock IsVisible="{Binding ShowNoSettingsPlaceholder}" Text="{l10n:Tr plugins_no_settings_desc}"
-                                                                       FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
-                                                                       FontFamily="{DynamicResource AppFontFamily}"/>
-                                                        </StackPanel>
-
-                                                        <!-- Section 2: Permissions (JS only) -->
-                                                        <StackPanel IsVisible="{Binding IsSectionPermissions}" Spacing="8">
-                                                            <ItemsControl IsVisible="{Binding HasPermissions}" ItemsSource="{Binding Permissions}">
-                                                                <ItemsControl.ItemTemplate>
-                                                                    <DataTemplate x:DataType="plugins:PluginPermissionItem">
-                                                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14" Margin="0,3" VerticalAlignment="Center">
-                                                                            <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
-                                                                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                                                                    <TextBlock Classes="itemTitle" Text="{Binding Title}" FontSize="12.5" FontFamily="{DynamicResource AppFontFamily}"/>
-                                                                                    <TextBlock Text="{Binding Permission}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" FontFamily="Consolas, Cascadia Code, Courier New" VerticalAlignment="Center"/>
-                                                                                </StackPanel>
-                                                                                <TextBlock Classes="itemDesc" Text="{Binding Description}" TextWrapping="Wrap" FontFamily="{DynamicResource AppFontFamily}"/>
-                                                                            </StackPanel>
-                                                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding IsGranted, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" VerticalAlignment="Center"/>
-                                                                        </Grid>
-                                                                    </DataTemplate>
-                                                                </ItemsControl.ItemTemplate>
-                                                            </ItemsControl>
-
-                                                            <TextBlock IsVisible="{Binding ShowNoJsPermissionsPlaceholder}" Text="{l10n:Tr plugins_perms_none_js}"
-                                                                       FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
-                                                                       FontFamily="{DynamicResource AppFontFamily}"/>
-                                                        </StackPanel>
-
-                                                        <!-- Section 3: Audit -->
-                                                        <StackPanel IsVisible="{Binding IsSectionAudit}" Spacing="8">
-                                                            <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding HasAuditEntries}" VerticalAlignment="Center">
-                                                                <TextBlock Grid.Column="0" Classes="itemTitle" Text="{l10n:Tr plugins_audit_section}" VerticalAlignment="Center" FontFamily="{DynamicResource AppFontFamily}"/>
-                                                                <Button Grid.Column="1" Classes="subBtn" Content="{l10n:Tr plugins_audit_clear}"
-                                                                        Command="{Binding ClearAuditLogCommand}" Height="28" Padding="10,0"/>
-                                                            </Grid>
-
-                                                            <TextBlock IsVisible="{Binding !HasAuditEntries}" Text="{l10n:Tr plugins_audit_empty}"
-                                                                       FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
-                                                                       FontFamily="{DynamicResource AppFontFamily}"/>
-
-                                                            <Border IsVisible="{Binding HasAuditEntries}" Background="{DynamicResource PanelBrush}"
-                                                                    BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="6" Padding="10,8">
-                                                                <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto">
-                                                                    <ItemsControl ItemsSource="{Binding AuditEntries}">
-                                                                        <ItemsControl.ItemTemplate>
-                                                                            <DataTemplate x:DataType="plugins:PluginAuditEntry">
-                                                                                <Grid ColumnDefinitions="Auto,Auto,Auto,*" ColumnSpacing="8" Margin="0,2">
-                                                                                    <TextBlock Grid.Column="0" Text="{Binding TimeDisplay}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" FontFeatures="+tnum" FontFamily="Consolas, Cascadia Code, Courier New" VerticalAlignment="Top"/>
-                                                                                    <TextBlock Grid.Column="1" Text="{Binding OutcomeLabel}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" FontFamily="{DynamicResource AppFontFamily}" VerticalAlignment="Top"/>
-                                                                                    <TextBlock Grid.Column="2" Text="{Binding Action}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" FontFamily="Consolas, Cascadia Code, Courier New" VerticalAlignment="Top"/>
-                                                                                    <TextBlock Grid.Column="3" Text="{Binding Detail}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" FontFamily="{DynamicResource AppFontFamily}" VerticalAlignment="Top"/>
-                                                                                </Grid>
-                                                                            </DataTemplate>
-                                                                        </ItemsControl.ItemTemplate>
-                                                                    </ItemsControl>
-                                                                </ScrollViewer>
-                                                            </Border>
-                                                        </StackPanel>
-                                                    </Panel>
-
-                                                    <!-- Separated card footer -->
-                                                    <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
-                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" VerticalAlignment="Center">
-                                                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                            <TextBlock Text="{Binding FileName}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" FontFamily="Consolas, Cascadia Code, Courier New" VerticalAlignment="Center"/>
-                                                            <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" FontFamily="{DynamicResource AppFontFamily}"/>
-                                                        </StackPanel>
-                                                        <Button Grid.Column="1" Classes="dangerBtn" Content="{l10n:Tr btn_delete}"
-                                                                Command="{Binding RemoveCommand}" Height="30" Padding="12,0"/>
-                                                    </Grid>
+                                                                    <Panel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                                                        <ToggleSwitch IsVisible="{Binding IsBool}" IsChecked="{Binding BoolValue, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" VerticalAlignment="Center"/>
+                                                                        <TextBox IsVisible="{Binding IsString}" Classes="darkInput" Text="{Binding StringValue, Mode=TwoWay}" Width="240" Height="32" FontSize="12" VerticalContentAlignment="Center" FontFamily="{DynamicResource AppFontFamily}"/>
+                                                                        <NumericUpDown IsVisible="{Binding IsNumber}" Value="{Binding NumberValue, Mode=TwoWay}" Minimum="{Binding MinDecimal}" Maximum="{Binding MaxDecimal}" Increment="{Binding StepDecimal}" Width="140" Height="32" FontSize="12" Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" Foreground="{DynamicResource TextPrimaryBrush}" CornerRadius="6" VerticalAlignment="Center" FontFamily="{DynamicResource AppFontFamily}"/>
+                                                                        <ComboBox IsVisible="{Binding IsSelect}" Classes="darkCombo" ItemsSource="{Binding Options}" SelectedItem="{Binding SelectedOption, Mode=TwoWay}" Width="220" Height="32" FontSize="12" VerticalAlignment="Center"/>
+                                                                        <Button IsVisible="{Binding IsButton}" Classes="subBtn" Content="{Binding ButtonText}" Command="{Binding TriggerButtonCommand}" Height="32" Padding="12,0"/>
+                                                                    </Panel>
+                                                                </Grid>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
                                                 </StackPanel>
                                             </Border>
                                         </StackPanel>

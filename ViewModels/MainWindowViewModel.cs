@@ -739,12 +739,19 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty] private string _pluginTrustName = string.Empty;
     [ObservableProperty] private string _pluginTrustFileName = string.Empty;
     [ObservableProperty] private string _pluginTrustHash = string.Empty;
+    [ObservableProperty] private string _pluginTrustBatchDisplay = string.Empty;
+    [ObservableProperty] private string _pluginTrustRawPermissionsText = string.Empty;
+    [ObservableProperty] private bool _hasPluginTrustBatch;
+    [ObservableProperty] private bool _isPluginTrustDetailsExpanded;
     [ObservableProperty] private bool _pluginTrustIsHashChanged;
     [ObservableProperty] private bool _pluginTrustHasPermissions;
     [ObservableProperty] private bool _pluginTrustHasNewPermissions;
     [ObservableProperty] private bool _pluginTrustIsManagedDll;
     public ObservableCollection<Services.Plugins.PluginTrustPermissionItem> PluginTrustPermissions { get; } = new();
     private TaskCompletionSource<bool>? _pendingPluginTrustTcs;
+
+    [ObservableProperty] private bool _isPluginDetailsModalOpen;
+    [ObservableProperty] private Services.Plugins.PluginEntryViewModel? _inspectedPlugin;
 
     public ObservableCollection<Services.Plugins.PluginSidebarPageItem> PluginSidebarPages => PluginsManager.SidebarPages;
     public ObservableCollection<Services.Plugins.PluginHomeWidgetItem> PluginTopHomeWidgets => PluginsManager.TopHomeWidgets;
@@ -804,6 +811,38 @@ public partial class MainWindowViewModel : ViewModelBase
         OnPropertyChanged(nameof(HasPluginBottomHomeWidgets));
         OnPropertyChanged(nameof(HasPluginOverlays));
         SyncActivePluginSidebarPage();
+    }
+
+    [RelayCommand]
+    public void TogglePluginTrustDetails()
+    {
+        IsPluginTrustDetailsExpanded = !IsPluginTrustDetailsExpanded;
+    }
+
+    [RelayCommand]
+    public void OpenPluginDetails(Services.Plugins.PluginEntryViewModel? plugin)
+    {
+        if (plugin == null)
+            return;
+
+        InspectedPlugin = plugin;
+        IsPluginDetailsModalOpen = true;
+    }
+
+    [RelayCommand]
+    public void ClosePluginDetails()
+    {
+        IsPluginDetailsModalOpen = false;
+        InspectedPlugin = null;
+    }
+
+    [RelayCommand]
+    public void RemoveInspectedPlugin()
+    {
+        var plugin = InspectedPlugin;
+        ClosePluginDetails();
+        if (plugin != null)
+            PluginsManager.RemovePlugin(plugin.Id);
     }
 
     [RelayCommand]
@@ -1167,6 +1206,8 @@ public partial class MainWindowViewModel : ViewModelBase
                 PluginTrustName = string.IsNullOrWhiteSpace(request.DisplayName) ? request.PluginId : request.DisplayName;
                 PluginTrustFileName = request.FileName;
                 PluginTrustHash = request.FileHash;
+                HasPluginTrustBatch = request.BatchTotal > 1;
+                PluginTrustBatchDisplay = request.BatchTotal > 1 ? $"{request.BatchIndex} / {request.BatchTotal}" : string.Empty;
                 PluginTrustIsHashChanged = request.IsHashChanged;
                 PluginTrustHasNewPermissions = request.HasNewPermissions;
                 PluginTrustIsManagedDll = request.RuntimeKind == Services.Plugins.PluginRuntimeKind.ManagedDll;
@@ -1174,6 +1215,10 @@ public partial class MainWindowViewModel : ViewModelBase
                 foreach (var perm in request.RequestedPermissions)
                     PluginTrustPermissions.Add(new Services.Plugins.PluginTrustPermissionItem(perm));
                 PluginTrustHasPermissions = PluginTrustPermissions.Count > 0;
+                PluginTrustRawPermissionsText = PluginTrustHasPermissions
+                    ? string.Join(", ", request.RequestedPermissions)
+                    : string.Empty;
+                IsPluginTrustDetailsExpanded = false;
                 IsPluginTrustModalOpen = true;
             });
             return request.Completion.Task;
@@ -1192,6 +1237,17 @@ public partial class MainWindowViewModel : ViewModelBase
                 OnPropertyChanged(nameof(HasPluginOverlays));
         };
         PluginsManager.UiSlotsChanged += OnPluginUiSlotsChanged;
+        PluginsManager.Plugins.CollectionChanged += (_, _) =>
+        {
+            if (IsPluginDetailsModalOpen && InspectedPlugin != null)
+            {
+                var updated = PluginsManager.Plugins.FirstOrDefault(p => string.Equals(p.Id, InspectedPlugin.Id, StringComparison.OrdinalIgnoreCase));
+                if (updated == null)
+                    ClosePluginDetails();
+                else if (!ReferenceEquals(updated, InspectedPlugin))
+                    InspectedPlugin = updated;
+            }
+        };
 
         var pluginHost = new Services.Plugins.PluginHostBridge(
             _instanceService,
@@ -1343,6 +1399,8 @@ public partial class MainWindowViewModel : ViewModelBase
         {
 
             PluginsManager = PluginsManager,
+
+            OpenPluginDetailsRequested = plugin => OpenPluginDetails(plugin),
 
             SaveConfigRequested = () =>
             {
@@ -2537,6 +2595,9 @@ public partial class MainWindowViewModel : ViewModelBase
 
         if (IsPluginTrustModalOpen)
             CancelPluginTrust();
+
+        if (IsPluginDetailsModalOpen)
+            ClosePluginDetails();
 
         IsCloneDialogOpen = false;
 

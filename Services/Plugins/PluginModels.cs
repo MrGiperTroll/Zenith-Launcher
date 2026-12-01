@@ -209,6 +209,8 @@ public sealed class PluginTrustRequest
     public bool IsHashChanged { get; init; }
     public bool HasNewPermissions { get; init; }
     public IReadOnlyList<string> RequestedPermissions { get; init; } = Array.Empty<string>();
+    public int BatchIndex { get; init; } = 1;
+    public int BatchTotal { get; init; } = 1;
     public required TaskCompletionSource<bool> Completion { get; init; }
 }
 
@@ -480,7 +482,6 @@ public partial class PluginEntryViewModel : ObservableObject
     [ObservableProperty] private bool _needsTrust;
     [ObservableProperty] private PluginLoadStatus _status = PluginLoadStatus.Disabled;
     [ObservableProperty] private string? _lastError;
-    [ObservableProperty] private string _activeInnerSection = "Settings";
     [ObservableProperty] private Control? _customSettingsView;
 
     public ObservableCollection<PluginSettingItem> Settings { get; } = new();
@@ -489,6 +490,7 @@ public partial class PluginEntryViewModel : ObservableObject
 
     public string RuntimeKindKey => RuntimeKind == PluginRuntimeKind.Js ? "js" : "dotnet";
     public string RuntimeLabel => RuntimeKind == PluginRuntimeKind.Js ? "JS" : ".NET";
+    public string RuntimeDisplayName => RuntimeKind == PluginRuntimeKind.Js ? "JavaScript (.js)" : ".NET (.dll)";
     public bool IsJsPlugin => RuntimeKind == PluginRuntimeKind.Js;
     public bool IsManagedDll => RuntimeKind == PluginRuntimeKind.ManagedDll;
     public bool HasAuthor => !string.IsNullOrWhiteSpace(Author);
@@ -503,21 +505,12 @@ public partial class PluginEntryViewModel : ObservableObject
     public bool ShowNoJsPermissionsPlaceholder => IsJsPlugin && !HasPermissions;
     public bool HasAuditEntries => AuditEntries.Count > 0;
     public int AuditCount => AuditEntries.Count;
-    public bool CanExpandSettings => true;
+    public bool CanExpandSettings => HasDeclarativeOrCustomSettings || HasError;
     public bool IsErrorStatus => Status == PluginLoadStatus.Error;
     public bool IsLoadedStatus => Status == PluginLoadStatus.Loaded;
 
-    public bool IsSectionSettings => ActiveInnerSection == "Settings";
-    public bool IsSectionPermissions => ActiveInnerSection == "Permissions";
-    public bool IsSectionAudit => ActiveInnerSection == "Audit";
-
     public string VersionAndAuthorDisplay =>
         HasAuthor ? $"{Version} · {Author}" : Version;
-
-    public string AuditTabLabel =>
-        HasAuditEntries
-            ? $"{L10n.T("plugins_tab_audit")} ({AuditCount})"
-            : L10n.T("plugins_tab_audit");
 
     public string StatusText => Status switch
     {
@@ -535,25 +528,21 @@ public partial class PluginEntryViewModel : ObservableObject
         OnPropertyChanged(nameof(VersionAndAuthorDisplay));
     }
     partial void OnDescriptionChanged(string value) => OnPropertyChanged(nameof(HasDescription));
-    partial void OnLastErrorChanged(string? value) => OnPropertyChanged(nameof(HasError));
+    partial void OnLastErrorChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasError));
+        OnPropertyChanged(nameof(CanExpandSettings));
+        if (!CanExpandSettings && IsExpanded)
+            IsExpanded = false;
+    }
     partial void OnCustomSettingsViewChanged(Control? value)
     {
         OnPropertyChanged(nameof(HasCustomSettingsView));
         OnPropertyChanged(nameof(HasDeclarativeOrCustomSettings));
         OnPropertyChanged(nameof(ShowNoSettingsPlaceholder));
-    }
-
-    partial void OnActiveInnerSectionChanged(string value)
-    {
-        if (IsManagedDll && string.Equals(value, "Permissions", StringComparison.Ordinal))
-        {
-            ActiveInnerSection = "Settings";
-            return;
-        }
-
-        OnPropertyChanged(nameof(IsSectionSettings));
-        OnPropertyChanged(nameof(IsSectionPermissions));
-        OnPropertyChanged(nameof(IsSectionAudit));
+        OnPropertyChanged(nameof(CanExpandSettings));
+        if (!CanExpandSettings && IsExpanded)
+            IsExpanded = false;
     }
 
     partial void OnStatusChanged(PluginLoadStatus value)
@@ -567,9 +556,6 @@ public partial class PluginEntryViewModel : ObservableObject
     partial void OnIsEnabledChanged(bool value)
     {
         OnPropertyChanged(nameof(CanExpandSettings));
-        if (!value)
-            IsExpanded = false;
-
         _onFilterStateInvalidated?.Invoke();
 
         if (!_suppressToggle)
@@ -612,14 +598,13 @@ public partial class PluginEntryViewModel : ObservableObject
         FileHash = manifest.FileHash;
         RuntimeKind = manifest.RuntimeKind;
         OnPropertyChanged(nameof(RuntimeLabel));
+        OnPropertyChanged(nameof(RuntimeDisplayName));
         OnPropertyChanged(nameof(RuntimeKindKey));
         OnPropertyChanged(nameof(IsJsPlugin));
         OnPropertyChanged(nameof(IsManagedDll));
         OnPropertyChanged(nameof(ShowPermissionsSectionTab));
         OnPropertyChanged(nameof(VersionAndAuthorDisplay));
         OnPropertyChanged(nameof(ShowNoJsPermissionsPlaceholder));
-        if (IsManagedDll && IsSectionPermissions)
-            ActiveInnerSection = "Settings";
     }
 
     public void SetEnabledSilent(bool enabled)
@@ -648,8 +633,6 @@ public partial class PluginEntryViewModel : ObservableObject
 
         OnPropertyChanged(nameof(HasAuditEntries));
         OnPropertyChanged(nameof(AuditCount));
-        OnPropertyChanged(nameof(AuditTabLabel));
-        OnPropertyChanged(nameof(CanExpandSettings));
     }
 
     public void AppendAuditEntry(PluginAuditEntry entry)
@@ -660,8 +643,6 @@ public partial class PluginEntryViewModel : ObservableObject
 
         OnPropertyChanged(nameof(HasAuditEntries));
         OnPropertyChanged(nameof(AuditCount));
-        OnPropertyChanged(nameof(AuditTabLabel));
-        OnPropertyChanged(nameof(CanExpandSettings));
     }
 
     public void RefreshSettingsUiState()
@@ -674,21 +655,19 @@ public partial class PluginEntryViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowNoJsPermissionsPlaceholder));
         OnPropertyChanged(nameof(HasAuditEntries));
         OnPropertyChanged(nameof(AuditCount));
-        OnPropertyChanged(nameof(AuditTabLabel));
         OnPropertyChanged(nameof(CanExpandSettings));
         OnPropertyChanged(nameof(StatusText));
+        if (!CanExpandSettings && IsExpanded)
+            IsExpanded = false;
         foreach (var perm in Permissions)
             perm.RefreshText();
     }
 
     [RelayCommand]
-    private void ToggleExpand() => IsExpanded = !IsExpanded;
-
-    [RelayCommand]
-    private void SelectInnerSection(string section)
+    private void ToggleExpand()
     {
-        if (!string.IsNullOrWhiteSpace(section))
-            ActiveInnerSection = section;
+        if (CanExpandSettings)
+            IsExpanded = !IsExpanded;
     }
 
     [RelayCommand]

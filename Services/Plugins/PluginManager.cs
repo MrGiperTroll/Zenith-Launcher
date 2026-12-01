@@ -225,62 +225,113 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         if (string.IsNullOrWhiteSpace(sourceFilePath) || !File.Exists(sourceFilePath))
             return false;
 
-        var fullSource = Path.GetFullPath(sourceFilePath);
-        var runtime = _runtimes.FirstOrDefault(r => r.CanHandle(fullSource));
-        if (runtime == null)
+        return await InstallMultipleFromFilesAsync([sourceFilePath]) > 0;
+    }
+
+    public async Task<int> InstallMultipleFromFilesAsync(IReadOnlyList<string> sourceFilePaths)
+    {
+        EnsureHost();
+        if (sourceFilePaths == null || sourceFilePaths.Count == 0)
+            return 0;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var validCandidates = new List<(string FullPath, IPluginRuntime Runtime)>();
+        int unsupportedCount = 0;
+
+        foreach (var rawPath in sourceFilePaths)
         {
-            _host!.ShowToast(L10n.T("plugins_unsupported_file"));
-            return false;
-        }
+            if (string.IsNullOrWhiteSpace(rawPath) || !File.Exists(rawPath))
+                continue;
 
-        // Probe statically without executing untrusted JS or loading untrusted .NET assemblies!
-        var probe = runtime.ProbeMetadata(fullSource);
-        var manifest = probe.Manifest;
-        var requestedPerms = PluginPermissions.Normalize(manifest.Permissions);
+            var fullSource = Path.GetFullPath(rawPath);
+            if (!seen.Add(fullSource))
+                continue;
 
-        var accepted = await RequestTrustAsync(
-            manifest.Id,
-            manifest.Name,
-            manifest.FileName,
-            fullSource,
-            manifest.FileHash,
-            manifest.RuntimeKind,
-            isFileInstall: true,
-            isHashChanged: false,
-            hasNewPermissions: requestedPerms.Count > 0,
-            requestedPermissions: requestedPerms);
-
-        if (!accepted)
-            return false;
-
-        Directory.CreateDirectory(ZenithPaths.PluginsDir);
-        var destPath = Path.Combine(ZenithPaths.PluginsDir, manifest.FileName);
-        if (!string.Equals(fullSource, Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase))
-        {
-            File.Copy(fullSource, destPath, overwrite: true);
-            CopySidecarFilesIfManaged(fullSource, destPath, manifest.RuntimeKind);
-        }
-
-        var installedHash = JsPluginRuntime.ComputeFileSha256(destPath);
-        lock (_stateLock)
-        {
-            _stateStore = LoadStateStore();
-            _stateStore.Plugins[manifest.Id] = new PluginStateEntry
+            var runtime = _runtimes.FirstOrDefault(r => r.CanHandle(fullSource));
+            if (runtime == null)
             {
-                Id = manifest.Id,
-                FileName = manifest.FileName,
-                Enabled = true,
-                TrustAccepted = true,
-                AcceptedHash = installedHash,
-                GrantedPermissions = new List<string>(requestedPerms),
-                RequestedPermissions = new List<string>(requestedPerms)
-            };
-            SaveStateStore(_stateStore);
+                unsupportedCount++;
+                continue;
+            }
+
+            validCandidates.Add((fullSource, runtime));
         }
 
-        ReloadPlugins();
-        _host!.ShowToast(string.Format(L10n.T("plugins_installed_toast"), manifest.Name));
-        return true;
+        if (validCandidates.Count == 0)
+        {
+            if (unsupportedCount > 0)
+                _host!.ShowToast(L10n.T("plugins_unsupported_file"));
+            return 0;
+        }
+
+        int installedCount = 0;
+        string lastInstalledName = string.Empty;
+
+        for (int i = 0; i < validCandidates.Count; i++)
+        {
+            var (fullSource, runtime) = validCandidates[i];
+
+            // Probe statically without executing untrusted JS or loading untrusted .NET assemblies!
+            var probe = runtime.ProbeMetadata(fullSource);
+            var manifest = probe.Manifest;
+            var requestedPerms = PluginPermissions.Normalize(manifest.Permissions);
+
+            var accepted = await RequestTrustAsync(
+                manifest.Id,
+                manifest.Name,
+                manifest.FileName,
+                fullSource,
+                manifest.FileHash,
+                manifest.RuntimeKind,
+                isFileInstall: true,
+                isHashChanged: false,
+                hasNewPermissions: requestedPerms.Count > 0,
+                requestedPermissions: requestedPerms,
+                batchIndex: i + 1,
+                batchTotal: validCandidates.Count);
+
+            if (!accepted)
+                continue;
+
+            Directory.CreateDirectory(ZenithPaths.PluginsDir);
+            var destPath = Path.Combine(ZenithPaths.PluginsDir, manifest.FileName);
+            if (!string.Equals(fullSource, Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase))
+            {
+                File.Copy(fullSource, destPath, overwrite: true);
+                CopySidecarFilesIfManaged(fullSource, destPath, manifest.RuntimeKind);
+            }
+
+            var installedHash = JsPluginRuntime.ComputeFileSha256(destPath);
+            lock (_stateLock)
+            {
+                _stateStore = LoadStateStore();
+                _stateStore.Plugins[manifest.Id] = new PluginStateEntry
+                {
+                    Id = manifest.Id,
+                    FileName = manifest.FileName,
+                    Enabled = true,
+                    TrustAccepted = true,
+                    AcceptedHash = installedHash,
+                    GrantedPermissions = new List<string>(requestedPerms),
+                    RequestedPermissions = new List<string>(requestedPerms)
+                };
+                SaveStateStore(_stateStore);
+            }
+
+            installedCount++;
+            lastInstalledName = manifest.Name;
+        }
+
+        if (installedCount > 0)
+        {
+            ReloadPlugins();
+            var toastMsg = installedCount == 1
+                ? string.Format(L10n.T("plugins_installed_toast"), lastInstalledName)
+                : string.Format(L10n.T("plugins_installed_batch_toast"), installedCount);
+            _host!.ShowToast(toastMsg);
+        }
+
+        return installedCount;
     }
 
     public async Task<bool> SetPluginEnabledAsync(string pluginId, bool enabled)
@@ -317,9 +368,6 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             {
                 vm.SetEnabledSilent(false);
                 vm.Status = PluginLoadStatus.Disabled;
-                vm.LastError = null;
-                vm.Settings.Clear();
-                vm.Permissions.Clear();
                 vm.RefreshSettingsUiState();
                 ApplyProfileMenuItems(menuItems);
                 NotifyCollectionSummaries();
@@ -912,6 +960,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             vm.NeedsTrust = true;
             vm.Status = PluginLoadStatus.NeedsTrustConfirmation;
             vm.LastError = probe.ParseError;
+            PopulateSettingsAndPermissionsFromMetadata(vm, manifest.Id, probe.SettingsSchema, manifest.Permissions, state);
             return vm;
         }
 
@@ -921,6 +970,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             vm.SetEnabledSilent(false);
             vm.Status = PluginLoadStatus.Disabled;
             vm.LastError = probe.ParseError;
+            PopulateSettingsAndPermissionsFromMetadata(vm, manifest.Id, probe.SettingsSchema, manifest.Permissions, state);
             return vm;
         }
 
@@ -930,6 +980,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         {
             vm.Status = PluginLoadStatus.Error;
             vm.LastError = probe.ParseError;
+            PopulateSettingsAndPermissionsFromMetadata(vm, manifest.Id, probe.SettingsSchema, manifest.Permissions, state);
             return vm;
         }
 
@@ -953,7 +1004,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             }
             vm.CustomSettingsView = customView;
 
-            PopulateSettingsAndPermissionsUi(vm, instance, state);
+            PopulateSettingsAndPermissionsFromMetadata(vm, instance.Manifest.Id, instance.SettingsSchema, instance.Manifest.Permissions, state);
         }
         catch (Exception ex)
         {
@@ -962,6 +1013,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             vm.Status = PluginLoadStatus.Error;
             vm.LastError = ex.Message;
             vm.SyncAuditEntries(GetAuditLog(manifest.Id));
+            PopulateSettingsAndPermissionsFromMetadata(vm, manifest.Id, probe.SettingsSchema, manifest.Permissions, state);
         }
 
         return vm;
@@ -982,61 +1034,84 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         return _host!;
     }
 
-    private void PopulateSettingsAndPermissionsUi(PluginEntryViewModel vm, IPluginInstance instance, PluginStateEntry state)
+    private void PopulateSettingsAndPermissionsFromMetadata(
+        PluginEntryViewModel vm,
+        string pluginId,
+        IReadOnlyList<PluginSettingSchema> settingsSchema,
+        IEnumerable<string> declaredPermissions,
+        PluginStateEntry state)
     {
-        var saved = _host!.LoadPluginConfig(instance.Manifest.Id);
+        var saved = _host!.LoadPluginConfig(pluginId);
         vm.Settings.Clear();
 
-        foreach (var schema in instance.SettingsSchema)
+        foreach (var schema in settingsSchema)
         {
             JsonElement? initial = saved.TryGetValue(schema.Key, out var existing) ? existing : null;
             var item = new PluginSettingItem(
                 schema,
                 initial,
-                onChanged: (key, val) => OnSettingChangedFromUi(instance, key, val),
-                onButton: key => _ = OnSettingButtonFromUiAsync(instance, key));
+                onChanged: (key, val) => OnSettingChangedFromUi(pluginId, key, val),
+                onButton: key => _ = OnSettingButtonFromUiAsync(pluginId, key));
             vm.Settings.Add(item);
         }
 
         vm.Permissions.Clear();
-        var declared = PluginPermissions.Normalize(instance.Manifest.Permissions);
+        var declared = PluginPermissions.Normalize(declaredPermissions);
         foreach (var perm in declared)
         {
             var isGranted = state.GrantedPermissions.Any(g => string.Equals(g, perm, StringComparison.OrdinalIgnoreCase));
             var permItem = new PluginPermissionItem(
                 perm,
                 isGranted,
-                onChanged: (p, val) => _ = SetPluginPermissionAsync(instance.Manifest.Id, p, val));
+                onChanged: (p, val) => _ = SetPluginPermissionAsync(pluginId, p, val));
             vm.Permissions.Add(permItem);
         }
 
         vm.RefreshSettingsUiState();
     }
 
-    private void OnSettingChangedFromUi(IPluginInstance instance, string key, object? value)
+    private void OnSettingChangedFromUi(string pluginId, string key, object? value)
     {
         try
         {
-            var current = _host!.LoadPluginConfig(instance.Manifest.Id);
+            var current = _host!.LoadPluginConfig(pluginId);
             current[key] = PluginJsonHelper.ToJsonElement(value);
-            _host.SavePluginConfig(instance.Manifest.Id, current);
-            instance.NotifySettingChanged(key, value);
+            _host.SavePluginConfig(pluginId, current);
+
+            IPluginInstance? loaded;
+            lock (_stateLock)
+            {
+                _loadedInstances.TryGetValue(pluginId, out loaded);
+            }
+            loaded?.NotifySettingChanged(key, value);
         }
         catch (Exception ex)
         {
-            RecordPluginRuntimeError(instance.Manifest.Id, ex);
+            RecordPluginRuntimeError(pluginId, ex);
         }
     }
 
-    private async Task OnSettingButtonFromUiAsync(IPluginInstance instance, string key)
+    private async Task OnSettingButtonFromUiAsync(string pluginId, string key)
     {
         try
         {
-            await instance.InvokeSettingButtonAsync(key);
+            IPluginInstance? loaded;
+            lock (_stateLock)
+            {
+                _loadedInstances.TryGetValue(pluginId, out loaded);
+            }
+
+            if (loaded == null)
+            {
+                _host!.ShowToast(L10n.T("plugins_enable_to_run_action"));
+                return;
+            }
+
+            await loaded.InvokeSettingButtonAsync(key);
         }
         catch (Exception ex)
         {
-            RecordPluginRuntimeError(instance.Manifest.Id, ex);
+            RecordPluginRuntimeError(pluginId, ex);
         }
     }
 
@@ -1118,7 +1193,9 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         bool isFileInstall,
         bool isHashChanged,
         bool hasNewPermissions,
-        IReadOnlyList<string> requestedPermissions)
+        IReadOnlyList<string> requestedPermissions,
+        int batchIndex = 1,
+        int batchTotal = 1)
     {
         var handler = TrustConfirmationHandler;
         if (handler == null)
@@ -1136,6 +1213,8 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             IsHashChanged = isHashChanged,
             HasNewPermissions = hasNewPermissions,
             RequestedPermissions = requestedPermissions,
+            BatchIndex = batchIndex,
+            BatchTotal = batchTotal,
             Completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
         };
 

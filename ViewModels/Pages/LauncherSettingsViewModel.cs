@@ -36,6 +36,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
     public Action<double>? ScaleChanged { get; set; }
     public Action<bool>? HardwareAccelRestartRequested { get; set; }
     public Action? OpenJavaInstallerRequested { get; set; }
+    public Action<Services.Plugins.PluginEntryViewModel>? OpenPluginDetailsRequested { get; set; }
     public Func<int, IProgress<double>?, Task<bool>>? DownloadJavaRequested { get; set; }
     public Func<string>? GetRecommendedJavaDisplay { get; set; }
     public Func<string>? GetWindowTitle { get; set; }
@@ -90,6 +91,8 @@ public partial class LauncherSettingsViewModel : ViewModelBase
                 RefreshFilteredPlugins();
                 OnPropertyChanged(nameof(Plugins));
                 OnPropertyChanged(nameof(HasPlugins));
+                OnPropertyChanged(nameof(TotalPluginsCount));
+                OnPropertyChanged(nameof(ShowPluginSearchBar));
                 OnPropertyChanged(nameof(LoadedPluginsCount));
                 OnPropertyChanged(nameof(ShowNoFilteredPlugins));
             }
@@ -99,14 +102,14 @@ public partial class LauncherSettingsViewModel : ViewModelBase
     public ObservableCollection<Services.Plugins.PluginEntryViewModel>? Plugins => PluginsManager?.Plugins;
     public ObservableCollection<Services.Plugins.PluginEntryViewModel> FilteredPlugins { get; } = new();
     public bool HasPlugins => PluginsManager?.HasPlugins == true;
+    public int TotalPluginsCount => PluginsManager?.Plugins.Count ?? 0;
+    public bool ShowPluginSearchBar => TotalPluginsCount >= 5;
     public bool HasFilteredPlugins => FilteredPlugins.Count > 0;
     public bool ShowNoFilteredPlugins => HasPlugins && !HasFilteredPlugins;
     public int LoadedPluginsCount => PluginsManager?.LoadedPluginsCount ?? 0;
 
     public bool IsPluginFilterAll => SelectedPluginFilter == "All";
     public bool IsPluginFilterEnabled => SelectedPluginFilter == "Enabled";
-    public bool IsPluginFilterJs => SelectedPluginFilter == "Js";
-    public bool IsPluginFilterDotNet => SelectedPluginFilter == "DotNet";
 
     partial void OnPluginSearchQueryChanged(string value) => RefreshFilteredPlugins();
 
@@ -114,8 +117,6 @@ public partial class LauncherSettingsViewModel : ViewModelBase
     {
         OnPropertyChanged(nameof(IsPluginFilterAll));
         OnPropertyChanged(nameof(IsPluginFilterEnabled));
-        OnPropertyChanged(nameof(IsPluginFilterJs));
-        OnPropertyChanged(nameof(IsPluginFilterDotNet));
         RefreshFilteredPlugins();
     }
 
@@ -124,6 +125,8 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         if (e.PropertyName == nameof(Services.Plugins.PluginManager.HasPlugins))
         {
             OnPropertyChanged(nameof(HasPlugins));
+            OnPropertyChanged(nameof(TotalPluginsCount));
+            OnPropertyChanged(nameof(ShowPluginSearchBar));
             OnPropertyChanged(nameof(ShowNoFilteredPlugins));
         }
         else if (e.PropertyName == nameof(Services.Plugins.PluginManager.LoadedPluginsCount))
@@ -141,6 +144,14 @@ public partial class LauncherSettingsViewModel : ViewModelBase
     private void RefreshFilteredPlugins()
     {
         var source = _pluginsManager?.Plugins;
+        if ((source?.Count ?? 0) < 5)
+        {
+            if (!string.IsNullOrEmpty(PluginSearchQuery))
+                PluginSearchQuery = string.Empty;
+            if (SelectedPluginFilter != "All")
+                SelectedPluginFilter = "All";
+        }
+
         if (source == null || source.Count == 0)
         {
             if (FilteredPlugins.Count > 0)
@@ -171,6 +182,8 @@ public partial class LauncherSettingsViewModel : ViewModelBase
             }
         }
 
+        OnPropertyChanged(nameof(TotalPluginsCount));
+        OnPropertyChanged(nameof(ShowPluginSearchBar));
         OnPropertyChanged(nameof(HasFilteredPlugins));
         OnPropertyChanged(nameof(ShowNoFilteredPlugins));
     }
@@ -178,7 +191,9 @@ public partial class LauncherSettingsViewModel : ViewModelBase
     [RelayCommand]
     private void SelectPluginFilter(string? filter)
     {
-        SelectedPluginFilter = string.IsNullOrWhiteSpace(filter) ? "All" : filter;
+        SelectedPluginFilter = string.Equals(filter, "Enabled", StringComparison.OrdinalIgnoreCase)
+            ? "Enabled"
+            : "All";
     }
 
     [RelayCommand]
@@ -186,6 +201,13 @@ public partial class LauncherSettingsViewModel : ViewModelBase
     {
         PluginSearchQuery = string.Empty;
         SelectedPluginFilter = "All";
+    }
+
+    [RelayCommand]
+    private void OpenPluginDetails(Services.Plugins.PluginEntryViewModel? plugin)
+    {
+        if (plugin != null)
+            OpenPluginDetailsRequested?.Invoke(plugin);
     }
 
     [RelayCommand]
@@ -203,7 +225,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = L10n.T("plugins_pick_file_title"),
-            AllowMultiple = false,
+            AllowMultiple = true,
             FileTypeFilter =
             [
                 new FilePickerFileType("Zenith Plugins (*.js, *.dll)")
@@ -224,9 +246,14 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         if (files.Count == 0)
             return;
 
-        var localPath = files[0].TryGetLocalPath();
-        if (!string.IsNullOrWhiteSpace(localPath))
-            await PluginsManager.InstallFromFileAsync(localPath);
+        var localPaths = files
+            .Select(f => f.TryGetLocalPath())
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Cast<string>()
+            .ToList();
+
+        if (localPaths.Count > 0)
+            await PluginsManager.InstallMultipleFromFilesAsync(localPaths);
     }
 
     [RelayCommand]

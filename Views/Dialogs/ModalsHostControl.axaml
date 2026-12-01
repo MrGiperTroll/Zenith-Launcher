@@ -215,24 +215,32 @@
             </Border>
         </Border>
 
-        <!-- MODAL: Plugin Security Trust Confirmation -->
+        <!-- MODAL: Plugin Security Trust Confirmation (Simplified) -->
         <Border IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsPluginTrustModalOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1000">
             <Border Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1" CornerRadius="12" Width="460" Padding="22" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <StackPanel Spacing="14">
-                    <TextBlock Text="{l10n:Tr Key=plugins_trust_title}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
+                        <TextBlock Grid.Column="0" Text="{l10n:Tr Key=plugins_trust_title}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{DynamicResource AppFontFamily}" VerticalAlignment="Center"/>
+                        <Border Grid.Column="1" IsVisible="{Binding HasPluginTrustBatch}" Background="{DynamicResource ChipBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="6" Padding="8,2" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding PluginTrustBatchDisplay}" FontSize="11.5" FontWeight="SemiBold" FontFeatures="+tnum" Foreground="{DynamicResource TextSecondaryBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
+                        </Border>
+                    </Grid>
+
                     <TextBlock Text="{l10n:Tr Key=plugins_trust_warning}" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12.5" LineHeight="18" FontFamily="{DynamicResource AppFontFamily}"/>
                     <TextBlock Text="{l10n:Tr Key=plugins_trust_changed_note}" IsVisible="{Binding PluginTrustIsHashChanged}" TextWrapping="Wrap" Foreground="{DynamicResource DangerLightBrush}" FontSize="12" LineHeight="17" FontFamily="{DynamicResource AppFontFamily}"/>
                     <TextBlock Text="{l10n:Tr Key=plugins_trust_new_perms_note}" IsVisible="{Binding PluginTrustHasNewPermissions}" TextWrapping="Wrap" Foreground="{DynamicResource AccentBrush}" FontSize="12" LineHeight="17" FontFamily="{DynamicResource AppFontFamily}"/>
+
                     <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
-                        <StackPanel Spacing="4">
-                            <TextBlock Text="{Binding PluginTrustName}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="{Binding PluginTrustName}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
                             <TextBlock Text="{Binding PluginTrustFileName}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
-                            <TextBlock Text="{Binding PluginTrustHash}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" FontFamily="Consolas, Cascadia Code, Courier New"/>
                         </StackPanel>
                     </Border>
+
                     <Border IsVisible="{Binding PluginTrustIsManagedDll}" Background="{DynamicResource DangerBgDeepBrush}" BorderBrush="{DynamicResource DangerBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
                         <TextBlock Text="{l10n:Tr Key=plugins_trust_dll_warning}" TextWrapping="Wrap" Foreground="{DynamicResource DangerLightBrush}" FontSize="12" LineHeight="17" FontFamily="{DynamicResource AppFontFamily}"/>
                     </Border>
+
                     <Border IsVisible="{Binding !PluginTrustIsManagedDll}" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
                         <StackPanel Spacing="8">
                             <TextBlock Text="{l10n:Tr Key=plugins_trust_perms_header}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
@@ -242,10 +250,7 @@
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="plugins:PluginTrustPermissionItem">
                                             <StackPanel Spacing="2" Margin="0,2,0,6">
-                                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
-                                                    <TextBlock Text="{Binding Permission}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" FontFamily="Consolas, Cascadia Code, Courier New" VerticalAlignment="Center"/>
-                                                </StackPanel>
+                                                <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
                                                 <TextBlock Text="{Binding Description}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" FontFamily="{DynamicResource AppFontFamily}"/>
                                             </StackPanel>
                                         </DataTemplate>
@@ -254,11 +259,150 @@
                             </ScrollViewer>
                         </StackPanel>
                     </Border>
-                    <Grid ColumnDefinitions="*,*" Margin="0,4,0,0">
+
+                    <!-- Collapsible Technical Details (SHA-256 & raw machine permission keys) -->
+                    <StackPanel Spacing="0">
+                        <Button Background="Transparent" BorderThickness="0" Padding="2,4" Cursor="Hand"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                Command="{Binding TogglePluginTrustDetailsCommand}">
+                            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                <TextBlock Grid.Column="0" Text="{l10n:Tr Key=plugins_trust_tech_details}" FontSize="12" FontWeight="Medium"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
+                                <Path Grid.Column="1" Data="M 1 1 L 5 5 L 9 1" Width="10" Height="6" Stretch="Uniform"
+                                      Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
+                                      VerticalAlignment="Center"
+                                      anim:ZenithMotion.ChevronExpanded="{Binding IsPluginTrustDetailsExpanded}"/>
+                            </Grid>
+                        </Button>
+                        <Border anim:ZenithMotion.ExpandOpen="{Binding IsPluginTrustDetailsExpanded}" Margin="0" Padding="0">
+                            <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,6,0,0">
+                                <StackPanel Spacing="6">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="{l10n:Tr Key=plugins_details_hash}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
+                                        <SelectableTextBlock Text="{Binding PluginTrustHash}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" FontFamily="Consolas, Cascadia Code, Courier New"/>
+                                    </StackPanel>
+                                    <StackPanel Spacing="2" IsVisible="{Binding PluginTrustHasPermissions}">
+                                        <TextBlock Text="{l10n:Tr Key=plugins_trust_raw_perms}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
+                                        <SelectableTextBlock Text="{Binding PluginTrustRawPermissionsText}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" FontFamily="Consolas, Cascadia Code, Courier New"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </Border>
+                    </StackPanel>
+
+                    <Grid ColumnDefinitions="*,*" Margin="0,2,0,0">
                         <Button Grid.Column="0" Content="{l10n:Tr Key=cancel}" Command="{Binding CancelPluginTrustCommand}" Classes="subBtn" HorizontalContentAlignment="Center" Margin="0,0,6,0" Height="36"/>
                         <Button Grid.Column="1" Classes="primaryBtn" Content="{l10n:Tr Key=plugins_trust_confirm_btn}" Command="{Binding ConfirmPluginTrustCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="6,0,0,0" Height="36"/>
                     </Grid>
                 </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- MODAL: Plugin Details, Permissions & Audit -->
+        <Border IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsPluginDetailsModalOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1000">
+            <Border Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1" CornerRadius="12" Width="540" MaxHeight="660" Padding="22" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Grid RowDefinitions="Auto,*,Auto" RowSpacing="14">
+                    <!-- Modal header -->
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="12" VerticalAlignment="Center">
+                        <StackPanel Grid.Column="0" Spacing="2">
+                            <TextBlock Text="{Binding InspectedPlugin.Name, FallbackValue=''}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
+                            <TextBlock Text="{Binding InspectedPlugin.VersionAndAuthorDisplay, FallbackValue=''}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
+                        </StackPanel>
+                        <Button Grid.Column="1" Classes="rowActionBtn" Width="28" Height="28" Command="{Binding ClosePluginDetailsCommand}">
+                            <PathIcon Data="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" Width="13" Height="13"/>
+                        </Button>
+                    </Grid>
+
+                    <!-- Scrollable plugin metadata, permissions, and audit log -->
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Loaded="OnSmoothScrollLoaded" Margin="0,0,-6,0" Padding="0,0,6,0">
+                        <StackPanel DataContext="{Binding InspectedPlugin}" x:DataType="plugins:PluginEntryViewModel" Spacing="14">
+                            <!-- Metadata card -->
+                            <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
+                                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="6">
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="{l10n:Tr Key=plugins_details_runtime}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
+                                    <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding RuntimeDisplayName}" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
+
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="{l10n:Tr Key=plugins_details_file}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
+                                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding FileName}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" FontFamily="Consolas, Cascadia Code, Courier New" TextWrapping="Wrap"/>
+
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="{l10n:Tr Key=plugins_details_hash}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
+                                    <SelectableTextBlock Grid.Row="2" Grid.Column="1" Text="{Binding FileHash}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" FontFamily="Consolas, Cascadia Code, Courier New" TextWrapping="Wrap"/>
+                                </Grid>
+                            </Border>
+
+                            <!-- Error (if present) -->
+                            <Border IsVisible="{Binding HasError}" Background="{DynamicResource DangerBgDeepBrush}" BorderBrush="{DynamicResource DangerBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8">
+                                <TextBlock Text="{Binding LastError}" FontSize="11.5" Foreground="{DynamicResource DangerLightBrush}" TextWrapping="Wrap" FontFamily="{DynamicResource AppFontFamily}"/>
+                            </Border>
+
+                            <!-- Permissions section -->
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="{l10n:Tr Key=plugins_perms_section}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
+
+                                <Border IsVisible="{Binding IsManagedDll}" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
+                                    <TextBlock Text="{l10n:Tr Key=plugins_perms_dotnet_full}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" FontFamily="{DynamicResource AppFontFamily}"/>
+                                </Border>
+
+                                <Border IsVisible="{Binding IsJsPlugin}" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10">
+                                    <StackPanel Spacing="8">
+                                        <ItemsControl IsVisible="{Binding HasPermissions}" ItemsSource="{Binding Permissions}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="plugins:PluginPermissionItem">
+                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14" Margin="0,3" VerticalAlignment="Center">
+                                                        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{DynamicResource AppFontFamily}"/>
+                                                                <TextBlock Text="{Binding Permission}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" FontFamily="Consolas, Cascadia Code, Courier New" VerticalAlignment="Center"/>
+                                                            </StackPanel>
+                                                            <TextBlock Text="{Binding Description}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" FontFamily="{DynamicResource AppFontFamily}"/>
+                                                        </StackPanel>
+                                                        <ToggleSwitch Grid.Column="1" IsChecked="{Binding IsGranted, Mode=TwoWay}" OnContent="{x:Null}" OffContent="{x:Null}" VerticalAlignment="Center"/>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <TextBlock IsVisible="{Binding ShowNoJsPermissionsPlaceholder}" Text="{l10n:Tr Key=plugins_perms_none_js}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" FontFamily="{DynamicResource AppFontFamily}"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+
+                            <!-- Audit log section -->
+                            <StackPanel Spacing="8">
+                                <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                    <TextBlock Grid.Column="0" Text="{l10n:Tr Key=plugins_audit_section}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" FontFamily="{DynamicResource AppFontFamily}"/>
+                                    <Button Grid.Column="1" Classes="subBtn" Content="{l10n:Tr Key=plugins_audit_clear}" IsVisible="{Binding HasAuditEntries}" Command="{Binding ClearAuditLogCommand}" Height="28" Padding="10,0"/>
+                                </Grid>
+
+                                <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8">
+                                    <Panel>
+                                        <TextBlock IsVisible="{Binding !HasAuditEntries}" Text="{l10n:Tr Key=plugins_audit_empty}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" FontFamily="{DynamicResource AppFontFamily}"/>
+                                        <ScrollViewer MaxHeight="200" IsVisible="{Binding HasAuditEntries}" VerticalScrollBarVisibility="Auto">
+                                            <ItemsControl ItemsSource="{Binding AuditEntries}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="plugins:PluginAuditEntry">
+                                                        <Grid ColumnDefinitions="Auto,Auto,Auto,*" ColumnSpacing="8" Margin="0,2">
+                                                            <TextBlock Grid.Column="0" Text="{Binding TimeDisplay}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" FontFeatures="+tnum" FontFamily="Consolas, Cascadia Code, Courier New" VerticalAlignment="Top"/>
+                                                            <TextBlock Grid.Column="1" Text="{Binding OutcomeLabel}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" FontFamily="{DynamicResource AppFontFamily}" VerticalAlignment="Top"/>
+                                                            <TextBlock Grid.Column="2" Text="{Binding Action}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" FontFamily="Consolas, Cascadia Code, Courier New" VerticalAlignment="Top"/>
+                                                            <TextBlock Grid.Column="3" Text="{Binding Detail}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" FontFamily="{DynamicResource AppFontFamily}" VerticalAlignment="Top"/>
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </ScrollViewer>
+                                    </Panel>
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- Modal footer -->
+                    <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                        <Button Grid.Column="0" Classes="dangerBtn" Content="{l10n:Tr Key=plugins_delete_btn}" Command="{Binding RemoveInspectedPluginCommand}" Height="34" Padding="14,0"/>
+                        <Button Grid.Column="2" Classes="subBtn" Content="{l10n:Tr Key=close}" Command="{Binding ClosePluginDetailsCommand}" Height="34" Padding="16,0"/>
+                    </Grid>
+                </Grid>
             </Border>
         </Border>
 

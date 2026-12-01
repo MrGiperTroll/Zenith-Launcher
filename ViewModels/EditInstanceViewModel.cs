@@ -1578,18 +1578,7 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
         if (server == null) return;
         SaveSettings();
         var serverAddress = server.Subtitle ?? server.Title;
-        string? quickPlayArg = null;
-        if (IsModernQuickPlaySupported(Instance.Version))
-        {
-            quickPlayArg = $"--quickPlayMultiplayer \"{serverAddress}\"";
-        }
-        else if (!string.IsNullOrWhiteSpace(serverAddress))
-        {
-            var parts = serverAddress.Split(':');
-            var host = parts[0].Trim();
-            var port = parts.Length > 1 && int.TryParse(parts[1].Trim(), out var p) ? p : 25565;
-            quickPlayArg = $"--server {host} --port {port}";
-        }
+        var quickPlayArg = Components.LaunchViewModel.BuildQuickPlayMultiplayerArg(Instance.Version, serverAddress);
         await _host.LaunchSpecificInstanceWithArgsAsync(Instance, quickPlayArg);
     }
 

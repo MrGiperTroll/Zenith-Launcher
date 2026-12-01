@@ -845,6 +845,53 @@ public partial class MainWindowViewModel : ViewModelBase
             PluginsManager.RemovePlugin(plugin.Id);
     }
 
+    private Task<bool> LaunchPluginInstanceAsync(string instanceId, PluginApi.PluginLaunchOptions? options)
+    {
+        var inst = _instanceService.GetInstances()
+            .FirstOrDefault(i => string.Equals(i.Id, instanceId, StringComparison.OrdinalIgnoreCase));
+        if (inst == null)
+            return Task.FromResult(false);
+
+        var argParts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(options?.QuickPlayServer))
+        {
+            var qp = Components.LaunchViewModel.BuildQuickPlayMultiplayerArg(inst.Version, options.QuickPlayServer);
+            if (!string.IsNullOrWhiteSpace(qp))
+                argParts.Add(qp);
+        }
+
+        if (options?.ExtraGameArgs is { Count: > 0 })
+        {
+            foreach (var arg in options.ExtraGameArgs)
+            {
+                if (!string.IsNullOrWhiteSpace(arg))
+                    argParts.Add(arg.Trim());
+            }
+        }
+
+        var extraArgs = argParts.Count > 0 ? string.Join(' ', argParts) : null;
+        if (Avalonia.Application.Current == null || Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+            return Launch.LaunchSpecificInstanceWithResultAsync(inst, extraArgs);
+
+        return Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => Launch.LaunchSpecificInstanceWithResultAsync(inst, extraArgs));
+    }
+
+    private bool KillPluginInstance(string instanceId)
+    {
+        var inst = _instanceService.GetInstances()
+            .FirstOrDefault(i => string.Equals(i.Id, instanceId, StringComparison.OrdinalIgnoreCase));
+        if (inst == null || (!inst.IsRunning && !Launch.IsInstanceLaunching(inst.Id)))
+            return false;
+
+        void Stop() => Launch.StopInstance(inst);
+        if (Avalonia.Application.Current == null || Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+            Stop();
+        else
+            Avalonia.Threading.Dispatcher.UIThread.Post(Stop);
+
+        return true;
+    }
+
     [RelayCommand]
     public void ConfirmPluginTrust()
     {
@@ -1249,17 +1296,6 @@ public partial class MainWindowViewModel : ViewModelBase
             }
         };
 
-        var pluginHost = new Services.Plugins.PluginHostBridge(
-            _instanceService,
-            _accountService,
-            showToast: msg => ShowToast(msg),
-            showDialog: (title, msg) => ShowInfoDialog(title, msg),
-            copyToClipboard: CopyPluginTextToClipboard,
-            onConfigUpdated: (id, key, val) => PluginsManager.SyncExternalConfigUpdate(id, key, val),
-            onAccountsChanged: () => RefreshState(),
-            getLauncherVersion: () => WindowTitle);
-        PluginsManager.Initialize(pluginHost);
-
         Launch = new LaunchViewModel(_launchService, _accountService, _instanceService, Console)
         {
             BeforeGameLaunchHook = (inst, ct) => PluginsManager.InvokeBeforeGameLaunchAsync(inst, ct),
@@ -1284,6 +1320,19 @@ public partial class MainWindowViewModel : ViewModelBase
             if (e.PropertyName != null)
                 OnPropertyChanged(e.PropertyName);
         };
+
+        var pluginHost = new Services.Plugins.PluginHostBridge(
+            _instanceService,
+            _accountService,
+            showToast: msg => ShowToast(msg),
+            showDialog: (title, msg) => ShowInfoDialog(title, msg),
+            copyToClipboard: CopyPluginTextToClipboard,
+            onConfigUpdated: (id, key, val) => PluginsManager.SyncExternalConfigUpdate(id, key, val),
+            onAccountsChanged: () => RefreshState(),
+            getLauncherVersion: () => WindowTitle,
+            launchInstance: LaunchPluginInstanceAsync,
+            killInstance: KillPluginInstance);
+        PluginsManager.Initialize(pluginHost);
 
         _modLoaderService = new ModLoaderService();
 

@@ -7,6 +7,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -34,6 +35,8 @@ public sealed class PluginHostBridge : IPluginHost
     private readonly Action? _onAccountsChanged;
     private readonly Func<string>? _getLauncherVersion;
     private readonly Func<Window?>? _getMainWindow;
+    private readonly Func<string, PluginLaunchOptions?, Task<bool>>? _launchInstance;
+    private readonly Func<string, bool>? _killInstance;
     private PluginUiSlotRegistry? _slotRegistry;
 
     public PluginHostBridge(
@@ -45,7 +48,9 @@ public sealed class PluginHostBridge : IPluginHost
         Action<string, string, JsonElement>? onConfigUpdated = null,
         Action? onAccountsChanged = null,
         Func<string>? getLauncherVersion = null,
-        Func<Window?>? getMainWindow = null)
+        Func<Window?>? getMainWindow = null,
+        Func<string, PluginLaunchOptions?, Task<bool>>? launchInstance = null,
+        Func<string, bool>? killInstance = null)
     {
         _instanceService = instanceService ?? throw new ArgumentNullException(nameof(instanceService));
         _accountService = accountService ?? throw new ArgumentNullException(nameof(accountService));
@@ -56,6 +61,8 @@ public sealed class PluginHostBridge : IPluginHost
         _onAccountsChanged = onAccountsChanged;
         _getLauncherVersion = getLauncherVersion;
         _getMainWindow = getMainWindow;
+        _launchInstance = launchInstance;
+        _killInstance = killInstance;
     }
 
     internal void AttachSlotRegistry(PluginUiSlotRegistry registry) => _slotRegistry = registry;
@@ -63,7 +70,7 @@ public sealed class PluginHostBridge : IPluginHost
     private static HttpClient CreateHttpClient()
     {
         var handler = new HttpClientHandler { AllowAutoRedirect = true };
-        var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+        var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(70) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("ZenithLauncher-PluginHost/1.0");
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("*/*"));
         return client;
@@ -221,8 +228,9 @@ public sealed class PluginHostBridge : IPluginHost
     public string HttpGetText(string url)
     {
         var uri = ValidateHttpUrl(url);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        using var response = SharedHttp.Send(request, HttpCompletionOption.ResponseHeadersRead);
+        using var response = SharedHttp.Send(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
         response.EnsureSuccessStatusCode();
         return ReadBoundedResponseString(response);
     }
@@ -230,13 +238,89 @@ public sealed class PluginHostBridge : IPluginHost
     public string HttpPostJson(string url, string jsonBody)
     {
         var uri = ValidateHttpUrl(url);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         using var request = new HttpRequestMessage(HttpMethod.Post, uri)
         {
             Content = new StringContent(jsonBody ?? "{}", Encoding.UTF8, "application/json")
         };
-        using var response = SharedHttp.Send(request, HttpCompletionOption.ResponseHeadersRead);
+        using var response = SharedHttp.Send(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
         response.EnsureSuccessStatusCode();
         return ReadBoundedResponseString(response);
+    }
+
+    public async Task<PluginHttpResponse> SendHttpAsync(PluginHttpRequestOptions options, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var uri = ValidateHttpUrl(options.Url);
+        var methodName = string.IsNullOrWhiteSpace(options.Method) ? "GET" : options.Method.Trim().ToUpperInvariant();
+        var method = HttpMethod.Parse(methodName);
+        var clampedTimeoutMs = Math.Clamp(options.TimeoutMs <= 0 ? 15000 : options.TimeoutMs, 500, 60000);
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(clampedTimeoutMs);
+
+        using var request = new HttpRequestMessage(method, uri);
+        string? explicitContentType = null;
+        var deferredContentHeaders = new List<KeyValuePair<string, string>>();
+
+        if (options.Headers != null)
+        {
+            foreach (var (rawKey, rawVal) in options.Headers)
+            {
+                if (string.IsNullOrWhiteSpace(rawKey))
+                    continue;
+
+                var key = rawKey.Trim();
+                var val = rawVal ?? string.Empty;
+                if (string.Equals(key, "Content-Type", StringComparison.OrdinalIgnoreCase))
+                {
+                    explicitContentType = val;
+                    continue;
+                }
+
+                if (!request.Headers.TryAddWithoutValidation(key, val))
+                    deferredContentHeaders.Add(new KeyValuePair<string, string>(key, val));
+            }
+        }
+
+        if (options.Body != null)
+        {
+            var trimmed = options.Body.TrimStart();
+            var mediaType = "text/plain";
+            if (!string.IsNullOrWhiteSpace(explicitContentType) &&
+                MediaTypeHeaderValue.TryParse(explicitContentType, out var parsedMediaType) &&
+                !string.IsNullOrWhiteSpace(parsedMediaType.MediaType))
+            {
+                mediaType = parsedMediaType.MediaType;
+            }
+            else if (trimmed.StartsWith('{') || trimmed.StartsWith('['))
+            {
+                mediaType = "application/json";
+            }
+
+            request.Content = new StringContent(options.Body, Encoding.UTF8, mediaType);
+            foreach (var (hk, hv) in deferredContentHeaders)
+                request.Content.Headers.TryAddWithoutValidation(hk, hv);
+        }
+
+        using var response = await SharedHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+        var body = await ReadBoundedResponseStringAsync(response, cts.Token).ConfigureAwait(false);
+        return new PluginHttpResponse
+        {
+            Ok = response.IsSuccessStatusCode,
+            Status = (int)response.StatusCode,
+            Body = body
+        };
+    }
+
+    public async Task DownloadFileAsync(string url, string destPath, CancellationToken ct = default)
+    {
+        var uri = ValidateHttpUrl(url);
+        if (string.IsNullOrWhiteSpace(destPath))
+            throw new ArgumentException("Destination path cannot be empty.", nameof(destPath));
+
+        var fullDest = Path.GetFullPath(destPath.Trim());
+        await ResilientDownloadService.DownloadFileAsync([uri.ToString()], fullDest, ct: ct).ConfigureAwait(false);
     }
 
     private static string ReadBoundedResponseString(HttpResponseMessage response)
@@ -251,6 +335,28 @@ public sealed class PluginHostBridge : IPluginHost
         int totalRead = 0;
         int read;
         while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            totalRead += read;
+            if (totalRead > MaxNetworkResponseBytes)
+                throw new InvalidOperationException($"HTTP response exceeds the {MaxNetworkResponseBytes / (1024 * 1024)} MB limit.");
+            ms.Write(buffer, 0, read);
+        }
+
+        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+    }
+
+    private static async Task<string> ReadBoundedResponseStringAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        var contentLength = response.Content.Headers.ContentLength;
+        if (contentLength.HasValue && contentLength.Value > MaxNetworkResponseBytes)
+            throw new InvalidOperationException($"HTTP response exceeds the {MaxNetworkResponseBytes / (1024 * 1024)} MB limit.");
+
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var ms = new MemoryStream();
+        var buffer = new byte[8192];
+        int totalRead = 0;
+        int read;
+        while ((read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
         {
             totalRead += read;
             if (totalRead > MaxNetworkResponseBytes)
@@ -347,6 +453,78 @@ public sealed class PluginHostBridge : IPluginHost
         }
     }
 
+    public void DeleteFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            throw new ArgumentException("File path cannot be empty.", nameof(path));
+
+        var full = Path.GetFullPath(path.Trim());
+        if (File.Exists(full))
+            File.Delete(full);
+    }
+
+    public void DeleteDirectory(string path, bool recursive = true)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            throw new ArgumentException("Directory path cannot be empty.", nameof(path));
+
+        var full = Path.GetFullPath(path.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (Directory.GetParent(full) == null)
+            throw new UnauthorizedAccessException("Cannot delete a filesystem root directory.");
+
+        if (Directory.Exists(full))
+            Directory.Delete(full, recursive);
+    }
+
+    public void MovePath(string sourcePath, string destPath, bool overwrite = true)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath))
+            throw new ArgumentException("Source path cannot be empty.", nameof(sourcePath));
+        if (string.IsNullOrWhiteSpace(destPath))
+            throw new ArgumentException("Destination path cannot be empty.", nameof(destPath));
+
+        var fullSource = Path.GetFullPath(sourcePath.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var fullDest = Path.GetFullPath(destPath.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        if (string.Equals(fullSource, fullDest, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        if (File.Exists(fullSource))
+        {
+            var destParent = Path.GetDirectoryName(fullDest);
+            if (!string.IsNullOrEmpty(destParent))
+                Directory.CreateDirectory(destParent);
+            File.Move(fullSource, fullDest, overwrite);
+            return;
+        }
+
+        if (Directory.Exists(fullSource))
+        {
+            if (fullDest.StartsWith(fullSource + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Cannot move a directory into itself or its subdirectory.");
+
+            if (Directory.Exists(fullDest))
+            {
+                if (!overwrite)
+                    throw new IOException($"Destination directory already exists: {fullDest}");
+                Directory.Delete(fullDest, recursive: true);
+            }
+
+            var destParent = Path.GetDirectoryName(fullDest);
+            if (!string.IsNullOrEmpty(destParent))
+                Directory.CreateDirectory(destParent);
+            Directory.Move(fullSource, fullDest);
+            return;
+        }
+
+        throw new FileNotFoundException($"Source path not found: {fullSource}");
+    }
+
+    public void UnzipArchive(string zipPath, string destDir, bool overwrite = true)
+    {
+        ZipHelper.SafeExtractZip(zipPath, destDir, overwriteFiles: overwrite);
+    }
+
     public IReadOnlyList<string> ListDirectory(string path)
     {
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
@@ -409,6 +587,71 @@ public sealed class PluginHostBridge : IPluginHost
         var targetPath = ResolveSafeInstanceFolderPath(instanceId, subfolder);
         FolderOpener.EnsureAndOpen(targetPath);
     }
+
+    public IReadOnlyList<PluginModInfo> GetInstanceMods(string instanceId)
+    {
+        var modsDir = ResolveSafeInstanceFolderPath(instanceId, "mods");
+        if (!Directory.Exists(modsDir))
+            return Array.Empty<PluginModInfo>();
+
+        var result = new List<PluginModInfo>();
+        foreach (var file in Directory.EnumerateFiles(modsDir, "*", SearchOption.TopDirectoryOnly)
+                     .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+        {
+            var fileName = Path.GetFileName(file);
+            bool isDisabled = fileName.EndsWith(".jar.disabled", StringComparison.OrdinalIgnoreCase);
+            bool isJar = fileName.EndsWith(".jar", StringComparison.OrdinalIgnoreCase);
+            if (!isJar && !isDisabled)
+                continue;
+
+            var fallbackName = isDisabled
+                ? fileName[..^".jar.disabled".Length]
+                : fileName[..^".jar".Length];
+
+            ModMetaReader.TryReadModInfo(file, out var modId, out var modName, out var modVersion);
+            result.Add(new PluginModInfo
+            {
+                FileName = fileName,
+                Id = modId,
+                Name = !string.IsNullOrWhiteSpace(modName) ? modName! : (!string.IsNullOrWhiteSpace(modId) ? modId : fallbackName),
+                Version = modVersion ?? string.Empty,
+                IsEnabled = !isDisabled
+            });
+        }
+
+        return result;
+    }
+
+    public Task<bool> LaunchInstanceAsync(string instanceId, PluginLaunchOptions? options = null)
+    {
+        if (string.IsNullOrWhiteSpace(instanceId))
+            throw new ArgumentException("Instance ID cannot be empty.", nameof(instanceId));
+
+        if (_launchInstance == null)
+            return Task.FromResult(false);
+
+        return _launchInstance(instanceId.Trim(), options);
+    }
+
+    public bool KillInstance(string instanceId)
+    {
+        if (string.IsNullOrWhiteSpace(instanceId) || _killInstance == null)
+            return false;
+
+        return _killInstance(instanceId.Trim());
+    }
+
+    public void SetDiscordOverride(string? details, string? state) =>
+        SetDiscordOverrideInternal("host", details, state);
+
+    public void ClearDiscordOverride() =>
+        ClearDiscordOverrideInternal("host");
+
+    internal void SetDiscordOverrideInternal(string pluginId, string? details, string? state) =>
+        DiscordPresenceService.SetPluginOverride(pluginId, details, state);
+
+    internal void ClearDiscordOverrideInternal(string pluginId) =>
+        DiscordPresenceService.ClearPluginOverride(pluginId);
 
     internal string ResolveSafeInstanceFolderPath(string instanceId, string? subfolder)
     {
@@ -611,6 +854,23 @@ internal sealed class PluginScopedHost : IPluginHost
         return _inner.HttpPostJson(url, jsonBody);
     }
 
+    public Task<PluginHttpResponse> SendHttpAsync(PluginHttpRequestOptions options, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var uri = PluginHostBridge.ValidateHttpUrl(options.Url);
+        var method = string.IsNullOrWhiteSpace(options.Method) ? "GET" : options.Method.Trim().ToUpperInvariant();
+        EnsurePermission(PluginPermissions.Network, "http.request", $"{method} {uri.Host}{uri.AbsolutePath}");
+        return _inner.SendHttpAsync(options, ct);
+    }
+
+    public Task DownloadFileAsync(string url, string destPath, CancellationToken ct = default)
+    {
+        var uri = PluginHostBridge.ValidateHttpUrl(url);
+        EnsurePermission(PluginPermissions.Network, "http.download", $"{uri.Host}{uri.AbsolutePath}");
+        EnforcePathAccess(destPath, "http.download", isDirectoryContainerOp: false, logWhenAllowed: true);
+        return _inner.DownloadFileAsync(url, destPath, ct);
+    }
+
     public string GetPluginDataDir(string pluginId) => _inner.GetPluginDataDir(_pluginId);
 
     public bool FileExists(string path)
@@ -657,6 +917,33 @@ internal sealed class PluginScopedHost : IPluginHost
         _inner.ZipDirectory(sourceDir, zipFilePath);
     }
 
+    public void DeleteFile(string path)
+    {
+        EnforcePathAccess(path, "fs.deleteFile", isDirectoryContainerOp: false, logWhenAllowed: true);
+        _inner.DeleteFile(path);
+    }
+
+    public void DeleteDirectory(string path, bool recursive = true)
+    {
+        EnforcePathAccess(path, "fs.deleteDir", isDirectoryContainerOp: true, logWhenAllowed: true);
+        _inner.DeleteDirectory(path, recursive);
+    }
+
+    public void MovePath(string sourcePath, string destPath, bool overwrite = true)
+    {
+        bool srcIsDir = !string.IsNullOrWhiteSpace(sourcePath) && Directory.Exists(sourcePath);
+        EnforcePathAccess(sourcePath, "fs.move", isDirectoryContainerOp: srcIsDir, logWhenAllowed: true);
+        EnforcePathAccess(destPath, "fs.move", isDirectoryContainerOp: true, logWhenAllowed: true);
+        _inner.MovePath(sourcePath, destPath, overwrite);
+    }
+
+    public void UnzipArchive(string zipPath, string destDir, bool overwrite = true)
+    {
+        EnforcePathAccess(zipPath, "fs.unzip", isDirectoryContainerOp: false, logWhenAllowed: true);
+        EnforcePathAccess(destDir, "fs.unzip", isDirectoryContainerOp: true, logWhenAllowed: true);
+        _inner.UnzipArchive(zipPath, destDir, overwrite);
+    }
+
     public IReadOnlyList<string> ListDirectory(string path)
     {
         EnforcePathAccess(path, "fs.listDir", isDirectoryContainerOp: false, logWhenAllowed: false);
@@ -683,12 +970,39 @@ internal sealed class PluginScopedHost : IPluginHost
         _inner.OpenInstanceFolder(instanceId, subfolder);
     }
 
+    public IReadOnlyList<PluginModInfo> GetInstanceMods(string instanceId)
+        => _inner.GetInstanceMods(instanceId);
+
+    public Task<bool> LaunchInstanceAsync(string instanceId, PluginLaunchOptions? options = null)
+    {
+        _recordAudit(_pluginId, "launch.start", instanceId, PluginAuditOutcome.Allowed);
+        return _inner.LaunchInstanceAsync(instanceId, options);
+    }
+
+    public bool KillInstance(string instanceId)
+    {
+        _recordAudit(_pluginId, "launch.kill", instanceId, PluginAuditOutcome.Allowed);
+        return _inner.KillInstance(instanceId);
+    }
+
     public Task<PluginServerPingResult> PingMinecraftServerAsync(string host, int port = 25565, int timeoutMs = 4000)
     {
         if (!_isFullTrust)
             EnsurePermission(PluginPermissions.Network, "minecraft.pingServer", $"{host}:{port}");
 
         return _inner.PingMinecraftServerAsync(host, port, timeoutMs);
+    }
+
+    public void SetDiscordOverride(string? details, string? state)
+    {
+        _recordAudit(_pluginId, "discord.setOverride", $"{details ?? ""} | {state ?? ""}", PluginAuditOutcome.Allowed);
+        _inner.SetDiscordOverrideInternal(_pluginId, details, state);
+    }
+
+    public void ClearDiscordOverride()
+    {
+        _recordAudit(_pluginId, "discord.clearOverride", _pluginId, PluginAuditOutcome.Allowed);
+        _inner.ClearDiscordOverrideInternal(_pluginId);
     }
 
     public void RegisterSidebarPage(PluginSidebarPageDescriptor descriptor)

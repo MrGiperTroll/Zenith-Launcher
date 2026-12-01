@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -32,12 +34,22 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         "-xbootclasspath"
     ];
 
+    private static readonly string[] SensitiveEnvVars =
+    [
+        "JAVA_TOOL_OPTIONS",
+        "_JAVA_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "LD_PRELOAD",
+        "DYLD_INSERT_LIBRARIES"
+    ];
+
     private readonly IReadOnlyList<IPluginRuntime> _runtimes;
     private readonly PluginUiSlotRegistry _slotRegistry;
     private readonly object _stateLock = new();
     private readonly object _auditLock = new();
     private readonly Dictionary<string, IPluginInstance> _loadedInstances = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<PluginAuditEntry>> _auditLogs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTime> _launchTimestamps = new(StringComparer.OrdinalIgnoreCase);
 
     private IPluginHost? _host;
     private PluginsStateStore _stateStore = new();
@@ -92,6 +104,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         }
 
         Directory.CreateDirectory(ZenithPaths.PluginsDir);
+        SyncPluginsGuideFile();
         ReloadPlugins();
     }
 
@@ -172,6 +185,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
     {
         EnsureHost();
         Directory.CreateDirectory(ZenithPaths.PluginsDir);
+        SyncPluginsGuideFile();
 
         lock (_stateLock)
         {
@@ -361,6 +375,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
                 }
 
                 _slotRegistry.ClearPluginSlots(vm.Id);
+                DiscordPresenceService.ClearPluginOverride(vm.Id);
                 menuItems = BuildProfileMenuItemsLocked();
             }
 
@@ -522,6 +537,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             }
 
             _slotRegistry.ClearPluginSlots(pluginId);
+            DiscordPresenceService.ClearPluginOverride(pluginId);
 
             _stateStore = LoadStateStore();
             _stateStore.Plugins.Remove(pluginId);
@@ -562,6 +578,8 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             return BeforeLaunchResult.AllowedEmpty;
 
         var combinedArgs = new List<string>();
+        var combinedEnv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var combinedGameArgs = new List<string>();
         bool cancelled = false;
         string? cancelReason = null;
         var instanceInfo = PluginInstanceMapper.FromModel(instance);
@@ -616,6 +634,40 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
                 }
             }
 
+            foreach (var (rawKey, rawVal) in perPluginCtx.EnvVars)
+            {
+                if (string.IsNullOrWhiteSpace(rawKey))
+                    continue;
+
+                var trimmedKey = rawKey.Trim();
+                if (IsSensitiveEnvVar(trimmedKey))
+                {
+                    if (hasJvmAdvanced)
+                    {
+                        combinedEnv[trimmedKey] = rawVal ?? string.Empty;
+                        RecordAudit(plugin.Manifest.Id, "env.advanced", $"Set '{trimmedKey}'", PluginAuditOutcome.Allowed);
+                    }
+                    else
+                    {
+                        RecordAudit(
+                            plugin.Manifest.Id,
+                            "env.filter",
+                            $"Filtered '{trimmedKey}' (missing {PluginPermissions.JvmAdvanced})",
+                            PluginAuditOutcome.Filtered);
+                    }
+                }
+                else
+                {
+                    combinedEnv[trimmedKey] = rawVal ?? string.Empty;
+                }
+            }
+
+            foreach (var rawGameArg in perPluginCtx.GameArgs)
+            {
+                if (!string.IsNullOrWhiteSpace(rawGameArg))
+                    combinedGameArgs.Add(rawGameArg.Trim());
+            }
+
             if (perPluginCtx.Cancel)
             {
                 cancelled = true;
@@ -629,7 +681,12 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             }
         }
 
-        return new BeforeLaunchResult(cancelled, cancelReason, combinedArgs.AsReadOnly());
+        return new BeforeLaunchResult(
+            cancelled,
+            cancelReason,
+            combinedArgs.AsReadOnly(),
+            combinedEnv,
+            combinedGameArgs.AsReadOnly());
     }
 
     public static bool IsAdvancedJvmArg(string arg)
@@ -661,8 +718,13 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         return false;
     }
 
+    private static bool IsSensitiveEnvVar(string key) =>
+        SensitiveEnvVars.Any(s => string.Equals(s, key, StringComparison.OrdinalIgnoreCase));
+
     public async Task InvokeGameLaunchedAsync(InstanceModel instance)
     {
+        _launchTimestamps[instance.Id] = DateTime.UtcNow;
+
         List<IPluginInstance> active;
         lock (_stateLock)
         {
@@ -688,6 +750,9 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
 
     public async Task InvokeGameExitedAsync(InstanceModel instance, int exitCode)
     {
+        var hadLaunchTimestamp = _launchTimestamps.TryRemove(instance.Id, out var sessionStartUtc);
+        var effectiveStartUtc = hadLaunchTimestamp ? sessionStartUtc : DateTime.UtcNow.AddMinutes(-5);
+
         List<IPluginInstance> active;
         lock (_stateLock)
         {
@@ -698,16 +763,80 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             return;
 
         var info = PluginInstanceMapper.FromModel(instance);
+        var tailLogs = ReadInstanceTailLogs(instance.Id, 30);
+        var crashReportPath = exitCode != 0
+            ? FindRecentCrashReportPath(instance.Path, effectiveStartUtc)
+            : null;
+        var exitInfo = new PluginGameExitInfo
+        {
+            Instance = info,
+            ExitCode = exitCode,
+            TailLogs = tailLogs,
+            CrashReportPath = crashReportPath
+        };
+
         foreach (var plugin in active)
         {
             try
             {
-                await plugin.InvokeGameExitedAsync(info, exitCode);
+                await plugin.InvokeGameExitedAsync(exitInfo);
             }
             catch (Exception ex)
             {
                 RecordPluginRuntimeError(plugin.Manifest.Id, ex);
             }
+        }
+    }
+
+    private static IReadOnlyList<string> ReadInstanceTailLogs(string instanceId, int maxLines)
+    {
+        try
+        {
+            var logPath = Path.Combine(ZenithPaths.AppDataDir, "logs", $"instance_{instanceId}.log");
+            if (!File.Exists(logPath))
+                return Array.Empty<string>();
+
+            var lines = new Queue<string>(maxLines);
+            using var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(fs, Encoding.UTF8);
+            string? line;
+            while ((line = reader.ReadLine()) != null)
+            {
+                if (lines.Count == maxLines)
+                    lines.Dequeue();
+                lines.Enqueue(line);
+            }
+
+            return lines.ToArray();
+        }
+        catch
+        {
+            return Array.Empty<string>();
+        }
+    }
+
+    private static string? FindRecentCrashReportPath(string? instancePath, DateTime sessionStartUtc)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(instancePath))
+                return null;
+
+            var crashDir = Path.Combine(instancePath, "crash-reports");
+            if (!Directory.Exists(crashDir))
+                return null;
+
+            var thresholdUtc = sessionStartUtc.AddSeconds(-5);
+            return Directory.EnumerateFiles(crashDir, "*.txt", SearchOption.TopDirectoryOnly)
+                .Select(p => new FileInfo(p))
+                .Where(fi => fi.LastWriteTimeUtc >= thresholdUtc)
+                .OrderByDescending(fi => fi.LastWriteTimeUtc)
+                .Select(fi => fi.FullName)
+                .FirstOrDefault();
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -1247,11 +1376,88 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
                      .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
         {
             var runtime = _runtimes.FirstOrDefault(r => r.CanHandle(file));
-            if (runtime != null)
+            if (runtime == null)
+                continue;
+
+            if (runtime is DotNetPluginRuntime && !DotNetPluginRuntime.IsManagedPluginEntryAssembly(file))
+                continue;
+
+            result.Add((file, runtime));
+        }
+
+        // Also discover multi-file .NET plugin bundles placed inside direct subfolders (e.g. plugins/<id>/MyPlugin.dll),
+        // skipping helper dependency DLLs and non-plugin files stored inside plugin data directories.
+        foreach (var subDir in Directory.EnumerateDirectories(directory)
+                     .OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+        {
+            var sidecarNames = Directory.EnumerateFiles(subDir, "*.plugin.json", SearchOption.TopDirectoryOnly)
+                .Select(p => Path.GetFileName(p)[..^".plugin.json".Length])
+                .Where(n => !string.IsNullOrEmpty(n))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var file in Directory.EnumerateFiles(subDir, "*.dll", SearchOption.TopDirectoryOnly)
+                         .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+            {
+                var runtime = _runtimes.FirstOrDefault(r => r.CanHandle(file));
+                if (runtime == null)
+                    continue;
+
+                if (sidecarNames.Count > 0)
+                {
+                    var stem = Path.GetFileNameWithoutExtension(file);
+                    if (!sidecarNames.Contains(stem))
+                        continue;
+                }
+                else if (runtime is DotNetPluginRuntime && !DotNetPluginRuntime.IsManagedPluginEntryAssembly(file))
+                {
+                    continue;
+                }
+
                 result.Add((file, runtime));
+            }
         }
 
         return result;
+    }
+
+    public static bool SyncPluginsGuideFile(string? sourceGuideOverride = null)
+    {
+        try
+        {
+            var sourcePath = !string.IsNullOrWhiteSpace(sourceGuideOverride)
+                ? sourceGuideOverride
+                : Path.Combine(AppContext.BaseDirectory, "PLUGINS_AI_GUIDE.md");
+
+            if (!File.Exists(sourcePath))
+                return false;
+
+            Directory.CreateDirectory(ZenithPaths.PluginsDir);
+            var destPath = Path.Combine(ZenithPaths.PluginsDir, "PLUGINS_AI_GUIDE.md");
+
+            var sourceHash = ComputeStreamSha256(sourcePath);
+            if (File.Exists(destPath))
+            {
+                var existingHash = ComputeStreamSha256(destPath);
+                if (string.Equals(sourceHash, existingHash, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+
+            var tempPath = $"{destPath}.{Guid.NewGuid():N}.tmp";
+            File.Copy(sourcePath, tempPath, overwrite: true);
+            FileRetry.MoveFile(tempPath, destPath, overwrite: true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"[PluginManager] Failed to sync PLUGINS_AI_GUIDE.md: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static string ComputeStreamSha256(string path)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return Convert.ToHexString(SHA256.HashData(fs));
     }
 
     private static PluginsStateStore LoadStateStore()
@@ -1296,6 +1502,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         }
         _loadedInstances.Clear();
         _slotRegistry.ClearAll();
+        DiscordPresenceService.ClearPluginOverride();
     }
 
     private void NotifyCollectionSummaries()

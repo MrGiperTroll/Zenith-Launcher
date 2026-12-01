@@ -280,7 +280,7 @@ public class LaunchService : ILaunchService
         }
     }
 
-    public async Task<Process?> LaunchAsync(InstanceModel instance, AccountModel account, string? extraGameArgs = null, CancellationToken cancellationToken = default, IReadOnlyList<string>? extraJvmArgs = null)
+    public async Task<Process?> LaunchAsync(InstanceModel instance, AccountModel account, string? extraGameArgs = null, CancellationToken cancellationToken = default, IReadOnlyList<string>? extraJvmArgs = null, IReadOnlyDictionary<string, string>? envVars = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -647,6 +647,15 @@ public class LaunchService : ILaunchService
             process.StartInfo.Arguments = string.IsNullOrWhiteSpace(process.StartInfo.Arguments)
                 ? extraGameArgs
                 : $"{process.StartInfo.Arguments} {extraGameArgs}";
+        }
+
+        if (envVars is { Count: > 0 })
+        {
+            foreach (var (envKey, envVal) in envVars)
+            {
+                if (!string.IsNullOrWhiteSpace(envKey))
+                    process.StartInfo.Environment[envKey.Trim()] = envVal ?? string.Empty;
+            }
         }
 
         // Log the full command line for debugging — redact access token for security

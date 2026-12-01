@@ -37,6 +37,89 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
         return true;
     }
 
+    /// <summary>
+    /// Passively checks whether a .dll is an actual plugin entry assembly (via sidecar .plugin.json
+    /// or PE metadata referencing ZenithLauncher.PluginApi and declaring [ZenithPlugin] / IZenithPlugin),
+    /// ignoring native libraries and helper dependency DLLs without executing any code.
+    /// </summary>
+    internal static bool IsManagedPluginEntryAssembly(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !filePath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var fullPath = Path.GetFullPath(filePath);
+        var fileName = Path.GetFileName(fullPath);
+        if (string.Equals(fileName, "ZenithLauncher.PluginApi.dll", StringComparison.OrdinalIgnoreCase) ||
+            fileName.EndsWith(".resources.dll", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var sidecarPath = Path.ChangeExtension(fullPath, ".plugin.json");
+        if (File.Exists(sidecarPath))
+            return true;
+
+        try
+        {
+            if (!File.Exists(fullPath))
+                return false;
+
+            using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var pe = new PEReader(fs);
+            if (!pe.HasMetadata)
+                return false;
+
+            var md = pe.GetMetadataReader();
+            if (!md.IsAssembly)
+                return false;
+
+            bool referencesPluginApi = false;
+            foreach (var asmRefHandle in md.AssemblyReferences)
+            {
+                var asmRef = md.GetAssemblyReference(asmRefHandle);
+                if (string.Equals(md.GetString(asmRef.Name), "ZenithLauncher.PluginApi", StringComparison.OrdinalIgnoreCase))
+                {
+                    referencesPluginApi = true;
+                    break;
+                }
+            }
+
+            if (!referencesPluginApi)
+                return false;
+
+            string ignoredId = string.Empty, ignoredName = string.Empty, ignoredVer = string.Empty, ignoredAuthor = string.Empty, ignoredDesc = string.Empty;
+            var marker = Guid.NewGuid().ToString("N");
+            ignoredId = marker;
+            TryExtractZenithPluginAttribute(md, ref ignoredId, ref ignoredName, ref ignoredVer, ref ignoredAuthor, ref ignoredDesc);
+            if (!string.Equals(ignoredId, marker, StringComparison.Ordinal))
+                return true;
+
+            foreach (var typeHandle in md.TypeDefinitions)
+            {
+                var td = md.GetTypeDefinition(typeHandle);
+                foreach (var implHandle in td.GetInterfaceImplementations())
+                {
+                    var impl = md.GetInterfaceImplementation(implHandle);
+                    string? ifaceName = impl.Interface.Kind switch
+                    {
+                        HandleKind.TypeReference => md.GetString(md.GetTypeReference((TypeReferenceHandle)impl.Interface).Name),
+                        HandleKind.TypeDefinition => md.GetString(md.GetTypeDefinition((TypeDefinitionHandle)impl.Interface).Name),
+                        _ => null
+                    };
+
+                    if (string.Equals(ifaceName, nameof(IZenithPlugin), StringComparison.Ordinal))
+                        return true;
+                }
+            }
+        }
+        catch
+        {
+            return false;
+        }
+
+        return false;
+    }
+
     public PluginMetadataProbeResult ProbeMetadata(string filePath)
     {
         var fullPath = Path.GetFullPath(filePath);
@@ -520,6 +603,20 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
             try
             {
                 await plugin.OnGameExitedAsync(instance, exitCode).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _onRuntimeError(Manifest.Id, ex);
+            }
+        }
+
+        public async Task InvokeGameExitedAsync(PluginGameExitInfo exitInfo)
+        {
+            var plugin = _plugin;
+            if (_disposed || plugin == null) return;
+            try
+            {
+                await plugin.OnGameExitedAsync(exitInfo).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

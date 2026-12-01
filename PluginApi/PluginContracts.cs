@@ -93,8 +93,50 @@ public sealed class BeforeLaunchContext
 {
     public required PluginInstanceInfo Instance { get; init; }
     public List<string> ExtraJvmArgs { get; } = new();
+    public Dictionary<string, string> EnvVars { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public List<string> GameArgs { get; } = new();
     public bool Cancel { get; set; }
     public string? CancelReason { get; set; }
+}
+
+public sealed class PluginLaunchOptions
+{
+    public string? QuickPlayServer { get; init; }
+    public IReadOnlyList<string> ExtraGameArgs { get; init; } = Array.Empty<string>();
+}
+
+public sealed class PluginModInfo
+{
+    public string FileName { get; init; } = string.Empty;
+    public string Id { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public string Version { get; init; } = string.Empty;
+    public bool IsEnabled { get; init; } = true;
+}
+
+public sealed class PluginHttpRequestOptions
+{
+    public string Url { get; init; } = string.Empty;
+    public string Method { get; init; } = "GET";
+    public Dictionary<string, string>? Headers { get; init; }
+    public string? Body { get; init; }
+    public int TimeoutMs { get; init; } = 15000;
+}
+
+public sealed class PluginHttpResponse
+{
+    public bool Ok { get; init; }
+    public int Status { get; init; }
+    public string Body { get; init; } = string.Empty;
+    public string? Error { get; init; }
+}
+
+public sealed class PluginGameExitInfo
+{
+    public required PluginInstanceInfo Instance { get; init; }
+    public int ExitCode { get; init; }
+    public IReadOnlyList<string> TailLogs { get; init; } = Array.Empty<string>();
+    public string? CrashReportPath { get; init; }
 }
 
 public enum HomeWidgetPlacement
@@ -197,6 +239,8 @@ public interface IPluginHost
 
     string HttpGetText(string url);
     string HttpPostJson(string url, string jsonBody);
+    Task<PluginHttpResponse> SendHttpAsync(PluginHttpRequestOptions options, CancellationToken ct = default);
+    Task DownloadFileAsync(string url, string destPath, CancellationToken ct = default);
 
     string GetPluginDataDir(string pluginId);
     bool FileExists(string path);
@@ -206,6 +250,10 @@ public interface IPluginHost
     void CreateDirectory(string path);
     void CopyDirectory(string sourceDir, string targetDir, bool overwrite = true);
     void ZipDirectory(string sourceDir, string zipFilePath);
+    void DeleteFile(string path);
+    void DeleteDirectory(string path, bool recursive = true);
+    void MovePath(string sourcePath, string destPath, bool overwrite = true);
+    void UnzipArchive(string zipPath, string destDir, bool overwrite = true);
     IReadOnlyList<string> ListDirectory(string path);
 
     Dictionary<string, JsonElement> LoadPluginConfig(string pluginId);
@@ -214,7 +262,12 @@ public interface IPluginHost
 
     Window? GetMainWindow();
     void OpenInstanceFolder(string instanceId, string? subfolder = null);
+    IReadOnlyList<PluginModInfo> GetInstanceMods(string instanceId);
+    Task<bool> LaunchInstanceAsync(string instanceId, PluginLaunchOptions? options = null);
+    bool KillInstance(string instanceId);
     Task<PluginServerPingResult> PingMinecraftServerAsync(string host, int port = 25565, int timeoutMs = 4000);
+    void SetDiscordOverride(string? details, string? state);
+    void ClearDiscordOverride();
 
     void RegisterSidebarPage(PluginSidebarPageDescriptor descriptor);
     void RegisterHomeWidget(PluginHomeWidgetDescriptor descriptor);
@@ -245,6 +298,7 @@ public interface IZenithPlugin : IDisposable
     Task OnBeforeGameLaunchAsync(BeforeLaunchContext context, CancellationToken ct = default) => Task.CompletedTask;
     Task OnGameLaunchedAsync(PluginInstanceInfo instance) => Task.CompletedTask;
     Task OnGameExitedAsync(PluginInstanceInfo instance, int exitCode) => Task.CompletedTask;
+    Task OnGameExitedAsync(PluginGameExitInfo exitInfo) => OnGameExitedAsync(exitInfo.Instance, exitInfo.ExitCode);
     void OnLogReceived(string line) { }
     Task OnInstanceCreatedAsync(PluginInstanceInfo instance) => Task.CompletedTask;
     Task OnInstanceDeletedAsync(string instanceId) => Task.CompletedTask;

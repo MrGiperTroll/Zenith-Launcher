@@ -815,8 +815,133 @@ public sealed class JsPluginRuntime : IPluginRuntime
                 _host.OpenInstanceFolder(id, sub);
                 return JsValue.Undefined;
             }));
+            profilesObj.Set("getMods", HostFn("getMods", (_, args) =>
+            {
+                var idArg = ArgAt(args, 0);
+                var id = IsNullOrUndef(idArg) ? string.Empty : idArg.ToString();
+                var mods = _host.GetInstanceMods(id);
+                var arr = new JsValue[mods.Count];
+                for (int i = 0; i < mods.Count; i++)
+                {
+                    var m = mods[i];
+                    var mObj = new JsObject(_engine);
+                    mObj.Set("fileName", m.FileName);
+                    mObj.Set("id", m.Id);
+                    mObj.Set("name", m.Name);
+                    mObj.Set("version", m.Version);
+                    mObj.Set("isEnabled", ToJsBool(m.IsEnabled));
+                    arr[i] = mObj;
+                }
+                return new JsArray(_engine, arr);
+            }));
             api.Set("profiles", profilesObj);
             api.Set("instances", profilesObj);
+
+            // api.launch
+            var launchObj = new JsObject(_engine);
+            launchObj.Set("start", HostFn("start", (thisObj, args) =>
+            {
+                var idArg = ArgAt(args, 0);
+                var id = IsNullOrUndef(idArg) ? string.Empty : idArg.ToString();
+                var optArg = ArgAt(args, 1);
+                PluginLaunchOptions? launchOptions = null;
+
+                if (optArg is ObjectInstance optObj)
+                {
+                    var quickPlayServer = ReadJsString(optObj.Get("quickPlayServer"));
+                    var extraArgsList = new List<string>();
+                    var rawExtra = optObj.Get("extraGameArgs");
+                    if (!IsNullOrUndef(rawExtra))
+                    {
+                        if (rawExtra.IsArray())
+                        {
+                            foreach (var el in rawExtra.AsArray())
+                            {
+                                if (!IsNullOrUndef(el))
+                                {
+                                    var s = el.ToString();
+                                    if (!string.IsNullOrWhiteSpace(s))
+                                        extraArgsList.Add(s);
+                                }
+                            }
+                        }
+                        else if (rawExtra.IsString())
+                        {
+                            var s = rawExtra.AsString();
+                            if (!string.IsNullOrWhiteSpace(s))
+                                extraArgsList.Add(s);
+                        }
+                    }
+
+                    launchOptions = new PluginLaunchOptions
+                    {
+                        QuickPlayServer = quickPlayServer,
+                        ExtraGameArgs = extraArgsList
+                    };
+                }
+
+                var promise = _engine.Advanced.RegisterPromise();
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var started = await _host.LaunchInstanceAsync(id, launchOptions).ConfigureAwait(false);
+                        lock (_engineLock)
+                        {
+                            if (_disposed) return;
+                            promise.Resolve(ToJsBool(started));
+                            _engine.Advanced.ProcessTasks();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        lock (_engineLock)
+                        {
+                            if (_disposed) return;
+                            promise.Reject(new JsString(ex.Message));
+                            _engine.Advanced.ProcessTasks();
+                        }
+                    }
+                });
+
+                return promise.Promise;
+            }));
+            launchObj.Set("kill", HostFn("kill", (_, args) =>
+            {
+                var idArg = ArgAt(args, 0);
+                var id = IsNullOrUndef(idArg) ? string.Empty : idArg.ToString();
+                return ToJsBool(_host.KillInstance(id));
+            }));
+            api.Set("launch", launchObj);
+
+            // api.discord
+            var discordObj = new JsObject(_engine);
+            discordObj.Set("setOverride", HostFn("setOverride", (_, args) =>
+            {
+                string? details = null;
+                string? state = null;
+                var arg0 = ArgAt(args, 0);
+                if (arg0 is ObjectInstance opts)
+                {
+                    details = ReadJsString(opts.Get("details"));
+                    state = ReadJsString(opts.Get("state"));
+                }
+                else
+                {
+                    details = IsNullOrUndef(arg0) ? null : arg0.ToString();
+                    var arg1 = ArgAt(args, 1);
+                    state = IsNullOrUndef(arg1) ? null : arg1.ToString();
+                }
+
+                _host.SetDiscordOverride(details, state);
+                return JsValue.Undefined;
+            }));
+            discordObj.Set("clearOverride", HostFn("clearOverride", (_, _) =>
+            {
+                _host.ClearDiscordOverride();
+                return JsValue.Undefined;
+            }));
+            api.Set("discord", discordObj);
 
             var accountObj = new JsObject(_engine);
             accountObj.Set("getActive", getActiveAccountFn);
@@ -920,6 +1045,177 @@ public sealed class JsPluginRuntime : IPluginRuntime
                     : new Jint.Native.Json.JsonSerializer(_engine).Serialize(bodyArg).ToString();
                 return new JsString(_host.HttpPostJson(url, bodyJson));
             }));
+            httpObj.Set("request", HostFn("request", (thisObj, args) =>
+            {
+                var optArg = ArgAt(args, 0);
+                var cb = ArgAt(args, 1);
+                string url = string.Empty;
+                string method = "GET";
+                Dictionary<string, string>? headers = null;
+                string? body = null;
+                int timeoutMs = 15000;
+
+                if (optArg is ObjectInstance opts)
+                {
+                    url = ReadJsString(opts.Get("url")) ?? string.Empty;
+                    method = ReadJsString(opts.Get("method")) ?? "GET";
+                    if (opts.Get("timeoutMs").IsNumber())
+                        timeoutMs = (int)opts.Get("timeoutMs").AsNumber();
+
+                    var rawHeaders = opts.Get("headers");
+                    if (rawHeaders is ObjectInstance headersObj && rawHeaders is not JsArray)
+                    {
+                        headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var prop in headersObj.GetOwnProperties())
+                        {
+                            var k = prop.Key.AsString();
+                            var v = prop.Value.Value;
+                            if (!string.IsNullOrWhiteSpace(k) && !IsNullOrUndef(v))
+                                headers[k] = v.ToString();
+                        }
+                    }
+
+                    var rawBody = opts.Get("body");
+                    if (!IsNullOrUndef(rawBody))
+                    {
+                        body = rawBody.IsString()
+                            ? rawBody.AsString()
+                            : new Jint.Native.Json.JsonSerializer(_engine).Serialize(rawBody).ToString();
+                    }
+                }
+                else if (!IsNullOrUndef(optArg))
+                {
+                    url = optArg.ToString();
+                }
+
+                var reqOptions = new PluginHttpRequestOptions
+                {
+                    Url = url,
+                    Method = method,
+                    Headers = headers,
+                    Body = body,
+                    TimeoutMs = timeoutMs
+                };
+
+                var promise = _engine.Advanced.RegisterPromise();
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var res = await _host.SendHttpAsync(reqOptions).ConfigureAwait(false);
+                        lock (_engineLock)
+                        {
+                            if (_disposed) return;
+                            var jsRes = new JsObject(_engine);
+                            jsRes.Set("ok", ToJsBool(res.Ok));
+                            jsRes.Set("status", res.Status);
+                            jsRes.Set("body", res.Body ?? string.Empty);
+                            promise.Resolve(jsRes);
+                            if (!IsNullOrUndef(cb))
+                            {
+                                try
+                                {
+                                    _engine.Constraints.Reset();
+                                    _engine.Call(cb, new JsValue[] { jsRes });
+                                }
+                                catch (Exception cbEx)
+                                {
+                                    _onRuntimeError(Manifest.Id, cbEx);
+                                }
+                            }
+                            _engine.Advanced.ProcessTasks();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        lock (_engineLock)
+                        {
+                            if (_disposed) return;
+                            if (!IsNullOrUndef(cb))
+                            {
+                                try
+                                {
+                                    var errObj = new JsObject(_engine);
+                                    errObj.Set("ok", JsBoolean.False);
+                                    errObj.Set("status", 0);
+                                    errObj.Set("body", string.Empty);
+                                    errObj.Set("error", ex.Message);
+                                    _engine.Constraints.Reset();
+                                    _engine.Call(cb, new JsValue[] { errObj });
+                                }
+                                catch (Exception cbEx)
+                                {
+                                    _onRuntimeError(Manifest.Id, cbEx);
+                                }
+                            }
+                            promise.Reject(new JsString(ex.Message));
+                            _engine.Advanced.ProcessTasks();
+                        }
+                    }
+                });
+
+                return promise.Promise;
+            }));
+            httpObj.Set("download", HostFn("download", (thisObj, args) =>
+            {
+                var arg0 = ArgAt(args, 0);
+                var arg1 = ArgAt(args, 1);
+                var cb = ArgAt(args, 2);
+                var url = IsNullOrUndef(arg0) ? string.Empty : arg0.ToString();
+                var destPath = IsNullOrUndef(arg1) ? string.Empty : arg1.ToString();
+
+                var promise = _engine.Advanced.RegisterPromise();
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await _host.DownloadFileAsync(url, destPath).ConfigureAwait(false);
+                        var fullDest = Path.GetFullPath(destPath.Trim());
+                        lock (_engineLock)
+                        {
+                            if (_disposed) return;
+                            var jsDest = new JsString(fullDest);
+                            promise.Resolve(jsDest);
+                            if (!IsNullOrUndef(cb))
+                            {
+                                try
+                                {
+                                    _engine.Constraints.Reset();
+                                    _engine.Call(cb, new JsValue[] { jsDest });
+                                }
+                                catch (Exception cbEx)
+                                {
+                                    _onRuntimeError(Manifest.Id, cbEx);
+                                }
+                            }
+                            _engine.Advanced.ProcessTasks();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        lock (_engineLock)
+                        {
+                            if (_disposed) return;
+                            if (!IsNullOrUndef(cb))
+                            {
+                                try
+                                {
+                                    _engine.Constraints.Reset();
+                                    _engine.Call(cb, new JsValue[] { JsValue.Null, new JsString(ex.Message) });
+                                }
+                                catch (Exception cbEx)
+                                {
+                                    _onRuntimeError(Manifest.Id, cbEx);
+                                }
+                            }
+                            promise.Reject(new JsString(ex.Message));
+                            _engine.Advanced.ProcessTasks();
+                        }
+                    }
+                });
+
+                return promise.Promise;
+            }));
             api.Set("http", httpObj);
 
             // api.fs (base inside own plugin folder; fs.instances / fs.full enforced in host)
@@ -973,6 +1269,40 @@ public sealed class JsPluginRuntime : IPluginRuntime
                 var src = IsNullOrUndef(arg0) ? string.Empty : arg0.ToString();
                 var zipPath = IsNullOrUndef(arg1) ? string.Empty : arg1.ToString();
                 _host.ZipDirectory(src, zipPath);
+                return JsValue.Undefined;
+            }));
+            fsObj.Set("deleteFile", HostFn("deleteFile", (_, args) =>
+            {
+                var arg0 = ArgAt(args, 0);
+                _host.DeleteFile(IsNullOrUndef(arg0) ? string.Empty : arg0.ToString());
+                return JsValue.Undefined;
+            }));
+            fsObj.Set("deleteDir", HostFn("deleteDir", (_, args) =>
+            {
+                var arg0 = ArgAt(args, 0);
+                var path = IsNullOrUndef(arg0) ? string.Empty : arg0.ToString();
+                var recursive = args.Length < 2 || TypeConverter.ToBoolean(ArgAt(args, 1));
+                _host.DeleteDirectory(path, recursive);
+                return JsValue.Undefined;
+            }));
+            fsObj.Set("move", HostFn("move", (_, args) =>
+            {
+                var arg0 = ArgAt(args, 0);
+                var arg1 = ArgAt(args, 1);
+                var src = IsNullOrUndef(arg0) ? string.Empty : arg0.ToString();
+                var dst = IsNullOrUndef(arg1) ? string.Empty : arg1.ToString();
+                var overwrite = args.Length < 3 || TypeConverter.ToBoolean(ArgAt(args, 2));
+                _host.MovePath(src, dst, overwrite);
+                return JsValue.Undefined;
+            }));
+            fsObj.Set("unzip", HostFn("unzip", (_, args) =>
+            {
+                var arg0 = ArgAt(args, 0);
+                var arg1 = ArgAt(args, 1);
+                var zipPath = IsNullOrUndef(arg0) ? string.Empty : arg0.ToString();
+                var destDir = IsNullOrUndef(arg1) ? string.Empty : arg1.ToString();
+                var overwrite = args.Length < 3 || TypeConverter.ToBoolean(ArgAt(args, 2));
+                _host.UnzipArchive(zipPath, destDir, overwrite);
                 return JsValue.Undefined;
             }));
             fsObj.Set("listDir", HostFn("listDir", (_, args) =>
@@ -1067,9 +1397,15 @@ public sealed class JsPluginRuntime : IPluginRuntime
                             _engine.Constraints.Reset();
                             var ctxObj = new JsObject(_engine);
                             var jvmArray = new JsArray(_engine, context.ExtraJvmArgs.Select(a => (JsValue)new JsString(a)).ToArray());
+                            var envObj = new JsObject(_engine);
+                            foreach (var kv in context.EnvVars)
+                                envObj.Set(kv.Key, kv.Value);
+                            var gameArgsArray = new JsArray(_engine, context.GameArgs.Select(a => (JsValue)new JsString(a)).ToArray());
 
                             ctxObj.Set("instance", ToJsInstanceObject(info));
                             ctxObj.Set("extraJvmArgs", jvmArray);
+                            ctxObj.Set("envVars", envObj);
+                            ctxObj.Set("gameArgs", gameArgsArray);
                             ctxObj.Set("cancel", ToJsBool(context.Cancel));
                             ctxObj.Set("cancelReason", new JsString(context.CancelReason ?? string.Empty));
                             ctxObj.Set("addJvmArg", new ClrFunction(_engine, "addJvmArg", (_, fnArgs) =>
@@ -1078,6 +1414,23 @@ public sealed class JsPluginRuntime : IPluginRuntime
                                 var val = IsNullOrUndef(val0) ? null : val0.ToString();
                                 if (!string.IsNullOrWhiteSpace(val))
                                     jvmArray.Push(new JsString(val));
+                                return JsValue.Undefined;
+                            }));
+                            ctxObj.Set("setEnv", new ClrFunction(_engine, "setEnv", (_, fnArgs) =>
+                            {
+                                var key0 = ArgAt(fnArgs, 0);
+                                var val1 = ArgAt(fnArgs, 1);
+                                var keyStr = IsNullOrUndef(key0) ? null : key0.ToString();
+                                if (!string.IsNullOrWhiteSpace(keyStr))
+                                    envObj.Set(keyStr.Trim(), IsNullOrUndef(val1) ? string.Empty : val1.ToString());
+                                return JsValue.Undefined;
+                            }));
+                            ctxObj.Set("addGameArg", new ClrFunction(_engine, "addGameArg", (_, fnArgs) =>
+                            {
+                                var val0 = ArgAt(fnArgs, 0);
+                                var val = IsNullOrUndef(val0) ? null : val0.ToString();
+                                if (!string.IsNullOrWhiteSpace(val))
+                                    gameArgsArray.Push(new JsString(val));
                                 return JsValue.Undefined;
                             }));
 
@@ -1107,6 +1460,33 @@ public sealed class JsPluginRuntime : IPluginRuntime
                                 }
                             }
 
+                            var updatedEnv = ctxObj.Get("envVars");
+                            context.EnvVars.Clear();
+                            if (updatedEnv is ObjectInstance updatedEnvObj && updatedEnv is not JsArray)
+                            {
+                                foreach (var prop in updatedEnvObj.GetOwnProperties())
+                                {
+                                    var envKey = prop.Key.AsString();
+                                    if (!string.IsNullOrWhiteSpace(envKey) && !IsNullOrUndef(prop.Value.Value))
+                                        context.EnvVars[envKey.Trim()] = prop.Value.Value.ToString();
+                                }
+                            }
+
+                            var updatedGameArgs = ctxObj.Get("gameArgs");
+                            context.GameArgs.Clear();
+                            if (!IsNullOrUndef(updatedGameArgs) && updatedGameArgs.IsArray())
+                            {
+                                foreach (var item in updatedGameArgs.AsArray())
+                                {
+                                    if (!IsNullOrUndef(item))
+                                    {
+                                        var argStr = item.ToString().Trim();
+                                        if (!string.IsNullOrEmpty(argStr))
+                                            context.GameArgs.Add(argStr);
+                                    }
+                                }
+                            }
+
                             if (context.Cancel)
                                 break;
                         }
@@ -1125,7 +1505,25 @@ public sealed class JsPluginRuntime : IPluginRuntime
             InvokeHandlersAsync(_gameLaunchedHandlers, () => new JsValue[] { ToJsInstanceObject(instance) });
 
         public Task InvokeGameExitedAsync(PluginInstanceInfo instance, int exitCode) =>
-            InvokeHandlersAsync(_gameExitedHandlers, () => new JsValue[] { ToJsInstanceObject(instance), new JsNumber(exitCode) });
+            InvokeGameExitedAsync(new PluginGameExitInfo { Instance = instance, ExitCode = exitCode });
+
+        public Task InvokeGameExitedAsync(PluginGameExitInfo exitInfo) =>
+            InvokeHandlersAsync(_gameExitedHandlers, () =>
+            {
+                var details = new JsObject(_engine);
+                var tailArr = new JsArray(_engine, exitInfo.TailLogs.Select(l => (JsValue)new JsString(l ?? string.Empty)).ToArray());
+                details.Set("tailLogs", tailArr);
+                details.Set("crashReportPath", string.IsNullOrWhiteSpace(exitInfo.CrashReportPath)
+                    ? JsValue.Null
+                    : new JsString(exitInfo.CrashReportPath));
+
+                return new JsValue[]
+                {
+                    ToJsInstanceObject(exitInfo.Instance),
+                    new JsNumber(exitInfo.ExitCode),
+                    details
+                };
+            });
 
         public void InvokeLogReceived(string line)
         {
@@ -1468,43 +1866,65 @@ public sealed class JsPluginRuntime : IPluginRuntime
 
                 var a1 = ArgAt(args, 1);
                 var a2 = ArgAt(args, 2);
+                var a3 = ArgAt(args, 3);
                 if (a1.IsNumber())
+                {
                     port = (int)a1.AsNumber();
-                else if (a1.IsObject() && a1 is not JsArray)
+                    if (a2.IsNumber())
+                    {
+                        timeoutMs = (int)a2.AsNumber();
+                        if (!IsNullOrUndef(a3))
+                            callback = a3;
+                    }
+                    else if (!IsNullOrUndef(a2))
+                    {
+                        callback = a2;
+                    }
+                    else if (!IsNullOrUndef(a3))
+                    {
+                        callback = a3;
+                    }
+                }
+                else if (!IsNullOrUndef(a1))
+                {
                     callback = a1;
-
-                if (a2.IsNumber())
-                    timeoutMs = (int)a2.AsNumber();
-                else if (!IsNullOrUndef(a2))
-                    callback = a2;
+                }
 
                 var promise = _engine.Advanced.RegisterPromise();
                 _ = Task.Run(async () =>
                 {
+                    PluginServerPingResult result;
                     try
                     {
-                        var result = await _host.PingMinecraftServerAsync(host, port, timeoutMs).ConfigureAwait(false);
-                        lock (_engineLock)
+                        result = await _host.PingMinecraftServerAsync(host, port, timeoutMs).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        result = new PluginServerPingResult
                         {
-                            if (_disposed) return;
-                            var jsRes = ToJsPingResult(result);
-                            promise.Resolve(jsRes);
-                            if (!IsNullOrUndef(callback))
+                            Success = false,
+                            Error = ex.Message
+                        };
+                    }
+
+                    lock (_engineLock)
+                    {
+                        if (_disposed) return;
+                        var jsRes = ToJsPingResult(result);
+                        promise.Resolve(jsRes);
+                        if (!IsNullOrUndef(callback))
+                        {
+                            try
                             {
                                 _engine.Constraints.Reset();
                                 _engine.Call(callback, new JsValue[] { jsRes });
                             }
-                            _engine.Advanced.ProcessTasks();
+                            catch (Exception cbEx)
+                            {
+                                _onRuntimeError(Manifest.Id, cbEx);
+                            }
                         }
-                    }
-                    catch (Exception ex)
-                    {
-                        lock (_engineLock)
-                        {
-                            if (_disposed) return;
-                            promise.Reject(new JsString(ex.Message));
-                            _engine.Advanced.ProcessTasks();
-                        }
+                        _engine.Advanced.ProcessTasks();
                     }
                 });
 
@@ -1517,14 +1937,14 @@ public sealed class JsPluginRuntime : IPluginRuntime
         {
             var obj = new JsObject(_engine);
             obj.Set("success", ToJsBool(r.Success));
+            obj.Set("online", ToJsBool(r.Success));
             obj.Set("motd", r.Motd ?? string.Empty);
             obj.Set("version", r.Version ?? string.Empty);
             obj.Set("onlinePlayers", r.OnlinePlayers);
             obj.Set("maxPlayers", r.MaxPlayers);
-            obj.Set("online", r.OnlinePlayers);
             obj.Set("max", r.MaxPlayers);
             obj.Set("latencyMs", r.LatencyMs);
-            obj.Set("error", r.Error ?? string.Empty);
+            obj.Set("error", r.Success ? (r.Error ?? string.Empty) : (string.IsNullOrWhiteSpace(r.Error) ? "Server unreachable or timed out." : r.Error));
             return obj;
         }
 
@@ -1785,6 +2205,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
 
         private PluginUiBlock ParseSingleUiBlock(ObjectInstance obj)
         {
+            var id = ReadJsString(obj.Get("id")) ?? string.Empty;
             var type = ReadJsString(obj.Get("type")) ?? "text";
             var text = ReadJsString(obj.Get("text")) ?? string.Empty;
             var subtitle = ReadJsString(obj.Get("subtitle")) ?? ReadJsString(obj.Get("description")) ?? string.Empty;
@@ -1843,6 +2264,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
 
             return new PluginUiBlock
             {
+                Id = id,
                 Type = type,
                 Text = text,
                 Subtitle = subtitle,

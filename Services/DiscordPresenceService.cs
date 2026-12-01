@@ -96,6 +96,9 @@ public static class DiscordPresenceService
     private static string _accountLabel = string.Empty;
     private static DateTime? _startUtc;
     private static bool _warnedInactivePlaying;
+    private static string? _pluginOverrideOwnerId;
+    private static string? _pluginOverrideDetails;
+    private static string? _pluginOverrideState;
 
     // Self-test plumbing (--rpc-selftest). Null outside the self-test run.
     private static TaskCompletionSource<bool>? _readyTcs;
@@ -237,6 +240,57 @@ public static class DiscordPresenceService
     }
 
     /// <summary>
+    /// Allows an active plugin to override Discord Rich Presence details/state until cleared or unloaded.
+    /// </summary>
+    public static void SetPluginOverride(string? pluginId, string? details, string? state)
+    {
+        lock (Gate)
+        {
+            _pluginOverrideOwnerId = string.IsNullOrWhiteSpace(pluginId) ? null : pluginId;
+            _pluginOverrideDetails = string.IsNullOrWhiteSpace(details) ? null : details.Trim();
+            _pluginOverrideState = string.IsNullOrWhiteSpace(state) ? null : state.Trim();
+            RenderAndPushInternal();
+        }
+    }
+
+    /// <summary>
+    /// Restores normal launcher/game Rich Presence if the caller owns (or omits) the current override.
+    /// </summary>
+    public static void ClearPluginOverride(string? pluginId = null)
+    {
+        lock (Gate)
+        {
+            if (pluginId != null &&
+                !string.Equals(_pluginOverrideOwnerId, pluginId, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            _pluginOverrideOwnerId = null;
+            _pluginOverrideDetails = null;
+            _pluginOverrideState = null;
+
+            if (_kind == ActivityKind.None)
+            {
+                try { _client?.ClearPresence(); } catch { }
+            }
+            else
+            {
+                RenderAndPushInternal();
+            }
+        }
+    }
+
+    internal static (string Details, string State, string? OwnerId) GetEffectivePresenceSnapshot()
+    {
+        lock (Gate)
+        {
+            var (details, state, _) = ResolveEffectivePresenceLocked();
+            return (details, state, _pluginOverrideOwnerId);
+        }
+    }
+
+    /// <summary>
     /// Stops everything: watchdog exits on its next tick, the event pump exits
     /// as soon as it observes the disposed client, and the pipe is released.
     /// Safe to call multiple times.
@@ -253,7 +307,7 @@ public static class DiscordPresenceService
 
     // ------------------------------------------------------- rendering (L10n)
 
-    private static void RenderAndPushInternal()
+    private static (string Details, string State, DateTime? Timestamps) ResolveEffectivePresenceLocked()
     {
         string details;
         string state;
@@ -341,9 +395,30 @@ public static class DiscordPresenceService
                 break;
 
             default:
-                return; // nothing active - nothing to send
+                details = AppName;
+                state = string.Empty;
+                timestamps = null;
+                break;
         }
 
+        if (!string.IsNullOrWhiteSpace(_pluginOverrideDetails))
+            details = _pluginOverrideDetails;
+        if (!string.IsNullOrWhiteSpace(_pluginOverrideState))
+            state = _pluginOverrideState;
+
+        return (details, state, timestamps);
+    }
+
+    private static void RenderAndPushInternal()
+    {
+        if (_kind == ActivityKind.None &&
+            string.IsNullOrWhiteSpace(_pluginOverrideDetails) &&
+            string.IsNullOrWhiteSpace(_pluginOverrideState))
+        {
+            return;
+        }
+
+        var (details, state, timestamps) = ResolveEffectivePresenceLocked();
         PushPresenceInternal(details, state, timestamps);
     }
 

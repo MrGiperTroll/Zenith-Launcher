@@ -1,422 +1,1111 @@
-# ZenithLauncher Plugins — Technical Reference for AI Agents
+# ZenithLauncher Plugin API — Полная спецификация для ИИ-агентов и разработчиков
 
-Self-contained specification for authoring `.js` (Stage 1) and `.dll` (Stage 2) plugins for ZenithLauncher (`.NET 10`, `Avalonia 12.1`, `Jint 4.18.1`).
-
----
-
-## 1. Format Selection (`.js` vs `.dll`)
-
-| Criterion | JavaScript (`.js`) | Managed .NET (`.dll`) |
-|---|---|---|
-| Delivery | Single `.js` file (drop in folder or Install) | Compiled `net10.0` assembly referencing `ZenithLauncher.PluginApi` |
-| Security model | Capability sandbox (`manifest.permissions` + user trust) | Full process trust (verified via SHA-256) |
-| UI capabilities | Declarative settings + block-based `Sidebar`, `HomeWidget`, `InstanceTab`, `InstanceAction`, profile context menu | Arbitrary `Avalonia.Controls.Control` in every slot + Settings + free `Overlay` layer + `MainWindow` access |
-| Background execution | `api.timers` (`setTimeout`, `setInterval`) auto-cancelled on unload | Full .NET `Task`, `DispatcherTimer`, custom threads (must dispose cleanly) |
-| Dependencies | Built-in `api.*` only (`fs`, `http`, `minecraft`, `accounts`, `config`, `ui`, `timers`) | Full .NET 10 BCL + Avalonia + any bundled NuGet dependencies |
-| Hot-reload | Instant edit + Reload | Loaded via `LoadFromStream` into collectible `AssemblyLoadContext` |
-
-**Default choice:** Pick `.js` for lightweight QoL scripts, automations, server monitors, mod-list utilities, and simple dashboards. Pick `.dll` when custom Avalonia controls/canvases, floating overlays, dialogs/windows, native binaries, or third-party NuGet libraries are required.
+> **ДИРЕКТИВА ДЛЯ ИИ-АГЕНТОВ:**  
+> Этот документ — **полный, самодостаточный и точный контракт** Plugin API лаунчера **ZenithLauncher**.  
+> Все имена пространств имён, методов, параметров, свойств DTO, прав доступа, UI-блоков, ограничений песочницы и токенов темы сверены с реальным рантаймом лаунчера (`JsPluginRuntime`, `DotNetPluginRuntime`, `PluginHostBridge`, `ZenithLauncher.PluginApi`).  
+> Пишите `.js` и `.dll` плагины строго по этому документу **без попыток угадывать недокументированные API** и **без необходимости читать исходники лаунчера**.
 
 ---
 
-## 2. Discovery, State & Security Lifecycle
+## 1. Обзор, размещение и жизненный цикл плагинов
 
-- **Plugin directory:** `%AppData%/.zenith/plugins/` (`ZenithPaths.PluginsDir`).
-- **State file (protected):** `%AppData%/.zenith/plugins_state.json`. Stores `Enabled`, `TrustAccepted`, SHA-256 `AcceptedHash`, `GrantedPermissions`, `RequestedPermissions`.
-- **Passive pre-trust probing:**
-  - `.js` files are parsed statically via **Acornima AST** (`export const manifest`, `export const settings`). Zero JS executes before user approval.
-  - `.dll` assemblies are inspected via **PE `System.Reflection.Metadata`** for `[ZenithPlugin(...)]` (or `<assembly>.plugin.json` sidecar). The assembly is never loaded into memory prior to trust.
-- **Per-plugin storage:** Calling `api.config.*` or `api.fs.dataDir()` (`host.GetPluginDataDir(pluginId)`) resolves cleanly to `%AppData%/.zenith/plugins/<sanitized-plugin-id>/` (`config.json` saved atomically via `AtomicFileWriter`).
-- **Re-trust trigger:** Changing the file bytes (SHA-256 mismatch) or adding new capability requests in `manifest.permissions` automatically revokes trust until re-approved in the Trust modal.
+### 1.1. Где лаунчер ищет плагины
+- Корневая директория плагинов: **`%AppData%\.zenith\plugins\`** (внутри лаунчера доступна через `host.PluginsDirectory` / `api.launcher.pluginsDir`).
+- Данные конкретного плагина: **`%AppData%\.zenith\plugins_data\<pluginId>\`** (`host.GetPluginDataDir(id)` / `api.fs.dataDir()`).
+- Порядок сканирования (`PluginManager.DiscoverPluginFiles`):
+  1. **Корень `plugins\`**: все файлы `*.js` и `*.dll`.
+  2. **Подпапки первого уровня `plugins\<subdir>\`**:
+     - любые `*.js` внутри подпапки (например, многомодульный JS-бандл с `plugins\<id>\index.js`);
+     - главная точка входа `.NET` плагина `*.dll`.
+  3. **Вспомогательные файлы игнорируются автоматически**:
+     - `PLUGINS_AI_GUIDE.md` и любые `.md` файлы **никогда** не загружаются как плагины;
+     - побочные зависимости `.dll` в `plugins\` и в подпапках `plugins\<subdir>\` (например, `Newtonsoft.Json.dll`) **автоматически пропускаются** пассивным чтением PE-метаданных (проверяется ссылка на `ZenithLauncher.PluginApi`, наличие `[ZenithPlugin]` / реализации `IZenithPlugin` или парный манифест `<AssemblyName>.plugin.json`) и не создают «сломанных» карточек в UI.
+
+### 1.2. Модель доверия (Trust) и состояния
+1. После добавления файла лаунчер извлекает метаданные **статически (без исполнения кода)** (AST-парсер для `.js`, пассивный `MetadataReader` + `<name>.plugin.json` для `.dll`).
+2. Новый или изменённый (по SHA-256) плагин переходит в статус `NeedsTrustConfirmation`, пока пользователь не нажмёт **«Подтвердить»** в UI лаунчера (с просмотром запрашиваемых `permissions`).
+3. После включения плагин загружается, применяются значения настроек по умолчанию (`SettingsSchema`), создаются UI-слоты, а плагин подписывается на события.
+4. При выключении (`Disabled`), удалении или перезагрузке (`ReloadPlugins`) лаунчер:
+   - отменяет все таймеры плагина;
+   - удаляет все его UI-слоты (`SidebarPages`, `HomeWidgets`, `InstanceTabs`, `InstanceActions`, `Overlays`, `ProfileMenuItems`);
+   - **автоматически сбрасывает Discord Rich Presence override** этого плагина (`ClearDiscordOverride`);
+   - вызывает `Dispose()`.
 
 ---
 
-## 3. JavaScript Plugins (`.js` / Jint 4.18.1)
+## 2. JavaScript-плагины (`.js`, песочница Jint)
 
-Scripts run as ES modules (`export const ...`, `export function register(api)`) inside a per-plugin sandboxed `Jint` engine (`Strict` mode, CLR type access disabled, per-call execution limits: 5s timeout, 32 MB allocation limit, 500,000 statements).
+### 2.1. Среда выполнения и жёсткие лимиты
+JS-плагины выполняются в изолированном движке **Jint (ES2022+)**.
+- **Лимиты безопасности и ресурсов**:
+  - `Interop.Enabled = false` — прямой доступ к .NET (`System.*`) запрещён;
+  - Лимит памяти движка: **64 МБ** (`64 * 1024 * 1024` байт);
+  - Таймаут одного вызова / скрипта: **5 секунд**;
+  - Лимит инструкций на вызов: **500 000** (`MaxStatements`);
+  - Глубина рекурсии: **64**;
+  - Таймаут регулярных выражений: **1 секунда**.
+- **Чего НЕТ в песочнице** (нельзя использовать!):
+  - НЕТ браузерных/Node.js глобалов: `window`, `document`, `fetch`, `XMLHttpRequest`, `require()`, `process`, `Buffer`, глобальных `setTimeout`/`setInterval`/`console`.
+  - Вместо них используйте только методы объекта `api`, переданного в `register(api)`: `api.http.*`, `api.timers.*`, `api.fs.*`, `api.log.*`, `api.ui.*`.
+  - Импорты `import ... from '...'` внутри `.js` между файлами не поддерживаются (каждый `.js`-файл самодостаточен).
 
-### 3.1 Exports
+### 2.2. Формат экспорта `.js` плагина
+Поддерживаются именованные ES-экспорты, `export default` или глобальные объявления (для совместимости):
 
 ```js
 export const manifest = {
-    id: "my-plugin-id",          // Unique lowercase slug
-    name: "My Plugin",             // Display name
-    version: "1.0.0",              // SemVer string
-    author: "Author Name",
-    description: "Short one-line summary shown in collapsed card.",
-    permissions: ["fs.instances", "network"] // Optional capability array
+  id: "my-plugin-id",
+  name: "My Plugin",
+  version: "1.0.0",
+  author: "AuthorName",
+  description: "Короткое описание назначения плагина.",
+  permissions: ["network", "fs.instances"] // только реально нужные права
 };
 
 export const settings = [
-    { key: "enabledFeature", type: "bool", title: "Enable feature", description: "Optional hint", defaultValue: true },
-    { key: "serverHost", type: "string", title: "Server host", defaultValue: "play.example.net" },
-    { key: "refreshSec", type: "number", title: "Refresh (s)", min: 5, max: 300, step: 5, defaultValue: 30 },
-    { key: "mode", type: "select", title: "Mode", options: ["fast", "full"], defaultValue: "fast" },
-    { key: "runNow", type: "button", title: "Manual trigger", buttonText: "Run Now" }
+  {
+    key: "enabledFeature",
+    type: "bool",
+    title: "Включить функцию",
+    description: "Пояснение под переключателем",
+    default: true // допускаются ключи default и defaultValue
+  },
+  {
+    key: "serverHost",
+    type: "string",
+    title: "Адрес сервера",
+    default: "play.example.net"
+  },
+  {
+    key: "refreshSec",
+    type: "number",
+    title: "Интервал обновления (сек)",
+    default: 30,
+    min: 5,
+    max: 300,
+    step: 5
+  },
+  {
+    key: "mode",
+    type: "select",
+    title: "Режим",
+    options: ["fast", "balanced", "strict"],
+    default: "balanced"
+  },
+  {
+    key: "resetBtn",
+    type: "button",
+    title: "Сбросить кэш",
+    buttonText: "Сбросить"
+  }
 ];
 
 export function register(api) {
-    // Subscribe to hooks, register UI slots, configure timers
+  // Инициализация плагина, регистрация UI-слотов и хуков
 }
 ```
 
-### 3.2 Capability Permissions (`manifest.permissions`)
+Допустим и вариант `export default { manifest, settings, register(api) { ... } }`.
 
-Base access requires **no declarations** (`api.ui.showToast`, `showDialog`, `copyText`, `api.config.*`, read-only `api.instances.list/getSelected/getById`, `api.account.getActive()`, `api.fs` inside own `dataDir()`, UI slot registration, `api.timers.*`, `api.log.*`).
+### 2.3. Система прав (`permissions`)
+Права указываются в `manifest.permissions` (без регистра, нормализуются в lowercase):
 
-| Permission | Grants | Audited / Enforced Rules |
-|---|---|---|
-| `fs.instances` | Read/write/copy/zip/list files inside launcher profile directories and `api.instances.openFolder` | `accounts.json` and `plugins_state.json` always blocked; symlink/junction targets resolved and validated; `..` traversal blocked |
-| `fs.full` | Filesystem operations outside plugin/profile folders | Protected files (`accounts.json`, `plugins_state.json`) remain strictly blocked even with `fs.full` |
-| `network` | `api.http.get`, `api.http.postJson`, `api.minecraft.pingServer` | `http://` and `https://` only; 2 MB response cap; 15s HTTP timeout |
-| `jvm.advanced` | Inject sensitive JVM flags from `onBeforeGameLaunch` | Flags matching `-javaagent`, `-agentlib`, `-agentpath`, `-xx:onerror`, `-xx:onoutofmemoryerror`, `-xbootclasspath` are stripped & logged if denied |
-| `accounts.manage` | `api.accounts.list`, `addOffline`, `setActive`, `removeOffline` | Tokens/secrets are never exposed; Microsoft/Ely.by account deletion is forbidden |
+| Право | Что разрешает в `.js` плагинах |
+|---|---|
+| *(без прав)* | `api.config.*`, `api.launcher.*`, `api.instances.list/getSelected/getById/getMods`, `api.launch.start/kill`, `api.discord.*`, `api.account.getActive`, `api.ui.*`, `api.timers.*`, `api.log.*`, `api.fs.*` **строго внутри `api.fs.dataDir()`**, все события `api.on*`. |
+| `"network"` | `api.http.get`, `api.http.postJson`, `api.http.request`, `api.http.download`, `api.minecraft.pingServer`. Разрешены только `http://` и `https://` URL (pingServer — TCP/MC SLP на указанный host/port). Лимит текстового ответа — 2 МБ. |
+| `"fs.instances"` | Чтение, запись, удаление, перемещение, копирование, распаковка (`api.fs.*`, `api.http.download`) внутри директорий сборок (`%AppData%\.zenith\instances` и кастомных путей `inst.path`), а также `api.instances.openFolder(...)`. |
+| `"fs.full"` | Доступ через `api.fs.*` и `api.http.download` к любым путям ФС за пределами `dataDir()` и `instances`. |
+| `"jvm.advanced"` | Разрешает в `onBeforeGameLaunch` добавлять потенциально опасные JVM-флаги (`-javaagent`, `-agentlib`, `-agentpath`, `-xx:onerror`, `-xx:onoutofmemoryerror`, `-xbootclasspath`) и критические переменные окружения (`JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`). Без этого права они тихо отфильтровываются с записью `Filtered` в аудит. |
+| `"accounts.manage"` | `api.accounts.list()`, `api.accounts.addOffline(username)`, `api.accounts.setActive(idOrUsername)`, `api.accounts.removeOffline(idOrUsername)`. |
 
-### 3.3 Full `api.*` Reference
-
-#### Configuration (`api.config`)
-- `api.config.get(key, defaultValue?)` -> saved setting value (`JsonElement` mapped to JS primitive/object/array) or fallback.
-- `api.config.set(key, value)` -> persists to `config.json` and syncs the Settings UI control live.
-- `api.config.getAll()` -> plain JS object with all stored keys.
-
-#### Instances & Launcher (`api.instances` / aliases `api.profiles`, `api.launcher`)
-Instance object fields: `{ id, name, version, loaderType, loaderVersion, path, group, isRunning }`.
-- `api.instances.list()` (or `api.launcher.getInstances()`) -> `Instance[]`.
-- `api.instances.getSelected()` -> `Instance | null`.
-- `api.instances.getById(id)` -> `Instance | null`.
-- `api.instances.openFolder(instanceId, subfolder?)` -> opens folder in OS explorer, creating missing folder (`fs.instances`, path escapes blocked).
-- `api.launcher.version` -> version string.
-- `api.launcher.pluginsDir` -> plugins directory path.
-
-#### Accounts (`api.account` / `api.accounts`)
-- `api.account.getActive()` -> `{ username, accountType } | null` (no tokens).
-- `api.accounts.list()` (`accounts.manage`) -> `[{ id, username, accountType, isActive }]`.
-- `api.accounts.addOffline(username)` (`accounts.manage`) -> `{ id, username, accountType, isActive }`.
-- `api.accounts.setActive(idOrUsername)` (`accounts.manage`) -> `boolean`.
-- `api.accounts.removeOffline(idOrUsername)` (`accounts.manage`, Offline only) -> `boolean`.
-
-#### UI Notifications & Clipboard (`api.ui`)
-- `api.ui.showToast(message)`
-- `api.ui.showDialog(title, message)`
-- `api.ui.copyText(text)` (alias `copyToClipboard`)
-- `api.registerProfileAction({ id, title, run: (instance) => { ... } })` -> adds item under Plugins submenu in right-click profile context menu.
-
-#### UI Slots (`api.ui`)
-JS plugins render into UI slots using **declarative block arrays** and update live with `handle.update(blocks)`:
-- `const handle = api.ui.addSidebarPage({ id, title, icon?, order?, blocks?, render?: (ctx) => blocks })`
-  Adds a navigation tab in the left sidebar (`SidebarNavigationControl`). Unregistering/disabling auto-returns to Home if currently active. `icon` accepts raw SVG path data (`"M..."`).
-- `const handle = api.ui.addHomeWidget({ id, title, placement?: "top" | "bottom", order?, blocks?, render?: (ctx) => blocks })`
-  Mounts a compact widget card above or below the Home profile grid (`InstanceGridControl`). Container hides automatically when empty.
-- `api.ui.addInstanceTab({ id, title, icon?, order?, blocks?, render?: (instance, ctx) => blocks })`
-  Adds a custom tab to every profile editor (`EditInstanceView` left menu).
-- `api.ui.addInstanceAction({ id, title, placement?: "overview" | "modsToolbar", order?, isVisible?: (instance) => boolean, run: (instance) => { ... } })`
-  Adds an action button either to the `Overview` hero toolbar (`"overview"`) or `Mods` tab toolbar (`"modsToolbar"`).
-- `api.ui.removeSlot(slotId)` -> removes any registered slot dynamically.
-
-`ctx` / returned `handle` provides `{ id, update(blocks), remove() }` (in `addInstanceTab`, `ctx.instance` is also present).
-
-#### Declarative Block Schema (`blocks` array)
-All controls automatically inherit active ZenithLauncher `{DynamicResource ...Brush}` palette and `AppFontFamily`.
-- `{ type: "heading", text, subtitle? }`
-- `{ type: "text", text, muted?: boolean }`
-- `{ type: "badge", text, tone?: "neutral" | "accent" | "danger" }`
-- `{ type: "card", title?, children: Block[] }`
-- `{ type: "row", spacing?: number, wrap?: boolean, children: Block[] }`
-- `{ type: "list", items: [{ title, subtitle?, rightText?, onClick?: () => void }] }`
-- `{ type: "input", label?, value?, placeholder?, onChange?: (newText) => void }`
-- `{ type: "toggle", label, description?, value?: boolean, onChange?: (checked) => void }`
-- `{ type: "select", label?, options: string[], value?, onChange?: (selected) => void }`
-- `{ type: "button", text, style?: "primary" | "sub" | "danger", onClick?: () => void }`
-- `{ type: "progress", label?, value: number, max?: number }`
-
-#### Timers (`api.timers`)
-All timers execute thread-safely inside the plugin's Jint lock and are **automatically cancelled and disposed** on disable, reload, or removal:
-- `const id = api.timers.setTimeout(fn, ms)` (minimum 50 ms)
-- `const id = api.timers.setInterval(fn, ms)` (minimum enforced `>= 500 ms`)
-- `api.timers.clearTimeout(id)` / `api.timers.clearInterval(id)`
-
-#### Network & Minecraft Server Pinger (`api.http`, `api.minecraft`)
-Requires `"network"` permission:
-- `api.http.get(url)` -> response string.
-- `api.http.postJson(url, bodyObjOrString)` -> response string.
-- `api.minecraft.pingServer(host, port?, timeoutMs?)` -> returns a **Promise** resolving to `{ success, motd, version, onlinePlayers, maxPlayers, online, max, latencyMs, error }`. Also accepts an optional callback argument `pingServer(host, port, (res) => ...)`.
-
-#### Filesystem (`api.fs`) & Logging (`api.log`)
-- `api.fs.dataDir()`, `exists(path)`, `dirExists(path)`, `readText(path)`, `writeText(path, content)`, `createDir(path)`, `copyDir(src, dst, overwrite?)`, `zipDir(src, zipPath)`, `listDir(path)`, `join(...parts)`.
-- `api.log.info(msg)`, `api.log.warn(msg)`, `api.log.error(msg)`.
-
-#### Lifecycle Hooks (`api.on*` / `api.events.*` / `api.hooks.*`)
-- `onBeforeGameLaunch((ctx) => { /* ctx.instance, ctx.addJvmArg("-Dfoo=1"), ctx.cancel = true, ctx.cancelReason = "..." */ })`
-- `onGameLaunched((instance) => {})`
-- `onGameExited((instance, exitCode) => {})`
-- `onLogReceived((line) => {})` (subscribe only if needed — skips forwarding when unused)
-- `onInstanceCreated((instance) => {})`
-- `onInstanceDeleted((instanceId) => {})`
-- `onInstanceSelected((instanceOrNull) => {})`
-- `onThemeChanged((accentHex) => {})`
-- `onLanguageChanged((langCode) => {})`
-- `onSettingChanged((key, newValue) => {})`
-- `onSettingButton(settingKey, () => {})`
-
-### 3.4 `.js` Pitfalls & Anti-Patterns
-- **Never use DOM/Node globals:** `window`, `document`, `fetch`, `require`, `process`, global `setTimeout` do not exist. Always use `api.http.*`, `api.timers.*`, `api.ui.*`.
-- **Never loop infinitely or sleep synchronously:** `while(true)` will abort at 500k statements; use `api.timers.setInterval`.
-- **Keep `manifest` / `settings` literal:** Static AST probing inspects `manifest` and `settings` as object/array literals before execution; computed expressions in `manifest` won't appear before trust.
+**Неприкосновенные пути (заблокированы ВСЕГДА для `.js` плагинов даже с `fs.full`)**:
+- `accounts.json` (`ZenithPaths.AccountsFilePath`)
+- `plugins_state.json` (`ZenithPaths.PluginsStateFilePath`)
+- Любые операции над родительскими каталогами (например, `copyDir`/`zipDir`/`move`/`deleteDir`), содержащими эти файлы, а также симлинки/junction, ведущие на них, немедленно отклоняются `UnauthorizedAccessException`.
 
 ---
 
-## 4. Managed .NET Plugins (`.dll` / C# 13 + Avalonia 12.1)
+## 3. Полный справочник JS API (`api.*`)
 
-`.dll` plugins compile against `ZenithLauncher.PluginApi` (`net10.0`), load from an in-memory stream (`LoadFromStream`) into an isolated collectible `AssemblyLoadContext`, and unload cleanly without file locks.
+### 3.1. Общие структуры данных (JS-объекты)
 
-### 4.1 Minimal `.csproj`
+**`InstanceObject`** (возвращается из `instances.list()`, `instances.getSelected()`, `instances.getById()`, передаётся в события и `isVisible`/`run`):
+```ts
+{
+  id: string,
+  name: string,
+  version: string,        // например "1.21.1"
+  loaderType: string,     // "Vanilla" | "Fabric" | "Forge" | "NeoForge" | "Quilt"
+  loaderVersion: string,
+  path: string,           // абсолютный путь к корневой папке сборки
+  group: string,
+  isRunning: boolean
+}
+```
 
+**`ModInfo`** (возвращается массивом из `api.instances.getMods(instanceId)`):
+```ts
+{
+  fileName: string,   // например "sodium-fabric-0.6.0.jar" или "mod.jar.disabled"
+  id: string,         // modId из fabric.mod.json / mods.toml / mcmod.info / plugin.yml (или имя файла)
+  name: string,       // человекочитаемое имя мода
+  version: string,
+  isEnabled: boolean  // false, если файл оканчивается на ".disabled"
+}
+```
+
+### 3.2. `api.config` — настройки и состояние плагина
+Сохраняются автоматически в `%AppData%\.zenith\plugins_data\<pluginId>\config.json`:
+- `api.config.get(key, defaultValue?)` -> значение (примитив/массив/объект) или `defaultValue` (или `undefined`).
+- `api.config.set(key, value)` -> `void`. Сохраняет на диск и обновляет привязанный контрол в карточке плагина.
+- `api.config.getAll()` -> `{ [key]: value }`.
+
+### 3.3. `api.launcher`, `api.instances` (алиас `api.profiles`)
+- `api.launcher.version` -> `string` (версия лаунчера).
+- `api.launcher.pluginsDir` -> `string` (путь к папке `plugins`).
+- `api.launcher.getInstances()`, `api.launcher.getSelectedInstance()`, `api.launcher.getInstance(id)`, `api.launcher.getActiveAccount()`.
+- `api.instances.list()` / `api.profiles.list()` -> `InstanceObject[]`.
+- `api.instances.getSelected()` / `api.profiles.getSelected()` -> `InstanceObject | null`.
+- `api.instances.getById(instanceId)` / `api.profiles.getById(instanceId)` -> `InstanceObject | null`.
+- `api.instances.openFolder(instanceId, subfolder?)` *(требует `fs.instances`)* -> открывает папку сборки (или подпапку, например `"mods"`, `"crash-reports"`, `"logs"`) в проводнике ОС.
+- `api.instances.getMods(instanceId)` *(без повышенных прав)* -> `ModInfo[]`. Сканирует папку `mods/` выбранного инстанса через `ModMetaReader`.
+
+### 3.4. `api.launch` — запуск и остановка сборок
+Полноценный запуск через `LaunchViewModel` / `LaunchService` с сохранением всех проверок и приоритета выбранной пользователем Java:
+- `api.launch.start(instanceId, options?)` -> `Promise<boolean>` (`true`, если процесс игры стартовал):
+  - `options` *(опционально)*:
+    ```ts
+    {
+      quickPlayServer?: string,          // например "mc.hypixel.net" или "play.example.net:25565"
+      extraGameArgs?: string[] | string  // дополнительные аргументы игры
+    }
+    ```
+  - **QuickPlay**: для Minecraft `>= 1.20` (включая `26.x+`) автоматически добавляет `--quickPlayMultiplayer "<server>"`; для старых версий (`< 1.20`) автоматически преобразует в `--server <host> --port <port>`.
+- `api.launch.kill(instanceId)` -> `boolean` (`true`, если активный процесс игры найден и остановлен).
+
+### 3.5. `api.discord` — управление Discord Rich Presence
+- `api.discord.setOverride({ details?, state? })` или `api.discord.setOverride(details, state)` -> `void`. Переопределяет строки статуса Discord RPC пока плагин активен и не вызван `clearOverride()`.
+- `api.discord.clearOverride()` -> `void`. Возвращает стандартный статус лаунчера (включая текущий запущенный профиль, если игра идёт). При выгрузке/выключении/удалении плагина сбрасывается автоматически.
+
+### 3.6. `api.account` и `api.accounts`
+- `api.account.getActive()` -> `{ username: string, accountType: string } | null` (токены и секреты никогда не отдаются плагинам).
+- `api.accounts` *(требует `accounts.manage`)*:
+  - `list()` -> `[{ id, username, accountType, isActive }]`
+  - `addOffline(username)` -> `{ id, username, accountType, isActive }`
+  - `setActive(idOrUsername)` -> `boolean`
+  - `removeOffline(idOrUsername)` -> `boolean` (удаляет только offline-аккаунты)
+
+### 3.7. `api.http` *(требует `network`)*
+Ограничение на протокол: только `http://` и `https://`. Лимит текстового ответа: **2 МБ**.
+- **Рекомендуемый неблокирующий метод**:  
+  `api.http.request(optionsOrUrl, callback?)` -> `Promise<{ ok: boolean, status: number, body: string }>`
+  - `optionsOrUrl`: строка URL либо объект:
+    ```ts
+    {
+      url: string,
+      method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD", // по умолчанию "GET"
+      headers?: { [name: string]: string },
+      body?: string | object, // объект автоматически сериализуется в JSON с Content-Type: application/json
+      timeoutMs?: number      // по умолчанию 15000 (диапазон 500..60000 мс)
+    }
+    ```
+  - **Важно:** НЕ держит блокировку Jint во время ожидания сети! На HTTP-кодах `4xx`/`5xx` **НЕ выбрасывает исключение**, а корректно возвращает `{ ok: false, status: 404, body: "..." }`. Исключение (reject Promise / передача `{ ok: false, status: 0, body: "", error }` в `callback`) происходит только при сетевом сбое, таймауте, отмене или отсутствии права `network`.
+- **Скачивание файлов через `ResilientDownloadService`**:  
+  `api.http.download(url, destPath, callback?)` -> `Promise<string>` *(возвращает полный путь `destPath`)*
+  - Требует право `"network"` **и** право на путь `destPath` (`dataDir()` без прав, папка сборки — `"fs.instances"`, иной путь — `"fs.full"`). Защищённые пути заблокированы.
+  - Опциональный `callback(fullPath, errorMessage)` при успехе получает `(fullPath)`, при ошибке — `(null, errorMessage)` и Promise отклоняется (`reject`).
+- **Legacy-синхронные методы** *(оставлены для обратной совместимости; бросают ошибку при статусе >= 400)*:
+  - `api.http.get(url)` -> `string`
+  - `api.http.postJson(url, bodyObjOrString)` -> `string`
+
+### 3.8. `api.minecraft` *(требует `network`)*
+- `api.minecraft.pingServer(host, port?, timeoutMs?, callback?)` -> `Promise<PingResult>`
+  - Все следующие вызовы полностью поддерживаются:
+    - `pingServer("mc.hypixel.net").then(...)` (`port = 25565`, `timeoutMs = 4000`)
+    - `pingServer("host", 25565, (res) => ...)`
+    - `pingServer("host", 25565, 3000, (res) => ...)`
+    - `pingServer("host", (res) => ...)`
+  - Объект результата `PingResult` (как в `.then(res => ...)`, так и в `callback(res)` — при ошибке не бросает необработанный reject при сетевом сбое, а всегда передаёт структурированный объект с `online: false`):
+    ```ts
+    {
+      success: boolean,
+      online: boolean,       // алиас success
+      motd: string,
+      version: string,
+      onlinePlayers: number,
+      maxPlayers: number,
+      max: number,           // алиас maxPlayers
+      latencyMs: number,
+      error: string          // пустая строка при успехе; текст ошибки при сбое
+    }
+    ```
+
+### 3.9. `api.fs` — файловая система
+Внутри `api.fs.dataDir()` все вызовы работают без повышенных прав. Для путей сборок требуется `"fs.instances"`, для остальных путей — `"fs.full"`.
+- `api.fs.dataDir()` -> `string`
+- `api.fs.join(...parts)` -> `string` (безопасная склейка пути ОС через `Path.Combine`)
+- `api.fs.exists(path)` -> `boolean`
+- `api.fs.dirExists(path)` -> `boolean`
+- `api.fs.readText(path)` -> `string` (UTF-8)
+- `api.fs.writeText(path, content)` -> `void` (создаёт родительские каталоги)
+- `api.fs.createDir(path)` -> `void`
+- `api.fs.listDir(path)` -> `string[]` (массив полных путей файлов и подпапок в указанной директории)
+- `api.fs.copyDir(sourceDir, targetDir, overwrite = true)` -> `void`
+- `api.fs.zipDir(sourceDir, zipFilePath)` -> `void`
+- `api.fs.deleteFile(path)` -> `void`
+- `api.fs.deleteDir(path, recursive = true)` -> `void`
+- `api.fs.move(sourcePath, destPath, overwrite = true)` -> `void` (перемещает/переименовывает файл или папку; поддерживается перенос между томами)
+- `api.fs.unzip(zipPath, destDir, overwrite = true)` -> `void` (использует `ZipHelper.SafeExtractZip` с защитой от Zip-Slip)
+
+### 3.10. `api.timers`
+- `api.timers.setTimeout(fn, ms)` -> `timerId: number` (минимум `50` мс)
+- `api.timers.setInterval(fn, ms)` -> `timerId: number` (минимум `500` мс)
+- `api.timers.clearTimeout(timerId)` -> `void`
+- `api.timers.clearInterval(timerId)` -> `void`
+
+### 3.11. `api.log`
+- `api.log.info(message)`, `api.log.warn(message)`, `api.log.error(message)` — записываются в общий `LauncherLog` с тегом `[Plugin:<id>]`.
+
+### 3.12. События и хуки (`api.on*`, алиасы `api.events.*` и `api.hooks.*`)
+Поддерживаются оба стиля: `api.onGameExited(...)`, `api.events.onGameExited(...)`, `api.hooks.onGameExited(...)`.
+
+| Хук | Сигнатура колбэка и детали |
+|---|---|
+| `onBeforeGameLaunch(cb)` | `cb(ctx)` (выполняется последовательно перед запуском). Поля `ctx`: <br>- `ctx.instance` (`InstanceObject`) <br>- `ctx.extraJvmArgs` (`string[]`) и `ctx.addJvmArg(arg)` <br>- `ctx.envVars` (`{ [key]: string }`) и `ctx.setEnv(key, value)` <br>- `ctx.gameArgs` (`string[]`) и `ctx.addGameArg(arg)` <br>- `ctx.cancel` (`boolean`), `ctx.cancelReason` (`string`) — установите `ctx.cancel = true; ctx.cancelReason = "...";`, чтобы отменить запуск. |
+| `onGameLaunched(cb)` | `cb(instance)` |
+| `onGameExited(cb)` | `cb(instance, exitCode, details)` <br>Объект `details`: <br>- `details.tailLogs`: `string[]` — до **30 последних строк** из лога инстанса (`logs\instance_<id>.log`, при наличии) <br>- `details.crashReportPath`: `string \| null` — полный путь к свежему файлу в `<instance.path>\crash-reports\`, если `exitCode !== 0` и краш-репорт появился после запуска. |
+| `onLogReceived(cb)` | `cb(line)` — строка лога запущенной игры в реальном времени. |
+| `onInstanceCreated(cb)` | `cb(instance)` |
+| `onInstanceDeleted(cb)` | `cb(instanceId)` |
+| `onInstanceSelected(cb)` | `cb(instance \| null)` |
+| `onThemeChanged(cb)` | `cb(accentHex)` |
+| `onLanguageChanged(cb)` | `cb(languageCode)` (например `"ru"`, `"en"`) |
+| `onSettingChanged(cb)` | `cb(key, value)` — вызывается при изменении настройки пользователем или из `api.config.set`. |
+| `onSettingButton(key, cb)` | `cb()` — вызывается при нажатии кнопки настройки типа `"button"` с данным `key`. |
+
+### 3.13. UI-слоты (`api.ui` и `api.registerProfileAction`)
+Все слоты поддерживают удаление и динамическое обновление через возвращаемый `handle`:
+```ts
+const handle = api.ui.addHomeWidget({ ... });
+handle.update(newBlocksArray);
+handle.remove();
+// Или через ui:
+api.ui.removeSlot(slotId);
+```
+
+1. **Пункт контекстного меню сборки**:
+   - `api.registerProfileAction({ id?, title, run: (instance) => void })` (также `api.ui.addProfileMenuItem(...)`, допустимы алиасы `handler`/`onClick` и форма `(title, fn)`).
+2. **Страница в левом сайдбаре**:
+   - `api.ui.addSidebarPage({ id, title, icon?, iconSvg?, order?, blocks?, render?: (handle) => Block[] })` -> `handle`
+   - `icon` / `iconSvg`: SVG Path data (`"M12 2L..."`, необязательно).
+3. **Виджет на главной странице (`Home`)**:
+   - `api.ui.addHomeWidget({ id, title, placement?: "top" | "bottom", order?, blocks?, render?: (handle) => Block[] })` -> `handle` (`placement` по умолчанию `"top"`, `order` по умолчанию `100`).
+4. **Вкладка внутри страницы инстанса**:
+   - `api.ui.addInstanceTab({ id, title, icon?, iconSvg?, order?, blocks?, render?: (instance, ctx) => Block[] })` -> `slotId: string`
+   - Примечание: `render` вызывается при открытии вкладки инстанса; вторым аргументом передаётся `ctx` (`{ id, instance, update(blocks), remove() }`).
+5. **Кнопка действия на панели инстанса**:
+   - `api.ui.addInstanceAction({ id, title, placement?: "overview" | "mods" | "modsToolbar", order?, isVisible?: (instance) => boolean, run: (instance) => void })` -> `slotId: string`
+   - `placement`: `"overview"` (по умолчанию) или `"mods"` / `"modsToolbar"`.
+6. **Диалоги, тосты, буфер обмена**:
+   - `api.ui.showToast(message)`
+   - `api.ui.showDialog(title, message)`
+   - `api.ui.copyText(text)` (алиас `copyToClipboard`)
+
+### 3.14. Схема декларативных UI-блоков (для JS-плагинов)
+Любой блок — JS-объект с полем `type`. Рендерер `PluginDeclarativeUiRenderer` автоматически применяет тему лаунчера (`{DynamicResource ...}`) и **сохраняет фокус и позицию курсора** активного `input` при вызовах `handle.update(...)`, если у `input` задан стабильный `id` (или неизменная позиция в разметке).
+
+| `type` | Поддерживаемые свойства |
+|---|---|
+| `"heading"` | `text: string`, `subtitle?: string` (или `description`) |
+| `"text"` | `text: string`, `muted?: boolean` |
+| `"badge"` | `text: string`, `tone?: "neutral" \| "accent" \| "danger"` |
+| `"card"` | `title?: string`, `children: Block[]` |
+| `"row"` | `spacing?: number` (по умолчанию `8`), `wrap?: boolean` (по умолчанию `true`), `children: Block[]` |
+| `"list"` | `items: [{ title: string, subtitle?: string, rightText?: string, onClick?: () => void }]` |
+| `"input"` | `id?: string`, `label?: string`, `value?: string` (или `text`), `placeholder?: string`, `onChange?: (text: string) => void` |
+| `"toggle"` | `label: string`, `subtitle?: string` (или `description`), `value?: boolean`, `onChange?: (checked: boolean) => void` |
+| `"select"` | `label?: string`, `options: string[]`, `value?: string` (или `text`), `onChange?: (selected: string) => void` |
+| `"button"` | `text: string`, `style?: "sub" \| "primary" \| "danger"`, `onClick?: () => void` |
+| `"progress"` | `label?: string`, `value: number`, `max?: number` (по умолчанию `100`) |
+
+---
+
+## 4. Управляемые .NET-плагины (`.dll`, Full Trust)
+
+### 4.1. Общие правила и сборка вне репозитория лаунчера
+`.NET`-плагин — стандартная библиотека классов `net10.0`, ссылающаяся на **`ZenithLauncher.PluginApi.dll`** (поставляется рядом с лаунчером в папке установки `%LocalAppData%\Zenith Launcher\ZenithLauncher.PluginApi.dll`).
+
+Пример `.csproj` для сборки полностью за пределами репозитория лаунчера:
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <Nullable>enable</Nullable>
   </PropertyGroup>
+
   <ItemGroup>
-    <ProjectReference Include="..\\..\\PluginApi\\ZenithLauncher.PluginApi.csproj">
+    <Reference Include="$(LocalAppData)\Zenith Launcher\ZenithLauncher.PluginApi.dll">
       <Private>false</Private>
       <ExcludeAssets>runtime</ExcludeAssets>
-    </ProjectReference>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Добавляйте Avalonia (версия должна совпадать с хостом: 12.1.1) ТОЛЬКО если создаёте кастомный Avalonia UI -->
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.1.1" ExcludeAssets="runtime" />
   </ItemGroup>
 </Project>
 ```
 
-Build command: `dotnet build MyPlugin.csproj -c Release`
+**Важно про деплой и внешние зависимости**:
+- Если плагин не использует сторонние NuGet-пакеты (кроме API хоста и Avalonia), достаточно положить один `MyPlugin.dll` в `%AppData%\.zenith\plugins\`.
+- Если плагин использует собственные библиотеки, разместите их в **подпапке** `%AppData%\.zenith\plugins\my-plugin\`:
+  ```text
+  plugins/my-plugin/
+    MyPlugin.dll
+    MyPlugin.plugin.json   (опциональный sidecar-манифест)
+    SomeDependency.dll     (будет проигнорирован сканером плагинов, но загружен ALC при необходимости)
+  ```
+- Формат необязательного **`<AssemblyName>.plugin.json`**:
+  ```json
+  {
+    "id": "my-dotnet-plugin",
+    "name": "My .NET Plugin",
+    "version": "1.0.0",
+    "author": "AuthorName",
+    "description": "Описание для отображения до подтверждения доверия."
+  }
+  ```
+- Атрибут точки входа `[ZenithPlugin]` (извлекается пассивно до подтверждения доверия, перекрывает sidecar JSON при загрузке):
+  ```csharp
+  [ZenithPlugin("my-dotnet-plugin", "My .NET Plugin", "1.0.0", Author = "AuthorName", Description = "...")]
+  public sealed class MyPlugin : IZenithPlugin
+  ```
+- Настройка `ExcludeAssets="runtime"` (и `<Private>false</Private>`) гарантирует, что в папку плагина не попадут дубликаты `ZenithLauncher.PluginApi.dll` и `Avalonia.*.dll` — плагин обязан использовать сборки из хоста через общий `AssemblyLoadContext`.
 
-### 4.2 Entry Point Contracts (`ZenithLauncher.PluginApi`)
-
-- **`[ZenithPlugin(id, name, version, Author = "...", Description = "...")]`**: required on your entry class for zero-execution metadata discovery.
-- **`IZenithPlugin : IDisposable`**:
-  - `SettingsSchema` / `ProfileActions`
-  - `void Initialize(IPluginHost host)`
-  - Virtual async lifecycle hooks: `OnBeforeGameLaunchAsync`, `OnGameLaunchedAsync`, `OnGameExitedAsync`, `OnLogReceived`, `OnInstanceCreatedAsync`, `OnInstanceDeletedAsync`, `OnInstanceSelectedAsync`, `OnThemeChangedAsync`, `OnLanguageChangedAsync`, `OnSettingChanged`, `OnSettingButtonAsync`, `OnProfileActionAsync`, `Dispose()`.
-- **`ICustomSettingsViewPlugin`**: `Control? CreateSettingsView()` — rendered inside the Settings tab of the plugin's card (alongside any declarative `SettingsSchema` items).
-
-### 4.3 `IPluginHost` UI Slots & Host Access
-
-```csharp
-Window? win = host.GetMainWindow(); // Available to .dll plugins on UI thread; null in JS
-host.OpenInstanceFolder(instanceId, "mods");
-PluginServerPingResult ping = await host.PingMinecraftServerAsync("mc.example.net", 25565);
-
-host.RegisterSidebarPage(new PluginSidebarPageDescriptor { Id = "my-page", Title = "Monitor", IconSvgData = "M...", Order = 50, Factory = BuildPage });
-host.RegisterHomeWidget(new PluginHomeWidgetDescriptor { Id = "my-widget", Title = "Widget", Placement = HomeWidgetPlacement.Top, Order = 10, Factory = BuildWidget });
-host.RegisterInstanceTab(new PluginInstanceTabDescriptor { Id = "my-tab", Title = "Inspector", IconSvgData = "M...", Order = 80, Factory = info => BuildTab(info) });
-host.RegisterInstanceAction(new PluginInstanceActionDescriptor { Id = "my-btn", Title = "Inspect", Placement = InstanceActionPlacement.ModsToolbar, ExecuteAsync = async info => { ... } });
-host.RegisterOverlayControl(new PluginOverlayDescriptor { Id = "my-hud", ZIndex = 50, IsHitTestVisible = false, Factory = BuildHud });
-host.UnregisterUiSlot("my-widget");
-```
-
-Note: When registering `Overlay` controls, keep root panels transparent (`Background = null`) with explicit `HorizontalAlignment` / `VerticalAlignment` and set `IsHitTestVisible = false` unless interactive controls need clicks. All slots registered by your plugin are removed automatically on disable/reload/uninstall.
-
-### 4.4 Theming Rules for `.dll` Avalonia Controls (Strict)
-
-**Never hardcode hex colors (`#1E1E22`, `Colors.White`) on controls.** Always bind `DynamicResourceExtension` (`Avalonia.Markup.Xaml.MarkupExtensions`):
+### 4.2. Полные C#-контракты (`ZenithLauncher.PluginApi`)
 
 ```csharp
-ctrl[!Border.BackgroundProperty] = new DynamicResourceExtension("CardBrush");
-ctrl[!Border.BorderBrushProperty] = new DynamicResourceExtension("BorderDarkBrush");
-text[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("TextPrimaryBrush");
-text[!TextBlock.FontFamilyProperty] = new DynamicResourceExtension("AppFontFamily");
+namespace ZenithLauncher.PluginApi;
+
+[AttributeUsage(AttributeTargets.Class, Inherited = false, AllowMultiple = false)]
+public sealed class ZenithPluginAttribute : Attribute
+{
+    public ZenithPluginAttribute(string id, string name, string version = "1.0.0");
+    public ZenithPluginAttribute(string id, string name, string version, string author, string description);
+    public string Id { get; }
+    public string Name { get; }
+    public string Version { get; }
+    public string Author { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+}
+
+public enum PluginSettingKind { Bool, String, Number, Select, Button }
+
+public sealed class PluginSettingSchema
+{
+    public string Key { get; init; } = string.Empty;
+    public PluginSettingKind Kind { get; init; }
+    public string Title { get; init; } = string.Empty;
+    public string? Description { get; init; }
+    public object? DefaultValue { get; init; }
+    public double? Min { get; init; }
+    public double? Max { get; init; }
+    public double? Step { get; init; }
+    public IReadOnlyList<string> Options { get; init; } = Array.Empty<string>();
+    public string? ButtonText { get; init; }
+}
+
+public sealed class PluginProfileActionDescriptor
+{
+    public string Id { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+}
+
+public sealed class PluginInstanceInfo
+{
+    public string Id { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public string Version { get; init; } = string.Empty;
+    public string LoaderType { get; init; } = "Vanilla";
+    public string LoaderVersion { get; init; } = string.Empty;
+    public string Path { get; init; } = string.Empty;
+    public string Group { get; init; } = string.Empty;
+    public bool IsRunning { get; init; }
+}
+
+public sealed class PluginAccountInfo
+{
+    public string Username { get; init; } = string.Empty;
+    public string AccountType { get; init; } = string.Empty;
+}
+
+public sealed class PluginAccountListEntry
+{
+    public string Id { get; init; } = string.Empty;
+    public string Username { get; init; } = string.Empty;
+    public string AccountType { get; init; } = string.Empty;
+    public bool IsActive { get; init; }
+}
+
+public sealed class BeforeLaunchContext
+{
+    public required PluginInstanceInfo Instance { get; init; }
+    public List<string> ExtraJvmArgs { get; } = new();
+    public Dictionary<string, string> EnvVars { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public List<string> GameArgs { get; } = new();
+    public bool Cancel { get; set; }
+    public string? CancelReason { get; set; }
+}
+
+public sealed class PluginLaunchOptions
+{
+    public string? QuickPlayServer { get; init; }
+    public IReadOnlyList<string> ExtraGameArgs { get; init; } = Array.Empty<string>();
+}
+
+public sealed class PluginModInfo
+{
+    public string FileName { get; init; } = string.Empty;
+    public string Id { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public string Version { get; init; } = string.Empty;
+    public bool IsEnabled { get; init; } = true;
+}
+
+public sealed class PluginHttpRequestOptions
+{
+    public string Url { get; init; } = string.Empty;
+    public string Method { get; init; } = "GET";
+    public Dictionary<string, string>? Headers { get; init; }
+    public string? Body { get; init; }
+    public int TimeoutMs { get; init; } = 15000;
+}
+
+public sealed class PluginHttpResponse
+{
+    public bool Ok { get; init; }
+    public int Status { get; init; }
+    public string Body { get; init; } = string.Empty;
+    public string? Error { get; init; }
+}
+
+public sealed class PluginGameExitInfo
+{
+    public required PluginInstanceInfo Instance { get; init; }
+    public int ExitCode { get; init; }
+    public IReadOnlyList<string> TailLogs { get; init; } = Array.Empty<string>();
+    public string? CrashReportPath { get; init; }
+}
+
+public enum HomeWidgetPlacement { Top, Bottom }
+public enum InstanceActionPlacement { OverviewToolbar, ModsToolbar }
+
+public sealed class PluginSidebarPageDescriptor
+{
+    public string Id { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+    public string? IconSvgData { get; init; }
+    public int Order { get; init; } = 100;
+    public Func<Control?> Factory { get; init; } = static () => null;
+}
+
+public sealed class PluginHomeWidgetDescriptor
+{
+    public string Id { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+    public HomeWidgetPlacement Placement { get; init; } = HomeWidgetPlacement.Top;
+    public int Order { get; init; } = 100;
+    public Func<Control?> Factory { get; init; } = static () => null;
+}
+
+public sealed class PluginInstanceTabDescriptor
+{
+    public string Id { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+    public string? IconSvgData { get; init; }
+    public int Order { get; init; } = 100;
+    public Func<PluginInstanceInfo, Control?> Factory { get; init; } = static _ => null;
+}
+
+public sealed class PluginInstanceActionDescriptor
+{
+    public string Id { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+    public InstanceActionPlacement Placement { get; init; } = InstanceActionPlacement.OverviewToolbar;
+    public int Order { get; init; } = 100;
+    public Func<PluginInstanceInfo, bool>? IsVisible { get; init; }
+    public Func<PluginInstanceInfo, Task> ExecuteAsync { get; init; } = static _ => Task.CompletedTask;
+}
+
+public sealed class PluginOverlayDescriptor
+{
+    public string Id { get; init; } = string.Empty;
+    public int ZIndex { get; init; } = 0;
+    public bool IsHitTestVisible { get; init; } = false;
+    public Func<Control?> Factory { get; init; } = static () => null;
+}
+
+public sealed class PluginServerPingResult
+{
+    public bool Success { get; init; }
+    public string Motd { get; init; } = string.Empty;
+    public string Version { get; init; } = string.Empty;
+    public int OnlinePlayers { get; init; }
+    public int MaxPlayers { get; init; }
+    public long LatencyMs { get; init; }
+    public string? Error { get; init; }
+}
+
+public interface IPluginHost
+{
+    string LauncherVersion { get; }
+    string PluginsDirectory { get; }
+
+    IReadOnlyList<PluginInstanceInfo> GetInstances();
+    PluginInstanceInfo? GetSelectedInstance();
+    PluginInstanceInfo? GetInstanceById(string instanceId);
+
+    PluginAccountInfo? GetActiveAccount();
+    IReadOnlyList<PluginAccountListEntry> ListAccounts();
+    PluginAccountListEntry AddOfflineAccount(string username);
+    bool SetActiveAccount(string idOrUsername);
+    bool RemoveOfflineAccount(string idOrUsername);
+
+    void ShowToast(string message);
+    void ShowDialog(string title, string message);
+    void CopyTextToClipboard(string text);
+
+    void LogInfo(string pluginId, string message);
+    void LogWarn(string pluginId, string message);
+    void LogError(string pluginId, string message);
+
+    string HttpGetText(string url);
+    string HttpPostJson(string url, string jsonBody);
+    Task<PluginHttpResponse> SendHttpAsync(PluginHttpRequestOptions options, CancellationToken ct = default);
+    Task DownloadFileAsync(string url, string destPath, CancellationToken ct = default);
+
+    string GetPluginDataDir(string pluginId);
+    bool FileExists(string path);
+    bool DirectoryExists(string path);
+    string ReadFileText(string path);
+    void WriteFileText(string path, string content);
+    void CreateDirectory(string path);
+    void CopyDirectory(string sourceDir, string targetDir, bool overwrite = true);
+    void ZipDirectory(string sourceDir, string zipFilePath);
+    void DeleteFile(string path);
+    void DeleteDirectory(string path, bool recursive = true);
+    void MovePath(string sourcePath, string destPath, bool overwrite = true);
+    void UnzipArchive(string zipPath, string destDir, bool overwrite = true);
+    IReadOnlyList<string> ListDirectory(string path);
+
+    Dictionary<string, JsonElement> LoadPluginConfig(string pluginId);
+    void SavePluginConfig(string pluginId, Dictionary<string, JsonElement> values);
+    void NotifyConfigUpdated(string pluginId, string key, JsonElement value);
+
+    Window? GetMainWindow();
+    void OpenInstanceFolder(string instanceId, string? subfolder = null);
+    IReadOnlyList<PluginModInfo> GetInstanceMods(string instanceId);
+    Task<bool> LaunchInstanceAsync(string instanceId, PluginLaunchOptions? options = null);
+    bool KillInstance(string instanceId);
+    Task<PluginServerPingResult> PingMinecraftServerAsync(string host, int port = 25565, int timeoutMs = 4000);
+    void SetDiscordOverride(string? details, string? state);
+    void ClearDiscordOverride();
+
+    void RegisterSidebarPage(PluginSidebarPageDescriptor descriptor);
+    void RegisterHomeWidget(PluginHomeWidgetDescriptor descriptor);
+    void RegisterInstanceTab(PluginInstanceTabDescriptor descriptor);
+    void RegisterInstanceAction(PluginInstanceActionDescriptor descriptor);
+    void RegisterOverlayControl(PluginOverlayDescriptor descriptor);
+    void UnregisterUiSlot(string slotId);
+}
+
+public interface ICustomSettingsViewPlugin
+{
+    Control? CreateSettingsView();
+}
+
+public interface IZenithPlugin : IDisposable
+{
+    IReadOnlyList<PluginSettingSchema> SettingsSchema => Array.Empty<PluginSettingSchema>();
+    IReadOnlyList<PluginProfileActionDescriptor> ProfileActions => Array.Empty<PluginProfileActionDescriptor>();
+
+    void Initialize(IPluginHost host);
+
+    Task OnBeforeGameLaunchAsync(BeforeLaunchContext context, CancellationToken ct = default) => Task.CompletedTask;
+    Task OnGameLaunchedAsync(PluginInstanceInfo instance) => Task.CompletedTask;
+    Task OnGameExitedAsync(PluginInstanceInfo instance, int exitCode) => Task.CompletedTask;
+    Task OnGameExitedAsync(PluginGameExitInfo exitInfo) => OnGameExitedAsync(exitInfo.Instance, exitInfo.ExitCode);
+    void OnLogReceived(string line) { }
+    Task OnInstanceCreatedAsync(PluginInstanceInfo instance) => Task.CompletedTask;
+    Task OnInstanceDeletedAsync(string instanceId) => Task.CompletedTask;
+    Task OnInstanceSelectedAsync(PluginInstanceInfo? instance) => Task.CompletedTask;
+    Task OnThemeChangedAsync(string accentHex) => Task.CompletedTask;
+    Task OnLanguageChangedAsync(string languageCode) => Task.CompletedTask;
+    void OnSettingChanged(string key, object? value) { }
+    Task OnSettingButtonAsync(string key) => Task.CompletedTask;
+    Task OnProfileActionAsync(string actionId, PluginInstanceInfo instance) => Task.CompletedTask;
+}
 ```
 
-**Core Theme Tokens:**
-- **Surfaces:** `BgBrush`, `SidebarBgBrush`, `SurfaceBrush`, `ContentSurfaceBrush`, `CardBrush`, `CardAltBrush`, `PanelBrush`, `FieldBrush`, `InputFocusBrush`, `ChipBrush`, `IconChipBrush`.
-- **Accents:** `AccentBrush`, `AccentBrushHover`, `AccentPressed`, `OnAccentBrush`, `AccentSoftBrush`, `AccentDimBrush`, `AccentBorderBrush`.
-- **Borders:** `BorderDarkBrush`, `BorderStrongBrush`, `BorderCardSoftBrush`, `BorderHoverBrush`, `BorderInputBrush`.
-- **Text:** `TextPrimaryBrush`, `TextSecondaryBrush`, `TextSoftBrush`, `TextMutedBrush`, `TextCaptionBrush`, `TextDisabledBrush`.
-- **Status:** `DangerBrush`, `DangerLightBrush`, `DangerBgDeepBrush`, `WarningBrush`.
-- **Typography & Classes:** `AppFontFamily`; add `primaryBtn`, `subBtn`, `dangerBtn` to `Button.Classes`, `darkInput` to `TextBox.Classes`, `darkCombo` to `ComboBox.Classes`.
+### 4.3. Правила Avalonia UI для `.NET`-плагинов (темизация без хардкода)
+При создании собственных Avalonia-контролов (`CreateSettingsView()`, `Factory` в `SidebarPage`, `HomeWidget`, `InstanceTab`, `Overlay`):
+- **Никаких захардкоженных цветов (`#1E1E22`, `Brushes.White`, `Color.Parse(...)`)** в стилях, кроме динамических ресурсов темы! Используйте `{DynamicResource ...}` (или `[!BackgroundProperty] = control.GetResourceObservable("CardBrush").ToBinding()` / `new DynamicResourceExtension("CardBrush")` в C#).
+- Проверенные ключи ресурсов `ZenithTheme`:
+  - **Поверхности**: `BgBrush`, `SidebarBgBrush`, `SurfaceBrush`, `ContentSurfaceBrush`, `CardBrush`, `CardAltBrush`, `PanelBrush`, `FieldBrush`, `InputFocusBrush`, `ChipBrush`, `IconChipBrush`, `LogSidebarBrush`, `OverlayBrush`
+  - **Акценты**: `AccentBrush`, `OnAccentBrush`, `AccentSoftBrush`, `AccentDimBrush`, `AccentBorderBrush`, `AccentTranslucentBrush`
+  - **Границы**: `BorderDarkBrush`, `BorderStrongBrush`, `BorderCardSoftBrush`, `BorderInputBrush`, `BorderHoverBrush`, `BorderEditorBrush`, `BorderIconBrush`, `BorderSoftBrush`
+  - **Текст**: `TextPrimaryBrush`, `TextSecondaryBrush`, `TextSoftBrush`, `TextLabelBrush`, `TextMutedBrush`, `TextSubtleBrush`, `TextFaintBrush`, `TextPlaceholderBrush`, `TextCaptionBrush`, `TextDisabledBrush`
+  - **Шрифт**: `AppFontFamily`
+  - **Классы кнопок**: `"primaryBtn"`, `"subBtn"`, `"dangerBtn"`
+- **UI-поток**: любые обращения к Avalonia UI из фоновых задач (`Task.Run`, таймеры, события игры) выполняйте через `Dispatcher.UIThread.Post(...)`.
+- **Чистка ресурсов**: в `Dispose()` обязательно вызывайте `_host.UnregisterUiSlot(...)` для всех зарегистрированных слотов (хост также чистит реестр при выгрузке, но явный `Dispose` отменяет таймеры/подписки без утечек).
 
 ---
 
-## 5. Turnkey Templates
+## 5. Частые ошибки и подводные камни (проверяйте перед сдачей)
 
-### Template A: Live Minecraft Server Monitor (`.js` HomeWidget + SidebarPage)
+1. **Потеря фокуса в `input` при `handle.update()`**: при перерисовке формы с полем ввода всегда задавайте `id: "my-input"` на объекте `{ type: "input", id: "..." }` и не плодите вызовы `handle.update()` на каждый символ без надобности — лаунчер сохранит фокус и позицию каретки только по совпадающему `id` (или стабильной позиции).
+2. **`api.http.request` вместо `api.http.get` и `fetch`**: `fetch` не существует. `api.http.get` блокирует Jint на время запроса и бросает исключение на статус 4xx/5xx. Используйте асинхронный `api.http.request({ url, ... }).then(res => ...)` — он не блокирует UI/плагин и корректно возвращает `{ ok, status, body }` даже на `404`/`429`.
+3. **Устаревший вызов `pingServer` с 3/4 аргументами без проверки `res.online`**: `pingServer(host, port, timeoutMs, cb)` поддерживает и `Promise`, и 4-й аргумент `cb`, всегда возвращая объект `{ success, online, motd, version, onlinePlayers, maxPlayers, latencyMs, error }`. Проверяйте `res.online`.
+4. **Недостающие `permissions` в `manifest`**: если плагин читает файлы сборок — нужна `"fs.instances"`; делает HTTP/ping — `"network"`; скачивает файл в папку сборки — сразу `["network", "fs.instances"]`; ставит `-javaagent:...` или `JAVA_TOOL_OPTIONS` — `"jvm.advanced"`.
+5. **Оверрайд Discord или настройки не сбрасываются**: при выключении плагина лаунчер сам сбрасывает `discord.clearOverride()` и таймеры, но внутри логики (например, в `onGameExited`) вызывайте `api.discord.clearOverride()`, если статус привязан к событию.
+6. **Хардкод путей вместо `api.fs.join(...)`**: используйте `api.fs.join(api.fs.dataDir(), "cache.json")` и `api.fs.join(inst.path, "mods")` вместо конкатенации строк через `\\` или `/`.
+
+---
+
+## 6. Три готовых эталонных шаблона
+
+### Шаблон A (`.js`): Виджет «Избранные сервера» на Главной с пингом и запуском в 1 клик
+Использует `api.ui.addHomeWidget`, `api.minecraft.pingServer`, `api.launch.start(..., { quickPlayServer })`, `api.timers.setInterval`, стабильный `id` для `input` и `api.config`.
 
 ```js
 export const manifest = {
-    id: "server-status-widget",
-    name: "Server Status Widget",
-    version: "1.0.0",
-    author: "Zenith Community",
-    description: "Pings a configured Minecraft server periodically and renders a live Home widget.",
-    permissions: ["network"]
+  id: "favorite-servers-widget",
+  name: "Favorite Servers",
+  version: "1.0.0",
+  author: "Zenith Community",
+  description: "Показывает онлайн избранного сервера на Главной и запускает выбранную сборку прямо на него.",
+  permissions: ["network"]
 };
 
 export const settings = [
-    { key: "host", type: "string", title: "Server address", defaultValue: "mc.hypixel.net" },
-    { key: "port", type: "number", title: "Port", min: 1, max: 65535, step: 1, defaultValue: 25565 }
+  {
+    key: "autoPingSec",
+    type: "number",
+    title: "Интервал автопроверки (сек)",
+    default: 60,
+    min: 15,
+    max: 600,
+    step: 15
+  }
 ];
 
 export function register(api) {
-    let lastStatus = "Checking server...";
-    let widgetHandle = null;
+  let widgetHandle = null;
+  let intervalId = 0;
+  let draftHost = String(api.config.get("savedHost", "mc.hypixel.net") || "mc.hypixel.net");
+  let lastStatus = null;
+  let isPinging = false;
 
-    function buildBlocks() {
-        const host = String(api.config.get("host", "mc.hypixel.net"));
-        return [
-            {
-                type: "card",
-                title: `Server Status — ${host}`,
-                children: [
-                    { type: "row", children: [
-                        { type: "badge", text: lastStatus, tone: lastStatus.startsWith("Online") ? "accent" : "neutral" },
-                        { type: "button", text: "Refresh", style: "sub", onClick: refresh }
-                    ]}
-                ]
+  function renderBlocks() {
+    const selected = api.instances.getSelected();
+    const statusText = isPinging
+      ? "Проверка сервера..."
+      : !lastStatus
+        ? "Нажмите «Пинг», чтобы узнать онлайн."
+        : lastStatus.online
+          ? `${lastStatus.onlinePlayers}/${lastStatus.maxPlayers} игроков • ${lastStatus.latencyMs} мс (${lastStatus.version || "Minecraft"})`
+          : `Офлайн: ${lastStatus.error || "нет ответа"}`;
+
+    return [
+      {
+        type: "card",
+        title: "Быстрый вход на сервер",
+        children: [
+          {
+            type: "input",
+            id: "fav-server-host",
+            label: "Адрес сервера",
+            placeholder: "play.example.net:25565",
+            value: draftHost,
+            onChange: (val) => {
+              draftHost = String(val || "").trim();
+              api.config.set("savedHost", draftHost);
             }
-        ];
-    }
+          },
+          { type: "text", text: statusText, muted: !lastStatus || !lastStatus.online },
+          {
+            type: "row",
+            spacing: 8,
+            children: [
+              {
+                type: "button",
+                text: isPinging ? "Пинг..." : "Пинг",
+                style: "sub",
+                onClick: () => runPing()
+              },
+              {
+                type: "button",
+                text: selected ? `Играть (${selected.name})` : "Нет выбранного профиля",
+                style: "primary",
+                onClick: () => {
+                  const inst = api.instances.getSelected();
+                  if (!inst) {
+                    api.ui.showToast("Сначала выберите профиль Minecraft.");
+                    return;
+                  }
+                  if (!draftHost) {
+                    api.ui.showToast("Введите адрес сервера.");
+                    return;
+                  }
+                  api.launch.start(inst.id, { quickPlayServer: draftHost })
+                    .then((started) => {
+                      if (!started) api.ui.showToast("Запуск отменён или уже выполняется.");
+                    })
+                    .catch((err) => api.ui.showToast("Ошибка запуска: " + err));
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ];
+  }
 
-    function refresh() {
-        const host = String(api.config.get("host", "mc.hypixel.net"));
-        const port = Number(api.config.get("port", 25565));
-        api.minecraft.pingServer(host, port).then((res) => {
-            lastStatus = res.success
-                ? `Online: ${res.onlinePlayers}/${res.maxPlayers} (${res.latencyMs} ms)`
-                : `Offline (${res.error})`;
-            widgetHandle?.update(buildBlocks());
-        });
-    }
+  function redraw() {
+    if (widgetHandle) widgetHandle.update(renderBlocks());
+  }
 
-    widgetHandle = api.ui.addHomeWidget({
-        id: "server-widget",
-        title: "Server Monitor",
-        placement: "top",
-        order: 20,
-        render: () => buildBlocks()
+  function parseHostPort(raw) {
+    const parts = String(raw || "").trim().split(":");
+    const host = parts[0];
+    const port = parts.length > 1 ? parseInt(parts[1], 10) : 25565;
+    return { host, port: Number.isFinite(port) && port > 0 ? port : 25565 };
+  }
+
+  function runPing() {
+    const target = parseHostPort(draftHost);
+    if (!target.host || isPinging) return;
+
+    isPinging = true;
+    redraw();
+
+    api.minecraft.pingServer(target.host, target.port, 4000, (res) => {
+      isPinging = false;
+      lastStatus = res;
+      redraw();
     });
+  }
 
-    refresh();
-    api.timers.setInterval(refresh, 30000);
-    api.onSettingChanged(() => refresh());
+  function resetInterval() {
+    if (intervalId) api.timers.clearInterval(intervalId);
+    const sec = Math.max(15, Number(api.config.get("autoPingSec", 60)) || 60);
+    intervalId = api.timers.setInterval(() => runPing(), sec * 1000);
+  }
+
+  widgetHandle = api.ui.addHomeWidget({
+    id: "favorite-server-widget",
+    title: "Сервер дня",
+    placement: "top",
+    order: 50,
+    render: () => renderBlocks()
+  });
+
+  api.onSettingChanged((key) => {
+    if (key === "autoPingSec") resetInterval();
+  });
+
+  api.onInstanceSelected(() => redraw());
+
+  resetInterval();
+  runPing();
 }
 ```
 
-### Template B: Profile Mod Auditor (`.js` InstanceTab + InstanceAction)
+---
+
+### Шаблон B (`.js`): Анализатор крашей по событию `onGameExited`
+Использует `api.onGameExited(instance, exitCode, details)`, `api.instances.getMods`, `api.fs.readText`/`writeText` и страницу в сайдбаре.
 
 ```js
 export const manifest = {
-    id: "mod-auditor-tab",
-    name: "Mod Auditor",
-    version: "1.0.0",
-    author: "Zenith Community",
-    description: "Adds an Inspector tab and a Mods toolbar action inside profile settings.",
-    permissions: ["fs.instances"]
+  id: "crash-analyzer",
+  name: "Crash Analyzer",
+  version: "1.0.0",
+  author: "Zenith Community",
+  description: "Автоматически разбирает краши Minecraft, находит причину и сохраняет отчёт со списком модов.",
+  permissions: ["fs.instances"]
 };
 
-export function register(api) {
-    api.ui.addInstanceTab({
-        id: "mod-inspector",
-        title: "Inspector",
-        order: 90,
-        render: (instance) => {
-            const modsDir = api.fs.join(instance.path, "mods");
-            const files = api.fs.dirExists(modsDir) ? api.fs.listDir(modsDir) : [];
-            return [
-                { type: "heading", text: instance.name, subtitle: `${instance.version} · ${instance.loaderType}` },
-                { type: "badge", text: `${files.length} files in mods/`, tone: "accent" },
-                { type: "button", text: "Open mods folder", style: "sub", onClick: () => api.instances.openFolder(instance.id, "mods") },
-                { type: "list", items: files.slice(0, 20).map((f) => ({ title: f })) }
-            ];
-        }
-    });
+export const settings = [
+  {
+    key: "autoOpenDialog",
+    type: "bool",
+    title: "Показывать уведомление при краше",
+    default: true
+  }
+];
 
-    api.ui.addInstanceAction({
-        id: "open-config-btn",
-        title: "Config Folder",
-        placement: "overview",
-        run: (instance) => api.instances.openFolder(instance.id, "config")
-    });
+export function register(api) {
+  let lastReport = null;
+  let pageHandle = null;
+
+  function detectCause(textBlob) {
+    const rules = [
+      { re: /OutOfMemoryError|Java heap space/i, reason: "Нехватка памяти JVM (увеличьте -Xmx в настройках профиля)." },
+      { re: /MixinApplyError|MixinTransformerError/i, reason: "Конфликт Mixin между модами или неверная версия загрузчика." },
+      { re: /Missing or unsupported mandatory dependencies|ModResolutionException/i, reason: "Отсутствует обязательный зависимый мод (библиотека)." },
+      { re: /EXCEPTION_ACCESS_VIOLATION|nvoglv64|atio6axx/i, reason: "Сбой графического драйвера или несовместимые шейдеры." }
+    ];
+    for (const r of rules) {
+      if (r.re.test(textBlob)) return r.reason;
+    }
+    return "Точная сигнатура не распознана; проверьте последние строки лога ниже.";
+  }
+
+  function renderPage() {
+    if (!lastReport) {
+      return [
+        { type: "heading", text: "Анализатор крашей", subtitle: "Ожидание завершения игры с кодом ошибки." },
+        { type: "text", text: "Когда сборка завершится с кодом != 0, здесь появится диагностика.", muted: true }
+      ];
+    }
+
+    return [
+      { type: "heading", text: `Краш: ${lastReport.instanceName}`, subtitle: `Код выхода: ${lastReport.exitCode} • ${lastReport.timestamp}` },
+      { type: "badge", text: lastReport.reason, tone: "danger" },
+      {
+        type: "row",
+        spacing: 8,
+        children: [
+          {
+            type: "button",
+            text: "Открыть папку crash-reports",
+            style: "sub",
+            onClick: () => api.instances.openFolder(lastReport.instanceId, "crash-reports")
+          },
+          {
+            type: "button",
+            text: "Копировать сводку",
+            style: "primary",
+            onClick: () => {
+              api.ui.copyText(lastReport.summary);
+              api.ui.showToast("Сводка краша скопирована в буфер.");
+            }
+          }
+        ]
+      },
+      {
+        type: "card",
+        title: `Активные моды (${lastReport.enabledModsCount})`,
+        children: [
+          { type: "text", text: lastReport.modsPreview || "Моды не найдены.", muted: true }
+        ]
+      },
+      {
+        type: "card",
+        title: "Хвост лога",
+        children: [
+          { type: "text", text: lastReport.tailText || "Лог недоступен.", muted: true }
+        ]
+      }
+    ];
+  }
+
+  pageHandle = api.ui.addSidebarPage({
+    id: "crash-analyzer-page",
+    title: "Краши",
+    order: 250,
+    render: () => renderPage()
+  });
+
+  api.onGameExited((instance, exitCode, details) => {
+    if (exitCode === 0) return;
+
+    const tailLines = (details && Array.isArray(details.tailLogs)) ? details.tailLogs : [];
+    const crashPath = details ? details.crashReportPath : null;
+    let crashText = "";
+
+    if (crashPath && api.fs.exists(crashPath)) {
+      try { crashText = api.fs.readText(crashPath); } catch (e) { api.log.warn("Read crash error: " + e); }
+    }
+
+    const combined = crashText + "\n" + tailLines.join("\n");
+    const reason = detectCause(combined);
+    const enabledMods = api.instances.getMods(instance.id).filter(m => m.isEnabled);
+    const modsPreview = enabledMods.slice(0, 12).map(m => `${m.name} (${m.version || "?"})`).join(", ");
+    const tailText = tailLines.slice(-15).join("\n");
+
+    const summary = `[${instance.name}] Exit ${exitCode}\nПричина: ${reason}\nКраш-репорт: ${crashPath || "нет"}\nМодов: ${enabledMods.length}`;
+
+    lastReport = {
+      instanceId: instance.id,
+      instanceName: instance.name,
+      exitCode,
+      timestamp: new Date().toLocaleTimeString(),
+      reason,
+      enabledModsCount: enabledMods.length,
+      modsPreview,
+      tailText,
+      summary
+    };
+
+    const dumpFile = api.fs.join(api.fs.dataDir(), `last-crash-${instance.id}.txt`);
+    api.fs.writeText(dumpFile, summary + "\n\n" + tailLines.join("\n"));
+
+    if (pageHandle) pageHandle.update(renderPage());
+    if (api.config.get("autoOpenDialog", true)) {
+      api.ui.showToast(`Краш ${instance.name}: ${reason}`);
+    }
+  });
 }
 ```
 
-### Template C: Managed Avalonia Sidebar + HUD Overlay (`.dll` C#)
+---
 
+### Шаблон C (`.dll` / C#): Компактный плагин для сборки вне репозитория
+Показывает атрибут `[ZenithPlugin]`, `IZenithPlugin`, `ICustomSettingsViewPlugin`, темизированный UI на `{DynamicResource ...}`, Discord RPC override и `BeforeLaunchContext` (`EnvVars` + `GameArgs`).
+
+`MySamplePlugin.csproj`:
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(LocalAppData)\Zenith Launcher\ZenithLauncher.PluginApi.dll">
+      <Private>false</Private>
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </Reference>
+    <PackageReference Include="Avalonia" Version="12.1.1" ExcludeAssets="runtime" />
+  </ItemGroup>
+</Project>
+```
+
+`MySamplePlugin.cs`:
 ```csharp
 using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
-using Avalonia.Media;
+using Avalonia.Threading;
 using ZenithLauncher.PluginApi;
 
-namespace SampleUiPlugin;
+namespace MySamplePlugin;
 
-[ZenithPlugin("sample-ui-dll", "Custom Dashboard (.NET)", "1.0.0", Author = "Author", Description = "Adds custom sidebar page and HUD overlay.")]
-public sealed class SampleUiPlugin : IZenithPlugin
+[ZenithPlugin(
+    "sample-dotnet-addon",
+    "Sample .NET Addon",
+    "1.0.0",
+    Author = "YourName",
+    Description = "Добавляет Discord-префикс, env-флаг запуска и панель действий профиля.")]
+public sealed class SampleAddon : IZenithPlugin, ICustomSettingsViewPlugin
 {
     private IPluginHost? _host;
+    private string _customTag = "Modded Survival";
+
+    public IReadOnlyList<PluginSettingSchema> SettingsSchema { get; } =
+    [
+        new PluginSettingSchema
+        {
+            Key = "tag",
+            Kind = PluginSettingKind.String,
+            Title = "Статус для Discord",
+            DefaultValue = "Modded Survival"
+        }
+    ];
 
     public void Initialize(IPluginHost host)
     {
         _host = host;
+        var cfg = host.LoadPluginConfig("sample-dotnet-addon");
+        if (cfg.TryGetValue("tag", out var elem) && elem.ValueKind == System.Text.Json.JsonValueKind.String)
+            _customTag = elem.GetString() ?? _customTag;
 
-        host.RegisterSidebarPage(new PluginSidebarPageDescriptor
+        host.RegisterInstanceAction(new PluginInstanceActionDescriptor
         {
-            Id = "custom-dash",
-            Title = "Dashboard",
-            Order = 40,
-            Factory = BuildSidebarView
-        });
-
-        host.RegisterOverlayControl(new PluginOverlayDescriptor
-        {
-            Id = "mini-corner-badge",
-            IsHitTestVisible = false,
-            ZIndex = 10,
-            Factory = BuildCornerBadge
+            Id = "ping-mods-count",
+            Title = "Моды профиля",
+            Placement = InstanceActionPlacement.OverviewToolbar,
+            Order = 120,
+            ExecuteAsync = inst =>
+            {
+                var mods = host.GetInstanceMods(inst.Id);
+                host.ShowToast($"{inst.Name}: установлено {mods.Count} мод(ов).");
+                return Task.CompletedTask;
+            }
         });
     }
 
-    private Control BuildSidebarView()
+    public Task OnBeforeGameLaunchAsync(BeforeLaunchContext context, CancellationToken ct = default)
     {
-        var title = new TextBlock { Text = "Custom Managed Page", FontSize = 18, FontWeight = FontWeight.Bold };
+        context.EnvVars["ZENITH_PROFILE_ID"] = context.Instance.Id;
+        context.GameArgs.Add("--width");
+        context.GameArgs.Add("1280");
+        return Task.CompletedTask;
+    }
+
+    public Task OnGameLaunchedAsync(PluginInstanceInfo instance)
+    {
+        _host?.SetDiscordOverride($"Играет в {instance.Name}", _customTag);
+        return Task.CompletedTask;
+    }
+
+    public Task OnGameExitedAsync(PluginGameExitInfo exitInfo)
+    {
+        _host?.ClearDiscordOverride();
+        if (exitInfo.ExitCode != 0)
+            _host?.LogWarn("sample-dotnet-addon", $"Game exited with {exitInfo.ExitCode}, crash={exitInfo.CrashReportPath ?? "none"}");
+        return Task.CompletedTask;
+    }
+
+    public void OnSettingChanged(string key, object? value)
+    {
+        if (key == "tag" && value != null)
+            _customTag = value.ToString() ?? _customTag;
+    }
+
+    public Control? CreateSettingsView()
+    {
+        var border = new Border
+        {
+            Padding = new Thickness(12),
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1)
+        };
+        border[!Border.BackgroundProperty] = new DynamicResourceExtension("CardBrush");
+        border[!Border.BorderBrushProperty] = new DynamicResourceExtension("BorderCardSoftBrush");
+
+        var title = new TextBlock { Text = "Внешний статус активен при запуске сборки." };
         title[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("TextPrimaryBrush");
-        title[!TextBlock.FontFamilyProperty] = new DynamicResourceExtension("AppFontFamily");
 
-        var card = new Border
+        var btn = new Button { Content = "Проверить тост" };
+        btn.Classes.Add("primaryBtn");
+        btn.Click += (_, _) => _host?.ShowToast($"Тег: {_customTag}");
+
+        border.Child = new StackPanel
         {
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(16),
-            Child = title
+            Spacing = 8,
+            Orientation = Orientation.Vertical,
+            Children = { title, btn }
         };
-        card[!Border.BackgroundProperty] = new DynamicResourceExtension("CardBrush");
-        card[!Border.BorderBrushProperty] = new DynamicResourceExtension("BorderDarkBrush");
-        return card;
+        return border;
     }
 
-    private Control BuildCornerBadge()
+    public void Dispose()
     {
-        var txt = new TextBlock { Text = $"Profiles: {_host?.GetInstances().Count ?? 0}", FontSize = 11 };
-        txt[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("AccentBrush");
-        txt[!TextBlock.FontFamilyProperty] = new DynamicResourceExtension("AppFontFamily");
-
-        var badge = new Border
-        {
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 48, 20, 0),
-            Padding = new Thickness(10, 4),
-            CornerRadius = new CornerRadius(6),
-            BorderThickness = new Thickness(1),
-            Child = txt
-        };
-        badge[!Border.BackgroundProperty] = new DynamicResourceExtension("CardAltBrush");
-        badge[!Border.BorderBrushProperty] = new DynamicResourceExtension("BorderDarkBrush");
-        return badge;
+        if (_host == null) return;
+        _host.UnregisterUiSlot("ping-mods-count");
+        _host.ClearDiscordOverride();
     }
-
-    public void Dispose() => _host = null;
 }
 ```

@@ -156,16 +156,25 @@ public sealed class BeforeLaunchResult
 {
     public static readonly BeforeLaunchResult AllowedEmpty = new(false, null, Array.Empty<string>());
 
-    public BeforeLaunchResult(bool cancelled, string? cancelReason, IReadOnlyList<string> extraJvmArgs)
+    public BeforeLaunchResult(
+        bool cancelled,
+        string? cancelReason,
+        IReadOnlyList<string> extraJvmArgs,
+        IReadOnlyDictionary<string, string>? envVars = null,
+        IReadOnlyList<string>? extraGameArgs = null)
     {
         Cancelled = cancelled;
         CancelReason = cancelReason;
         ExtraJvmArgs = extraJvmArgs;
+        EnvVars = envVars ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        ExtraGameArgs = extraGameArgs ?? Array.Empty<string>();
     }
 
     public bool Cancelled { get; }
     public string? CancelReason { get; }
     public IReadOnlyList<string> ExtraJvmArgs { get; }
+    public IReadOnlyDictionary<string, string> EnvVars { get; }
+    public IReadOnlyList<string> ExtraGameArgs { get; }
 }
 
 public sealed class PluginStateEntry

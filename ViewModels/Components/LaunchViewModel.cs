@@ -265,11 +265,14 @@ public partial class LaunchViewModel : ViewModelBase
     [RelayCommand]
     public async Task LaunchGameAsync() => await LaunchGameWithArgsAsync(null);
 
-    public async Task LaunchGameWithArgsAsync(string? extraArgs)
+    public async Task LaunchGameWithArgsAsync(string? extraArgs) =>
+        _ = await LaunchGameWithArgsCoreAsync(extraArgs);
+
+    internal async Task<bool> LaunchGameWithArgsCoreAsync(string? extraArgs)
     {
         var instance = GetSelectedInstance?.Invoke() ?? _instanceService.GetSelectedInstance();
-        if (instance == null) return;
-        if (instance.IsRunning || _launchingInstanceIds.Contains(instance.Id)) return;
+        if (instance == null) return false;
+        if (instance.IsRunning || _launchingInstanceIds.Contains(instance.Id)) return false;
 
         FlushConfigRequested?.Invoke();
 
@@ -308,10 +311,13 @@ public partial class LaunchViewModel : ViewModelBase
                 (string.IsNullOrWhiteSpace(customJava) || !File.Exists(customJava)))
             {
                 StatusText = L10n.T("mw_status_java_invalid");
-                return;
+                return false;
             }
 
             IReadOnlyList<string>? pluginJvmArgs = null;
+            IReadOnlyDictionary<string, string>? pluginEnvVars = null;
+            var combinedGameArgs = extraArgs;
+
             if (BeforeGameLaunchHook != null)
             {
                 var beforeLaunch = await BeforeGameLaunchHook(instance, ct);
@@ -321,15 +327,29 @@ public partial class LaunchViewModel : ViewModelBase
                         ? L10n.T("plugins_launch_cancelled")
                         : string.Format(L10n.T("plugins_launch_cancelled_reason"), beforeLaunch.CancelReason);
                     LauncherLog.Info($"Launch of '{instance.Name}' cancelled by plugin: {beforeLaunch.CancelReason}");
-                    return;
+                    return false;
                 }
 
                 if (beforeLaunch.ExtraJvmArgs.Count > 0)
                     pluginJvmArgs = beforeLaunch.ExtraJvmArgs;
+
+                if (beforeLaunch.EnvVars.Count > 0)
+                    pluginEnvVars = beforeLaunch.EnvVars;
+
+                if (beforeLaunch.ExtraGameArgs.Count > 0)
+                {
+                    var appended = string.Join(' ', beforeLaunch.ExtraGameArgs.Where(a => !string.IsNullOrWhiteSpace(a)));
+                    if (!string.IsNullOrWhiteSpace(appended))
+                    {
+                        combinedGameArgs = string.IsNullOrWhiteSpace(combinedGameArgs)
+                            ? appended
+                            : $"{combinedGameArgs} {appended}";
+                    }
+                }
             }
 
             ct.ThrowIfCancellationRequested();
-            var process = await Task.Run(() => _launchService.LaunchAsync(instance, account, extraArgs, ct, pluginJvmArgs), ct);
+            var process = await Task.Run(() => _launchService.LaunchAsync(instance, account, combinedGameArgs, ct, pluginJvmArgs, pluginEnvVars), ct);
             if (ct.IsCancellationRequested)
             {
                 _launchService.KillProcess(instance.Id);
@@ -338,11 +358,13 @@ public partial class LaunchViewModel : ViewModelBase
 
             StatusText = string.Format(L10n.T("mw_status_launched"), instance.Name);
             ApplyLaunchBehavior(process);
+            return true;
         }
         catch (OperationCanceledException)
         {
             _launchService.KillProcess(instance.Id);
             StatusText = L10n.T("mw_status_launch_cancelled");
+            return false;
         }
         catch (HttpRequestException ex)
         {
@@ -357,18 +379,21 @@ public partial class LaunchViewModel : ViewModelBase
             {
                 StatusText = string.Format(L10n.T("mw_status_http_error"), ex.Message);
             }
+            return false;
         }
         catch (InvalidOperationException ex)
         {
             _console.AppendLog($"[ERROR] {ex.Message}");
             _console.AppendLog($"[ERROR] Stack: {ex}");
             StatusText = ex.Message;
+            return false;
         }
         catch (Exception ex)
         {
             LauncherLog.Error($"Launch failed for {instance.Name}", ex);
             StatusText = string.Format(L10n.T("mw_status_launch_failed"), ex.Message);
             _console.AppendLog($"[CRITICAL ERROR] {ex}");
+            return false;
         }
         finally
         {
@@ -651,10 +676,51 @@ public partial class LaunchViewModel : ViewModelBase
 
     public async Task LaunchSpecificInstanceWithArgsAsync(InstanceModel? instance, string? extraArgs)
     {
+        _ = await LaunchSpecificInstanceWithResultAsync(instance, extraArgs);
+    }
+
+    internal async Task<bool> LaunchSpecificInstanceWithResultAsync(InstanceModel? instance, string? extraArgs)
+    {
         var inst = instance ?? GetSelectedInstance?.Invoke();
-        if (inst == null) return;
+        if (inst == null) return false;
         SelectInstanceRequested?.Invoke(inst);
-        await LaunchGameWithArgsAsync(extraArgs);
+        return await LaunchGameWithArgsCoreAsync(extraArgs);
+    }
+
+    internal static string? BuildQuickPlayMultiplayerArg(string? mcVersion, string? serverAddress)
+    {
+        if (string.IsNullOrWhiteSpace(serverAddress))
+            return null;
+
+        var cleanAddress = serverAddress.Trim().Replace("\"", string.Empty).Replace("\r", string.Empty).Replace("\n", string.Empty);
+        if (string.IsNullOrWhiteSpace(cleanAddress))
+            return null;
+
+        bool modernQuickPlay = true;
+        if (!string.IsNullOrWhiteSpace(mcVersion))
+        {
+            modernQuickPlay = false;
+            var parts = mcVersion.Split('.');
+            if (int.TryParse(parts[0], out var major))
+            {
+                if (major >= 2)
+                {
+                    modernQuickPlay = true;
+                }
+                else if (major == 1 && parts.Length > 1 && int.TryParse(parts[1], out var minor))
+                {
+                    modernQuickPlay = minor >= 20;
+                }
+            }
+        }
+
+        if (modernQuickPlay)
+            return $"--quickPlayMultiplayer \"{cleanAddress}\"";
+
+        var split = cleanAddress.Split(':');
+        var host = split[0].Trim();
+        var port = split.Length > 1 && int.TryParse(split[1].Trim(), out var parsedPort) ? parsedPort : 25565;
+        return $"--server {host} --port {port}";
     }
 
     [RelayCommand]

@@ -12,6 +12,7 @@ namespace ZenithLauncher.Services.Plugins;
 
 internal sealed class PluginUiBlock
 {
+    public string Id { get; init; } = string.Empty;
     public string Type { get; init; } = "text";
     public string Text { get; init; } = string.Empty;
     public string Subtitle { get; init; } = string.Empty;
@@ -41,8 +42,24 @@ internal sealed class PluginUiListItem
     public Action? OnClick { get; init; }
 }
 
+internal sealed class RenderedBlockTag
+{
+    public string BlockType { get; init; } = string.Empty;
+    public string InputKey { get; init; } = string.Empty;
+    public bool HasLabel { get; init; }
+    public bool Wrap { get; init; }
+    public TextBox? InputBox { get; init; }
+    public TextBlock? InputLabel { get; init; }
+    public TextBlock? CardHeader { get; init; }
+    public StackPanel? CardInner { get; init; }
+    public Panel? RowPanel { get; init; }
+    public Action<object?>? OnChange { get; set; }
+    public bool SuppressChange { get; set; }
+}
+
 /// <summary>
-/// Live host container for JS declarative UI surfaces supporting in-place update(blocks).
+/// Live host container for JS declarative UI surfaces supporting in-place update(blocks)
+/// with TextBox focus and caret preservation.
 /// </summary>
 internal sealed class PluginDeclarativeSurface
 {
@@ -66,7 +83,22 @@ internal sealed class PluginDeclarativeSurface
     {
         PluginUiDispatch.Run(() =>
         {
-            _presenter.Content = PluginDeclarativeUiRenderer.RenderBlocks(blocks);
+            var focused = PluginDeclarativeUiRenderer.CaptureFocusedInputState(_presenter.Content as Control);
+            int inputOrdinal = 0;
+
+            if (_presenter.Content is StackPanel existingRoot)
+            {
+                PluginDeclarativeUiRenderer.ReconcilePanelChildren(existingRoot, blocks, ref inputOrdinal, isWrapRow: false, wrapSpacing: 0);
+            }
+            else
+            {
+                _presenter.Content = PluginDeclarativeUiRenderer.RenderBlocks(blocks, ref inputOrdinal);
+            }
+
+            if (focused.HasValue && _presenter.Content is Control updatedRoot)
+            {
+                PluginDeclarativeUiRenderer.RestoreFocusedInputStateIfNeeded(updatedRoot, focused.Value);
+            }
         });
     }
 }
@@ -76,12 +108,20 @@ internal sealed class PluginDeclarativeSurface
 /// </summary>
 internal static class PluginDeclarativeUiRenderer
 {
+    internal readonly record struct FocusedInputSnapshot(string InputKey, int CaretIndex, int SelectionStart, int SelectionEnd);
+
     public static Control RenderBlocks(IReadOnlyList<PluginUiBlock> blocks, double spacing = 10.0)
+    {
+        int inputOrdinal = 0;
+        return RenderBlocks(blocks, ref inputOrdinal, spacing);
+    }
+
+    internal static Control RenderBlocks(IReadOnlyList<PluginUiBlock> blocks, ref int inputOrdinal, double spacing = 10.0)
     {
         var root = new StackPanel { Spacing = spacing };
         foreach (var block in blocks)
         {
-            var ctrl = RenderBlock(block);
+            var ctrl = RenderBlock(block, ref inputOrdinal);
             if (ctrl != null)
                 root.Children.Add(ctrl);
         }
@@ -89,17 +129,254 @@ internal static class PluginDeclarativeUiRenderer
         return root;
     }
 
-    private static Control? RenderBlock(PluginUiBlock block)
+    internal static FocusedInputSnapshot? CaptureFocusedInputState(Control? root)
     {
-        return (block.Type ?? "text").Trim().ToLowerInvariant() switch
+        if (root == null)
+            return null;
+
+        return FindFocusedInputRecursive(root);
+    }
+
+    private static FocusedInputSnapshot? FindFocusedInputRecursive(Control ctrl)
+    {
+        if (ctrl.Tag is RenderedBlockTag { InputBox: { } box } tag && box.IsFocused)
+        {
+            return new FocusedInputSnapshot(tag.InputKey, box.CaretIndex, box.SelectionStart, box.SelectionEnd);
+        }
+
+        if (ctrl is Panel panel)
+        {
+            foreach (var child in panel.Children)
+            {
+                var found = FindFocusedInputRecursive(child);
+                if (found.HasValue)
+                    return found;
+            }
+        }
+        else if (ctrl is Decorator dec && dec.Child is Control decChild)
+        {
+            return FindFocusedInputRecursive(decChild);
+        }
+        else if (ctrl is ContentControl cc && cc.Content is Control ccChild)
+        {
+            return FindFocusedInputRecursive(ccChild);
+        }
+
+        return null;
+    }
+
+    internal static void RestoreFocusedInputStateIfNeeded(Control root, FocusedInputSnapshot snapshot)
+    {
+        var target = FindInputByKeyRecursive(root, snapshot.InputKey);
+        if (target == null)
+            return;
+
+        if (!target.IsFocused)
+            target.Focus();
+
+        int len = (target.Text ?? string.Empty).Length;
+        target.CaretIndex = Math.Clamp(snapshot.CaretIndex, 0, len);
+        target.SelectionStart = Math.Clamp(snapshot.SelectionStart, 0, len);
+        target.SelectionEnd = Math.Clamp(snapshot.SelectionEnd, 0, len);
+    }
+
+    private static TextBox? FindInputByKeyRecursive(Control ctrl, string key)
+    {
+        if (ctrl.Tag is RenderedBlockTag { InputBox: { } box } tag &&
+            string.Equals(tag.InputKey, key, StringComparison.Ordinal))
+        {
+            return box;
+        }
+
+        if (ctrl is Panel panel)
+        {
+            foreach (var child in panel.Children)
+            {
+                var found = FindInputByKeyRecursive(child, key);
+                if (found != null)
+                    return found;
+            }
+        }
+        else if (ctrl is Decorator dec && dec.Child is Control decChild)
+        {
+            return FindInputByKeyRecursive(decChild, key);
+        }
+        else if (ctrl is ContentControl cc && cc.Content is Control ccChild)
+        {
+            return FindInputByKeyRecursive(ccChild, key);
+        }
+
+        return null;
+    }
+
+    internal static void ReconcilePanelChildren(
+        Panel panel,
+        IReadOnlyList<PluginUiBlock> blocks,
+        ref int inputOrdinal,
+        bool isWrapRow,
+        double wrapSpacing)
+    {
+        int i = 0;
+        for (; i < blocks.Count; i++)
+        {
+            var block = blocks[i];
+            if (i < panel.Children.Count && TryUpdateControlInPlace(panel.Children[i], block, ref inputOrdinal))
+            {
+                if (isWrapRow)
+                    panel.Children[i].Margin = new Thickness(0, 0, wrapSpacing, 4);
+                continue;
+            }
+
+            var rendered = RenderBlock(block, ref inputOrdinal);
+            if (rendered == null)
+                continue;
+
+            if (isWrapRow)
+                rendered.Margin = new Thickness(0, 0, wrapSpacing, 4);
+
+            if (i < panel.Children.Count)
+                panel.Children[i] = rendered;
+            else
+                panel.Children.Add(rendered);
+        }
+
+        while (panel.Children.Count > blocks.Count)
+            panel.Children.RemoveAt(panel.Children.Count - 1);
+    }
+
+    private static bool TryUpdateControlInPlace(Control existing, PluginUiBlock block, ref int inputOrdinal)
+    {
+        if (existing.Tag is not RenderedBlockTag tag)
+            return false;
+
+        var normalizedType = NormalizeBlockType(block.Type);
+        if (!string.Equals(tag.BlockType, normalizedType, StringComparison.Ordinal))
+            return false;
+
+        if (normalizedType == "input")
+        {
+            var nextKey = ResolveInputKey(block, ref inputOrdinal);
+            if (!string.Equals(tag.InputKey, nextKey, StringComparison.Ordinal))
+                return false;
+
+            bool wantsLabel = !string.IsNullOrWhiteSpace(block.Label);
+            if (wantsLabel != tag.HasLabel || tag.InputBox == null)
+                return false;
+
+            if (tag.InputLabel != null)
+                tag.InputLabel.Text = block.Label;
+
+            tag.OnChange = block.OnChange;
+            var box = tag.InputBox;
+            box.PlaceholderText = block.Placeholder;
+
+            var desiredText = block.Text ?? string.Empty;
+            if (!string.Equals(box.Text ?? string.Empty, desiredText, StringComparison.Ordinal))
+            {
+                tag.SuppressChange = true;
+                try
+                {
+                    int prevCaret = box.CaretIndex;
+                    box.Text = desiredText;
+                    box.CaretIndex = Math.Clamp(prevCaret, 0, desiredText.Length);
+                }
+                finally
+                {
+                    tag.SuppressChange = false;
+                }
+            }
+
+            return true;
+        }
+
+        if (normalizedType == "card" && tag.CardInner != null)
+        {
+            bool wantsHeader = !string.IsNullOrWhiteSpace(block.Title);
+            if (wantsHeader != (tag.CardHeader != null))
+                return false;
+
+            if (tag.CardHeader != null)
+                tag.CardHeader.Text = block.Title;
+
+            // Children start at index 1 if CardHeader exists, else 0; for cards with stable header shape use offset reconciliation.
+            int headerOffset = tag.CardHeader != null ? 1 : 0;
+            if (tag.CardInner.Children.Count - headerOffset == block.Children.Count)
+            {
+                for (int c = 0; c < block.Children.Count; c++)
+                {
+                    var childBlock = block.Children[c];
+                    var existingChild = tag.CardInner.Children[c + headerOffset];
+                    if (!TryUpdateControlInPlace(existingChild, childBlock, ref inputOrdinal))
+                    {
+                        var replacement = RenderBlock(childBlock, ref inputOrdinal);
+                        if (replacement != null)
+                            tag.CardInner.Children[c + headerOffset] = replacement;
+                    }
+                }
+                return true;
+            }
+
+            // Card children count changed: preserve header & reconcile tail cleanly
+            while (tag.CardInner.Children.Count > headerOffset + block.Children.Count)
+                tag.CardInner.Children.RemoveAt(tag.CardInner.Children.Count - 1);
+
+            for (int c = 0; c < block.Children.Count; c++)
+            {
+                int slotIdx = c + headerOffset;
+                var childBlock = block.Children[c];
+                if (slotIdx < tag.CardInner.Children.Count)
+                {
+                    if (!TryUpdateControlInPlace(tag.CardInner.Children[slotIdx], childBlock, ref inputOrdinal))
+                    {
+                        var replacement = RenderBlock(childBlock, ref inputOrdinal);
+                        if (replacement != null)
+                            tag.CardInner.Children[slotIdx] = replacement;
+                    }
+                }
+                else
+                {
+                    var added = RenderBlock(childBlock, ref inputOrdinal);
+                    if (added != null)
+                        tag.CardInner.Children.Add(added);
+                }
+            }
+            return true;
+        }
+
+        if (normalizedType == "row" && tag.RowPanel != null && tag.Wrap == block.Wrap)
+        {
+            if (tag.RowPanel is StackPanel sp)
+                sp.Spacing = block.Spacing;
+
+            ReconcilePanelChildren(tag.RowPanel, block.Children, ref inputOrdinal, isWrapRow: block.Wrap, wrapSpacing: block.Spacing);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static string NormalizeBlockType(string? rawType) =>
+        (rawType ?? "text").Trim().ToLowerInvariant();
+
+    private static string ResolveInputKey(PluginUiBlock block, ref int inputOrdinal)
+    {
+        int idx = inputOrdinal++;
+        return !string.IsNullOrWhiteSpace(block.Id)
+            ? $"id:{block.Id.Trim()}"
+            : $"ord:{idx}:{block.Label}";
+    }
+
+    private static Control? RenderBlock(PluginUiBlock block, ref int inputOrdinal)
+    {
+        return NormalizeBlockType(block.Type) switch
         {
             "heading" => RenderHeading(block),
             "text" => RenderText(block),
             "badge" => RenderBadge(block),
-            "card" => RenderCard(block),
-            "row" => RenderRow(block),
+            "card" => RenderCard(block, ref inputOrdinal),
+            "row" => RenderRow(block, ref inputOrdinal),
             "list" => RenderList(block),
-            "input" => RenderInput(block),
+            "input" => RenderInput(block, ref inputOrdinal),
             "toggle" => RenderToggle(block),
             "select" => RenderSelect(block),
             "button" => RenderButton(block),
@@ -183,12 +460,13 @@ internal static class PluginDeclarativeUiRenderer
         return border;
     }
 
-    private static Control RenderCard(PluginUiBlock block)
+    private static Control RenderCard(PluginUiBlock block, ref int inputOrdinal)
     {
         var inner = new StackPanel { Spacing = 10 };
+        TextBlock? header = null;
         if (!string.IsNullOrWhiteSpace(block.Title))
         {
-            var header = new TextBlock
+            header = new TextBlock
             {
                 Text = block.Title,
                 FontSize = 13.5,
@@ -201,7 +479,7 @@ internal static class PluginDeclarativeUiRenderer
 
         foreach (var child in block.Children)
         {
-            var ctrl = RenderBlock(child);
+            var ctrl = RenderBlock(child, ref inputOrdinal);
             if (ctrl != null)
                 inner.Children.Add(ctrl);
         }
@@ -211,21 +489,36 @@ internal static class PluginDeclarativeUiRenderer
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(14, 12),
-            Child = inner
+            Child = inner,
+            Tag = new RenderedBlockTag
+            {
+                BlockType = "card",
+                CardHeader = header,
+                CardInner = inner
+            }
         };
         card[!Border.BackgroundProperty] = new DynamicResourceExtension("CardBrush");
         card[!Border.BorderBrushProperty] = new DynamicResourceExtension("BorderDarkBrush");
         return card;
     }
 
-    private static Control RenderRow(PluginUiBlock block)
+    private static Control RenderRow(PluginUiBlock block, ref int inputOrdinal)
     {
         if (block.Wrap)
         {
-            var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
+            var wrap = new WrapPanel
+            {
+                Orientation = Orientation.Horizontal
+            };
+            wrap.Tag = new RenderedBlockTag
+            {
+                BlockType = "row",
+                Wrap = true,
+                RowPanel = wrap
+            };
             foreach (var child in block.Children)
             {
-                var ctrl = RenderBlock(child);
+                var ctrl = RenderBlock(child, ref inputOrdinal);
                 if (ctrl != null)
                 {
                     ctrl.Margin = new Thickness(0, 0, block.Spacing, 4);
@@ -241,9 +534,15 @@ internal static class PluginDeclarativeUiRenderer
             Spacing = block.Spacing,
             VerticalAlignment = VerticalAlignment.Center
         };
+        row.Tag = new RenderedBlockTag
+        {
+            BlockType = "row",
+            Wrap = false,
+            RowPanel = row
+        };
         foreach (var child in block.Children)
         {
-            var ctrl = RenderBlock(child);
+            var ctrl = RenderBlock(child, ref inputOrdinal);
             if (ctrl != null)
                 row.Children.Add(ctrl);
         }
@@ -330,12 +629,14 @@ internal static class PluginDeclarativeUiRenderer
         return list;
     }
 
-    private static Control RenderInput(PluginUiBlock block)
+    private static Control RenderInput(PluginUiBlock block, ref int inputOrdinal)
     {
+        var inputKey = ResolveInputKey(block, ref inputOrdinal);
         var panel = new StackPanel { Spacing = 4 };
+        TextBlock? lbl = null;
         if (!string.IsNullOrWhiteSpace(block.Label))
         {
-            var lbl = new TextBlock
+            lbl = new TextBlock
             {
                 Text = block.Label,
                 FontSize = 12,
@@ -356,11 +657,24 @@ internal static class PluginDeclarativeUiRenderer
         };
         box.Classes.Add("darkInput");
         ApplyDynamicFont(box);
-        if (block.OnChange != null)
-        {
-            box.TextChanged += (_, _) => block.OnChange(box.Text ?? string.Empty);
-        }
 
+        var tag = new RenderedBlockTag
+        {
+            BlockType = "input",
+            InputKey = inputKey,
+            HasLabel = lbl != null,
+            InputBox = box,
+            InputLabel = lbl,
+            OnChange = block.OnChange
+        };
+
+        box.TextChanged += (_, _) =>
+        {
+            if (!tag.SuppressChange)
+                tag.OnChange?.Invoke(box.Text ?? string.Empty);
+        };
+
+        panel.Tag = tag;
         panel.Children.Add(box);
         return panel;
     }

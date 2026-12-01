@@ -42,6 +42,7 @@ public interface IPluginInstance : IDisposable
     Task<BeforeLaunchContext> InvokeBeforeGameLaunchAsync(BeforeLaunchContext context, CancellationToken ct = default);
     Task InvokeGameLaunchedAsync(PluginInstanceInfo instance);
     Task InvokeGameExitedAsync(PluginInstanceInfo instance, int exitCode);
+    Task InvokeGameExitedAsync(PluginGameExitInfo exitInfo) => InvokeGameExitedAsync(exitInfo.Instance, exitInfo.ExitCode);
     void InvokeLogReceived(string line);
     Task InvokeInstanceCreatedAsync(PluginInstanceInfo instance);
     Task InvokeInstanceDeletedAsync(string instanceId);

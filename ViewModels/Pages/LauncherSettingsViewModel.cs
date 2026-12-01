@@ -259,6 +259,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
     [RelayCommand]
     private void OpenPluginsFolder()
     {
+        Services.Plugins.PluginManager.SyncPluginsGuideFile();
         FolderOpener.EnsureAndOpen(ZenithPaths.PluginsDir);
     }
 

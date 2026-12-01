@@ -58,6 +58,9 @@ public static class ZenithMotion
     public static readonly AttachedProperty<bool> SubmenuPopupMotionProperty =
         AvaloniaProperty.RegisterAttached<Popup, bool>("SubmenuPopupMotion", typeof(ZenithMotion));
 
+    public static readonly AttachedProperty<bool> SubmenuPanelOpenProperty =
+        AvaloniaProperty.RegisterAttached<Control, bool>("SubmenuPanelOpen", typeof(ZenithMotion));
+
     public static readonly AttachedProperty<bool> ExpandOpenProperty =
         AvaloniaProperty.RegisterAttached<Control, bool>("ExpandOpen", typeof(ZenithMotion), defaultValue: true);
 
@@ -159,6 +162,8 @@ public static class ZenithMotion
             HandleToastOpenChanged(ctrl, e.GetNewValue<bool>()));
         RevealOnAttachProperty.Changed.AddClassHandler<Control>(OnRevealOnAttachChanged);
         SubmenuPopupMotionProperty.Changed.AddClassHandler<Popup>(OnSubmenuPopupMotionChanged);
+        SubmenuPanelOpenProperty.Changed.AddClassHandler<Control>((ctrl, e) =>
+            HandleSubmenuPanelOpenChanged(ctrl, e.GetNewValue<bool>()));
         ExpandOpenProperty.Changed.AddClassHandler<Control>((ctrl, e) =>
             HandleExpandOpenChanged(ctrl, e.GetNewValue<bool>()));
         ChevronExpandedProperty.Changed.AddClassHandler<Control>((ctrl, e) =>
@@ -187,6 +192,10 @@ public static class ZenithMotion
     public static bool GetSubmenuPopupMotion(Popup popup) => popup.GetValue(SubmenuPopupMotionProperty);
     public static void SetSubmenuPopupMotion(Popup popup, bool value) =>
         popup.SetValue(SubmenuPopupMotionProperty, value);
+
+    public static bool GetSubmenuPanelOpen(Control control) => control.GetValue(SubmenuPanelOpenProperty);
+    public static void SetSubmenuPanelOpen(Control control, bool value) =>
+        control.SetValue(SubmenuPanelOpenProperty, value);
 
     public static bool GetExpandOpen(Control control) => control.GetValue(ExpandOpenProperty);
     public static void SetExpandOpen(Control control, bool value) =>
@@ -1133,6 +1142,118 @@ public static class ZenithMotion
         if (sender is Popup { Child: Control target } && Tracks.TryGetValue(target, out var track))
         {
             CancelPending(track);
+        }
+    }
+
+    /// <summary>
+    /// Smoothly reveals or dismisses an inline side submenu panel (such as the sidebar account switcher)
+    /// using the unified SubmenuPopupMotion envelope while respecting Interface Animations.
+    /// </summary>
+    public static void HandleSubmenuPanelOpenChanged(Control? panel, bool isVisible)
+    {
+        if (panel == null) return;
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => HandleSubmenuPanelOpenChanged(panel, isVisible));
+            return;
+        }
+
+        var category = ResolveCategory(panel, MotionCategory.Popups);
+        var track = GetOrCreateTrack(panel);
+        track.Category = category;
+        track.ControlsVisibility = true;
+        CancelPending(track);
+
+        if (!track.HasInitializedOpen)
+        {
+            track.HasInitializedOpen = true;
+            if (!isVisible)
+            {
+                track.Generation++;
+                track.OpacityGeneration++;
+                track.IsOpen = false;
+                track.IsAnimating = false;
+                track.IsOpacityAnimating = false;
+                panel.IsVisible = false;
+                panel.IsHitTestVisible = false;
+                panel.Opacity = 1.0;
+                return;
+            }
+        }
+
+        uint gen = ++track.Generation;
+        track.IsOpen = isVisible;
+
+        if (!IsCategoryEnabled(category))
+        {
+            panel.IsVisible = isVisible;
+            panel.IsHitTestVisible = isVisible;
+            SnapToRest(panel, track);
+            return;
+        }
+
+        if (isVisible)
+        {
+            panel.IsVisible = true;
+            panel.IsHitTestVisible = true;
+            AnimateEntrance(
+                panel,
+                offsetX: -6,
+                offsetY: 0,
+                startScale: 0.96,
+                startOpacity: 0.0,
+                durationMs: 135,
+                category: category);
+        }
+        else
+        {
+            panel.IsHitTestVisible = false;
+
+            var comp = panel.IsAttachedToVisualTree() ? ElementComposition.GetElementVisual(panel) : null;
+            if (!panel.IsVisible || comp == null)
+            {
+                panel.IsVisible = false;
+                SnapToRest(panel, track);
+                return;
+            }
+
+            if (panel.Bounds.Width > 0 && panel.Bounds.Height > 0)
+                comp.CenterPoint = new Vector3D(panel.Bounds.Width * 0.5, panel.Bounds.Height * 0.5, 0);
+
+            Vector3D fromTrans;
+            Vector3D fromScale;
+            double fromOp;
+            if (track.IsAnimating)
+            {
+                SampleCurrent(track, out fromTrans, out fromScale, out fromOp);
+            }
+            else
+            {
+                fromTrans = ZeroTranslation;
+                fromScale = UnitScale;
+                fromOp = 1.0;
+            }
+
+            int ms = ScaledDuration(105, fromOp, 0.3);
+            StartCompositeMotion(
+                panel,
+                comp,
+                track,
+                gen,
+                ms,
+                ms,
+                fromTrans,
+                new Vector3D(-4, 0, 0),
+                fromScale,
+                new Vector3D(0.97, 0.97, 1.0),
+                fromOp,
+                0.0,
+                ExitAccelerate,
+                ExitAccelerate,
+                animateScale: true,
+                animateTranslation: true);
+
+            _ = FinishExitAfterAsync(panel, track, null, null, gen, comp.Compositor, ms);
         }
     }
 

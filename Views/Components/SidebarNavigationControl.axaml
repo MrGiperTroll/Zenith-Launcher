@@ -7,6 +7,7 @@
              xmlns:controls="using:ZenithLauncher.Controls"
              xmlns:l10n="using:ZenithLauncher.Extensions"
              xmlns:plugins="using:ZenithLauncher.Services.Plugins"
+             xmlns:anim="using:ZenithLauncher.UI.Animations"
              x:Class="ZenithLauncher.Views.Components.SidebarNavigationControl"
              x:DataType="vm:MainWindowViewModel"
              controls:SnowCollider.PageKey="Chrome"
@@ -198,9 +199,12 @@
 
                                                     <!-- Col 1: Switch Accounts Sub-Menu (on completely transparent background) -->
                                                     <Border Grid.Column="1" Width="210" VerticalAlignment="Bottom" Margin="0"
-                                                            Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1"
-                                                            CornerRadius="12" ClipToBounds="True" Padding="6"
-                                                            IsVisible="{Binding IsSwitchAccountsMenuOpen}">
+                                                            Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1"
+                                                            CornerRadius="10" ClipToBounds="False" Padding="4"
+                                                            BoxShadow="0 10 28 0 #50000000"
+                                                            TextElement.FontFamily="{DynamicResource AppFontFamily}"
+                                                            IsVisible="False"
+                                                            anim:ZenithMotion.SubmenuPanelOpen="{Binding IsSwitchAccountsMenuOpen}">
                                                         <StackPanel Spacing="2">
                                                             <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                                                 <ItemsControl ItemsSource="{Binding AccountRows}">

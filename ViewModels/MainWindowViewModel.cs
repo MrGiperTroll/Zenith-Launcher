@@ -892,6 +892,39 @@ public partial class MainWindowViewModel : ViewModelBase
         return true;
     }
 
+    private void OpenPluginInstanceSettings(string instanceId, string? tab)
+    {
+        var inst = _instanceService.GetInstances()
+            .FirstOrDefault(i => string.Equals(i.Id, instanceId, StringComparison.OrdinalIgnoreCase));
+        if (inst == null)
+            return;
+
+        var targetTab = string.IsNullOrWhiteSpace(tab) ? "Settings" : tab.Trim();
+        void Navigate() => Navigation?.NavigateToEditInstance(inst, targetTab);
+        if (Avalonia.Application.Current == null || Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+            Navigate();
+        else
+            Avalonia.Threading.Dispatcher.UIThread.Post(Navigate);
+    }
+
+    private void NotifyPluginInstanceMutated(string instanceId)
+    {
+        void Sync()
+        {
+            if (CurrentEditInstanceVm != null &&
+                string.Equals(CurrentEditInstanceVm.Instance.Id, instanceId, StringComparison.OrdinalIgnoreCase))
+            {
+                CurrentEditInstanceVm.SyncExternalInstanceChanges();
+            }
+            RefreshState();
+        }
+
+        if (Avalonia.Application.Current == null || Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+            Sync();
+        else
+            Avalonia.Threading.Dispatcher.UIThread.Post(Sync);
+    }
+
     [RelayCommand]
     public void ConfirmPluginTrust()
     {
@@ -1217,7 +1250,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
 
 
-    public MainWindowViewModel() : this(null, null, null, initializeDiscordRpc: true)
+    public MainWindowViewModel() : this(null, null, null, initializeDiscordRpc: true, seedBundledPlugins: true)
     {
     }
 
@@ -1225,7 +1258,8 @@ public partial class MainWindowViewModel : ViewModelBase
         ILaunchService? launchService,
         IInstanceService? instanceService = null,
         IAccountService? accountService = null,
-        bool initializeDiscordRpc = false)
+        bool initializeDiscordRpc = false,
+        bool seedBundledPlugins = false)
     {
         _accountService = accountService ?? new AccountService();
         AccountsVm = new AccountsViewModel(_accountService);
@@ -1331,8 +1365,10 @@ public partial class MainWindowViewModel : ViewModelBase
             onAccountsChanged: () => RefreshState(),
             getLauncherVersion: () => WindowTitle,
             launchInstance: LaunchPluginInstanceAsync,
-            killInstance: KillPluginInstance);
-        PluginsManager.Initialize(pluginHost);
+            killInstance: KillPluginInstance,
+            openInstanceSettings: OpenPluginInstanceSettings,
+            onInstanceMutated: NotifyPluginInstanceMutated);
+        PluginsManager.Initialize(pluginHost, seedBundledPlugins);
 
         _modLoaderService = new ModLoaderService();
 

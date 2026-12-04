@@ -190,8 +190,9 @@ public sealed class PluginStateEntry
 
 public sealed class PluginsStateStore
 {
-    public int SchemaVersion { get; set; } = 2;
+    public int SchemaVersion { get; set; } = 3;
     public Dictionary<string, PluginStateEntry> Plugins { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public List<string> SeededBundledPluginIds { get; set; } = new();
 }
 
 public sealed class PluginTrustPermissionItem
@@ -223,7 +224,7 @@ public sealed class PluginTrustRequest
     public required TaskCompletionSource<bool> Completion { get; init; }
 }
 
-public sealed class PluginAuditEntry
+public sealed class PluginAuditEntry : ObservableObject
 {
     public PluginAuditEntry(DateTime timestamp, string action, string detail, PluginAuditOutcome outcome)
     {
@@ -247,6 +248,8 @@ public sealed class PluginAuditEntry
         PluginAuditOutcome.Filtered => L10n.T("audit_filtered"),
         _ => L10n.T("audit_error")
     };
+
+    internal void NotifyLocalizationChanged() => OnPropertyChanged(nameof(OutcomeLabel));
 }
 
 public partial class PluginPermissionItem : ObservableObject
@@ -666,10 +669,13 @@ public partial class PluginEntryViewModel : ObservableObject
         OnPropertyChanged(nameof(AuditCount));
         OnPropertyChanged(nameof(CanExpandSettings));
         OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(RuntimeDisplayName));
         if (!CanExpandSettings && IsExpanded)
             IsExpanded = false;
         foreach (var perm in Permissions)
             perm.RefreshText();
+        foreach (var audit in AuditEntries)
+            audit.NotifyLocalizationChanged();
     }
 
     [RelayCommand]

@@ -26,7 +26,7 @@ public sealed partial class PluginSidebarPageItem : ObservableObject
         PluginId = pluginId;
         SlotId = slotId;
         FullId = $"{pluginId}:{slotId}";
-        Title = string.IsNullOrWhiteSpace(title) ? slotId : title.Trim();
+        _title = string.IsNullOrWhiteSpace(title) ? slotId : title.Trim();
         Order = order;
         IconGeometry = ParseSvgGeometrySafe(iconSvgData, DefaultExtensionIconSvg);
         Factory = factory;
@@ -35,7 +35,7 @@ public sealed partial class PluginSidebarPageItem : ObservableObject
     public string PluginId { get; }
     public string SlotId { get; }
     public string FullId { get; }
-    public string Title { get; }
+    [ObservableProperty] private string _title = string.Empty;
     public int Order { get; }
     public Geometry IconGeometry { get; }
     public Func<Control?> Factory { get; }
@@ -80,7 +80,7 @@ public sealed partial class PluginSidebarPageItem : ObservableObject
     }
 }
 
-public sealed class PluginHomeWidgetItem
+public sealed partial class PluginHomeWidgetItem : ObservableObject
 {
     public PluginHomeWidgetItem(
         string pluginId,
@@ -93,7 +93,7 @@ public sealed class PluginHomeWidgetItem
         PluginId = pluginId;
         SlotId = slotId;
         FullId = $"{pluginId}:{slotId}";
-        Title = title;
+        _title = title;
         Placement = placement;
         Order = order;
         Content = content;
@@ -102,7 +102,7 @@ public sealed class PluginHomeWidgetItem
     public string PluginId { get; }
     public string SlotId { get; }
     public string FullId { get; }
-    public string Title { get; }
+    [ObservableProperty] private string _title = string.Empty;
     public HomeWidgetPlacement Placement { get; }
     public int Order { get; }
     public Control Content { get; }
@@ -121,7 +121,7 @@ public sealed partial class PluginInstanceTabItem : ObservableObject
         PluginId = pluginId;
         SlotId = slotId;
         FullId = $"{pluginId}:{slotId}";
-        Title = string.IsNullOrWhiteSpace(title) ? slotId : title.Trim();
+        _title = string.IsNullOrWhiteSpace(title) ? slotId : title.Trim();
         Order = order;
         IconGeometry = PluginSidebarPageItem.ParseSvgGeometrySafe(iconSvgData, PluginSidebarPageItem.DefaultExtensionIconSvg);
         Factory = factory;
@@ -130,7 +130,7 @@ public sealed partial class PluginInstanceTabItem : ObservableObject
     public string PluginId { get; }
     public string SlotId { get; }
     public string FullId { get; }
-    public string Title { get; }
+    [ObservableProperty] private string _title = string.Empty;
     public int Order { get; }
     public Geometry IconGeometry { get; }
     public Func<PluginInstanceInfo, Control?> Factory { get; }
@@ -138,7 +138,7 @@ public sealed partial class PluginInstanceTabItem : ObservableObject
     [ObservableProperty] private bool _isActive;
 }
 
-public sealed class PluginInstanceActionItem
+public sealed partial class PluginInstanceActionItem : ObservableObject
 {
     public PluginInstanceActionItem(
         string pluginId,
@@ -151,7 +151,7 @@ public sealed class PluginInstanceActionItem
         PluginId = pluginId;
         SlotId = slotId;
         FullId = $"{pluginId}:{slotId}";
-        Title = string.IsNullOrWhiteSpace(title) ? slotId : title.Trim();
+        _title = string.IsNullOrWhiteSpace(title) ? slotId : title.Trim();
         Placement = placement;
         Order = order;
         ExecuteCommand = new RelayCommand(execute);
@@ -160,7 +160,7 @@ public sealed class PluginInstanceActionItem
     public string PluginId { get; }
     public string SlotId { get; }
     public string FullId { get; }
-    public string Title { get; }
+    [ObservableProperty] private string _title = string.Empty;
     public InstanceActionPlacement Placement { get; }
     public int Order { get; }
     public IRelayCommand ExecuteCommand { get; }
@@ -195,7 +195,7 @@ internal sealed class PluginInstanceTabRegistration
 {
     public required string PluginId { get; init; }
     public required string SlotId { get; init; }
-    public required string Title { get; init; }
+    public required string Title { get; set; }
     public required string? IconSvgData { get; init; }
     public required int Order { get; init; }
     public required Func<PluginInstanceInfo, Control?> Factory { get; init; }
@@ -206,7 +206,7 @@ internal sealed class PluginInstanceActionRegistration
 {
     public required string PluginId { get; init; }
     public required string SlotId { get; init; }
-    public required string Title { get; init; }
+    public required string Title { get; set; }
     public required InstanceActionPlacement Placement { get; init; }
     public required int Order { get; init; }
     public Func<PluginInstanceInfo, bool>? IsVisible { get; init; }
@@ -420,6 +420,53 @@ internal sealed class PluginUiSlotRegistry
             SyncOverlaysToUi();
             NotifySlotsChanged();
         }
+    }
+
+    public void UpdateSlotTitle(string pluginId, string slotId, string title)
+    {
+        if (string.IsNullOrWhiteSpace(slotId) || string.IsNullOrWhiteSpace(title))
+            return;
+
+        var fullId = $"{pluginId}:{slotId.Trim()}";
+        var trimmed = title.Trim();
+        bool changed = false;
+        PluginSidebarPageItem? sidebarMatch = null;
+        PluginHomeWidgetItem? homeMatch = null;
+
+        lock (_lock)
+        {
+            sidebarMatch = _sidebarPages.FirstOrDefault(x => string.Equals(x.FullId, fullId, StringComparison.OrdinalIgnoreCase));
+            homeMatch = _homeWidgets.FirstOrDefault(x => string.Equals(x.FullId, fullId, StringComparison.OrdinalIgnoreCase));
+
+            var tabReg = _instanceTabs.FirstOrDefault(x => string.Equals(x.FullId, fullId, StringComparison.OrdinalIgnoreCase));
+            if (tabReg != null && !string.Equals(tabReg.Title, trimmed, StringComparison.Ordinal))
+            {
+                tabReg.Title = trimmed;
+                changed = true;
+            }
+
+            var actReg = _instanceActions.FirstOrDefault(x => string.Equals(x.FullId, fullId, StringComparison.OrdinalIgnoreCase));
+            if (actReg != null && !string.Equals(actReg.Title, trimmed, StringComparison.Ordinal))
+            {
+                actReg.Title = trimmed;
+                changed = true;
+            }
+        }
+
+        if (sidebarMatch != null && !string.Equals(sidebarMatch.Title, trimmed, StringComparison.Ordinal))
+        {
+            PluginUiDispatch.Run(() => sidebarMatch.Title = trimmed);
+            changed = true;
+        }
+
+        if (homeMatch != null && !string.Equals(homeMatch.Title, trimmed, StringComparison.Ordinal))
+        {
+            PluginUiDispatch.Run(() => homeMatch.Title = trimmed);
+            changed = true;
+        }
+
+        if (changed)
+            NotifySlotsChanged();
     }
 
     public void ClearPluginSlots(string pluginId)

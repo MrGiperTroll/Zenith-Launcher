@@ -800,6 +800,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
             launcherObj.Set("getSelectedInstance", getSelectedFn);
             launcherObj.Set("getInstance", getByIdFn);
             launcherObj.Set("getActiveAccount", getActiveAccountFn);
+            launcherObj.Set("getLanguage", HostFn("getLanguage", (_, _) => new JsString(_host.CurrentLanguage)));
             api.Set("launcher", launcherObj);
 
             var profilesObj = new JsObject(_engine);
@@ -833,6 +834,145 @@ public sealed class JsPluginRuntime : IPluginRuntime
                     arr[i] = mObj;
                 }
                 return new JsArray(_engine, arr);
+            }));
+            profilesObj.Set("getSettings", HostFn("getSettings", (_, args) =>
+            {
+                var idArg = ArgAt(args, 0);
+                var id = IsNullOrUndef(idArg) ? string.Empty : idArg.ToString();
+                var settings = _host.GetInstanceSettings(id);
+                if (settings == null)
+                    return JsValue.Null;
+
+                var obj = new JsObject(_engine);
+                obj.Set("instanceId", settings.InstanceId);
+                obj.Set("effectiveRamMb", settings.EffectiveRamMb);
+                obj.Set("instanceRamMb", settings.InstanceRamMb.HasValue ? new JsNumber(settings.InstanceRamMb.Value) : JsValue.Null);
+                obj.Set("globalRamMb", settings.GlobalRamMb);
+                obj.Set("minRamMb", settings.MinRamMb);
+                obj.Set("javaMode", settings.JavaMode);
+                obj.Set("customJavaPath", settings.CustomJavaPath);
+                obj.Set("effectiveJvmArgs", settings.EffectiveJvmArgs);
+                obj.Set("instanceJvmArgs", settings.InstanceJvmArgs == null ? JsValue.Null : new JsString(settings.InstanceJvmArgs));
+                obj.Set("systemMemoryMb", settings.SystemMemoryMb);
+                return obj;
+            }));
+            profilesObj.Set("updateSettings", HostFn("updateSettings", (thisObj, args) =>
+            {
+                var idArg = ArgAt(args, 0);
+                var id = IsNullOrUndef(idArg) ? string.Empty : idArg.ToString();
+                var patchArg = ArgAt(args, 1);
+
+                int? ramMb = null;
+                bool resetJava = false;
+                bool clearJvmArgs = false;
+                var removeTokens = new List<string>();
+
+                if (patchArg is ObjectInstance patchObj)
+                {
+                    var ramVal = patchObj.Get("ramMb");
+                    if (ramVal.IsNumber())
+                        ramMb = (int)ramVal.AsNumber();
+
+                    var resetVal = patchObj.Get("resetJavaToRecommended");
+                    if (!IsNullOrUndef(resetVal))
+                        resetJava = TypeConverter.ToBoolean(resetVal);
+
+                    var clearVal = patchObj.Get("clearInstanceJvmArgs");
+                    if (!IsNullOrUndef(clearVal))
+                        clearJvmArgs = TypeConverter.ToBoolean(clearVal);
+
+                    var remVal = patchObj.Get("removeJvmArgTokens");
+                    if (remVal.IsArray())
+                    {
+                        foreach (var el in remVal.AsArray())
+                        {
+                            if (!IsNullOrUndef(el))
+                            {
+                                var tok = el.ToString();
+                                if (!string.IsNullOrWhiteSpace(tok))
+                                    removeTokens.Add(tok);
+                            }
+                        }
+                    }
+                }
+
+                var update = new PluginInstanceSettingsUpdate
+                {
+                    RamMb = ramMb,
+                    ResetJavaToRecommended = resetJava,
+                    ClearInstanceJvmArgs = clearJvmArgs,
+                    RemoveJvmArgTokens = removeTokens
+                };
+
+                var promise = _engine.Advanced.RegisterPromise();
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var ok = await _host.UpdateInstanceSettingsAsync(id, update).ConfigureAwait(false);
+                        lock (_engineLock)
+                        {
+                            if (_disposed) return;
+                            promise.Resolve(ToJsBool(ok));
+                            _engine.Advanced.ProcessTasks();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        lock (_engineLock)
+                        {
+                            if (_disposed) return;
+                            promise.Reject(new JsString(ex.Message));
+                            _engine.Advanced.ProcessTasks();
+                        }
+                    }
+                });
+
+                return promise.Promise;
+            }));
+            profilesObj.Set("setModEnabled", HostFn("setModEnabled", (thisObj, args) =>
+            {
+                var idArg = ArgAt(args, 0);
+                var fileArg = ArgAt(args, 1);
+                var enArg = ArgAt(args, 2);
+                var id = IsNullOrUndef(idArg) ? string.Empty : idArg.ToString();
+                var fileName = IsNullOrUndef(fileArg) ? string.Empty : fileArg.ToString();
+                bool enabled = !IsNullOrUndef(enArg) && TypeConverter.ToBoolean(enArg);
+
+                var promise = _engine.Advanced.RegisterPromise();
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var ok = await _host.SetModEnabledAsync(id, fileName, enabled).ConfigureAwait(false);
+                        lock (_engineLock)
+                        {
+                            if (_disposed) return;
+                            promise.Resolve(ToJsBool(ok));
+                            _engine.Advanced.ProcessTasks();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        lock (_engineLock)
+                        {
+                            if (_disposed) return;
+                            promise.Reject(new JsString(ex.Message));
+                            _engine.Advanced.ProcessTasks();
+                        }
+                    }
+                });
+
+                return promise.Promise;
+            }));
+            profilesObj.Set("openSettings", HostFn("openSettings", (_, args) =>
+            {
+                var idArg = ArgAt(args, 0);
+                var tabArg = ArgAt(args, 1);
+                var id = IsNullOrUndef(idArg) ? string.Empty : idArg.ToString();
+                var tab = IsNullOrUndef(tabArg) ? null : tabArg.ToString();
+                _host.OpenInstanceSettings(id, tab);
+                return JsValue.Undefined;
             }));
             api.Set("profiles", profilesObj);
             api.Set("instances", profilesObj);
@@ -1516,6 +1656,12 @@ public sealed class JsPluginRuntime : IPluginRuntime
                 details.Set("crashReportPath", string.IsNullOrWhiteSpace(exitInfo.CrashReportPath)
                     ? JsValue.Null
                     : new JsString(exitInfo.CrashReportPath));
+                details.Set("latestLogPath", string.IsNullOrWhiteSpace(exitInfo.LatestLogPath)
+                    ? JsValue.Null
+                    : new JsString(exitInfo.LatestLogPath));
+                details.Set("jvmErrorLogPath", string.IsNullOrWhiteSpace(exitInfo.JvmErrorLogPath)
+                    ? JsValue.Null
+                    : new JsString(exitInfo.JvmErrorLogPath));
 
                 return new JsValue[]
                 {
@@ -2156,6 +2302,13 @@ public sealed class JsPluginRuntime : IPluginRuntime
             {
                 var blocks = ParseUiBlocksSafe(ArgAt(fnArgs, 0));
                 surface.Update(blocks);
+                return JsValue.Undefined;
+            }));
+            handle.Set("setTitle", HostFn("setTitle", (_, fnArgs) =>
+            {
+                var titleArg = ArgAt(fnArgs, 0);
+                if (!IsNullOrUndef(titleArg))
+                    _host.UpdateSlotTitle(slotId, titleArg.ToString());
                 return JsValue.Undefined;
             }));
             handle.Set("remove", HostFn("remove", (_, _) =>

@@ -137,6 +137,30 @@ public sealed class PluginGameExitInfo
     public int ExitCode { get; init; }
     public IReadOnlyList<string> TailLogs { get; init; } = Array.Empty<string>();
     public string? CrashReportPath { get; init; }
+    public string? LatestLogPath { get; init; }
+    public string? JvmErrorLogPath { get; init; }
+}
+
+public sealed class PluginInstanceSettingsInfo
+{
+    public string InstanceId { get; init; } = string.Empty;
+    public int EffectiveRamMb { get; init; } = 4096;
+    public int? InstanceRamMb { get; init; }
+    public int GlobalRamMb { get; init; } = 4096;
+    public int MinRamMb { get; init; } = 512;
+    public string JavaMode { get; init; } = "Recommended";
+    public string CustomJavaPath { get; init; } = string.Empty;
+    public string EffectiveJvmArgs { get; init; } = string.Empty;
+    public string? InstanceJvmArgs { get; init; }
+    public int SystemMemoryMb { get; init; } = 8192;
+}
+
+public sealed class PluginInstanceSettingsUpdate
+{
+    public int? RamMb { get; init; }
+    public bool ResetJavaToRecommended { get; init; }
+    public bool ClearInstanceJvmArgs { get; init; }
+    public IReadOnlyList<string>? RemoveJvmArgTokens { get; init; }
 }
 
 public enum HomeWidgetPlacement
@@ -214,6 +238,7 @@ public interface IPluginHost
 {
     string LauncherVersion { get; }
     string PluginsDirectory { get; }
+    string CurrentLanguage { get; }
 
     IReadOnlyList<PluginInstanceInfo> GetInstances();
     PluginInstanceInfo? GetSelectedInstance();
@@ -263,6 +288,10 @@ public interface IPluginHost
     Window? GetMainWindow();
     void OpenInstanceFolder(string instanceId, string? subfolder = null);
     IReadOnlyList<PluginModInfo> GetInstanceMods(string instanceId);
+    PluginInstanceSettingsInfo? GetInstanceSettings(string instanceId);
+    Task<bool> UpdateInstanceSettingsAsync(string instanceId, PluginInstanceSettingsUpdate update);
+    Task<bool> SetModEnabledAsync(string instanceId, string modFileName, bool enabled);
+    void OpenInstanceSettings(string instanceId, string? tab = null);
     Task<bool> LaunchInstanceAsync(string instanceId, PluginLaunchOptions? options = null);
     bool KillInstance(string instanceId);
     Task<PluginServerPingResult> PingMinecraftServerAsync(string host, int port = 25565, int timeoutMs = 4000);
@@ -274,6 +303,7 @@ public interface IPluginHost
     void RegisterInstanceTab(PluginInstanceTabDescriptor descriptor);
     void RegisterInstanceAction(PluginInstanceActionDescriptor descriptor);
     void RegisterOverlayControl(PluginOverlayDescriptor descriptor);
+    void UpdateSlotTitle(string slotId, string title);
     void UnregisterUiSlot(string slotId);
 }
 

@@ -112,9 +112,9 @@ export function register(api) {
 
 | Право | Что разрешает в `.js` плагинах |
 |---|---|
-| *(без прав)* | `api.config.*`, `api.launcher.*`, `api.instances.list/getSelected/getById/getMods`, `api.launch.start/kill`, `api.discord.*`, `api.account.getActive`, `api.ui.*`, `api.timers.*`, `api.log.*`, `api.fs.*` **строго внутри `api.fs.dataDir()`**, все события `api.on*`. |
+| *(без прав)* | `api.config.*`, `api.launcher.*`, `api.instances.list/getSelected/getById/getMods/getSettings/openSettings`, `api.launch.start/kill`, `api.discord.*`, `api.account.getActive`, `api.ui.*`, `api.timers.*`, `api.log.*`, `api.fs.*` **строго внутри `api.fs.dataDir()`**, все события `api.on*`. |
 | `"network"` | `api.http.get`, `api.http.postJson`, `api.http.request`, `api.http.download`, `api.minecraft.pingServer`. Разрешены только `http://` и `https://` URL (pingServer — TCP/MC SLP на указанный host/port). Лимит текстового ответа — 2 МБ. |
-| `"fs.instances"` | Чтение, запись, удаление, перемещение, копирование, распаковка (`api.fs.*`, `api.http.download`) внутри директорий сборок (`%AppData%\.zenith\instances` и кастомных путей `inst.path`), а также `api.instances.openFolder(...)`. |
+| `"fs.instances"` | Чтение, запись, удаление, перемещение, копирование, распаковка (`api.fs.*`, `api.http.download`) внутри директорий сборок (`%AppData%\.zenith\instances` и кастомных путей `inst.path`), а также `api.instances.openFolder(...)`, `api.instances.updateSettings(...)` и `api.instances.setModEnabled(...)`. |
 | `"fs.full"` | Доступ через `api.fs.*` и `api.http.download` к любым путям ФС за пределами `dataDir()` и `instances`. |
 | `"jvm.advanced"` | Разрешает в `onBeforeGameLaunch` добавлять потенциально опасные JVM-флаги (`-javaagent`, `-agentlib`, `-agentpath`, `-xx:onerror`, `-xx:onoutofmemoryerror`, `-xbootclasspath`) и критические переменные окружения (`JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`). Без этого права они тихо отфильтровываются с записью `Filtered` в аудит. |
 | `"accounts.manage"` | `api.accounts.list()`, `api.accounts.addOffline(username)`, `api.accounts.setActive(idOrUsername)`, `api.accounts.removeOffline(idOrUsername)`. |
@@ -164,12 +164,34 @@ export function register(api) {
 ### 3.3. `api.launcher`, `api.instances` (алиас `api.profiles`)
 - `api.launcher.version` -> `string` (версия лаунчера).
 - `api.launcher.pluginsDir` -> `string` (путь к папке `plugins`).
+- `api.launcher.getLanguage()` -> `string` (текущий код языка интерфейса: `"ru"`, `"en"`, `"uk"`, `"de"`, `"fr"`, `"tr"`).
 - `api.launcher.getInstances()`, `api.launcher.getSelectedInstance()`, `api.launcher.getInstance(id)`, `api.launcher.getActiveAccount()`.
 - `api.instances.list()` / `api.profiles.list()` -> `InstanceObject[]`.
 - `api.instances.getSelected()` / `api.profiles.getSelected()` -> `InstanceObject | null`.
 - `api.instances.getById(instanceId)` / `api.profiles.getById(instanceId)` -> `InstanceObject | null`.
 - `api.instances.openFolder(instanceId, subfolder?)` *(требует `fs.instances`)* -> открывает папку сборки (или подпапку, например `"mods"`, `"crash-reports"`, `"logs"`) в проводнике ОС.
 - `api.instances.getMods(instanceId)` *(без повышенных прав)* -> `ModInfo[]`. Сканирует папку `mods/` выбранного инстанса через `ModMetaReader`.
+- `api.instances.getSettings(instanceId)` *(без повышенных прав)* -> `InstanceSettingsObject | null`:
+  ```ts
+  {
+    instanceId: string,
+    effectiveRamMb: number,
+    instanceRamMb: number | null,
+    globalRamMb: number,
+    minRamMb: number,
+    javaMode: string,
+    customJavaPath: string,
+    effectiveJvmArgs: string,
+    instanceJvmArgs: string | null,
+    systemMemoryMb: number
+  }
+  ```
+- `api.instances.updateSettings(instanceId, patch)` *(требует `fs.instances`)* -> `Promise<boolean>`. Принимает `{ ramMb?, resetJavaToRecommended?, clearInstanceJvmArgs?, removeJvmArgTokens? }`:
+  - `ramMb`: безопасно ограничивается диапазоном `[512, systemMemoryMb]`;
+  - `resetJavaToRecommended: true`: сбрасывает `CustomJavaPath` и переключает `JavaMode` на `"Recommended"` **только при явном действии пользователя**;
+  - `clearInstanceJvmArgs: true` / `removeJvmArgTokens: string[]`: удаляет проблемные флаги JVM у сборки.
+- `api.instances.setModEnabled(instanceId, modFileName, enabled)` *(требует `fs.instances`)* -> `Promise<boolean>`. Переключает `<mod>.jar` <-> `<mod>.jar.disabled` строго внутри `<instance.path>\mods\`.
+- `api.instances.openSettings(instanceId, tab?)` *(без повышенных прав)* -> открывает окно/страницу редактирования профиля на указанной вкладке (`"Overview"`, `"Mods"`, `"Settings"`, `"Logs"`, `"Worlds"`, `"Servers"` и т.д.).
 
 ### 3.4. `api.launch` — запуск и остановка сборок
 Полноценный запуск через `LaunchViewModel` / `LaunchService` с сохранением всех проверок и приоритета выбранной пользователем Java:
@@ -274,7 +296,7 @@ export function register(api) {
 |---|---|
 | `onBeforeGameLaunch(cb)` | `cb(ctx)` (выполняется последовательно перед запуском). Поля `ctx`: <br>- `ctx.instance` (`InstanceObject`) <br>- `ctx.extraJvmArgs` (`string[]`) и `ctx.addJvmArg(arg)` <br>- `ctx.envVars` (`{ [key]: string }`) и `ctx.setEnv(key, value)` <br>- `ctx.gameArgs` (`string[]`) и `ctx.addGameArg(arg)` <br>- `ctx.cancel` (`boolean`), `ctx.cancelReason` (`string`) — установите `ctx.cancel = true; ctx.cancelReason = "...";`, чтобы отменить запуск. |
 | `onGameLaunched(cb)` | `cb(instance)` |
-| `onGameExited(cb)` | `cb(instance, exitCode, details)` <br>Объект `details`: <br>- `details.tailLogs`: `string[]` — до **30 последних строк** из лога инстанса (`logs\instance_<id>.log`, при наличии) <br>- `details.crashReportPath`: `string \| null` — полный путь к свежему файлу в `<instance.path>\crash-reports\`, если `exitCode !== 0` и краш-репорт появился после запуска. |
+| `onGameExited(cb)` | `cb(instance, exitCode, details)` <br>Объект `details`: <br>- `details.tailLogs`: `string[]` — до **120 последних строк** из лога инстанса (`logs\instance_<id>.log`, при наличии) <br>- `details.crashReportPath`: `string \| null` — полный путь к свежему файлу в `<instance.path>\crash-reports\`, если `exitCode !== 0` и краш-репорт появился после запуска <br>- `details.latestLogPath`: `string \| null` — путь к `<instance.path>\logs\latest.log`, если файл существует <br>- `details.jvmErrorLogPath`: `string \| null` — путь к свежему `hs_err_pid*.log` в `<instance.path>` при нативном сбое JVM. |
 | `onLogReceived(cb)` | `cb(line)` — строка лога запущенной игры в реальном времени. |
 | `onInstanceCreated(cb)` | `cb(instance)` |
 | `onInstanceDeleted(cb)` | `cb(instanceId)` |
@@ -289,6 +311,7 @@ export function register(api) {
 ```ts
 const handle = api.ui.addHomeWidget({ ... });
 handle.update(newBlocksArray);
+handle.setTitle("Новый заголовок");
 handle.remove();
 // Или через ui:
 api.ui.removeSlot(slotId);
@@ -498,6 +521,30 @@ public sealed class PluginGameExitInfo
     public int ExitCode { get; init; }
     public IReadOnlyList<string> TailLogs { get; init; } = Array.Empty<string>();
     public string? CrashReportPath { get; init; }
+    public string? LatestLogPath { get; init; }
+    public string? JvmErrorLogPath { get; init; }
+}
+
+public sealed class PluginInstanceSettingsInfo
+{
+    public string InstanceId { get; init; } = string.Empty;
+    public int EffectiveRamMb { get; init; } = 4096;
+    public int? InstanceRamMb { get; init; }
+    public int GlobalRamMb { get; init; } = 4096;
+    public int MinRamMb { get; init; } = 512;
+    public string JavaMode { get; init; } = "Recommended";
+    public string CustomJavaPath { get; init; } = string.Empty;
+    public string EffectiveJvmArgs { get; init; } = string.Empty;
+    public string? InstanceJvmArgs { get; init; }
+    public int SystemMemoryMb { get; init; } = 8192;
+}
+
+public sealed class PluginInstanceSettingsUpdate
+{
+    public int? RamMb { get; init; }
+    public bool ResetJavaToRecommended { get; init; }
+    public bool ClearInstanceJvmArgs { get; init; }
+    public IReadOnlyList<string>? RemoveJvmArgTokens { get; init; }
 }
 
 public enum HomeWidgetPlacement { Top, Bottom }
@@ -563,6 +610,7 @@ public interface IPluginHost
 {
     string LauncherVersion { get; }
     string PluginsDirectory { get; }
+    string CurrentLanguage { get; }
 
     IReadOnlyList<PluginInstanceInfo> GetInstances();
     PluginInstanceInfo? GetSelectedInstance();
@@ -608,6 +656,10 @@ public interface IPluginHost
     Window? GetMainWindow();
     void OpenInstanceFolder(string instanceId, string? subfolder = null);
     IReadOnlyList<PluginModInfo> GetInstanceMods(string instanceId);
+    PluginInstanceSettingsInfo? GetInstanceSettings(string instanceId);
+    Task<bool> UpdateInstanceSettingsAsync(string instanceId, PluginInstanceSettingsUpdate update);
+    Task<bool> SetModEnabledAsync(string instanceId, string modFileName, bool enabled);
+    void OpenInstanceSettings(string instanceId, string? tab = null);
     Task<bool> LaunchInstanceAsync(string instanceId, PluginLaunchOptions? options = null);
     bool KillInstance(string instanceId);
     Task<PluginServerPingResult> PingMinecraftServerAsync(string host, int port = 25565, int timeoutMs = 4000);
@@ -619,6 +671,7 @@ public interface IPluginHost
     void RegisterInstanceTab(PluginInstanceTabDescriptor descriptor);
     void RegisterInstanceAction(PluginInstanceActionDescriptor descriptor);
     void RegisterOverlayControl(PluginOverlayDescriptor descriptor);
+    void UpdateSlotTitle(string slotId, string title);
     void UnregisterUiSlot(string slotId);
 }
 

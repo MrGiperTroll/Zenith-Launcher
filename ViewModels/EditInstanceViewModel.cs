@@ -342,6 +342,23 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
         _host?.UpdateActiveInstanceTab(Instance.Name, value);
     }
 
+    internal void SyncExternalInstanceChanges()
+    {
+        var globalCfg = _host.GetLauncherConfigSnapshot() ?? _globalConfig;
+        SelectedJavaMode = Instance.JavaMode ?? globalCfg.JavaMode ?? "Recommended";
+        CustomJavaPath = Instance.CustomJavaPath ?? string.Empty;
+        JvmArgs = Instance.JvmArgs ?? globalCfg.JvmArgs ?? string.Empty;
+        RamMb = Instance.RamMb ?? EffectiveGlobalRamMb(globalCfg);
+
+        _javaDirty = !string.IsNullOrEmpty(Instance.JavaMode) || !string.IsNullOrEmpty(Instance.CustomJavaPath);
+        _jvmArgsDirty = !string.IsNullOrEmpty(Instance.JvmArgs);
+        _memoryDirty = Instance.RamMb.HasValue;
+
+        UpdateJavaDisplay();
+        ValidateJvmArgs();
+        RefreshTabContent(SelectedTab);
+    }
+
     private void RefreshTabContent(string? tab)
     {
         switch (tab)

@@ -37,6 +37,8 @@ public sealed class PluginHostBridge : IPluginHost
     private readonly Func<Window?>? _getMainWindow;
     private readonly Func<string, PluginLaunchOptions?, Task<bool>>? _launchInstance;
     private readonly Func<string, bool>? _killInstance;
+    private readonly Action<string, string?>? _openInstanceSettings;
+    private readonly Action<string>? _onInstanceMutated;
     private PluginUiSlotRegistry? _slotRegistry;
 
     public PluginHostBridge(
@@ -50,7 +52,9 @@ public sealed class PluginHostBridge : IPluginHost
         Func<string>? getLauncherVersion = null,
         Func<Window?>? getMainWindow = null,
         Func<string, PluginLaunchOptions?, Task<bool>>? launchInstance = null,
-        Func<string, bool>? killInstance = null)
+        Func<string, bool>? killInstance = null,
+        Action<string, string?>? openInstanceSettings = null,
+        Action<string>? onInstanceMutated = null)
     {
         _instanceService = instanceService ?? throw new ArgumentNullException(nameof(instanceService));
         _accountService = accountService ?? throw new ArgumentNullException(nameof(accountService));
@@ -63,6 +67,8 @@ public sealed class PluginHostBridge : IPluginHost
         _getMainWindow = getMainWindow;
         _launchInstance = launchInstance;
         _killInstance = killInstance;
+        _openInstanceSettings = openInstanceSettings;
+        _onInstanceMutated = onInstanceMutated;
     }
 
     internal void AttachSlotRegistry(PluginUiSlotRegistry registry) => _slotRegistry = registry;
@@ -80,6 +86,7 @@ public sealed class PluginHostBridge : IPluginHost
         (typeof(PluginHostBridge).Assembly.GetName().Version?.ToString(3) ?? "1.0.0");
 
     public string PluginsDirectory => ZenithPaths.PluginsDir;
+    public string CurrentLanguage => L10n.CurrentLanguage;
 
     public IReadOnlyList<PluginInstanceInfo> GetInstances() =>
         _instanceService.GetInstances().Select(PluginInstanceMapper.FromModel).ToList();
@@ -622,6 +629,153 @@ public sealed class PluginHostBridge : IPluginHost
         return result;
     }
 
+    public PluginInstanceSettingsInfo? GetInstanceSettings(string instanceId)
+    {
+        if (string.IsNullOrWhiteSpace(instanceId))
+            return null;
+
+        var inst = _instanceService.GetInstances()
+            .FirstOrDefault(i => string.Equals(i.Id, instanceId.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (inst == null)
+            return null;
+
+        var globalCfg = LauncherConfigData.Load();
+        return new PluginInstanceSettingsInfo
+        {
+            InstanceId = inst.Id,
+            EffectiveRamMb = inst.RamMb ?? (globalCfg.RamMb > 0 ? globalCfg.RamMb : 4096),
+            InstanceRamMb = inst.RamMb,
+            GlobalRamMb = globalCfg.RamMb > 0 ? globalCfg.RamMb : 4096,
+            MinRamMb = inst.MinRamMb ?? (globalCfg.MinRamMb > 0 ? globalCfg.MinRamMb : 512),
+            JavaMode = !string.IsNullOrWhiteSpace(inst.JavaMode) ? inst.JavaMode! : (globalCfg.JavaMode ?? "Recommended"),
+            CustomJavaPath = inst.CustomJavaPath ?? globalCfg.CustomJavaPath ?? string.Empty,
+            EffectiveJvmArgs = !string.IsNullOrWhiteSpace(inst.JvmArgs) ? inst.JvmArgs! : (globalCfg.JvmArgs ?? string.Empty),
+            InstanceJvmArgs = inst.JvmArgs,
+            SystemMemoryMb = GetSystemMemoryMb()
+        };
+    }
+
+    public async Task<bool> UpdateInstanceSettingsAsync(string instanceId, PluginInstanceSettingsUpdate update)
+    {
+        if (string.IsNullOrWhiteSpace(instanceId) || update == null)
+            return false;
+
+        var inst = _instanceService.GetInstances()
+            .FirstOrDefault(i => string.Equals(i.Id, instanceId.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (inst == null)
+            return false;
+
+        bool changed = false;
+
+        if (update.RamMb.HasValue)
+        {
+            int maxAllowed = Math.Max(4096, Math.Min(65536, GetSystemMemoryMb()));
+            inst.RamMb = Math.Clamp(update.RamMb.Value, 512, maxAllowed);
+            changed = true;
+        }
+
+        if (update.ResetJavaToRecommended)
+        {
+            inst.CustomJavaPath = null;
+            inst.JavaMode = "Recommended";
+            changed = true;
+        }
+
+        if (update.ClearInstanceJvmArgs)
+        {
+            if (inst.JvmArgs != null)
+            {
+                inst.JvmArgs = null;
+                changed = true;
+            }
+        }
+        else if (update.RemoveJvmArgTokens is { Count: > 0 } && !string.IsNullOrWhiteSpace(inst.JvmArgs))
+        {
+            var removals = update.RemoveJvmArgTokens
+                .Where(t => !string.IsNullOrWhiteSpace(t))
+                .Select(t => t.Trim())
+                .ToArray();
+            if (removals.Length > 0)
+            {
+                var tokens = inst.JvmArgs
+                    .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+                    .Where(tok => !removals.Any(r => string.Equals(tok, r, StringComparison.OrdinalIgnoreCase)))
+                    .ToArray();
+                var nextArgs = tokens.Length == 0 ? null : string.Join(' ', tokens);
+                if (!string.Equals(inst.JvmArgs, nextArgs, StringComparison.Ordinal))
+                {
+                    inst.JvmArgs = nextArgs;
+                    changed = true;
+                }
+            }
+        }
+
+        if (!changed)
+            return false;
+
+        await _instanceService.SaveInstanceAsync(inst).ConfigureAwait(false);
+        _onInstanceMutated?.Invoke(inst.Id);
+        return true;
+    }
+
+    public async Task<bool> SetModEnabledAsync(string instanceId, string modFileName, bool enabled)
+    {
+        if (string.IsNullOrWhiteSpace(instanceId) || string.IsNullOrWhiteSpace(modFileName))
+            return false;
+
+        var cleanFile = modFileName.Trim();
+        if (cleanFile.Contains('/') || cleanFile.Contains('\\') || cleanFile.Contains("..", StringComparison.Ordinal))
+            throw new ArgumentException("Invalid mod file name.", nameof(modFileName));
+
+        var modsDir = ResolveSafeInstanceFolderPath(instanceId, "mods");
+        if (!Directory.Exists(modsDir))
+            return false;
+
+        var baseJarName = cleanFile.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase)
+            ? cleanFile[..^".disabled".Length]
+            : cleanFile;
+        if (!baseJarName.EndsWith(".jar", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var enabledPath = Path.Combine(modsDir, baseJarName);
+        var disabledPath = Path.Combine(modsDir, baseJarName + ".disabled");
+        var destPath = enabled ? enabledPath : disabledPath;
+        var sourcePath = File.Exists(Path.Combine(modsDir, cleanFile))
+            ? Path.Combine(modsDir, cleanFile)
+            : (File.Exists(disabledPath) ? disabledPath : enabledPath);
+
+        if (!File.Exists(sourcePath))
+            return false;
+
+        if (string.Equals(sourcePath, destPath, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        FileRetry.MoveFile(sourcePath, destPath, overwrite: true);
+        _onInstanceMutated?.Invoke(instanceId.Trim());
+        await Task.CompletedTask;
+        return true;
+    }
+
+    public void OpenInstanceSettings(string instanceId, string? tab = null)
+    {
+        if (string.IsNullOrWhiteSpace(instanceId))
+            return;
+
+        _openInstanceSettings?.Invoke(instanceId.Trim(), tab);
+    }
+
+    private static int GetSystemMemoryMb()
+    {
+        try
+        {
+            var bytes = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+            if (bytes > 0)
+                return (int)Math.Clamp(bytes / (1024L * 1024L), 2048, 131072);
+        }
+        catch { /* fallback */ }
+        return 8192;
+    }
+
     public Task<bool> LaunchInstanceAsync(string instanceId, PluginLaunchOptions? options = null)
     {
         if (string.IsNullOrWhiteSpace(instanceId))
@@ -719,6 +873,9 @@ public sealed class PluginHostBridge : IPluginHost
     public void RegisterOverlayControl(PluginOverlayDescriptor descriptor)
         => _slotRegistry?.RegisterOverlayControl("host", descriptor);
 
+    public void UpdateSlotTitle(string slotId, string title)
+        => _slotRegistry?.UpdateSlotTitle("host", slotId, title);
+
     public void UnregisterUiSlot(string slotId)
         => _slotRegistry?.UnregisterSlot("host", slotId);
 
@@ -795,6 +952,7 @@ internal sealed class PluginScopedHost : IPluginHost
 
     public string LauncherVersion => _inner.LauncherVersion;
     public string PluginsDirectory => _inner.PluginsDirectory;
+    public string CurrentLanguage => _inner.CurrentLanguage;
 
     public IReadOnlyList<PluginInstanceInfo> GetInstances() => _inner.GetInstances();
     public PluginInstanceInfo? GetSelectedInstance() => _inner.GetSelectedInstance();
@@ -973,6 +1131,31 @@ internal sealed class PluginScopedHost : IPluginHost
     public IReadOnlyList<PluginModInfo> GetInstanceMods(string instanceId)
         => _inner.GetInstanceMods(instanceId);
 
+    public PluginInstanceSettingsInfo? GetInstanceSettings(string instanceId)
+        => _inner.GetInstanceSettings(instanceId);
+
+    public Task<bool> UpdateInstanceSettingsAsync(string instanceId, PluginInstanceSettingsUpdate update)
+    {
+        if (!_isFullTrust)
+            EnsurePermission(PluginPermissions.FsInstances, "instances.updateSettings", instanceId);
+
+        return _inner.UpdateInstanceSettingsAsync(instanceId, update);
+    }
+
+    public Task<bool> SetModEnabledAsync(string instanceId, string modFileName, bool enabled)
+    {
+        if (!_isFullTrust)
+            EnsurePermission(PluginPermissions.FsInstances, "instances.setModEnabled", $"{instanceId}:{modFileName}->{enabled}");
+
+        return _inner.SetModEnabledAsync(instanceId, modFileName, enabled);
+    }
+
+    public void OpenInstanceSettings(string instanceId, string? tab = null)
+    {
+        _recordAudit(_pluginId, "instances.openSettings", $"{instanceId}:{tab ?? "Settings"}", PluginAuditOutcome.Allowed);
+        _inner.OpenInstanceSettings(instanceId, tab);
+    }
+
     public Task<bool> LaunchInstanceAsync(string instanceId, PluginLaunchOptions? options = null)
     {
         _recordAudit(_pluginId, "launch.start", instanceId, PluginAuditOutcome.Allowed);
@@ -1027,6 +1210,9 @@ internal sealed class PluginScopedHost : IPluginHost
 
         _slotRegistry?.RegisterOverlayControl(_pluginId, descriptor);
     }
+
+    public void UpdateSlotTitle(string slotId, string title)
+        => _slotRegistry?.UpdateSlotTitle(_pluginId, slotId, title);
 
     public void UnregisterUiSlot(string slotId)
         => _slotRegistry?.UnregisterSlot(_pluginId, slotId);

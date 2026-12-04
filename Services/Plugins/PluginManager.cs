@@ -90,7 +90,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
     public event Action? PluginFilterStateInvalidated;
     public event Action? UiSlotsChanged;
 
-    public void Initialize(IPluginHost host)
+    public void Initialize(IPluginHost host, bool seedBundledPlugins = false)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         if (host is PluginHostBridge bridge)
@@ -105,6 +105,8 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
 
         Directory.CreateDirectory(ZenithPaths.PluginsDir);
         SyncPluginsGuideFile();
+        if (seedBundledPlugins)
+            SeedBundledPlugins();
         ReloadPlugins();
     }
 
@@ -134,7 +136,14 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         => _ = InvokeThemeChangedAsync(accentHex);
 
     private void OnHostLanguageChanged()
-        => _ = InvokeLanguageChangedAsync(L10n.CurrentLanguage);
+    {
+        PluginUiDispatch.Run(() =>
+        {
+            foreach (var entry in Plugins)
+                entry.RefreshSettingsUiState();
+        });
+        _ = InvokeLanguageChangedAsync(L10n.CurrentLanguage);
+    }
 
     public IReadOnlyList<PluginAuditEntry> GetAuditLog(string pluginId)
     {
@@ -553,7 +562,27 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         {
             try
             {
-                File.Delete(sourcePath);
+                var fullSource = Path.GetFullPath(sourcePath);
+                var pluginsRoot = Path.GetFullPath(ZenithPaths.PluginsDir)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                var parentDir = Path.GetDirectoryName(fullSource);
+
+                File.Delete(fullSource);
+                foreach (var ext in new[] { ".plugin.json", ".deps.json", ".pdb" })
+                {
+                    var sidecar = Path.ChangeExtension(fullSource, ext);
+                    if (File.Exists(sidecar))
+                        File.Delete(sidecar);
+                }
+
+                if (!string.IsNullOrWhiteSpace(parentDir) &&
+                    !string.Equals(parentDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), pluginsRoot, StringComparison.OrdinalIgnoreCase) &&
+                    parentDir.StartsWith(pluginsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+                    Directory.Exists(parentDir) &&
+                    !Directory.EnumerateFileSystemEntries(parentDir).Any())
+                {
+                    Directory.Delete(parentDir, recursive: false);
+                }
             }
             catch (Exception ex)
             {
@@ -763,16 +792,22 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             return;
 
         var info = PluginInstanceMapper.FromModel(instance);
-        var tailLogs = ReadInstanceTailLogs(instance.Id, 30);
+        var tailLogs = ReadInstanceTailLogs(instance.Id, 120);
         var crashReportPath = exitCode != 0
             ? FindRecentCrashReportPath(instance.Path, effectiveStartUtc)
+            : null;
+        var latestLogPath = ResolveLatestLogPath(instance.Path);
+        var jvmErrorLogPath = exitCode != 0
+            ? FindRecentJvmErrorLogPath(instance.Path, effectiveStartUtc)
             : null;
         var exitInfo = new PluginGameExitInfo
         {
             Instance = info,
             ExitCode = exitCode,
             TailLogs = tailLogs,
-            CrashReportPath = crashReportPath
+            CrashReportPath = crashReportPath,
+            LatestLogPath = latestLogPath,
+            JvmErrorLogPath = jvmErrorLogPath
         };
 
         foreach (var plugin in active)
@@ -828,6 +863,43 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
 
             var thresholdUtc = sessionStartUtc.AddSeconds(-5);
             return Directory.EnumerateFiles(crashDir, "*.txt", SearchOption.TopDirectoryOnly)
+                .Select(p => new FileInfo(p))
+                .Where(fi => fi.LastWriteTimeUtc >= thresholdUtc)
+                .OrderByDescending(fi => fi.LastWriteTimeUtc)
+                .Select(fi => fi.FullName)
+                .FirstOrDefault();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? ResolveLatestLogPath(string? instancePath)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(instancePath))
+                return null;
+
+            var latestPath = Path.Combine(instancePath, "logs", "latest.log");
+            return File.Exists(latestPath) ? Path.GetFullPath(latestPath) : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? FindRecentJvmErrorLogPath(string? instancePath, DateTime sessionStartUtc)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(instancePath) || !Directory.Exists(instancePath))
+                return null;
+
+            var thresholdUtc = sessionStartUtc.AddSeconds(-5);
+            return Directory.EnumerateFiles(instancePath, "hs_err_pid*.log", SearchOption.TopDirectoryOnly)
                 .Select(p => new FileInfo(p))
                 .Where(fi => fi.LastWriteTimeUtc >= thresholdUtc)
                 .OrderByDescending(fi => fi.LastWriteTimeUtc)
@@ -1420,6 +1492,108 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         return result;
     }
 
+    public int SeedBundledPlugins(string? bundledDirOverride = null)
+    {
+        var sourceRoot = !string.IsNullOrWhiteSpace(bundledDirOverride)
+            ? bundledDirOverride
+            : Path.Combine(AppContext.BaseDirectory, "BundledPlugins");
+
+        if (!Directory.Exists(sourceRoot))
+            return 0;
+
+        var fullSourceRoot = Path.GetFullPath(sourceRoot)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var discovered = DiscoverPluginFiles(fullSourceRoot);
+        if (discovered.Count == 0)
+            return 0;
+
+        int seededCount = 0;
+        Directory.CreateDirectory(ZenithPaths.PluginsDir);
+
+        lock (_stateLock)
+        {
+            _stateStore = LoadStateStore();
+            var seededSet = new HashSet<string>(_stateStore.SeededBundledPluginIds, StringComparer.OrdinalIgnoreCase);
+            bool stateDirty = false;
+
+            foreach (var (sourceFile, runtime) in discovered)
+            {
+                PluginMetadataProbeResult probe;
+                try
+                {
+                    probe = runtime.ProbeMetadata(sourceFile);
+                }
+                catch (Exception ex)
+                {
+                    LauncherLog.Warn($"[PluginManager] Failed probing bundled plugin '{sourceFile}': {ex.Message}");
+                    continue;
+                }
+
+                var manifest = probe.Manifest;
+                if (string.IsNullOrWhiteSpace(manifest.Id) || seededSet.Contains(manifest.Id))
+                    continue;
+
+                var fullSource = Path.GetFullPath(sourceFile);
+                var srcDir = Path.GetDirectoryName(fullSource)!
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                bool inSubfolder = !string.Equals(srcDir, fullSourceRoot, StringComparison.OrdinalIgnoreCase);
+
+                string destFile;
+                if (inSubfolder)
+                {
+                    var relFolder = Path.GetRelativePath(fullSourceRoot, srcDir);
+                    var destSubDir = Path.Combine(ZenithPaths.PluginsDir, relFolder);
+                    Directory.CreateDirectory(destSubDir);
+                    foreach (var entryFile in Directory.EnumerateFiles(srcDir, "*", SearchOption.TopDirectoryOnly))
+                    {
+                        var targetEntry = Path.Combine(destSubDir, Path.GetFileName(entryFile));
+                        if (!File.Exists(targetEntry))
+                            File.Copy(entryFile, targetEntry, overwrite: false);
+                    }
+                    destFile = Path.Combine(destSubDir, Path.GetFileName(fullSource));
+                }
+                else
+                {
+                    destFile = Path.Combine(ZenithPaths.PluginsDir, Path.GetFileName(fullSource));
+                    if (!File.Exists(destFile))
+                    {
+                        File.Copy(fullSource, destFile, overwrite: false);
+                        CopySidecarFilesIfManaged(fullSource, destFile, manifest.RuntimeKind);
+                    }
+                }
+
+                var installedHash = File.Exists(destFile)
+                    ? JsPluginRuntime.ComputeFileSha256(destFile)
+                    : manifest.FileHash;
+                var requestedPerms = PluginPermissions.Normalize(manifest.Permissions);
+
+                seededSet.Add(manifest.Id);
+                _stateStore.SeededBundledPluginIds.Add(manifest.Id);
+                if (!_stateStore.Plugins.ContainsKey(manifest.Id))
+                {
+                    _stateStore.Plugins[manifest.Id] = new PluginStateEntry
+                    {
+                        Id = manifest.Id,
+                        FileName = Path.GetFileName(destFile),
+                        Enabled = false,
+                        TrustAccepted = string.Equals(installedHash, manifest.FileHash, StringComparison.OrdinalIgnoreCase),
+                        AcceptedHash = installedHash,
+                        GrantedPermissions = new List<string>(requestedPerms),
+                        RequestedPermissions = new List<string>(requestedPerms)
+                    };
+                }
+
+                stateDirty = true;
+                seededCount++;
+            }
+
+            if (stateDirty)
+                SaveStateStore(_stateStore);
+        }
+
+        return seededCount;
+    }
+
     public static bool SyncPluginsGuideFile(string? sourceGuideOverride = null)
     {
         try
@@ -1479,6 +1653,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             parsed.Plugins = new Dictionary<string, PluginStateEntry>(
                 parsed.Plugins ?? new Dictionary<string, PluginStateEntry>(),
                 StringComparer.OrdinalIgnoreCase);
+            parsed.SeededBundledPluginIds ??= new List<string>();
             return parsed;
         }
         catch (Exception ex)

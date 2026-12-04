@@ -1,0 +1,7 @@
+{
+  "id": "save-guard",
+  "name": "SaveGuard",
+  "version": "1.0.0",
+  "author": "Zenith Team",
+  "description": "Automatic and one-click ZIP snapshots of Minecraft worlds and configs with safe restore and retention."
+}

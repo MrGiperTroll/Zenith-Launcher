@@ -20,7 +20,7 @@
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <NoWarn>AVLN3001</NoWarn>
-    <DefaultItemExcludes>$(DefaultItemExcludes);PluginApi\**;PluginExamples\DotNetSamplePlugin\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);PluginApi\**;PluginExamples\DotNetSamplePlugin\**;Plugins\**;BundledPlugins\**</DefaultItemExcludes>
     <!-- GC and Memory Optimization -->
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
@@ -77,7 +77,28 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
     </Content>
+    <Content Include="BundledPlugins\**">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+    </Content>
   </ItemGroup>
+
+  <Target Name="StageBundledDotNetPlugins" BeforeTargets="GetCopyToOutputDirectoryItems" AfterTargets="ResolveProjectReferences" Condition="'$(DesignTimeBuild)' != 'true'">
+    <MSBuild Projects="Plugins\SaveGuard\Zenith.SaveGuard.csproj"
+             Properties="Configuration=$(Configuration);BuildProjectReferences=false" />
+    <ItemGroup>
+      <ContentWithTargetPath Include="Plugins\SaveGuard\bin\$(Configuration)\net10.0\Zenith.SaveGuard.dll"
+                             TargetPath="BundledPlugins\save-guard\Zenith.SaveGuard.dll"
+                             CopyToOutputDirectory="PreserveNewest"
+                             CopyToPublishDirectory="PreserveNewest"
+                             ExcludeFromSingleFile="true" />
+      <ContentWithTargetPath Include="Plugins\SaveGuard\Zenith.SaveGuard.plugin.json"
+                             TargetPath="BundledPlugins\save-guard\Zenith.SaveGuard.plugin.json"
+                             CopyToOutputDirectory="PreserveNewest"
+                             CopyToPublishDirectory="PreserveNewest"
+                             ExcludeFromSingleFile="true" />
+    </ItemGroup>
+  </Target>
 </Project>
 
 

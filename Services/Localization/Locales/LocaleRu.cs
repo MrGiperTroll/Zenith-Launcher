@@ -219,6 +219,8 @@ internal static class LocaleRu
         ["particles_snow_persist_hint"] = "Сохранять накопленные частицы между запусками.",
         ["particles_snow_rate"] = "Скорость накопления",
         ["particles_snow_rate_hint"] = "Объём накопления, добавляемый каждой приземлившейся частицей.",
+        ["particles_snow_height"] = "Максимальная высота сугробов",
+        ["particles_snow_height_hint"] = "Естественный верхний предел высоты сугробов на карточках, кнопках и нижней границе.",
         ["particles_clear_snow"] = "Очистить накопление",
         ["particles_clear_snow_hint"] = "Сбрасывает накопления погоды на всех вкладках и очищает сохранённые данные.",
         ["set_integrations"] = "Внешние интеграции",

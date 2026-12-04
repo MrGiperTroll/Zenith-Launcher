@@ -186,6 +186,8 @@ internal static class LocaleUk
         ["particles_snow_persist_hint"] = "Зберігати накопичені частинки між запусками.",
         ["particles_snow_rate"] = "Швидкість накопичення",
         ["particles_snow_rate_hint"] = "Обсяг накопичення, який додає кожна частинка, що приземлилася.",
+        ["particles_snow_height"] = "Максимальна висота заметів",
+        ["particles_snow_height_hint"] = "Природна верхня межа висоти снігу на картках, кнопках та нижній межі вікна.",
         ["particles_clear_snow"] = "Очистити накопичення",
         ["particles_clear_snow_hint"] = "Скидає накопичення погоди на всіх вкладках та очищає збережені дані.",
         ["set_integrations"] = "Зовнішні інтеграції",

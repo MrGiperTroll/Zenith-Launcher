@@ -179,6 +179,8 @@ internal static class LocaleDe
         ["particles_snow_persist_hint"] = "Angesammelte Partikel zwischen den Starts speichern.",
         ["particles_snow_rate"] = "Ansammlungsgeschwindigkeit",
         ["particles_snow_rate_hint"] = "Menge, die jede landende Wetterpartikel hinzufügt.",
+        ["particles_snow_height"] = "Maximale Schneewehenhöhe",
+        ["particles_snow_height_hint"] = "Natürliche Höhenbegrenzung für Schneeablagerungen auf Karten, Buttons und am Fensterrand.",
         ["particles_clear_snow"] = "Ansammlung leeren",
         ["particles_clear_snow_hint"] = "Setzt Wetterablagerungen auf allen Tabs zurück und löscht die gespeicherte Datei.",
         ["set_integrations"] = "Externe Integrationen",

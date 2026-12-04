@@ -201,6 +201,7 @@
             SnowCursorInteractionEnabled="{Binding LauncherSettingsVm.SnowCursorInteractionEnabled}"
             SnowPersistenceEnabled="{Binding LauncherSettingsVm.SnowPersistenceEnabled}"
             SnowAccumulationRate="{Binding LauncherSettingsVm.SnowAccumulationRate}"
+            SnowMaxHeight="{Binding LauncherSettingsVm.SnowMaxHeight}"
             ActivePageKey="{Binding CurrentWeatherContextKey}"
             IsHitTestVisible="False"/>
 

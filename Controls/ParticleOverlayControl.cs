@@ -92,6 +92,9 @@ public class ParticleOverlayControl : Control
     public static readonly StyledProperty<double> SnowAccumulationRateProperty =
         AvaloniaProperty.Register<ParticleOverlayControl, double>(nameof(SnowAccumulationRate), 1.0);
 
+    public static readonly StyledProperty<double> SnowMaxHeightProperty =
+        AvaloniaProperty.Register<ParticleOverlayControl, double>(nameof(SnowMaxHeight), ParticleVisualHandler.DefaultSnowMaxHeightPx);
+
     public static readonly StyledProperty<string> ActivePageKeyProperty =
         AvaloniaProperty.Register<ParticleOverlayControl, string>(nameof(ActivePageKey), "Profiles");
 
@@ -192,6 +195,12 @@ public class ParticleOverlayControl : Control
     {
         get => GetValue(SnowAccumulationRateProperty);
         set => SetValue(SnowAccumulationRateProperty, value);
+    }
+
+    public double SnowMaxHeight
+    {
+        get => GetValue(SnowMaxHeightProperty);
+        set => SetValue(SnowMaxHeightProperty, value);
     }
 
     public string ActivePageKey
@@ -310,6 +319,7 @@ public class ParticleOverlayControl : Control
               || p == SnowBottomAccumulationEnabledProperty
               || p == SnowCursorInteractionEnabledProperty
               || p == SnowAccumulationRateProperty
+              || p == SnowMaxHeightProperty
               || p == ActivePageKeyProperty
               || p == IsModalOccludedProperty)
         {
@@ -709,6 +719,7 @@ public class ParticleOverlayControl : Control
             SnowCursorInteractionEnabled,
             SnowPersistenceEnabled,
             (float)Math.Clamp(SnowAccumulationRate, 0.3, 3.0),
+            (float)Math.Clamp(SnowMaxHeight > 0 ? SnowMaxHeight : ParticleVisualHandler.DefaultSnowMaxHeightPx, 6.0, 48.0),
             ActivePageKey ?? "Profiles",
             IsModalOccluded,
             hasBitmapUpdate,
@@ -981,6 +992,7 @@ public class ParticleOverlayControl : Control
         public readonly bool SnowCursorInteractionEnabled;
         public readonly bool SnowPersistenceEnabled;
         public readonly float SnowAccumulationRate;
+        public readonly float SnowMaxHeight;
         public readonly string ActivePageKey;
         public readonly bool IsModalOccluded;
         public readonly bool HasBitmapUpdate;
@@ -1002,6 +1014,7 @@ public class ParticleOverlayControl : Control
             bool snowCursorInteractionEnabled,
             bool snowPersistenceEnabled,
             float snowAccumulationRate,
+            float snowMaxHeight,
             string activePageKey,
             bool isModalOccluded,
             bool hasBitmapUpdate,
@@ -1022,6 +1035,7 @@ public class ParticleOverlayControl : Control
             SnowCursorInteractionEnabled = snowCursorInteractionEnabled;
             SnowPersistenceEnabled = snowPersistenceEnabled;
             SnowAccumulationRate = snowAccumulationRate;
+            SnowMaxHeight = snowMaxHeight;
             ActivePageKey = activePageKey;
             IsModalOccluded = isModalOccluded;
             HasBitmapUpdate = hasBitmapUpdate;
@@ -1093,6 +1107,8 @@ public class ParticleOverlayControl : Control
         public int CapSeed;
         public int HeightCapsSeed;
         public bool HeightCapsIsSynthetic;
+        public float TargetMaxHeightPx = ParticleVisualHandler.DefaultSnowMaxHeightPx;
+        public float HeightCapsMaxHeightPx;
         public float[]? PendingSavedFloats;
         public byte[]? PendingSavedBytes;
         public int PendingSavedVersion = 1;
@@ -1132,6 +1148,7 @@ public class ParticleOverlayControl : Control
     internal sealed class ParticleVisualHandler : CompositionCustomVisualHandler
     {
         internal const float CellWidthPx = 4.0f;
+        internal const float DefaultSnowMaxHeightPx = 24.0f;
         private const float LegacyDriftHeightPx = 11.0f;
         private const float PersistenceMaxHeightPx = 24.0f;
         private const float PersistenceMaxHeightV4Px = 38.0f;
@@ -1248,6 +1265,7 @@ public class ParticleOverlayControl : Control
         private bool _snowCursorInteractionEnabled = true;
         private bool _snowPersistenceEnabled = true;
         private float _snowAccumulationRate = 1.0f;
+        private float _snowMaxHeight = DefaultSnowMaxHeightPx;
         private bool _isModalOccluded;
         private bool _isRmbClearing;
         private string _activePageKey = "Profiles";
@@ -1385,6 +1403,25 @@ public class ParticleOverlayControl : Control
             _snowCursorInteractionEnabled = cfg.SnowCursorInteractionEnabled;
             _snowPersistenceEnabled = cfg.SnowPersistenceEnabled;
             _snowAccumulationRate = Math.Clamp(cfg.SnowAccumulationRate, 0.3f, 3.0f);
+            float nextSnowMaxHeight = Math.Clamp(cfg.SnowMaxHeight > 0 ? cfg.SnowMaxHeight : DefaultSnowMaxHeightPx, 6.0f, 48.0f);
+            if (MathF.Abs(_snowMaxHeight - nextSnowMaxHeight) > 0.05f)
+            {
+                _snowMaxHeight = nextSnowMaxHeight;
+                foreach (var pageDict in _snowStore.Values)
+                {
+                    foreach (var s in pageDict.Values)
+                    {
+                        s.TargetMaxHeightPx = _snowMaxHeight;
+                        if (s.CellCount > 0)
+                        {
+                            EnsureHeightCapsAllocated(s);
+                            if (s.Heights != null && s.MaxHeight > 0.25f)
+                                s.NeedsRelaxation = true;
+                        }
+                    }
+                }
+                _persistenceDirty = true;
+            }
             if (!string.Equals(_activePageKey, cfg.ActivePageKey, StringComparison.Ordinal))
             {
                 _tabTransitionGraceSec = 0.42f;
@@ -3902,14 +3939,15 @@ public class ParticleOverlayControl : Control
 
         private DriftSurface GetOrCreateSurface(string pageKey, string surfaceId)
         {
-            return GetOrCreateSurface(ActiveDriftStore, pageKey, surfaceId, _sessionSnowCapSeed);
+            return GetOrCreateSurface(ActiveDriftStore, pageKey, surfaceId, _sessionSnowCapSeed, _snowMaxHeight);
         }
 
         private static DriftSurface GetOrCreateSurface(
             Dictionary<string, Dictionary<string, DriftSurface>> store,
             string pageKey,
             string surfaceId,
-            int capSeed = 0)
+            int capSeed = 0,
+            float targetMaxHeightPx = DefaultSnowMaxHeightPx)
         {
             if (!store.TryGetValue(pageKey, out var pageDict))
             {
@@ -3924,13 +3962,16 @@ public class ParticleOverlayControl : Control
                     PageKey = pageKey,
                     SurfaceId = surfaceId,
                     SurfaceIdHash = surfaceId.GetHashCode(StringComparison.Ordinal),
-                    CapSeed = capSeed
+                    CapSeed = capSeed,
+                    TargetMaxHeightPx = Math.Clamp(targetMaxHeightPx > 0 ? targetMaxHeightPx : DefaultSnowMaxHeightPx, 6.0f, 48.0f)
                 };
                 pageDict[surfaceId] = s;
             }
-            else if (s.CapSeed == 0 && capSeed != 0)
+            else
             {
-                s.CapSeed = capSeed;
+                if (s.CapSeed == 0 && capSeed != 0)
+                    s.CapSeed = capSeed;
+                s.TargetMaxHeightPx = Math.Clamp(targetMaxHeightPx > 0 ? targetMaxHeightPx : DefaultSnowMaxHeightPx, 6.0f, 48.0f);
             }
 
             return s;
@@ -3941,7 +3982,10 @@ public class ParticleOverlayControl : Control
             int newCells = Math.Max(2, (int)MathF.Ceiling(width / CellWidthPx));
             if (s.CellCount == newCells && MathF.Abs(s.Width - width) < 2f)
             {
-                if (s.HeightCaps == null || s.HeightCapsSeed != s.CapSeed || s.HeightCapsIsSynthetic != s.IsSynthetic)
+                if (s.HeightCaps == null
+                    || s.HeightCapsSeed != s.CapSeed
+                    || s.HeightCapsIsSynthetic != s.IsSynthetic
+                    || MathF.Abs(s.HeightCapsMaxHeightPx - s.TargetMaxHeightPx) > 0.05f)
                     EnsureHeightCapsAllocated(s);
                 return;
             }
@@ -4001,10 +4045,13 @@ public class ParticleOverlayControl : Control
             if (s.CapSeed == 0)
                 s.CapSeed = Random.Shared.Next(1, int.MaxValue);
 
+            float targetCap = Math.Clamp(s.TargetMaxHeightPx > 0 ? s.TargetMaxHeightPx : DefaultSnowMaxHeightPx, 6.0f, 48.0f);
+
             if (s.HeightCaps != null
                 && s.HeightCaps.Length == n
                 && s.HeightCapsSeed == s.CapSeed
-                && s.HeightCapsIsSynthetic == s.IsSynthetic)
+                && s.HeightCapsIsSynthetic == s.IsSynthetic
+                && MathF.Abs(s.HeightCapsMaxHeightPx - targetCap) <= 0.05f)
             {
                 return s.HeightCaps;
             }
@@ -4020,38 +4067,55 @@ public class ParticleOverlayControl : Control
             float widthPx = MathF.Max(24.0f, s.Width > 0 ? s.Width : n * CellWidthPx);
             float twoPi = MathF.PI * 2.0f;
 
-            float baseCap = s.IsSynthetic
-                ? 30.5f + (NextCapUnitFloat(ref state) * 2.0f - 1.0f) * 1.5f
-                : 20.5f + (NextCapUnitFloat(ref state) * 2.0f - 1.0f) * 1.0f;
+            // Combine randomized low- and mid-frequency waves to form natural hills and dips (~45%..100% of SnowMaxHeight)
+            float f1 = twoPi / MathF.Max(190.0f, widthPx * (0.62f + NextCapUnitFloat(ref state) * 0.24f));
+            float f2 = twoPi / MathF.Max(105.0f, widthPx * (0.31f + NextCapUnitFloat(ref state) * 0.14f));
+            float f3 = twoPi / MathF.Max(64.0f, widthPx * (0.16f + NextCapUnitFloat(ref state) * 0.09f));
+            float f4 = twoPi / MathF.Max(42.0f, 38.0f + NextCapUnitFloat(ref state) * 32.0f);
 
-            float f1 = twoPi / MathF.Max(220.0f, widthPx * (s.IsSynthetic ? 0.68f : 0.74f));
-            float f2 = twoPi / MathF.Max(128.0f, widthPx * (s.IsSynthetic ? 0.35f : 0.41f));
-            float f3 = twoPi / MathF.Max(78.0f, widthPx * (s.IsSynthetic ? 0.18f : 0.22f));
-
-            float a1 = s.IsSynthetic ? (4.0f + NextCapUnitFloat(ref state) * 2.2f) : (2.6f + NextCapUnitFloat(ref state) * 1.6f);
-            float a2 = s.IsSynthetic ? (2.4f + NextCapUnitFloat(ref state) * 1.6f) : (1.5f + NextCapUnitFloat(ref state) * 1.2f);
-            float a3 = s.IsSynthetic ? (1.1f + NextCapUnitFloat(ref state) * 1.0f) : (0.7f + NextCapUnitFloat(ref state) * 0.7f);
+            float w1 = 0.44f + NextCapUnitFloat(ref state) * 0.14f;
+            float w2 = 0.24f + NextCapUnitFloat(ref state) * 0.12f;
+            float w3 = 0.14f + NextCapUnitFloat(ref state) * 0.10f;
+            float w4 = 0.06f + NextCapUnitFloat(ref state) * 0.07f;
 
             float ph1 = NextCapUnitFloat(ref state) * twoPi;
             float ph2 = NextCapUnitFloat(ref state) * twoPi;
             float ph3 = NextCapUnitFloat(ref state) * twoPi;
+            float ph4 = NextCapUnitFloat(ref state) * twoPi;
 
-            float minBound = s.IsSynthetic ? 16.0f : 10.5f;
-            float maxBound = s.IsSynthetic ? 46.0f : 32.0f;
+            float minRaw = float.MaxValue;
+            float maxRaw = float.MinValue;
+            for (int i = 0; i < n; i++)
+            {
+                float x = i * CellWidthPx;
+                float raw = w1 * MathF.Sin(x * f1 + ph1)
+                    + w2 * MathF.Sin(x * f2 + ph2)
+                    + w3 * MathF.Sin(x * f3 + ph3)
+                    + w4 * MathF.Sin(x * f4 + ph4);
+                if (raw < minRaw) minRaw = raw;
+                if (raw > maxRaw) maxRaw = raw;
+            }
+
+            float peakCap = s.IsSynthetic ? MathF.Min(58.0f, targetCap * 1.25f) : targetCap;
+            float valleyRatio = 0.44f + NextCapUnitFloat(ref state) * 0.08f; // ~44%-52% trough depth
+            float peakRatio = 0.94f + NextCapUnitFloat(ref state) * 0.06f;   // ~94%-100% hill crest
+            float rawSpan = MathF.Max(0.42f, maxRaw - minRaw);
 
             for (int i = 0; i < n; i++)
             {
                 float x = i * CellWidthPx;
-                float val = baseCap
-                    + a1 * MathF.Sin(x * f1 + ph1)
-                    + a2 * MathF.Sin(x * f2 + ph2)
-                    + a3 * MathF.Sin(x * f3 + ph3);
-                caps[i] = Math.Clamp(val, minBound, maxBound);
+                float raw = w1 * MathF.Sin(x * f1 + ph1)
+                    + w2 * MathF.Sin(x * f2 + ph2)
+                    + w3 * MathF.Sin(x * f3 + ph3)
+                    + w4 * MathF.Sin(x * f4 + ph4);
+                float u = Math.Clamp((raw - minRaw) / rawSpan, 0.0f, 1.0f);
+                caps[i] = MathF.Max(2.5f, peakCap * (valleyRatio + u * (peakRatio - valleyRatio)));
             }
 
             s.HeightCaps = caps;
             s.HeightCapsSeed = s.CapSeed;
             s.HeightCapsIsSynthetic = s.IsSynthetic;
+            s.HeightCapsMaxHeightPx = targetCap;
             return caps;
         }
 
@@ -4177,6 +4241,18 @@ public class ParticleOverlayControl : Control
                         h[i + 1] += toRight;
                         movedAny = true;
                     }
+                }
+            }
+
+            // Gently settle snowdrifts down to the organic relief when SnowMaxHeight is reduced
+            for (int i = 0; i < s.CellCount; i++)
+            {
+                float excessOverCap = h[i] - caps[i];
+                if (excessOverCap > 0.02f)
+                {
+                    float settle = MathF.Min(excessOverCap, MathF.Max(0.08f, excessOverCap * 0.16f));
+                    h[i] -= settle;
+                    movedAny = true;
                 }
             }
 
@@ -4819,7 +4895,7 @@ public class ParticleOverlayControl : Control
                             if (string.IsNullOrWhiteSpace(surfaceId) || floats == null || floats.Length == 0)
                                 continue;
 
-                            var s = GetOrCreateSurface(store, pageKey, surfaceId, _sessionSnowCapSeed);
+                            var s = GetOrCreateSurface(store, pageKey, surfaceId, _sessionSnowCapSeed, _snowMaxHeight);
                             if (s.CellCount > 0)
                             {
                                 if (s.MaxHeight <= 0.25f)
@@ -4853,7 +4929,7 @@ public class ParticleOverlayControl : Control
                             if (string.IsNullOrWhiteSpace(surfaceId) || bytes == null || bytes.Length == 0)
                                 continue;
 
-                            var s = GetOrCreateSurface(store, pageKey, surfaceId, _sessionSnowCapSeed);
+                            var s = GetOrCreateSurface(store, pageKey, surfaceId, _sessionSnowCapSeed, _snowMaxHeight);
                             if (s.PendingSavedFloats != null)
                                 continue;
 
@@ -4891,7 +4967,7 @@ public class ParticleOverlayControl : Control
                             if (string.IsNullOrWhiteSpace(surfaceId) || savedLeaves == null || savedLeaves.Count == 0)
                                 continue;
 
-                            var s = GetOrCreateSurface(store, pageKey, surfaceId, _sessionSnowCapSeed);
+                            var s = GetOrCreateSurface(store, pageKey, surfaceId, _sessionSnowCapSeed, _snowMaxHeight);
                             if (s.CellCount > 0 && s.Width > 4f)
                             {
                                 if (!s.HasLeaves)
@@ -5198,6 +5274,7 @@ public class ParticleOverlayControl : Control
                     s.Heights = null;
                     s.HeightCaps = null;
                     s.HeightCapsSeed = 0;
+                    s.HeightCapsMaxHeightPx = 0f;
                     s.CapSeed = 0;
                     s.PendingSavedFloats = null;
                     s.PendingSavedBytes = null;

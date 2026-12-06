@@ -1,0 +1,156 @@
+using System;
+using System.Collections.ObjectModel;
+using System.Threading;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using ZenithLauncher.Services;
+using ZenithLauncher.ViewModels.Items;
+
+namespace ZenithLauncher.ViewModels;
+
+public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
+{
+    private const int PageSize = 20;
+    private readonly IInstanceService _instanceService;
+    private readonly ModLoaderService _modLoaderService;
+    private readonly Action? _onInstalled;
+    private int _offset;
+    private int _totalHits;
+    private bool _showInstallFeedback;
+
+    public ObservableCollection<ModrinthProjectItemViewModel> Results { get; } = new();
+
+    [ObservableProperty]
+    private AuthorProfileViewModel? _currentAuthorProfileVm;
+
+    partial void OnCurrentAuthorProfileVmChanging(AuthorProfileViewModel? value)
+    {
+        var oldAuthor = _currentAuthorProfileVm;
+        if (oldAuthor != null && !ReferenceEquals(oldAuthor, value))
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                try { oldAuthor.Dispose(); } catch { }
+            }, DispatcherPriority.Background);
+        }
+    }
+
+    public bool IsAuthorProfileOpen => CurrentAuthorProfileVm != null;
+
+    public Action<bool>? OnAuthorProfileChanged { get; set; }
+    public Func<string>? GetCurseForgeApiKey { get; set; }
+    public Action<ModrinthProjectItemViewModel?>? OnProjectSelectedChanged { get; set; }
+
+    [ObservableProperty] private string _statusText = "";
+    [ObservableProperty] private bool _isBusy;
+    [ObservableProperty] private bool _isLoadingMore;
+
+    public bool IsInitialLoading => IsBusy && Results.Count == 0;
+    public bool IsEmpty => Results.Count == 0 && !IsBusy && !IsLoadingMore;
+    public bool HasMore => _offset < _totalHits;
+
+    partial void OnIsBusyChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsInitialLoading));
+        OnPropertyChanged(nameof(IsEmpty));
+    }
+
+    public ModpacksBrowserViewModel(IInstanceService instanceService, ModLoaderService modLoaderService, Action? onInstalled = null)
+    {
+        _instanceService = instanceService;
+        _modLoaderService = modLoaderService;
+        _onInstalled = onInstalled;
+        BrowserSourceFilter = new SourceFilterViewModel(SelectedSource, s =>
+        {
+            SelectSource(s switch { Models.ContentSource.All => "all", Models.ContentSource.CurseForge => "curseforge", _ => "modrinth" });
+        });
+        AvailableCategories = new ObservableCollection<string>(new[] { "", "adventure", "cursed", "magic", "technology", "exploration", "optimization" });
+        RefreshAvailableLoaders();
+        GameVersionFilter.FilterChanged += () =>
+        {
+            CurrentVersionPage = 1;
+            RefreshPagination();
+            OnPropertyChanged(nameof(VersionList));
+        };
+        BrowserVersionFilter.FilterChanged += () =>
+        {
+            _ = ReloadAsync();
+        };
+        BrowserLoaderFilter.FilterChanged += () =>
+        {
+            _ = ReloadAsync();
+        };
+        BrowserSortFilter.SortChanged += (newSort) =>
+        {
+            SelectedSort = newSort;
+        };
+        L10n.LanguageChanged += () => OnPropertyChanged(nameof(SearchPlaceholder));
+        // Defer version & catalog requests until Modpacks view is opened (fast cold start)
+    }
+
+    [RelayCommand]
+    public void OpenAuthorProfile(string? author)
+    {
+        if (string.IsNullOrWhiteSpace(author)) return;
+        var vm = new AuthorProfileViewModel();
+        vm.OnCloseRequested = () =>
+        {
+            CurrentAuthorProfileVm = null;
+            OnPropertyChanged(nameof(IsAuthorProfileOpen));
+            OnAuthorProfileChanged?.Invoke(false);
+        };
+        vm.OnOpenProjectRequested = project =>
+        {
+            CurrentAuthorProfileVm = null;
+            OnPropertyChanged(nameof(IsAuthorProfileOpen));
+            OnAuthorProfileChanged?.Invoke(false);
+            OpenProjectPage(project);
+        };
+        CurrentAuthorProfileVm = vm;
+        OnPropertyChanged(nameof(IsAuthorProfileOpen));
+        OnAuthorProfileChanged?.Invoke(true);
+        _ = vm.LoadAuthorAsync(author);
+    }
+
+    [RelayCommand]
+    public void CloseAuthorProfile()
+    {
+        CurrentAuthorProfileVm = null;
+        OnPropertyChanged(nameof(IsAuthorProfileOpen));
+        OnAuthorProfileChanged?.Invoke(false);
+    }
+
+    public void Dispose()
+    {
+        Interlocked.Increment(ref _searchGeneration);
+        try { _searchCts?.Cancel(); _searchCts?.Dispose(); _searchCts = null; } catch { }
+        try { _reinstallCts?.Cancel(); _reinstallCts?.Dispose(); _reinstallCts = null; } catch { }
+        try { _fullProjectCts?.Cancel(); _fullProjectCts?.Dispose(); _fullProjectCts = null; } catch { }
+        try { if (_prevSelectedProject != null && _selectedProjectPropChanged != null) _prevSelectedProject.PropertyChanged -= _selectedProjectPropChanged; } catch { }
+        _prevSelectedProject = null;
+        _selectedProjectPropChanged = null;
+        try { CurrentAuthorProfileVm?.Dispose(); CurrentAuthorProfileVm = null; } catch { }
+        try { FullProject?.Dispose(); FullProject = null; } catch { }
+        try { HeaderImage?.Dispose(); HeaderImage = null; } catch { }
+        SelectedProject = null;
+        ProjectForAddToInstance = null;
+        SelectedTargetInstanceForWorld = null;
+        AvailableAddVersions.Clear();
+        TargetInstances.Clear();
+        SelectedDetailVersion = null;
+        SelectedVersionForDetails = null;
+        SelectedVersionToInstall = null;
+        ActiveGalleryModalItem = null;
+        PendingDelete = null;
+        _allVersions.Clear();
+        PlatformFilterItems.Clear();
+        foreach (var r in Results)
+        {
+            try { r.Dispose(); } catch { }
+        }
+        Results.Clear();
+        ClearTargetWorlds();
+        ModrinthApiService.ClearMemoryCache();
+    }
+}

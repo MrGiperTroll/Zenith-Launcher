@@ -64,9 +64,3 @@ Desktop.ini
 *.bak
 *.orig
 temp/
-
-# ===== One-off scripts =====
-apply_fix.ps1
-patch.ps1
-restore_full_ui.ps1
-verify_images.ps1

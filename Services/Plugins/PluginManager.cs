@@ -108,6 +108,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         if (seedBundledPlugins)
             SeedBundledPlugins();
         ReloadPlugins();
+        StartPluginsWatcher();
     }
 
     public IReadOnlyList<PluginInstanceTabItem> GetInstanceTabs() =>
@@ -209,6 +210,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             _stateStore = LoadStateStore();
 
             var candidates = DiscoverPluginFiles(ZenithPaths.PluginsDir);
+            UpdateTrackedPluginSubdirs(candidates);
             var entries = new List<PluginEntryViewModel>();
 
             foreach (var (filePath, runtime) in candidates)
@@ -289,69 +291,84 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
 
         int installedCount = 0;
         string lastInstalledName = string.Empty;
+        bool watcherSuppressed = false;
 
-        for (int i = 0; i < validCandidates.Count; i++)
+        try
         {
-            var (fullSource, runtime) = validCandidates[i];
-
-            // Probe statically without executing untrusted JS or loading untrusted .NET assemblies!
-            var probe = runtime.ProbeMetadata(fullSource);
-            var manifest = probe.Manifest;
-            var requestedPerms = PluginPermissions.Normalize(manifest.Permissions);
-
-            var accepted = await RequestTrustAsync(
-                manifest.Id,
-                manifest.Name,
-                manifest.FileName,
-                fullSource,
-                manifest.FileHash,
-                manifest.RuntimeKind,
-                isFileInstall: true,
-                isHashChanged: false,
-                hasNewPermissions: requestedPerms.Count > 0,
-                requestedPermissions: requestedPerms,
-                batchIndex: i + 1,
-                batchTotal: validCandidates.Count);
-
-            if (!accepted)
-                continue;
-
-            Directory.CreateDirectory(ZenithPaths.PluginsDir);
-            var destPath = Path.Combine(ZenithPaths.PluginsDir, manifest.FileName);
-            if (!string.Equals(fullSource, Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase))
+            for (int i = 0; i < validCandidates.Count; i++)
             {
-                File.Copy(fullSource, destPath, overwrite: true);
-                CopySidecarFilesIfManaged(fullSource, destPath, manifest.RuntimeKind);
-            }
+                var (fullSource, runtime) = validCandidates[i];
 
-            var installedHash = JsPluginRuntime.ComputeFileSha256(destPath);
-            lock (_stateLock)
-            {
-                _stateStore = LoadStateStore();
-                _stateStore.Plugins[manifest.Id] = new PluginStateEntry
+                // Probe statically without executing untrusted JS or loading untrusted .NET assemblies!
+                var probe = runtime.ProbeMetadata(fullSource);
+                var manifest = probe.Manifest;
+                var requestedPerms = PluginPermissions.Normalize(manifest.Permissions);
+
+                var accepted = await RequestTrustAsync(
+                    manifest.Id,
+                    manifest.Name,
+                    manifest.FileName,
+                    fullSource,
+                    manifest.FileHash,
+                    manifest.RuntimeKind,
+                    isFileInstall: true,
+                    isHashChanged: false,
+                    hasNewPermissions: requestedPerms.Count > 0,
+                    requestedPermissions: requestedPerms,
+                    batchIndex: i + 1,
+                    batchTotal: validCandidates.Count);
+
+                if (!accepted)
+                    continue;
+
+                if (!watcherSuppressed)
                 {
-                    Id = manifest.Id,
-                    FileName = manifest.FileName,
-                    Enabled = true,
-                    TrustAccepted = true,
-                    AcceptedHash = installedHash,
-                    GrantedPermissions = new List<string>(requestedPerms),
-                    RequestedPermissions = new List<string>(requestedPerms)
-                };
-                SaveStateStore(_stateStore);
+                    BeginSuppressWatcher();
+                    watcherSuppressed = true;
+                }
+
+                Directory.CreateDirectory(ZenithPaths.PluginsDir);
+                var destPath = Path.Combine(ZenithPaths.PluginsDir, manifest.FileName);
+                if (!string.Equals(fullSource, Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Copy(fullSource, destPath, overwrite: true);
+                    CopySidecarFilesIfManaged(fullSource, destPath, manifest.RuntimeKind);
+                }
+
+                var installedHash = JsPluginRuntime.ComputeFileSha256(destPath);
+                lock (_stateLock)
+                {
+                    _stateStore = LoadStateStore();
+                    _stateStore.Plugins[manifest.Id] = new PluginStateEntry
+                    {
+                        Id = manifest.Id,
+                        FileName = manifest.FileName,
+                        Enabled = true,
+                        TrustAccepted = true,
+                        AcceptedHash = installedHash,
+                        GrantedPermissions = new List<string>(requestedPerms),
+                        RequestedPermissions = new List<string>(requestedPerms)
+                    };
+                    SaveStateStore(_stateStore);
+                }
+
+                installedCount++;
+                lastInstalledName = manifest.Name;
             }
 
-            installedCount++;
-            lastInstalledName = manifest.Name;
+            if (installedCount > 0)
+            {
+                ReloadPlugins();
+                var toastMsg = installedCount == 1
+                    ? string.Format(L10n.T("plugins_installed_toast"), lastInstalledName)
+                    : string.Format(L10n.T("plugins_installed_batch_toast"), installedCount);
+                _host!.ShowToast(toastMsg);
+            }
         }
-
-        if (installedCount > 0)
+        finally
         {
-            ReloadPlugins();
-            var toastMsg = installedCount == 1
-                ? string.Format(L10n.T("plugins_installed_toast"), lastInstalledName)
-                : string.Format(L10n.T("plugins_installed_batch_toast"), installedCount);
-            _host!.ShowToast(toastMsg);
+            if (watcherSuppressed)
+                EndSuppressWatcher();
         }
 
         return installedCount;
@@ -558,39 +575,47 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             _auditLogs.Remove(pluginId);
         }
 
-        if (!string.IsNullOrWhiteSpace(sourcePath) && File.Exists(sourcePath))
+        BeginSuppressWatcher();
+        try
         {
-            try
+            if (!string.IsNullOrWhiteSpace(sourcePath) && File.Exists(sourcePath))
             {
-                var fullSource = Path.GetFullPath(sourcePath);
-                var pluginsRoot = Path.GetFullPath(ZenithPaths.PluginsDir)
-                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                var parentDir = Path.GetDirectoryName(fullSource);
-
-                File.Delete(fullSource);
-                foreach (var ext in new[] { ".plugin.json", ".deps.json", ".pdb" })
+                try
                 {
-                    var sidecar = Path.ChangeExtension(fullSource, ext);
-                    if (File.Exists(sidecar))
-                        File.Delete(sidecar);
+                    var fullSource = Path.GetFullPath(sourcePath);
+                    var pluginsRoot = Path.GetFullPath(ZenithPaths.PluginsDir)
+                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    var parentDir = Path.GetDirectoryName(fullSource);
+
+                    File.Delete(fullSource);
+                    foreach (var ext in new[] { ".plugin.json", ".deps.json", ".pdb" })
+                    {
+                        var sidecar = Path.ChangeExtension(fullSource, ext);
+                        if (File.Exists(sidecar))
+                            File.Delete(sidecar);
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(parentDir) &&
+                        !string.Equals(parentDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), pluginsRoot, StringComparison.OrdinalIgnoreCase) &&
+                        parentDir.StartsWith(pluginsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+                        Directory.Exists(parentDir) &&
+                        !Directory.EnumerateFileSystemEntries(parentDir).Any())
+                    {
+                        Directory.Delete(parentDir, recursive: false);
+                    }
                 }
-
-                if (!string.IsNullOrWhiteSpace(parentDir) &&
-                    !string.Equals(parentDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), pluginsRoot, StringComparison.OrdinalIgnoreCase) &&
-                    parentDir.StartsWith(pluginsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
-                    Directory.Exists(parentDir) &&
-                    !Directory.EnumerateFileSystemEntries(parentDir).Any())
+                catch (Exception ex)
                 {
-                    Directory.Delete(parentDir, recursive: false);
+                    LauncherLog.Error($"[PluginManager] Failed to delete plugin file '{sourcePath}': {ex.Message}");
                 }
             }
-            catch (Exception ex)
-            {
-                LauncherLog.Error($"[PluginManager] Failed to delete plugin file '{sourcePath}': {ex.Message}");
-            }
+
+            ReloadPlugins();
         }
-
-        ReloadPlugins();
+        finally
+        {
+            EndSuppressWatcher();
+        }
         if (vm != null)
             _host!.ShowToast(string.Format(L10n.T("plugins_removed_toast"), vm.Name));
     }
@@ -1508,87 +1533,95 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             return 0;
 
         int seededCount = 0;
-        Directory.CreateDirectory(ZenithPaths.PluginsDir);
-
-        lock (_stateLock)
+        BeginSuppressWatcher();
+        try
         {
-            _stateStore = LoadStateStore();
-            var seededSet = new HashSet<string>(_stateStore.SeededBundledPluginIds, StringComparer.OrdinalIgnoreCase);
-            bool stateDirty = false;
+            Directory.CreateDirectory(ZenithPaths.PluginsDir);
 
-            foreach (var (sourceFile, runtime) in discovered)
+            lock (_stateLock)
             {
-                PluginMetadataProbeResult probe;
-                try
-                {
-                    probe = runtime.ProbeMetadata(sourceFile);
-                }
-                catch (Exception ex)
-                {
-                    LauncherLog.Warn($"[PluginManager] Failed probing bundled plugin '{sourceFile}': {ex.Message}");
-                    continue;
-                }
+                _stateStore = LoadStateStore();
+                var seededSet = new HashSet<string>(_stateStore.SeededBundledPluginIds, StringComparer.OrdinalIgnoreCase);
+                bool stateDirty = false;
 
-                var manifest = probe.Manifest;
-                if (string.IsNullOrWhiteSpace(manifest.Id) || seededSet.Contains(manifest.Id))
-                    continue;
-
-                var fullSource = Path.GetFullPath(sourceFile);
-                var srcDir = Path.GetDirectoryName(fullSource)!
-                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                bool inSubfolder = !string.Equals(srcDir, fullSourceRoot, StringComparison.OrdinalIgnoreCase);
-
-                string destFile;
-                if (inSubfolder)
+                foreach (var (sourceFile, runtime) in discovered)
                 {
-                    var relFolder = Path.GetRelativePath(fullSourceRoot, srcDir);
-                    var destSubDir = Path.Combine(ZenithPaths.PluginsDir, relFolder);
-                    Directory.CreateDirectory(destSubDir);
-                    foreach (var entryFile in Directory.EnumerateFiles(srcDir, "*", SearchOption.TopDirectoryOnly))
+                    PluginMetadataProbeResult probe;
+                    try
                     {
-                        var targetEntry = Path.Combine(destSubDir, Path.GetFileName(entryFile));
-                        if (!File.Exists(targetEntry))
-                            File.Copy(entryFile, targetEntry, overwrite: false);
+                        probe = runtime.ProbeMetadata(sourceFile);
                     }
-                    destFile = Path.Combine(destSubDir, Path.GetFileName(fullSource));
-                }
-                else
-                {
-                    destFile = Path.Combine(ZenithPaths.PluginsDir, Path.GetFileName(fullSource));
-                    if (!File.Exists(destFile))
+                    catch (Exception ex)
                     {
-                        File.Copy(fullSource, destFile, overwrite: false);
-                        CopySidecarFilesIfManaged(fullSource, destFile, manifest.RuntimeKind);
+                        LauncherLog.Warn($"[PluginManager] Failed probing bundled plugin '{sourceFile}': {ex.Message}");
+                        continue;
                     }
-                }
 
-                var installedHash = File.Exists(destFile)
-                    ? JsPluginRuntime.ComputeFileSha256(destFile)
-                    : manifest.FileHash;
-                var requestedPerms = PluginPermissions.Normalize(manifest.Permissions);
+                    var manifest = probe.Manifest;
+                    if (string.IsNullOrWhiteSpace(manifest.Id) || seededSet.Contains(manifest.Id))
+                        continue;
 
-                seededSet.Add(manifest.Id);
-                _stateStore.SeededBundledPluginIds.Add(manifest.Id);
-                if (!_stateStore.Plugins.ContainsKey(manifest.Id))
-                {
-                    _stateStore.Plugins[manifest.Id] = new PluginStateEntry
+                    var fullSource = Path.GetFullPath(sourceFile);
+                    var srcDir = Path.GetDirectoryName(fullSource)!
+                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    bool inSubfolder = !string.Equals(srcDir, fullSourceRoot, StringComparison.OrdinalIgnoreCase);
+
+                    string destFile;
+                    if (inSubfolder)
                     {
-                        Id = manifest.Id,
-                        FileName = Path.GetFileName(destFile),
-                        Enabled = false,
-                        TrustAccepted = string.Equals(installedHash, manifest.FileHash, StringComparison.OrdinalIgnoreCase),
-                        AcceptedHash = installedHash,
-                        GrantedPermissions = new List<string>(requestedPerms),
-                        RequestedPermissions = new List<string>(requestedPerms)
-                    };
+                        var relFolder = Path.GetRelativePath(fullSourceRoot, srcDir);
+                        var destSubDir = Path.Combine(ZenithPaths.PluginsDir, relFolder);
+                        Directory.CreateDirectory(destSubDir);
+                        foreach (var entryFile in Directory.EnumerateFiles(srcDir, "*", SearchOption.TopDirectoryOnly))
+                        {
+                            var targetEntry = Path.Combine(destSubDir, Path.GetFileName(entryFile));
+                            if (!File.Exists(targetEntry))
+                                File.Copy(entryFile, targetEntry, overwrite: false);
+                        }
+                        destFile = Path.Combine(destSubDir, Path.GetFileName(fullSource));
+                    }
+                    else
+                    {
+                        destFile = Path.Combine(ZenithPaths.PluginsDir, Path.GetFileName(fullSource));
+                        if (!File.Exists(destFile))
+                        {
+                            File.Copy(fullSource, destFile, overwrite: false);
+                            CopySidecarFilesIfManaged(fullSource, destFile, manifest.RuntimeKind);
+                        }
+                    }
+
+                    var installedHash = File.Exists(destFile)
+                        ? JsPluginRuntime.ComputeFileSha256(destFile)
+                        : manifest.FileHash;
+                    var requestedPerms = PluginPermissions.Normalize(manifest.Permissions);
+
+                    seededSet.Add(manifest.Id);
+                    _stateStore.SeededBundledPluginIds.Add(manifest.Id);
+                    if (!_stateStore.Plugins.ContainsKey(manifest.Id))
+                    {
+                        _stateStore.Plugins[manifest.Id] = new PluginStateEntry
+                        {
+                            Id = manifest.Id,
+                            FileName = Path.GetFileName(destFile),
+                            Enabled = false,
+                            TrustAccepted = string.Equals(installedHash, manifest.FileHash, StringComparison.OrdinalIgnoreCase),
+                            AcceptedHash = installedHash,
+                            GrantedPermissions = new List<string>(requestedPerms),
+                            RequestedPermissions = new List<string>(requestedPerms)
+                        };
+                    }
+
+                    stateDirty = true;
+                    seededCount++;
                 }
 
-                stateDirty = true;
-                seededCount++;
+                if (stateDirty)
+                    SaveStateStore(_stateStore);
             }
-
-            if (stateDirty)
-                SaveStateStore(_stateStore);
+        }
+        finally
+        {
+            EndSuppressWatcher();
         }
 
         return seededCount;
@@ -1698,6 +1731,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
     {
         if (_isDisposed) return;
         _isDisposed = true;
+        StopPluginsWatcher();
         if (_eventsHooked)
         {
             _eventsHooked = false;
@@ -1705,6 +1739,20 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             L10n.LanguageChanged -= OnHostLanguageChanged;
         }
         _slotRegistry.SlotsChanged -= OnSlotRegistryChanged;
+        try
+        {
+            PluginUiDispatch.Run(() =>
+            {
+                foreach (var p in Plugins)
+                    p.CustomSettingsView = null;
+                Plugins.Clear();
+                ProfileMenuItems.Clear();
+            });
+        }
+        catch
+        {
+            // Ignore UI dispatch errors during app shutdown
+        }
         lock (_stateLock)
         {
             UnloadAllInstancesLocked();

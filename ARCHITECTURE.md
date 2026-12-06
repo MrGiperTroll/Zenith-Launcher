@@ -1,0 +1,69 @@
+# Zenith Launcher — Architecture Map
+
+Compact architectural index for `ZenithLauncher` (C# / .NET 10 / Avalonia 12 / `CommunityToolkit.Mvvm`). Update this document in the same commit whenever modules, services, entry points, or data flows change.
+
+---
+
+## 1. Project Layout & Entry Points
+
+- **Git repository root**: `ZenithLauncher/` (`git -C ZenithLauncher ...`). Tests reside alongside at `../ZenithLauncher.Tests/`.
+- **Projects**:
+  - `ZenithLauncher/ZenithLauncher.csproj` (`net10.0-windows`, `WinExe`, `InternalsVisibleTo="ZenithLauncher.Tests"`).
+  - `ZenithLauncher/PluginApi/ZenithLauncher.PluginApi.csproj` — public plugin SDK (`PluginContracts.cs`).
+  - `ZenithLauncher/Plugins/SaveGuard/Zenith.SaveGuard.csproj` — bundled managed `.dll` plugin staged via MSBuild target `StageBundledDotNetPlugins` into `BundledPlugins/save-guard/`.
+  - `ZenithLauncher.Tests/ZenithLauncher.Tests.csproj` — xUnit v3 + `Avalonia.Headless.XUnit` (`TestAppBuilder.cs`, `TempAppDataScope`).
+- **Startup pipeline**:
+  1. `Program.Main` (`Program.cs`) — sets AppUserModelID, handles `--rpc-selftest`, enforces single-instance mutex + Named Pipe IPC (`ZenithLauncher_SingleInstance_IPC`), initializes `StartupHardwareAcceleration` from config, and starts Avalonia (`App`).
+  2. `App.Initialize` & `App.OnFrameworkInitializationCompleted` (`App.axaml.cs`) — attaches crash handlers, loads XAML/resources, instantiates `MainWindowViewModel`, handles headless `--launch <idOrName>` shortcut mode (`OnExplicitShutdown`), otherwise creates `MainWindow`, `TrayIcon`, and the single-instance pipe listener.
+  3. **Composition Root**: `MainWindowViewModel` (`ViewModels/MainWindowViewModel.cs`) constructs core services (`AccountService`, `InstanceService`, `LaunchService`, `ModLoaderService`, `PluginManager`, `PluginHostBridge`) and child ViewModels (`AccountsVm`, `Launch`, `InstancesManager`, `ThemeSettingsVm`, `LauncherSettingsVm`, `Navigation`, `Console`).
+
+---
+
+## 2. Paths & Persistent Storage (`Services/ZenithPaths.cs`)
+
+All user state lives under `%AppData%\.zenith` (overridable via `ZenithPaths.AppDataDirOverride` or `ZENITH_APPDATA_DIR`):
+
+- `launcher_config.json` — `LauncherConfigData` (RAM, Java slots, theme/accent, particles, motion, language, scale, hardware acceleration).
+- `instances.json` + `instances/<name>/` (or `families/`, `shared_game/`) — profiles managed by `InstanceService`.
+- `accounts.json` — DPAPI-protected accounts (`AccountService`, `MicrosoftAuthService`, `ElyAuthService`).
+- `plugins/` + `plugins_state.json` — user `.js` and `.dll` plugins, per-plugin `<id>/config.json`, and synced `PLUGINS_AI_GUIDE.md`.
+- `servers/` — managed dedicated servers (`ServerCreatorService`).
+- `launcher.log` (+ `.old`), `crash.log`, `weather_accumulation.json`, `versions_cache.json`.
+
+---
+
+## 3. Subsystems Map
+
+| Subsystem | Folder(s) | Key Services / Core | ViewModels | Views / Controls |
+| --- | --- | --- | --- | --- |
+| **Shell & Navigation** | `ViewModels/`, `Views/`, `Services/` | `AccountService`, `MicrosoftAuthService`, `ElyAuthService`, `DiscordPresenceService`, `GitHubUpdateService`, `LauncherLog`, `AtomicFileWriter` | `MainWindowViewModel`, `NavigationViewModel`, `ConsoleViewModel` | `MainWindow`, `SidebarNavigationControl`, `BottomLaunchBarControl`, `GameConsoleDrawerControl`, `ModalsHostControl`, `UpdateNotificationView` |
+| **Launch** | `Services/`, `ViewModels/Components/`, `Views/` | `LaunchService` (`ILaunchService`), `ModLoaderService`, `JavaVersionHelper`, `JvmArgsValidator` | `LaunchViewModel` | `BottomLaunchBarControl`, `JavaInstallerWindow` |
+| **Instances** | `Services/`, `ViewModels/`, `Views/` | `InstanceService` (`IInstanceService`, `FileSystemWatcher`), `InstanceImportService`, `InstanceExportService`, `ModConflictAudit`, `ModMetaReader`, `IconGalleryService` | `InstancesViewModel`, `EditInstanceViewModel`, `CreateProfileViewModel`, `CloneProfileViewModel`, `FileListViewModel`, `IconPickerViewModel` | `ProfilesView`, `InstanceGridControl`, `EditInstanceView`, `CreateProfileView`, `FileListView`, `IconPickerWindow` |
+| **Catalog** | `Services/`, `ViewModels/`, `Views/`, `Common/Utils/` | `ModrinthApiService`, `CurseForgeApiService`, `ContentMetadataReader`, `CatalogFirstPageCache`, `ResilientDownloadService`, `MarkdownBlockParser`, `WebFallback` | `ModpacksBrowserViewModel`, `ContentBrowserViewModel`, `AuthorProfileViewModel`, `ModrinthProjectItemViewModel`, filter VMs | `ModpacksView`, `ContentBrowserView`, `ProjectDetailsView`, `AuthorProfileView`, `CatalogSkeletonList`, filter dropdowns |
+| **Servers** | `Services/`, `ViewModels/`, `Views/` | `ServerCreatorService`, `ServersDatService`, `MinecraftServerPinger`, `ServerPropertiesRules` | `CreateServerViewModel`, `ServerManagerViewModel` | `CreateServerView`, `ServerManagerView` |
+| **Settings & Theming** | `UI/Theming/`, `Themes/`, `Services/Localization/`, `ViewModels/Pages/`, `Views/` | `ZenithTheme`, `L10n` (`LocaleEn/Ru/De/Fr/Tr/Uk`), `TrExtension` | `LauncherSettingsViewModel`, `ThemeSettingsViewModel`, `AccountsViewModel` | `LauncherSettingsView`, `ThemeSettingsView`, `AccountsView`, `Brushes.axaml`, `Buttons.axaml`, `Inputs.axaml` |
+| **Particles & Motion** | `Controls/`, `UI/Animations/`, `Services/` | `MinecraftParticleSpriteCache`, `ZenithMotion`, `UiFx`, `SmoothScrollBehavior` | Bound via `LauncherSettingsViewModel` | `ParticleOverlayControl` (`ParticleVisualHandler`, `SharedPhysicsBridge`), `SnowCollider`, `ColorPadControl`, `RamCardControl` |
+| **Plugins** | `Services/Plugins/`, `PluginApi/`, `BundledPlugins/`, `Plugins/` | `PluginManager` (`FileSystemWatcher`), `JsPluginRuntime` (Jint/Acornima), `DotNetPluginRuntime` (collectible `AssemblyLoadContext`), `PluginHostBridge`, `PluginScopedHost`, `PluginUiSlotRegistry`, `PluginDeclarativeUiRenderer` | `PluginEntryViewModel`, `PluginSidebarPageItem`, `PluginHomeWidgetItem`, `PluginOverlayItem`, `PluginTrustRequest` | `LauncherSettingsView` (Plugins tab), `ModalsHostControl` (Trust & Details modals), `MainWindow` slots (`PluginPagePane`, `PluginOverlayHost`), `ProfilesView`, `EditInstanceView` |
+
+---
+
+## 4. Core Data Flows
+
+1. **Game Launch**:
+   `BottomLaunchBarControl` -> `LaunchViewModel.LaunchGameAsync` -> `PluginManager.InvokeBeforeGameLaunchAsync` (extra JVM/game args, env vars, or cancel) -> `LaunchService.LaunchAsync` (Java resolution/Adoptium download, ModLoader install via CmlLib/meta APIs, natives extraction, process spawn) -> `ConsoleViewModel` / `PluginManager.InvokeLogReceived` -> exit -> `PluginManager.InvokeGameExitedAsync`.
+2. **Catalog Browse & Install**:
+   `ModpacksView` / `ContentBrowserView` -> `ModpacksBrowserViewModel` / `ContentBrowserViewModel` -> `ModrinthApiService` + `CurseForgeApiService` (merged/deduped) -> `ResilientDownloadService` -> `InstanceService` / `Modpack` archive extraction -> `InstancesViewModel` refresh.
+3. **Config & Live Theming**:
+   UI setting change -> `LauncherSettingsViewModel` / `ThemeSettingsViewModel` -> `ZenithTheme.Apply` updates `Application.Resources` `{DynamicResource}` brushes + raises `ThemeApplied` -> `MainWindowViewModel.SaveLauncherConfig` (debounced background flush via `AtomicFileWriter` to `launcher_config.json`).
+4. **Plugin Lifecycle & Sandboxing**:
+   `PluginManager.Initialize` syncs `PLUGINS_AI_GUIDE.md` (SHA-256) and runs `ReloadPlugins()` -> `DiscoverPluginFiles` (`plugins/` + 1-level `<id>/*.dll`) -> passive metadata probe (`JsPluginRuntime` AST / `DotNetPluginRuntime` PE metadata, zero code execution before trust) -> user trust confirmation (`TrustConfirmationHandler`) -> load into Jint / collectible ALC via `PluginScopedHost` (enforces `PluginPermissions` + audit log) -> register hooks and UI slots (`PluginUiSlotRegistry`). `FileSystemWatcher` on `ZenithPaths.PluginsDir` debounces external `.js`/`.dll`/`.plugin.json` drops and triggers `ReloadPlugins()`.
+
+---
+
+## 5. Build, Test & Installer Commands
+
+- **Run in dev**: `.\run-dev.ps1` (from `ZenithMGT/` or `ZenithLauncher/`)
+- **Debug build**: `dotnet build ZenithLauncher\ZenithLauncher.csproj -c Debug`
+- **Release build**: `dotnet build ZenithLauncher\ZenithLauncher.csproj -c Release`
+- **Test suite**: `dotnet test ZenithLauncher.Tests\ZenithLauncher.Tests.csproj`
+- **Release installer (Inno Setup 6)**: `powershell -ExecutionPolicy Bypass -File ZenithLauncher\installer\Build-Installer.ps1` -> `ZenithLauncher\Output\ZenithLauncher_Setup_v<Version>.exe`

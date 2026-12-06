@@ -1,0 +1,49 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ZenithLauncher.ViewModels"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Servers.ServerConsoleTab"
+             x:DataType="vm:CreateServerViewModel">
+    <Border Classes="zenSection">
+        <StackPanel Spacing="14">
+            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                <StackPanel Spacing="2">
+                    <TextBlock Classes="sectionTitle" Text="{l10n:Tr Key=cs_tab_console}"/>
+                    <TextBlock Classes="sectionHint" Text="{l10n:Tr Key=cs_console_sub}"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                    <Button Classes="subBtn" Command="{Binding ClearConsoleCommand}" Padding="12,6" FontSize="11">
+                        <TextBlock Text="{l10n:Tr Key=cs_console_clear}"/>
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <!-- Console Output Box (Scrollable & Selectable, auto-scrolls to newest lines) -->
+            <Border Background="{DynamicResource LogSidebarBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Height="380">
+                <TextBox x:Name="ConsoleBox"
+                         Classes="darkInput"
+                         Text="{Binding ConsoleLogText}"
+                         IsReadOnly="True"
+                         BorderThickness="0"
+                         Background="Transparent"
+                         FontFamily="Consolas, Cascadia Code, Courier New, monospace"
+                         FontSize="12" Foreground="{DynamicResource TextSoftBrush}"
+                         AcceptsReturn="True"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
+            </Border>
+
+            <!-- Command Input Row -->
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox Classes="darkInput" Text="{Binding ConsoleCommandText, Mode=TwoWay}"
+                         PlaceholderText="{l10n:Tr Key=cs_console_ph}"
+                         FontSize="12"
+                         KeyDown="OnConsoleInputKeyDown"
+                         FontFamily="Consolas, Cascadia Code, Courier New, monospace"/>
+                <Button Grid.Column="1" Classes="primaryBtn" Command="{Binding SendConsoleCommand}" Padding="16,8" FontSize="12">
+                    <TextBlock Text="{l10n:Tr Key=btn_send}" FontWeight="Bold"/>
+                </Button>
+            </Grid>
+        </StackPanel>
+    </Border>
+</UserControl>

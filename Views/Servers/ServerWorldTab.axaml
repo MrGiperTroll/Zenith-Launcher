@@ -1,0 +1,120 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ZenithLauncher.ViewModels"
+             xmlns:converters="using:ZenithLauncher.Converters"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Servers.ServerWorldTab"
+             x:DataType="vm:CreateServerViewModel">
+    <StackPanel Spacing="16">
+        <!-- World Summary Card -->
+        <Border Classes="zenSection">
+            <StackPanel Spacing="16">
+                <Grid ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
+                    <Border Width="48" Height="48" CornerRadius="10" Background="{DynamicResource IconChipBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1" VerticalAlignment="Center" ClipToBounds="True">
+                        <Panel HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Image IsVisible="{Binding HasWorldIcon}"
+                                   Source="{Binding WorldIconBitmap}"
+                                   Stretch="UniformToFill" Width="48" Height="48"/>
+                            <PathIcon IsVisible="{Binding !HasWorldIcon}"
+                                      Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"
+                                      Width="24" Height="24" Foreground="{DynamicResource AccentBrush}"/>
+                        </Panel>
+                    </Border>
+                    <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center" Spacing="4">
+                        <TextBlock Classes="heroName" Text="{Binding WorldNameDisplay, Converter={x:Static converters:L10nFormatConverter.Instance}, ConverterParameter=cs_world_fmt}"/>
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <TextBlock Classes="rowHint" Text="{Binding WorldSizeDisplay, Converter={x:Static converters:L10nFormatConverter.Instance}, ConverterParameter=cs_world_size_fmt}"/>
+                            <TextBlock Text="•" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"/>
+                            <TextBlock Classes="rowHint" Text="{Binding WorldDifficulty, Converter={x:Static converters:L10nFormatConverter.Instance}, ConverterParameter=cs_world_diff_fmt}"/>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- Action Buttons: Download, Upload, Settings, Files -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button Classes="primaryBtn" Command="{Binding DownloadWorldCommand}" Padding="14,7" FontSize="12">
+                            <TextBlock Text="{l10n:Tr Key=cs_world_download}"/>
+                        </Button>
+                        <Button Classes="subBtn" Command="{Binding UploadWorldCommand}" Padding="14,7" FontSize="12">
+                            <TextBlock Text="{l10n:Tr Key=cs_world_upload}"/>
+                        </Button>
+                        <Button Classes="subBtn" Command="{Binding ToggleWorldSettingsCommand}" Padding="14,7" FontSize="12">
+                            <TextBlock Text="{l10n:Tr Key=cs_world_settings}"/>
+                        </Button>
+                        <Button Classes="subBtn" Command="{Binding OpenWorldFolderCommand}" Padding="14,7" FontSize="12">
+                            <TextBlock Text="{l10n:Tr Key=cs_world_files}"/>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Status message -->
+                <Border IsVisible="{Binding WorldStatusMessage, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}"
+                        Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="6" Padding="10,6">
+                    <TextBlock Text="{Binding WorldStatusMessage}" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" FontSize="12"/>
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- World Settings In-Place Configuration (Collapsible) -->
+        <Border Classes="zenSection" IsVisible="{Binding IsWorldSettingsOpen}">
+            <StackPanel Spacing="16">
+                <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                    <TextBlock Classes="sectionTitle" Text="{l10n:Tr Key=cs_world_config}"/>
+                    <Button Grid.Column="1" Classes="primaryBtn" Command="{Binding SaveWorldSettingsCommand}" Padding="16,6" FontSize="12">
+                        <TextBlock Text="{l10n:Tr Key=cs_world_save}" FontWeight="Bold"/>
+                    </Button>
+                </Grid>
+
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
+                    <!-- Left Column: Core Generation & Difficulty -->
+                    <StackPanel Grid.Column="0" Spacing="12">
+                        <StackPanel Spacing="4">
+                            <TextBlock Classes="rowTitle" Text="{l10n:Tr Key=cs_world_difficulty}"/>
+                            <ComboBox Classes="zenCombo" ItemsSource="{Binding DifficultyOptions}" SelectedItem="{Binding WorldDifficulty}" HorizontalAlignment="Stretch"/>
+                        </StackPanel>
+
+                        <!-- Hardcore Toggle Card -->
+                        <Border Classes="zenRow">
+                            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                <StackPanel Spacing="1">
+                                    <TextBlock Classes="rowTitle" Text="{l10n:Tr Key=cs_world_hardcore}"/>
+                                    <TextBlock Text="{l10n:Tr Key=cs_world_hardcore_hint}" FontSize="10.5" Foreground="{DynamicResource TextPlaceholderBrush}"/>
+                                </StackPanel>
+                                <CheckBox Grid.Column="1" IsChecked="{Binding WorldHardcore}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                            </Grid>
+                        </Border>
+
+                        <CheckBox Content="{l10n:Tr Key=cs_world_structures}" IsChecked="{Binding WorldGenerateStructures}"/>
+                    </StackPanel>
+
+                    <!-- Right Column: Datapacks -->
+                    <StackPanel Grid.Column="1" Spacing="10">
+                        <TextBlock Text="{l10n:Tr Key=cs_active_datapacks}" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}"/>
+                        <TextBlock Text="{l10n:Tr Key=cs_no_datapacks}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"
+                                   IsVisible="{Binding EnabledDatapacks.Count, Converter={x:Static converters:EditInstanceWindowConverters.IsZero}}"/>
+                        <ItemsControl ItemsSource="{Binding EnabledDatapacks}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{DynamicResource ChipBrush}" CornerRadius="4" Padding="6,3" Margin="0,2">
+                                        <TextBlock Text="{Binding}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <TextBlock Text="{l10n:Tr Key=cs_disabled_datapacks}" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" Margin="0,6,0,0"
+                                   IsVisible="{Binding DisabledDatapacks.Count, Converter={x:Static converters:EditInstanceWindowConverters.IsNonZero}}"/>
+                        <ItemsControl ItemsSource="{Binding DisabledDatapacks}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{DynamicResource ChipBrush}" CornerRadius="4" Padding="6,3" Margin="0,2" Opacity="0.6">
+                                        <TextBlock Text="{Binding}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"/>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

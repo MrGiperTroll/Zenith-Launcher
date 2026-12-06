@@ -1,0 +1,97 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ZenithLauncher.ViewModels"
+             xmlns:converters="using:ZenithLauncher.Converters"
+             xmlns:controls="using:ZenithLauncher.Controls"
+             xmlns:services="using:ZenithLauncher.Services"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Servers.ServerCreateFormControl"
+             x:DataType="vm:CreateServerViewModel">
+    <StackPanel Spacing="16">
+        <!-- Header -->
+        <Border Classes="zenSection">
+            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                <StackPanel VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="{l10n:Tr Key=cs_title}" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                    <TextBlock Text="{l10n:Tr Key=cs_creating}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" IsVisible="{Binding IsBusy}"/>
+                </StackPanel>
+
+                <Button Grid.Column="1" Classes="subBtn" Content="{l10n:Tr Key=btn_cancel}" Command="{Binding CancelCreateNewServerCommand}" IsVisible="{Binding HasExistingServers}"/>
+            </Grid>
+        </Border>
+
+        <!-- Creation Form -->
+        <Border Classes="zenSection">
+            <StackPanel Spacing="16">
+                <!-- Server Name -->
+                <StackPanel Spacing="6">
+                    <TextBlock Text="{l10n:Tr Key=cs_name}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                    <TextBox Classes="darkInput" Text="{Binding ServerName}" IsEnabled="{Binding !IsBusy}"/>
+                </StackPanel>
+
+                <!-- Version & Software Grid -->
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
+                    <StackPanel Grid.Column="0" Spacing="6">
+                        <TextBlock Text="{l10n:Tr Key=cs_version}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        <ComboBox Classes="zenCombo" ItemsSource="{Binding AvailableVersions}" SelectedItem="{Binding SelectedVersion}" HorizontalAlignment="Stretch" IsEnabled="{Binding !IsBusy}"/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Spacing="6">
+                        <TextBlock Text="{l10n:Tr Key=cs_type}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        <ComboBox Classes="zenCombo" ItemsSource="{Binding AvailableSoftware}" SelectedItem="{Binding SelectedSoftware}" HorizontalAlignment="Stretch" IsEnabled="{Binding !IsBusy}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="services:ServerSoftwareOption">
+                                    <TextBlock Text="{Binding DisplayName}" FontSize="12.5"/>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Loader Build / Version for Forge / NeoForge / Fabric -->
+                <StackPanel Spacing="6" IsVisible="{Binding IsLoaderBuildVisible}">
+                    <TextBlock Text="{l10n:Tr Key=cs_loader_build}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                    <ComboBox Classes="zenCombo" ItemsSource="{Binding AvailableLoaderBuilds}" SelectedItem="{Binding SelectedLoaderBuild}" HorizontalAlignment="Stretch" IsEnabled="{Binding !IsBusy}"/>
+                </StackPanel>
+
+                <!-- RAM Allocation & Port Grid -->
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
+                    <!-- RAM Allocation: Unified RamCardControl -->
+                    <controls:RamCardControl Grid.Column="0"
+                                             Value="{Binding RamMb}"
+                                             Minimum="512"
+                                             Maximum="32768"
+                                             TickFrequency="512"
+                                             Title="{l10n:Tr Key=cs_ram}"
+                                             IsEnabled="{Binding !IsBusy}"/>
+
+                    <!-- Port -->
+                    <StackPanel Grid.Column="1" Spacing="6">
+                        <TextBlock Text="{l10n:Tr Key=cs_port}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        <TextBox Classes="darkInput" Text="{Binding ServerPort}" IsEnabled="{Binding !IsBusy}"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Checkboxes (EULA agreement) -->
+                <StackPanel Spacing="10" Margin="0,6,0,0">
+                    <CheckBox Content="{l10n:Tr Key=cs_eula}" IsChecked="{Binding AgreeEula}" IsEnabled="{Binding !IsBusy}"/>
+                </StackPanel>
+
+                <!-- Progress and Status -->
+                <StackPanel Spacing="8" Margin="0,8,0,0" IsVisible="{Binding IsBusy}">
+                    <ProgressBar Value="{Binding ProgressPercent}" Minimum="0" Maximum="100" Height="6" Foreground="{DynamicResource AccentBrush}"/>
+                    <TextBlock Text="{Binding StatusText}" FontSize="12" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                </StackPanel>
+
+                <!-- Error Status -->
+                <TextBlock Text="{Binding StatusText}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource DangerLightBrush}" IsVisible="{Binding StatusText, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}" Margin="0,4,0,0"/>
+
+                <!-- Action Buttons -->
+                <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,12,0,0">
+                    <Button Grid.Column="0" Classes="subBtn" Content="{l10n:Tr Key=btn_back}" Command="{Binding CancelCreateNewServerCommand}" IsVisible="{Binding HasExistingServers}"/>
+                    <Button Grid.Column="2" Classes="primaryBtn" Content="{l10n:Tr Key=cs_create_btn}" Command="{Binding CreateServerCommand}" IsEnabled="{Binding CanCreate}" Padding="20,9"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

@@ -1,0 +1,194 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ZenithLauncher.ViewModels"
+             xmlns:converters="using:ZenithLauncher.Converters"
+             xmlns:services="using:ZenithLauncher.Services"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Servers.ServerFilesTab"
+             x:DataType="vm:CreateServerViewModel">
+    <StackPanel Spacing="16">
+        <!-- In-App File Editor Overlay Panel -->
+        <Border Classes="zenSection" IsVisible="{Binding IsFileEditorOpen}">
+            <Grid RowDefinitions="Auto,*,Auto" RowSpacing="14">
+                <!-- Top Bar: File Name, Path, Save & Close -->
+                <Grid Grid.Row="0" ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <Border Width="32" Height="32" CornerRadius="6" Background="{DynamicResource IconChipBrush}" BorderBrush="{DynamicResource BorderSoftBrush}" BorderThickness="1" VerticalAlignment="Center">
+                            <PathIcon Data="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"
+                                      Width="15" Height="15" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                        </Border>
+                        <StackPanel VerticalAlignment="Center" Spacing="1">
+                            <TextBlock Classes="sectionTitle" Text="{Binding EditingFileName}"/>
+                            <TextBlock Text="{Binding EditingFileFullPath}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" MaxWidth="400"/>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding FileEditorStatusMessage}" FontSize="12" Foreground="{DynamicResource SuccessBrush}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <Button Classes="primaryBtn" Command="{Binding SaveEditedFileCommand}" IsEnabled="{Binding !IsFileEditorSaving}" Padding="16,7" FontSize="12">
+                            <TextBlock Text="{l10n:Tr Key=cs_editor_save}" FontWeight="Bold"/>
+                        </Button>
+                        <Button Classes="subBtn" Command="{Binding CloseFileEditorCommand}" Content="{l10n:Tr Key=cs_editor_close}" Padding="14,7" FontSize="12"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Editor Content -->
+                <TextBox Grid.Row="1" Classes="darkInput"
+                         Text="{Binding EditingFileContent}"
+                         AcceptsReturn="True"
+                         AcceptsTab="True"
+                         FontFamily="Cascadia Code, Consolas, Courier New, monospace"
+                         FontSize="12.5"
+                         MinHeight="420"
+                         VerticalAlignment="Stretch"
+                         HorizontalAlignment="Stretch"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
+
+                <!-- Bottom Status Bar -->
+                <Grid Grid.Row="2" ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                    <TextBlock Text="{l10n:Tr Key=cs_editor_hint}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"/>
+                    <Button Grid.Column="1" Classes="subBtn" Command="{Binding CloseFileEditorCommand}" Content="{l10n:Tr Key=cs_editor_close}" Padding="12,5" FontSize="11"/>
+                </Grid>
+            </Grid>
+        </Border>
+
+        <!-- File Manager Explorer Table -->
+        <Border Classes="zenSection" IsVisible="{Binding !IsFileEditorOpen}">
+            <StackPanel Spacing="14">
+                <!-- Files Header & Toolbar -->
+                <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                    <!-- Breadcrumb Path & Up Button -->
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button Classes="chipBtn" Command="{Binding NavigateUpDirectoryCommand}" IsEnabled="{Binding CanNavigateUp}" ToolTip.Tip="{l10n:Tr Key=cs_file_up}">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <PathIcon Data="M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z" Width="11" Height="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                <TextBlock Text="{l10n:Tr Key=cs_file_up}" FontSize="11" FontWeight="SemiBold"/>
+                            </StackPanel>
+                        </Button>
+
+                        <!-- Breadcrumb location -->
+                        <Border Background="{DynamicResource ChipBrush}" BorderThickness="0" CornerRadius="6" Padding="10,5">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <PathIcon Data="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" Width="13" Height="13" Foreground="{DynamicResource AccentBrush}"/>
+                                <TextBlock Text="{Binding CurrentBrowseRelativePath}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Right action buttons: New Folder, New File, Upload, Refresh, Open in Explorer -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button Classes="chipBtn" Command="{Binding CreateNewFolderCommand}" Padding="10,6">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <PathIcon Data="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" Width="12" Height="12" Foreground="{DynamicResource AccentBrush}"/>
+                                <TextBlock Text="{l10n:Tr Key=cs_new_folder}" FontSize="11.5" FontWeight="SemiBold"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Classes="chipBtn" Command="{Binding CreateNewFileCommand}" Padding="10,6">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <PathIcon Data="M6 2c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6H6zm7 7V3.5L18.5 9H13z" Width="12" Height="12" Foreground="{DynamicResource AccentBrush}"/>
+                                <TextBlock Text="{l10n:Tr Key=cs_new_file}" FontSize="11.5" FontWeight="SemiBold"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Classes="chipBtn" Command="{Binding UploadServerFilesCommand}" Padding="10,6">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <PathIcon Data="M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z" Width="12" Height="12" Foreground="{DynamicResource AccentBrush}"/>
+                                <TextBlock Text="{l10n:Tr Key=cs_file_upload}" FontSize="11.5" FontWeight="SemiBold"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Classes="chipBtn" Command="{Binding RefreshFilesCommand}" Padding="10,6">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <PathIcon Data="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" Width="12" Height="12" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                <TextBlock Text="{l10n:Tr Key=cs_file_refresh}" FontSize="11.5" FontWeight="SemiBold"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Classes="subBtn" Command="{Binding OpenCurrentFolderInExplorerCommand}" Content="{l10n:Tr Key=cs_open_folder}" Padding="12,6" FontSize="11.5"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Rename Dialog -->
+                <Border Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1" CornerRadius="8" Padding="14,10" IsVisible="{Binding IsRenamingFile}" Margin="0,0,0,10">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" VerticalAlignment="Center">
+                        <TextBox Classes="darkInput" Text="{Binding RenamingFileNewName}" PlaceholderText="{l10n:Tr Key=cs_rename_ph}" VerticalAlignment="Center"/>
+                        <Button Grid.Column="1" Classes="subBtn" Command="{Binding CancelRenameFileCommand}" Content="{l10n:Tr Key=btn_cancel}"/>
+                        <Button Grid.Column="2" Classes="primaryBtn" Command="{Binding ConfirmRenameFileCommand}" Content="{l10n:Tr Key=btn_save}" Padding="16,8"/>
+                    </Grid>
+                </Border>
+
+                <!-- Status / Error message if any -->
+                <TextBlock Text="{Binding FileOperationStatus}" FontSize="11.5" Foreground="{DynamicResource DangerLightBrush}" IsVisible="{Binding FileOperationStatus, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}"/>
+
+                <!-- Table Header (click to sort) -->
+                <Border Background="Transparent" Padding="14,8">
+                    <Grid ColumnDefinitions="*,140,80,210">
+                        <Button Classes="tabBtn" Command="{Binding SortFilesByCommand}" CommandParameter="Name" Padding="0" HorizontalAlignment="Left" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <TextBlock Text="{l10n:Tr Key=sm_name}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                <PathIcon Data="{Binding FileSortNameIcon}" Width="9" Height="9" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" IsVisible="{Binding FileSortNameIcon, Converter={x:Static converters:EditInstanceWindowConverters.IsNotNull}}"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Grid.Column="1" Classes="tabBtn" Command="{Binding SortFilesByCommand}" CommandParameter="Date" Padding="0" HorizontalAlignment="Left" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <TextBlock Text="{l10n:Tr Key=fl_sort_modified}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                <PathIcon Data="{Binding FileSortDateIcon}" Width="9" Height="9" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" IsVisible="{Binding FileSortDateIcon, Converter={x:Static converters:EditInstanceWindowConverters.IsNotNull}}"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Grid.Column="2" Classes="tabBtn" Command="{Binding SortFilesByCommand}" CommandParameter="Size" Padding="0" HorizontalAlignment="Left" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <TextBlock Text="{l10n:Tr Key=cs_col_size}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                <PathIcon Data="{Binding FileSortSizeIcon}" Width="9" Height="9" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" IsVisible="{Binding FileSortSizeIcon, Converter={x:Static converters:EditInstanceWindowConverters.IsNotNull}}"/>
+                            </StackPanel>
+                        </Button>
+                        <TextBlock Grid.Column="3" Text="{l10n:Tr Key=cs_col_actions}" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                    </Grid>
+                </Border>
+
+                <!-- Empty folder message -->
+                <Border Background="Transparent" Padding="30" IsVisible="{Binding IsFilesEmpty}">
+                    <StackPanel Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <PathIcon Data="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" Width="28" Height="28" Foreground="{DynamicResource TextDisabledBrush}" HorizontalAlignment="Center"/>
+                        <TextBlock Text="{l10n:Tr Key=cs_file_empty}" FontSize="12.5" Foreground="{DynamicResource TextPlaceholderBrush}" HorizontalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- File List -->
+                <ItemsControl ItemsSource="{Binding ServerFiles}" IsVisible="{Binding !IsFilesEmpty}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="services:ServerFileItem">
+                            <Border Background="Transparent" Padding="12,8" Margin="0,0,0,4">
+                                <Grid ColumnDefinitions="*,140,80,210" VerticalAlignment="Center">
+                                    <!-- Icon + Name -->
+                                    <Button Classes="tabBtn" Command="{Binding $parent[UserControl].((vm:CreateServerViewModel)DataContext).NavigateIntoFileItemCommand}" CommandParameter="{Binding}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="2,0">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <PathIcon Data="{Binding IconData}" Foreground="{Binding IconColor}" Width="15" Height="15" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding Name}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </Button>
+
+                                    <!-- Date Modified -->
+                                    <TextBlock Grid.Column="1" Text="{Binding ModifiedDisplay}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+
+                                    <!-- Size -->
+                                    <TextBlock Grid.Column="2" Text="{Binding SizeDisplay}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+
+                                    <!-- Actions -->
+                                    <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <Button Classes="chipBtn" Command="{Binding $parent[UserControl].((vm:CreateServerViewModel)DataContext).OpenFileItemCommand}" CommandParameter="{Binding}" ToolTip.Tip="{l10n:Tr Key=cs_file_open}" Padding="8,4">
+                                            <TextBlock Text="{l10n:Tr Key=cs_file_open}" FontSize="11"/>
+                                        </Button>
+                                        <Button Classes="chipBtn" Command="{Binding $parent[UserControl].((vm:CreateServerViewModel)DataContext).StartRenameFileCommand}" CommandParameter="{Binding}" ToolTip.Tip="{l10n:Tr Key=cs_file_rename}" Padding="8,4">
+                                            <TextBlock Text="{l10n:Tr Key=cs_file_rename}" FontSize="11"/>
+                                        </Button>
+                                        <Button Classes="dangerBtn" Command="{Binding $parent[UserControl].((vm:CreateServerViewModel)DataContext).DeleteFileItemCommand}" CommandParameter="{Binding}" ToolTip.Tip="{l10n:Tr Key=cs_file_delete}" Padding="8,4">
+                                            <TextBlock Text="{l10n:Tr Key=cs_file_delete}" FontSize="11"/>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

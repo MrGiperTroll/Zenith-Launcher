@@ -1,0 +1,103 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ZenithLauncher.ViewModels"
+             xmlns:converters="using:ZenithLauncher.Converters"
+             xmlns:controls="using:ZenithLauncher.Controls"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Servers.ServerSettingsTab"
+             x:DataType="vm:CreateServerViewModel">
+    <StackPanel Spacing="16">
+        <!-- Technical Configuration Card -->
+        <Border Classes="zenSection">
+            <StackPanel Spacing="16">
+                <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                    <StackPanel Spacing="2">
+                        <TextBlock Classes="sectionTitle" Text="{l10n:Tr Key=cs_settings_title}"/>
+                        <TextBlock Classes="sectionHint" Text="{l10n:Tr Key=cs_hint_ram}"/>
+                    </StackPanel>
+                    <Button Grid.Column="1" Classes="primaryBtn" Command="{Binding SaveServerSettingsCommand}" Padding="18,7" FontSize="12">
+                        <TextBlock Text="{l10n:Tr Key=cs_save_settings}" FontWeight="Bold"/>
+                    </Button>
+                </Grid>
+
+                <!-- Status message -->
+                <Border IsVisible="{Binding ServerSettingsStatusMessage, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}" Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="6" Padding="10,6">
+                    <TextBlock Text="{Binding ServerSettingsStatusMessage}" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" FontSize="12"/>
+                </Border>
+
+                <!-- Java Executable Path -->
+                <StackPanel Spacing="6">
+                    <TextBlock Classes="rowTitle" Text="{l10n:Tr Key=cs_java_path}"/>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBox Classes="darkInput" Text="{Binding ServerJavaPath}" PlaceholderText="{l10n:Tr Key=cs_java_path_ph}"/>
+                        <Button Grid.Column="1" Classes="subBtn" Command="{Binding BrowseServerJavaCommand}" Content="{l10n:Tr Key=cs_java_browse}" Padding="14,8"/>
+                    </Grid>
+                </StackPanel>
+
+                <!-- RAM Allocation (compact shared control, synced with launch flags) -->
+                <controls:RamCardControl Value="{Binding ServerRamMb}"
+                                         Minimum="512"
+                                         Maximum="32768"
+                                         TickFrequency="512"
+                                         Title="{l10n:Tr Key=cs_ram}"
+                                         Subtitle="{l10n:Tr Key=cs_hint_ram}"/>
+
+                <!-- JVM Launch Arguments -->
+                <StackPanel Spacing="4">
+                    <TextBlock Classes="rowTitle" Text="{l10n:Tr Key=cs_jvm_args}"/>
+                    <TextBox Classes="darkInput" Text="{Binding ServerJvmArgs}" PlaceholderText="-XX:+UseG1GC -XX:+ParallelRefProcEnabled ..."/>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Danger Zone Card (Compact) -->
+        <Border Classes="zenSection">
+            <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                    <StackPanel Spacing="1">
+                        <TextBlock Text="{l10n:Tr Key=cs_danger_zone}" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource DangerLightBrush}"/>
+                        <TextBlock Text="{l10n:Tr Key=cs_danger_desc}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"/>
+                    </StackPanel>
+
+                    <!-- Compact Danger Action Buttons -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button Classes="dangerBtn" Command="{Binding RequestResetWorldCommand}" IsVisible="{Binding !ShowWorldResetConfirm}" Padding="12,5" FontSize="11">
+                            <TextBlock Text="{l10n:Tr Key=cs_reset_world}" FontWeight="SemiBold"/>
+                        </Button>
+                        <Button Classes="dangerBtn" Command="{Binding RequestDeleteServerCommand}" IsVisible="{Binding !ShowDeleteServerConfirm}" Padding="12,5" FontSize="11">
+                            <TextBlock Text="{l10n:Tr Key=cs_delete_server_sure}" FontWeight="SemiBold"/>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Reset World 5-Second Countdown Confirmation Box (Compact) -->
+                <Border Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1" CornerRadius="6" Padding="10,8" IsVisible="{Binding ShowWorldResetConfirm}">
+                    <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                        <TextBlock Text="{l10n:Tr Key=cs_reset_world_prompt}"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11.5" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="10,0,0,0" VerticalAlignment="Center">
+                            <Button Classes="dangerBtn" Command="{Binding ConfirmResetWorldCommand}" IsEnabled="{Binding CanConfirmResetWorld}" Padding="12,5" FontSize="11">
+                                <TextBlock Text="{Binding ResetButtonText}" FontWeight="Bold"/>
+                            </Button>
+                            <Button Classes="subBtn" Command="{Binding CancelResetWorldCommand}" Content="{l10n:Tr Key=btn_cancel}" Padding="10,5" FontSize="11"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Server Delete Confirmation Dialog (Compact) -->
+                <Border Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource DangerBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,8" IsVisible="{Binding ShowDeleteServerConfirm}">
+                    <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                        <TextBlock Text="{l10n:Tr Key=cs_delete_server_confirm}"
+                                   Foreground="{DynamicResource DangerLightBrush}" FontWeight="SemiBold" FontSize="11.5" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="10,0,0,0" VerticalAlignment="Center">
+                            <Button Classes="dangerBtn" Content="{l10n:Tr Key=cs_confirm_delete}" Command="{Binding ConfirmDeleteServerCommand}" Padding="12,5" FontSize="11"/>
+                            <Button Classes="subBtn" Content="{l10n:Tr Key=btn_cancel}" Command="{Binding CancelDeleteServerCommand}" Padding="10,5" FontSize="11"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <TextBlock Text="{Binding WorldResetStatusMessage}" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" FontSize="11" IsVisible="{Binding WorldResetStatusMessage, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}"/>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

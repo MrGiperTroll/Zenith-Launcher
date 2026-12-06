@@ -1,0 +1,55 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:converters="using:ZenithLauncher.Converters"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Catalog.ProjectHeaderControl"
+             x:CompileBindings="False">
+
+    <Border Background="Transparent" Padding="0,8,0,14">
+        <Grid ColumnDefinitions="56,*,Auto" ColumnSpacing="14">
+            <Border Grid.Column="0" Width="56" Height="56" CornerRadius="12"
+                    Background="{DynamicResource IconChipBrush}" ClipToBounds="True" VerticalAlignment="Center">
+                <Panel>
+                    <Image Source="{Binding DetailsProject.Icon}" Stretch="Uniform" Width="52" Height="52"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding DetailsProject.HasIcon}"/>
+                    <Path Data="M20.5 11H19V7C19 5.9 18.1 5 17 5H13V3.5C13 2.12 11.88 1 10.5 1S8 2.12 8 3.5V5H4C2.9 5 2 5.9 2 7V10.8H3.5C4.99 10.8 6.2 12.01 6.2 13.5S4.99 16.2 3.5 16.2H2V20C2 21.1 2.9 22 4 22H7.8V20.5C7.8 19.01 9.01 17.8 10.5 17.8S13.2 19.01 13.2 20.5V22H17C18.1 22 19 21.1 19 20V16H20.5C21.88 16 23 14.88 23 13.5S21.88 11 20.5 11Z"
+                          Width="26" Height="26" Stretch="Uniform" Fill="{DynamicResource TextPlaceholderBrush}"
+                          HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !DetailsProject.HasIcon}"/>
+                </Panel>
+            </Border>
+            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                <TextBlock Text="{Binding DetailsProject.Title}" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,1,0,2">
+                    <TextBlock Text="{l10n:Tr Key=cb_by_prefix}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                    <Button Classes="inlineLinkBtn" Content="{Binding DetailsProject.Author}"
+                            Tag="{Binding DetailsProject.Author}" Click="OnAuthorTapped"
+                            FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"
+                            Padding="0" Background="Transparent" BorderThickness="0" Cursor="Hand" VerticalAlignment="Center"/>
+                </StackPanel>
+                <TextBlock Classes="sectionHint" Text="{Binding DetailsProject.Description}" TextWrapping="Wrap" MaxLines="2"/>
+                <StackPanel Orientation="Horizontal" Spacing="14" Margin="0,2,0,0">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <TextBlock Text="&#x2193;" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding DetailsProject.DownloadsLabel}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="4"
+                                IsVisible="{Binding FullProject.Follows, Converter={x:Static converters:EditInstanceWindowConverters.IsNotZero}}">
+                        <TextBlock Text="&#x2661;" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding FullProject.Follows}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </StackPanel>
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Button Content="{l10n:Tr Key=btn_back}" CornerRadius="8" Padding="14,8"
+                        Background="{DynamicResource FieldBrush}" Foreground="{DynamicResource TextPrimaryBrush}"
+                        BorderBrush="{DynamicResource BorderEditorBrush}" BorderThickness="1" FontWeight="SemiBold" Cursor="Hand"
+                        Command="{Binding CloseDetailsCommand}"/>
+                <Button Classes="actionBtn" Classes.installing="{Binding SelectedProject.IsInstalling}" Padding="18,8"
+                        Content="{Binding ReinstallText}"
+                        Command="{Binding MainActionCommand}"
+                        PointerEntered="OnActionButtonHover"
+                        PointerExited="OnActionButtonHoverOut"/>
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

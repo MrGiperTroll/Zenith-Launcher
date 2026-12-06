@@ -1,0 +1,182 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:utils="using:ZenithLauncher.Common.Utils"
+             xmlns:md="using:ZenithLauncher.Controls.Markdown"
+             xmlns:converters="using:ZenithLauncher.Converters"
+             x:Class="ZenithLauncher.Controls.Markdown.MarkdownBlocksControl"
+             x:Name="Root"
+             x:DataType="md:MarkdownBlocksControl"
+             UseLayoutRounding="True">
+
+    <UserControl.Styles>
+        <Style Selector="Button.socialMediaBtn">
+            <Setter Property="Background" Value="{DynamicResource FieldBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Button.socialMediaBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+        </Style>
+
+        <Style Selector="Button.badgeBtn">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Button.badgeBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Opacity" Value="0.85"/>
+        </Style>
+    </UserControl.Styles>
+
+    <ItemsControl ItemsSource="{Binding #Root.Blocks}">
+        <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="utils:MarkdownBlock">
+                <Panel Margin="0,0,0,4">
+                    <!-- Banner image -->
+                    <Border CornerRadius="8" ClipToBounds="True" MaxWidth="640" MaxHeight="280" HorizontalAlignment="Center" Margin="0,4,0,16"
+                            IsVisible="{Binding IsBannerImage}">
+                        <Panel>
+                            <Image Source="{Binding ImageBitmap}" Stretch="Uniform" MaxWidth="640" MaxHeight="280" StretchDirection="DownOnly"
+                                   IsVisible="{Binding !HasLinkUrl}"/>
+                            <Button Classes="badgeBtn" Click="OnExternalLinkTagClicked" Tag="{Binding LinkUrl}"
+                                    IsVisible="{Binding HasLinkUrl}" Padding="0" HorizontalAlignment="Center">
+                                <Image Source="{Binding ImageBitmap}" Stretch="Uniform" MaxWidth="640" MaxHeight="280" StretchDirection="DownOnly"/>
+                            </Button>
+                        </Panel>
+                    </Border>
+
+                    <!-- Content Image -->
+                    <Border CornerRadius="8" ClipToBounds="True" MaxWidth="680" MaxHeight="450" HorizontalAlignment="Left" Margin="0,8,0,12"
+                            IsVisible="{Binding IsContentImage}">
+                        <Panel>
+                            <Image Source="{Binding ImageBitmap}" MaxWidth="680" MaxHeight="450" Stretch="Uniform" StretchDirection="DownOnly"
+                                   IsVisible="{Binding !HasLinkUrl}"/>
+                            <Button Classes="badgeBtn" Click="OnExternalLinkTagClicked" Tag="{Binding LinkUrl}"
+                                    IsVisible="{Binding HasLinkUrl}" Padding="0" HorizontalAlignment="Left">
+                                <Image Source="{Binding ImageBitmap}" MaxWidth="680" MaxHeight="450" Stretch="Uniform" StretchDirection="DownOnly"/>
+                            </Button>
+                        </Panel>
+                    </Border>
+
+                    <!-- Social media button row / badge strip -->
+                    <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,4,0,14"
+                               IsVisible="{Binding IsSocialButtons}">
+                        <ItemsControl ItemsSource="{Binding SocialButtons}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel Orientation="Horizontal"/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="utils:MarkdownSocialButton">
+                                    <Button Classes="socialMediaBtn" ToolTip.Tip="{Binding Alt}" Tag="{Binding LinkUrl}" Click="OnExternalLinkTagClicked"
+                                            Padding="0" MinWidth="24" MinHeight="24" Margin="0,0,8,8" Background="Transparent" BorderThickness="0" CornerRadius="6">
+                                        <Panel>
+                                            <Image Source="{Binding IconBitmap}" MaxHeight="34" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   IsVisible="{Binding HasIconBitmap}"/>
+                                            <Border Background="{DynamicResource FieldBrush}" CornerRadius="6" Padding="10,5"
+                                                    IsVisible="{Binding !HasIconBitmap}">
+                                                <TextBlock Text="{Binding Alt}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                                            </Border>
+                                        </Panel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </WrapPanel>
+
+                    <!-- Headline image (e.g. About.png, Features.png) -->
+                    <Border HorizontalAlignment="Left" Margin="0,18,0,8" IsVisible="{Binding IsHeadlineImage}">
+                        <Image Source="{Binding ImageBitmap}" Height="34" Stretch="Uniform" StretchDirection="DownOnly"/>
+                    </Border>
+
+                    <!-- Divider graphic image -->
+                    <Border HorizontalAlignment="Center" Margin="0,16,0,16" IsVisible="{Binding IsDividerImage}">
+                        <Image Source="{Binding ImageBitmap}" Height="16" Stretch="Uniform" StretchDirection="DownOnly"/>
+                    </Border>
+
+                    <!-- Divider Line -->
+                    <Border Height="1" Background="{DynamicResource BorderDarkBrush}" Margin="0,12,0,12" IsVisible="{Binding IsDividerLine}"/>
+
+                    <!-- Header 1 -->
+                    <TextBlock Text="{Binding Text}" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"
+                               Margin="0,14,0,6" IsVisible="{Binding IsHeader1}"/>
+
+                    <!-- Header 2 -->
+                    <TextBlock Text="{Binding Text}" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"
+                               Margin="0,12,0,4" IsVisible="{Binding IsHeader2}"/>
+
+                    <!-- Header 3 -->
+                    <TextBlock Text="{Binding Text}" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
+                               Margin="0,8,0,3" IsVisible="{Binding IsHeader3}"/>
+
+                    <!-- Bullet point with rich spans -->
+                    <Grid ColumnDefinitions="14,*" Margin="4,2,0,2" IsVisible="{Binding IsBullet}">
+                        <TextBlock Text="&#x2022;" FontSize="13" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Top"/>
+                        <utils:MarkdownParagraphControl Grid.Column="1" Spans="{Binding Spans}" Text="{Binding Text}" FontSize="12.5" TextWrapping="Wrap" LineHeight="19"/>
+                    </Grid>
+
+                    <!-- Paragraph with bold spans and formatted runs -->
+                    <utils:MarkdownParagraphControl Spans="{Binding Spans}" Text="{Binding Text}" FontSize="12.5"
+                                                     TextWrapping="Wrap" LineHeight="20" Margin="0,0,0,6"
+                                                     IsVisible="{Binding IsParagraph}"/>
+
+                    <!-- Blockquote with subtle left accent line -->
+                    <Border BorderBrush="{DynamicResource BorderCardSoftBrush}" BorderThickness="3,0,0,0"
+                            Padding="12,4,4,4" Margin="0,3,0,6" IsVisible="{Binding IsBlockquote}">
+                        <utils:MarkdownParagraphControl Spans="{Binding Spans}" Text="{Binding Text}" FontSize="12.5"
+                                                        TextWrapping="Wrap" LineHeight="20"/>
+                    </Border>
+
+                    <!-- Table -->
+                    <Border Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderCardSoftBrush}"
+                            BorderThickness="1" CornerRadius="8" Margin="0,6,0,10" ClipToBounds="True" IsVisible="{Binding IsTable}">
+                        <StackPanel>
+                            <!-- Headers -->
+                            <Border Background="{DynamicResource CardAltBrush}" Padding="10,8" BorderBrush="{DynamicResource BorderCardSoftBrush}" BorderThickness="0,0,0,1"
+                                    IsVisible="{Binding Table.Headers.Count, Converter={x:Static converters:EditInstanceWindowConverters.IsNotZero}}">
+                                <ItemsControl ItemsSource="{Binding Table.Headers}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <UniformGrid Rows="1"/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="x:String">
+                                            <TextBlock Text="{Binding}" FontWeight="Bold" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
+                            <!-- Rows -->
+                            <ItemsControl ItemsSource="{Binding Table.Rows}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="utils:MarkdownTableRow">
+                                        <Border Padding="10,7" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="0,0,0,1">
+                                            <ItemsControl ItemsSource="{Binding Cells}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <UniformGrid Rows="1"/>
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="x:String">
+                                                        <TextBlock Text="{Binding}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </Panel>
+            </DataTemplate>
+        </ItemsControl.ItemTemplate>
+    </ItemsControl>
+</UserControl>

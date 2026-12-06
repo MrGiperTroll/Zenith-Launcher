@@ -1,0 +1,95 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:converters="using:ZenithLauncher.Converters"
+             xmlns:models="using:ZenithLauncher.Models"
+             xmlns:catalog="using:ZenithLauncher.Views.Catalog"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Catalog.ProjectVersionsTab"
+             x:CompileBindings="False">
+
+    <UserControl.Styles>
+        <Style Selector="Border.versionRow">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="CornerRadius" Value="6"/>
+        </Style>
+        <Style Selector="Border.versionRow:pointerover">
+            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+        </Style>
+    </UserControl.Styles>
+
+    <StackPanel Spacing="6">
+        <catalog:ProjectVersionsFilterBar/>
+
+        <!-- Versions Table Container -->
+        <Border Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="10" ClipToBounds="True">
+            <StackPanel>
+                <!-- Table Header -->
+                <Border Background="Transparent" Padding="16,10"
+                        BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="0,0,0,1">
+                    <Grid ColumnDefinitions="150,110,120,90,90,*">
+                        <TextBlock Grid.Column="0" Text="{l10n:Tr Key=cb_col_version}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}"/>
+                        <TextBlock Grid.Column="1" Text="{l10n:Tr Key=filter_game_version}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}"/>
+                        <TextBlock Grid.Column="2" Text="{l10n:Tr Key=cb_platform}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}"/>
+                        <TextBlock Grid.Column="3" Text="{l10n:Tr Key=cb_col_published}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}"/>
+                        <TextBlock Grid.Column="4" Text="{l10n:Tr Key=cb_downloads}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}"/>
+                    </Grid>
+                </Border>
+
+                <!-- Table Rows -->
+                <ItemsControl ItemsSource="{Binding VersionList}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="models:ModrinthProjectVersion">
+                            <Border Classes="versionRow" Padding="16,10" BorderBrush="{DynamicResource BorderDarkBrush}"
+                                    BorderThickness="0,0,0,1" Tapped="OnVersionRowTapped">
+                                <Grid ColumnDefinitions="150,110,120,90,90,*">
+                                    <!-- Version with Initial Badge -->
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <Border Width="22" Height="22" CornerRadius="11" VerticalAlignment="Center"
+                                                Background="{Binding VersionType, Converter={x:Static converters:ContentBrowserConverters.VersionTypeBg}}">
+                                            <TextBlock Text="{Binding VersionTypeInitial}" FontSize="11" FontWeight="Bold"
+                                                       Foreground="{Binding VersionType, Converter={x:Static converters:ContentBrowserConverters.VersionTypeFg}}"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <TextBlock Text="{Binding VersionNumber}" FontSize="13" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+
+                                    <!-- Game Version Pill -->
+                                    <Border Grid.Column="1" Background="{DynamicResource CardBrush}" CornerRadius="10" Padding="8,3"
+                                            HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding PrimaryGameVersion}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    </Border>
+
+                                    <!-- Platform Pill -->
+                                    <Border Grid.Column="2" Background="{DynamicResource CardBrush}" CornerRadius="10" Padding="8,3"
+                                            HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding PrimaryLoader}" FontSize="11" Foreground="{DynamicResource AccentBrush}"/>
+                                    </Border>
+
+                                    <!-- Published -->
+                                    <TextBlock Grid.Column="3" Text="{Binding RelativeTime}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+
+                                    <!-- Downloads -->
+                                    <TextBlock Grid.Column="4" Text="{Binding DownloadsLabel}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+
+                                    <!-- Download Action Button -->
+                                    <Button Grid.Column="5" Classes="actionBtn" Width="104" Height="28" Padding="0" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                            Click="OnDownloadVersionClicked" ToolTip.Tip="{l10n:Tr Key=cb_download_install_tip}">
+                                        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <TextBlock Text="&#x2193;" FontWeight="Bold" FontSize="13"/>
+                                            <TextBlock Text="{l10n:Tr Key=rp_btn_download}" FontWeight="Bold" FontSize="11.5"/>
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </Border>
+
+        <TextBlock Text="{l10n:Tr Key=cb_no_versions}" FontSize="12" Foreground="{DynamicResource TextPlaceholderBrush}" Margin="0,4"
+                   IsVisible="{Binding VersionList, Converter={x:Static converters:EditInstanceWindowConverters.IsCollectionEmpty}}"/>
+    </StackPanel>
+</UserControl>

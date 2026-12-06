@@ -1,0 +1,55 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:models="using:ZenithLauncher.Models"
+             xmlns:converters="using:ZenithLauncher.Converters"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Catalog.ProjectGalleryTab"
+             x:CompileBindings="False">
+
+    <UserControl.Styles>
+        <Style Selector="Border.galleryCard">
+            <Setter Property="Background" Value="{DynamicResource CardBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderCardSoftBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="ClipToBounds" Value="True"/>
+        </Style>
+        <Style Selector="Border.galleryCard:pointerover">
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+        </Style>
+    </UserControl.Styles>
+
+    <StackPanel Spacing="14">
+        <ItemsControl ItemsSource="{Binding GalleryItems}">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <WrapPanel Orientation="Horizontal"/>
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="models:ModrinthGalleryItem">
+                    <Border Classes="galleryCard" Width="260" Margin="0,0,14,14"
+                            Tapped="OnGalleryItemTapped">
+                        <StackPanel>
+                            <Border Height="145" Background="{DynamicResource FieldBrush}" ClipToBounds="True">
+                                <Image Source="{Binding Image}" Stretch="UniformToFill" IsVisible="{Binding HasImage}"/>
+                            </Border>
+                            <StackPanel Margin="12,10,12,10" Spacing="4">
+                                <TextBlock Text="{Binding DisplayTitle}" FontSize="12.5" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                           TextTrimming="CharacterEllipsis"
+                                           IsVisible="{Binding HasDisplayTitle}"/>
+                                <TextBlock Text="{Binding CreatedDisplay}" FontSize="11"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           IsVisible="{Binding CreatedDisplay, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Text="{l10n:Tr Key=cb_no_screenshots}" FontSize="12" Foreground="{DynamicResource TextPlaceholderBrush}"
+                   IsVisible="{Binding !GalleryItems.Count}"/>
+    </StackPanel>
+</UserControl>

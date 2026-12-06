@@ -1,0 +1,52 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Catalog.ProjectDetailTabsBar"
+             x:CompileBindings="False">
+
+    <UserControl.Styles>
+        <!-- Tab navigation buttons: clean rounded pills matching Modrinth -->
+        <Style Selector="Button.tabBtn">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="CornerRadius" Value="20"/>
+            <Setter Property="Padding" Value="16,6"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Transitions" Value="{DynamicResource MotionCtrlBgFgTransitions}"/>
+        </Style>
+        <Style Selector="Button.tabBtn:pointerover">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        </Style>
+        <Style Selector="Button.tabBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+        </Style>
+        <Style Selector="Button.tabBtn.active /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+        </Style>
+        <Style Selector="Button.tabBtn.active">
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+        </Style>
+    </UserControl.Styles>
+
+    <!-- Segmented Navigation Tabs -->
+    <Border Background="{DynamicResource FieldBrush}" CornerRadius="20" Padding="3" HorizontalAlignment="Left" Margin="0,0,0,14">
+        <StackPanel Orientation="Horizontal" Spacing="2">
+            <Button Classes="tabBtn" Classes.active="{Binding IsDescriptionTab}"
+                    Content="{l10n:Tr Key=cb_description}"
+                    Command="{Binding SelectTabCommand}" CommandParameter="description"/>
+            <Button Classes="tabBtn" Classes.active="{Binding IsGalleryTab}"
+                    Content="{l10n:Tr Key=cb_gallery}"
+                    Command="{Binding SelectTabCommand}" CommandParameter="gallery"/>
+            <Button Classes="tabBtn" Classes.active="{Binding IsChangelogTab}"
+                    Content="{l10n:Tr Key=cb_changelog}"
+                    Command="{Binding SelectTabCommand}" CommandParameter="changelog"/>
+            <Button Classes="tabBtn" Classes.active="{Binding IsVersionsTab}"
+                    Content="{l10n:Tr Key=cb_versions}"
+                    Command="{Binding SelectTabCommand}" CommandParameter="versions"/>
+        </StackPanel>
+    </Border>
+</UserControl>

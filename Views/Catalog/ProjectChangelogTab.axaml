@@ -1,0 +1,96 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:converters="using:ZenithLauncher.Converters"
+             xmlns:models="using:ZenithLauncher.Models"
+             xmlns:controls="using:ZenithLauncher.Controls"
+             xmlns:catalog="using:ZenithLauncher.Views.Catalog"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Catalog.ProjectChangelogTab"
+             x:CompileBindings="False">
+
+    <UserControl.Styles>
+        <Style Selector="Button.versionTitleBtn">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <TextBlock Text="{TemplateBinding Content}"
+                               FontSize="{TemplateBinding FontSize}"
+                               FontWeight="{TemplateBinding FontWeight}"
+                               Foreground="{TemplateBinding Foreground}"
+                               VerticalAlignment="Center"/>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.versionTitleBtn:pointerover TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="TextDecorations" Value="Underline"/>
+        </Style>
+        <Style Selector="Button.versionTitleBtn:pressed TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="TextDecorations" Value="Underline"/>
+        </Style>
+    </UserControl.Styles>
+
+    <StackPanel Spacing="6">
+        <catalog:ProjectVersionsFilterBar/>
+
+        <!-- Timeline items container -->
+        <Border Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="10" Padding="16,10" HorizontalAlignment="Stretch">
+            <ItemsControl ItemsSource="{Binding VersionList}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="models:ModrinthProjectVersion">
+                        <Border Classes="changelogRow" Padding="0,4" Margin="0" Background="Transparent">
+                            <Grid ColumnDefinitions="20,*,Auto">
+                                <controls:TimelineNodeControl Grid.Column="0" Width="20"
+                                                              HorizontalAlignment="Center"
+                                                              VerticalAlignment="Stretch"
+                                                              NodeBrush="{Binding TimelineColorBrush}"
+                                                              ShowTopLine="{Binding ShowTopTimelineLine}"
+                                                              ShowBottomLine="{Binding ShowBottomTimelineLine}"/>
+
+                                <!-- Title, Author, Date & Changelog Lines -->
+                                <StackPanel Grid.Column="1" VerticalAlignment="Top" Margin="8,0,16,10" Spacing="4">
+                                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Classes="versionTitleBtn" Content="{Binding Name}" Click="OnVersionRowTapped" Margin="0,0,6,0" VerticalAlignment="Center" FontWeight="Bold" FontSize="13"/>
+                                        <TextBlock Text="{l10n:Tr Key=cb_by_prefix}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                        <Button Classes="authorLinkBtn" Content="{Binding AuthorName}" Tag="{Binding AuthorName}" Click="OnAuthorTapped"
+                                                FontSize="12" Foreground="{DynamicResource AccentBrush}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{Binding DateReleaseDisplay}" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" VerticalAlignment="Center"/>
+                                    </WrapPanel>
+
+                                    <ItemsControl ItemsSource="{Binding ChangelogBulletLines}" Margin="0,4,0,4"
+                                                  IsVisible="{Binding HasChangelogLines}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
+                                                           TextWrapping="Wrap" Margin="0,1,0,1"/>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+
+                                <!-- Download Action Button -->
+                                <Button Grid.Column="2" Classes="actionBtn" Width="104" Height="28" Padding="0" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,0,0,0"
+                                        Click="OnDownloadVersionClicked" ToolTip.Tip="{l10n:Tr Key=cb_download_install_tip}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <TextBlock Text="&#x2193;" FontWeight="Bold" FontSize="13"/>
+                                        <TextBlock Text="{l10n:Tr Key=rp_btn_download}" FontWeight="Bold" FontSize="11.5"/>
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </Border>
+
+        <TextBlock Text="{l10n:Tr Key=cb_no_changelog}" FontSize="12" Foreground="{DynamicResource TextPlaceholderBrush}"
+                   IsVisible="{Binding VersionList, Converter={x:Static converters:EditInstanceWindowConverters.IsCollectionEmpty}}"/>
+    </StackPanel>
+</UserControl>

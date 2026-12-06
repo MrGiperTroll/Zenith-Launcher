@@ -1,0 +1,85 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ZenithLauncher.ViewModels"
+             xmlns:controls="using:ZenithLauncher.Controls"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Instances.InstanceSettingsTab"
+             x:DataType="vm:EditInstanceViewModel">
+    <ScrollViewer x:Name="SettingsScroll" VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="16" Margin="24,16,24,24">
+            <controls:RamCardControl Title="{l10n:Tr Key=set_memory}"
+                                     Subtitle="{l10n:Tr Key=set_memory_hint}"
+                                     Value="{Binding RamMb}"
+                                     Minimum="512"
+                                     Maximum="{Binding MaxRamMb}"
+                                     TickFrequency="512"/>
+
+            <!-- Resolution & Display Card -->
+            <Border Classes="settingsCard">
+                <StackPanel Spacing="14">
+                    <StackPanel Spacing="3">
+                        <TextBlock FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Text="{l10n:Tr Key=set_window_resolution}"/>
+                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Text="{l10n:Tr Key=ei_window_resolution_hint}"/>
+                    </StackPanel>
+                    <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                    <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                        <StackPanel Spacing="2">
+                            <TextBlock FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Text="{l10n:Tr Key=set_resolution}"/>
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="{l10n:Tr Key=ei_resolution_hint}"/>
+                        </StackPanel>
+                        <Grid Grid.Column="1" ColumnDefinitions="Auto,72,14,72,14,Auto" VerticalAlignment="Center">
+                            <TextBlock Text="{l10n:Tr Key=res_width_short}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBox Grid.Column="1" Classes="darkInput" Text="{Binding GameWidth}" FontSize="12" Padding="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Height="32"/>
+                            <TextBlock Grid.Column="2" Text="×" FontSize="14" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                            <TextBox Grid.Column="3" Classes="darkInput" Text="{Binding GameHeight}" FontSize="12" Padding="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Height="32"/>
+                            <TextBlock Grid.Column="4" Text="{l10n:Tr Key=res_height_short}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                        </Grid>
+                    </Grid>
+
+                    <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                        <StackPanel Spacing="2">
+                            <TextBlock FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Text="{l10n:Tr Key=set_fullscreen}"/>
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="{l10n:Tr Key=set_fullscreen_hint}"/>
+                        </StackPanel>
+                        <ToggleSwitch Grid.Column="1" IsChecked="{Binding IsFullscreen}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Java Runtime Card -->
+            <Border Classes="settingsCard">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="{Binding JavaCardTitle}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
+                        <TextBox Grid.Column="0" Classes="darkInput" Text="{Binding EffectiveJavaPath, Mode=TwoWay}" PlaceholderText="{Binding JavaPlaceholderPath}" FontSize="12" Height="34"/>
+                        <Button Grid.Column="1" Classes="subBtn" Content="{l10n:Tr Key=btn_browse}" Command="{Binding PickCustomJavaCommand}" Padding="14,0" Height="34" FontSize="12" FontWeight="SemiBold"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- JVM Arguments Card -->
+            <Border Classes="settingsCard">
+                <StackPanel Spacing="10">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Spacing="2">
+                            <TextBlock FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Text="{l10n:Tr Key=set_jvmargs}"/>
+                            <TextBlock FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Text="{l10n:Tr Key=set_jvmargs_hint}"/>
+                        </StackPanel>
+                        <Button Grid.Column="1" Classes="subBtn" Content="{l10n:Tr Key=btn_reset}" Command="{Binding ResetJvmArgsCommand}" IsVisible="{Binding CanResetJvmArgs}" FontSize="12" FontWeight="SemiBold" Height="32" Padding="12,0" VerticalAlignment="Center"/>
+                    </Grid>
+                    <TextBox Classes="darkInput" Text="{Binding JvmArgs}" PlaceholderText="-XX:+UseG1GC ..." Padding="10,6" FontSize="12" Height="34"/>
+                    <Border Background="{DynamicResource DangerBgBrush}" BorderBrush="{DynamicResource DangerBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10" IsVisible="{Binding HasJvmArgsWarning}">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="{l10n:Tr Key=jvm_warn_title}" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource DangerBrush}"/>
+                                <TextBlock Text="{Binding JvmArgsWarningMessage}" FontSize="11" Foreground="{DynamicResource DangerLightBrush}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <Button Grid.Column="1" Classes="dangerBtn" Content="{l10n:Tr Key=btn_clean_jvm_flags}" Command="{Binding CleanIncompatibleJvmArgsCommand}" FontSize="12" FontWeight="SemiBold" Height="32" Padding="12,0" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

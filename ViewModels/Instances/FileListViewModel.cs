@@ -1,0 +1,352 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Input;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using ZenithLauncher.Models;
+using ZenithLauncher.Services;
+using ZenithLauncher.Services.Plugins;
+
+namespace ZenithLauncher.ViewModels;
+
+public enum ContentSortMode
+{
+    EnabledFirst,
+    Name,
+    Modified
+}
+
+/// <summary>
+/// Core file-list coordinator for instance content directories: asynchronous
+/// folder scanning, Modrinth metadata enrichment, debounced search, and sorting.
+/// </summary>
+public partial class FileListViewModel : ObservableObject, IDisposable
+{
+    private readonly string _folder;
+    private readonly bool _supportsDisable;
+    private readonly bool _worldTarget;
+    private readonly string[] _allowedExtensions;
+    private readonly Action<string> _reportError;
+    private readonly InstanceFileKind _kind;
+    private readonly string _instancePath;
+    private List<InstanceFileEntry> _all = new();
+    private CancellationTokenSource? _filterCts;
+    private int _refreshToken;
+
+    /// <summary>Called when a double-clicked entry should open the full project details page.</summary>
+    public Action<InstanceFileEntry, InstanceFileKind>? OpenProjectDetails { get; set; }
+
+    public string Title { get; }
+    public string EmptyHint { get; }
+    public bool SupportsDisable => _supportsDisable;
+
+    public ObservableCollection<PluginInstanceActionItem> PluginToolbarActions { get; } = new();
+    public bool HasPluginToolbarActions => PluginToolbarActions.Count > 0;
+
+    public void RefreshPluginToolbarActions(IEnumerable<PluginInstanceActionItem> items)
+    {
+        PluginToolbarActions.Clear();
+        foreach (var item in items)
+            PluginToolbarActions.Add(item);
+        OnPropertyChanged(nameof(HasPluginToolbarActions));
+    }
+
+    /// <summary>True when dropping a folder is meaningful for this section (worlds, resource packs, shader packs).</summary>
+    public bool AcceptsFolders =>
+        _worldTarget || _kind is InstanceFileKind.ResourcePack or InstanceFileKind.ShaderPack;
+
+    public ObservableCollection<string> SortOptions { get; } = new()
+    {
+        "Name",
+        "Enabled first",
+        "Last modified"
+    };
+
+    [ObservableProperty]
+    private string _selectedSortOption = "Name";
+
+    partial void OnSelectedSortOptionChanged(string value) => ApplyFilter();
+
+    [RelayCommand]
+    private void SelectSort(string? option)
+    {
+        if (!string.IsNullOrWhiteSpace(option))
+            SelectedSortOption = option;
+    }
+
+    [RelayCommand]
+    private void ClearSearch() => SearchQuery = string.Empty;
+
+    [ObservableProperty]
+    private string _searchQuery = "";
+
+    partial void OnSearchQueryChanged(string value)
+    {
+        _filterCts?.Cancel();
+        _filterCts?.Dispose();
+        _filterCts = new CancellationTokenSource();
+        var token = _filterCts.Token;
+        _ = DebouncedFilterAsync(token);
+    }
+
+    private async Task DebouncedFilterAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(300, token);
+            if (token.IsCancellationRequested) return;
+            ApplyFilter();
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    [ObservableProperty]
+    private bool _isDragOver;
+
+    [ObservableProperty]
+    private bool _isDragInvalid;
+
+    public ObservableCollection<InstanceFileEntry> Entries { get; } = new();
+
+    [ObservableProperty]
+    private InstanceFileEntry? _selectedEntry;
+
+    public bool IsDetailsOpen => SelectedEntry != null;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPrimaryAction))]
+    private string _primaryActionText = string.Empty;
+
+    [ObservableProperty]
+    private ICommand? _primaryActionCommand;
+
+    [ObservableProperty]
+    private object? _primaryActionCommandParameter;
+
+    public bool HasPrimaryAction => !string.IsNullOrWhiteSpace(PrimaryActionText);
+
+    partial void OnSelectedEntryChanged(InstanceFileEntry? value)
+    {
+        OnPropertyChanged(nameof(IsDetailsOpen));
+    }
+
+    [ObservableProperty]
+    private string _countLabel = "0 items";
+
+    public FileListViewModel(string title, string folder, bool supportsDisable, string emptyHint,
+        Action<string> reportError, string[]? allowedExtensions = null, bool worldTarget = false,
+        InstanceFileKind kind = InstanceFileKind.Generic, string instancePath = "")
+    {
+        Title = title;
+        _folder = folder;
+        _supportsDisable = supportsDisable;
+        _worldTarget = worldTarget;
+        EmptyHint = emptyHint;
+        _reportError = reportError;
+        _kind = kind;
+        _instancePath = instancePath;
+        _allowedExtensions = allowedExtensions ?? new[] { ".jar", ".zip", ".rar", ".7z" };
+    }
+
+    public bool IsGalleryMode => _kind == InstanceFileKind.Screenshot;
+
+    public bool SupportsBackup => _kind == InstanceFileKind.World;
+
+    public void Refresh() => _ = RefreshAsync();
+
+    [RelayCommand]
+    private void RefreshList()
+    {
+        Refresh();
+    }
+
+    /// <summary>
+    /// Re-reads the folder on a background thread so heavy metadata/zip reads
+    /// never block the UI thread when switching tabs.
+    /// </summary>
+    public async Task RefreshAsync()
+    {
+        var token = ++_refreshToken;
+        var entries = await Task.Run(ReadEntries);
+        if (token != _refreshToken) return;
+        if (_all.Count == entries.Count && _all.Count > 0 &&
+            _all.Select(x => x.FullPath).SequenceEqual(entries.Select(x => x.FullPath)) &&
+            _all.Select(x => x.IsEnabled).SequenceEqual(entries.Select(x => x.IsEnabled)))
+        {
+            return;
+        }
+        _all = entries;
+        ApplyFilter();
+    }
+
+    private List<InstanceFileEntry> ReadEntries()
+    {
+        var entries = new List<InstanceFileEntry>();
+        if (!Directory.Exists(_folder)) return entries;
+
+        try
+        {
+            var installedMap = LoadInstalledMap();
+            foreach (var f in Directory.GetFiles(_folder))
+            {
+                var isDisabled = Path.GetExtension(f).Equals(".disabled", StringComparison.OrdinalIgnoreCase);
+                var effectivePath = isDisabled ? f[..^9] : f;
+                var effectiveExt = Path.GetExtension(effectivePath);
+                // Filter to only valid formats for this section (prevents .png sidecars showing as shaders etc.)
+                if (_allowedExtensions.Length > 0 && !_allowedExtensions.Contains(effectiveExt, StringComparer.OrdinalIgnoreCase))
+                    continue;
+
+                var entry = new InstanceFileEntry
+                {
+                    Name = Path.GetFileName(f),
+                    FullPath = f,
+                    IsDirectory = false,
+                    IsEnabled = !isDisabled,
+                    ModifiedAt = SafeModified(f)
+                };
+                Enrich(entry, installedMap);
+                entries.Add(entry);
+            }
+            foreach (var d in Directory.GetDirectories(_folder))
+            {
+                var disabled = d.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase);
+                var entry = new InstanceFileEntry
+                {
+                    Name = Path.GetFileName(d),
+                    FullPath = d,
+                    IsDirectory = true,
+                    IsEnabled = !disabled,
+                    ModifiedAt = SafeModified(d)
+                };
+                Enrich(entry, installedMap);
+                entries.Add(entry);
+            }
+        }
+        catch (Exception ex)
+        {
+            _reportError($"Unable to read '{_folder}': {ex.Message}");
+        }
+        return entries;
+    }
+
+    private void Enrich(InstanceFileEntry entry, Dictionary<string, string>? installedMap = null)
+    {
+        if (_kind == InstanceFileKind.Generic) return;
+        entry.Kind = _kind;
+        entry.Title = entry.IsDirectory
+            ? entry.Name.TrimEnd(Path.DirectorySeparatorChar)
+            : Path.GetFileNameWithoutExtension(entry.Name);
+        if (_kind == InstanceFileKind.Screenshot) entry.Title = entry.Name;
+        try
+        {
+            ContentMetadataReader.Enrich(entry);
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Error($"Failed to read metadata for '{entry.FullPath}'", ex);
+        }
+
+        // Look up Modrinth project ID from the installed registry
+        if (!entry.IsDirectory && !string.IsNullOrEmpty(_instancePath))
+        {
+            var map = installedMap ?? LoadInstalledMap();
+            foreach (var kvp in map)
+            {
+                if (string.Equals(kvp.Value, entry.Name, StringComparison.OrdinalIgnoreCase))
+                {
+                    entry.ModrinthProjectId = kvp.Key;
+                    break;
+                }
+            }
+        }
+    }
+
+    private Dictionary<string, string> LoadInstalledMap()
+    {
+        if (string.IsNullOrEmpty(_instancePath)) return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(_instancePath)))[..12];
+        var path = Path.Combine(ZenithPaths.AppDataDir, "cache", "installed", $"{hash}.json");
+        if (!File.Exists(path)) return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var raw = JsonSerializer.Deserialize(File.ReadAllText(path), LauncherJsonContext.Default.DictionaryStringString);
+            return raw != null ? new Dictionary<string, string>(raw, StringComparer.OrdinalIgnoreCase) : new(StringComparer.OrdinalIgnoreCase);
+        }
+        catch { return new(StringComparer.OrdinalIgnoreCase); }
+    }
+
+    private string FindProjectIdByFileName(string fileName)
+    {
+        var map = LoadInstalledMap();
+        foreach (var kvp in map)
+        {
+            if (string.Equals(kvp.Value, fileName, StringComparison.OrdinalIgnoreCase))
+                return kvp.Key;
+            // Also check without .disabled extension
+            if (fileName.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(kvp.Value, fileName[..^9], StringComparison.OrdinalIgnoreCase))
+                return kvp.Key;
+        }
+        return "";
+    }
+
+    private static DateTime SafeModified(string path)
+    {
+        try { return File.GetLastWriteTime(path); }
+        catch { return DateTime.MinValue; }
+    }
+
+    private void ApplyFilter()
+    {
+        IEnumerable<InstanceFileEntry> items = _all;
+
+        var q = SearchQuery?.Trim();
+        if (!string.IsNullOrWhiteSpace(q))
+        {
+            var ql = q.ToLowerInvariant();
+            items = items.Where(e => e.Name.ToLowerInvariant().Contains(ql));
+        }
+
+        items = SelectedSortOption switch
+        {
+            "Last modified" => items.OrderByDescending(e => e.ModifiedAt).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase),
+            "Name" => items.OrderBy(e => e.Name, StringComparer.OrdinalIgnoreCase),
+            _ => items.OrderByDescending(e => e.IsEnabled).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+        };
+
+        Entries.Clear();
+        foreach (var e in items)
+            Entries.Add(e);
+
+        CountLabel = string.Format(L10n.T("fl_items"), Entries.Count);
+    }
+
+    public void Dispose()
+    {
+        try { _filterCts?.Cancel(); _filterCts?.Dispose(); } catch { }
+        _filterCts = null;
+        OpenProjectDetails = null;
+
+        foreach (var entry in _all)
+        {
+            entry.Dispose();
+        }
+        _all.Clear();
+
+        foreach (var entry in Entries)
+        {
+            entry.Dispose();
+        }
+        Entries.Clear();
+        SelectedEntry = null;
+        CurrentLightboxEntry = null;
+        try { LightboxImage?.Dispose(); } catch { }
+        LightboxImage = null;
+    }
+}

@@ -1,0 +1,84 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ZenithLauncher.ViewModels"
+             xmlns:converters="using:ZenithLauncher.Converters"
+             xmlns:models="using:ZenithLauncher.Models"
+             xmlns:instances="using:ZenithLauncher.Views.Instances"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Instances.InstanceServersTab"
+             x:DataType="vm:EditInstanceViewModel">
+    <Grid RowDefinitions="Auto,*" Margin="16">
+        <!-- Top bar: count + Add Server button -->
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+            <Panel/>
+            <Button Grid.Column="1" Classes="primaryBtn" Content="{l10n:Tr Key=sv_add_server}"
+                    Command="{Binding OpenAddServerDialogCommand}" FontSize="12" FontWeight="Bold" Height="32" Padding="14,0"/>
+        </Grid>
+
+        <!-- Servers List -->
+        <Border Grid.Row="1" Background="Transparent">
+            <Grid>
+                <ListBox x:Name="ServersList" Classes="plainVirtualList" ItemsSource="{Binding Servers}" Padding="0,0,4,0" ScrollViewer.VerticalScrollBarVisibility="Visible">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="models:InstanceFileEntry">
+                            <Border Classes="eiRowCard">
+                                <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                                    <!-- Server Icon -->
+                                    <Border Grid.Column="0" Width="44" Height="44" CornerRadius="8" ClipToBounds="True"
+                                            Background="{DynamicResource IconChipBrush}" VerticalAlignment="Center">
+                                        <Panel>
+                                            <Image Source="{Binding PreviewBytes, Converter={x:Static converters:BytesToBitmapConverter.Instance}}"
+                                                   Stretch="Uniform" Width="38" Height="38" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   IsVisible="{Binding HasPreview}"/>
+                                            <Path Data="M4 1H20C21.1 1 22 1.9 22 3V6C22 7.1 21.1 8 20 8H4C2.9 8 2 7.1 2 6V3C2 1.9 2.9 1 4 1ZM4 10H20C21.1 10 22 10.9 22 12V15C22 16.1 21.1 17 20 17H4C2.9 17 2 16.1 2 15V12C2 10.9 2.9 10 4 10ZM6 3V6H8V3H6ZM6 12V15H8V12H6Z"
+                                                  Width="20" Height="20" Stretch="Uniform" Fill="{DynamicResource TextPlaceholderBrush}"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasPreview}"/>
+                                        </Panel>
+                                    </Border>
+
+                                    <!-- Server Title, IP, MOTD -->
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2" Margin="12,0,16,0">
+                                        <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="Bold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding Subtitle}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"
+                                                   TextTrimming="CharacterEllipsis" IsVisible="{Binding Subtitle, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}"/>
+                                        <TextBlock Text="{Binding Description}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap"
+                                                   IsVisible="{Binding Description, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}"/>
+                                    </StackPanel>
+
+                                    <!-- Player count / Ping -->
+                                    <TextBlock Grid.Column="2" Text="{Binding Meta}" FontSize="11" Foreground="{DynamicResource TextCaptionBrush}"
+                                               VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" Margin="0,0,16,0"
+                                               IsVisible="{Binding Meta, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}"/>
+
+                                    <!-- Actions: Play Button + Delete Button -->
+                                    <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <!-- Play Button -->
+                                        <Button Classes="worldPlayBtn"
+                                                Command="{Binding $parent[instances:InstanceServersTab].((vm:EditInstanceViewModel)DataContext).LaunchServerCommand}"
+                                                CommandParameter="{Binding}">
+                                            <TextBlock Text="{l10n:Tr Key=btn_play}" FontWeight="Bold" FontSize="12" Foreground="{DynamicResource OnAccentBrush}"/>
+                                        </Button>
+
+                                        <!-- Delete Button -->
+                                        <Button Classes="rowDelBtn"
+                                                Command="{Binding $parent[instances:InstanceServersTab].((vm:EditInstanceViewModel)DataContext).RequestDeleteServerCommand}"
+                                                CommandParameter="{Binding}"
+                                                ToolTip.Tip="{l10n:Tr Key=btn_delete}">
+                                            <PathIcon Data="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"
+                                                      Width="13" Height="13"/>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <TextBlock Text="{l10n:Tr Key=sv_nodat}" TextWrapping="Wrap" Foreground="{DynamicResource TextPlaceholderBrush}" FontSize="12"
+                           Margin="12,24" HorizontalAlignment="Center" VerticalAlignment="Center"
+                           IsVisible="{Binding Servers.Count, Converter={x:Static converters:EditInstanceWindowConverters.IsZero}}"/>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

@@ -1,0 +1,251 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using ZenithLauncher.Models;
+using ZenithLauncher.Services;
+
+namespace ZenithLauncher.ViewModels;
+
+/// <summary>
+/// Two-step Create Profile wizard coordinator: profile identity/validation,
+/// step navigation, default RAM setup, and profile creation persistence.
+/// </summary>
+public partial class CreateProfileViewModel : ObservableObject, IDisposable
+{
+    private readonly IInstanceService _instanceService;
+    private readonly ModLoaderService _modLoaderService;
+    private readonly Func<int>? _getDefaultRamMb;
+
+    [ObservableProperty] private int _currentStep = 1;
+    public bool IsStep1 => CurrentStep == 1;
+    public bool IsStep2 => CurrentStep == 2;
+    public string StepTitle => CurrentStep switch { 1 => "Information", 2 => "Game Version", _ => "" };
+
+    [ObservableProperty] private string _profileName = "My Minecraft Profile";
+    [ObservableProperty] private string _selectedVersion = "";
+    [ObservableProperty] private string _selectedLoader = "Vanilla";
+    [ObservableProperty] private string _selectedLoaderBuild = "";
+    [ObservableProperty] private string _loaderError = "";
+    [ObservableProperty] private bool _loaderErrorVisible;
+    [ObservableProperty] private bool _isLoadingLoaders;
+
+    public bool CanCreate => !string.IsNullOrWhiteSpace(SelectedVersion) && !IsNameDuplicate && !IsNameInvalid && (SelectedLoader == "Vanilla" || !string.IsNullOrWhiteSpace(SelectedLoaderBuild));
+    public bool CanNextStep1 => !string.IsNullOrWhiteSpace(ProfileName) && !IsNameDuplicate && !IsNameInvalid;
+    public bool CanNextStep2 => !string.IsNullOrWhiteSpace(SelectedVersion);
+    public bool IsLoaderTypesVisible => true;
+    public bool IsLoaderBuildsVisible => SelectedLoader != "Vanilla";
+    public bool CanSwapLoader => false;
+
+    public bool IsNameInvalid
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(ProfileName)) return true;
+            return ProfileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0;
+        }
+    }
+
+    public bool IsNameDuplicate
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(ProfileName)) return false;
+            return _instanceService.GetInstances().Any(i => i.Name.Equals(ProfileName.Trim(), StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    public event Action<InstanceModel>? ProfileCreated;
+    public event Action? RequestClose;
+
+    public CreateProfileViewModel(IInstanceService instanceService, ModLoaderService modLoaderService,
+        bool flatVersionList = false, bool showReleases = true, bool showSnapshots = false,
+        bool showBetas = false, bool showAlphas = false,
+        Func<int>? getDefaultRamMb = null)
+    {
+        _instanceService = instanceService;
+        _modLoaderService = modLoaderService;
+        _useFlatVersionList = flatVersionList;
+        _showReleases = showReleases;
+        _showSnapshots = showSnapshots;
+        _showBetas = showBetas;
+        _showAlphas = showAlphas;
+        _getDefaultRamMb = getDefaultRamMb;
+        if (_getDefaultRamMb != null)
+        {
+            var defRam = _getDefaultRamMb();
+            if (defRam > 0) SelectedRamMb = defRam;
+        }
+        ProfileName = GenerateUniqueProfileName();
+        // Seed synchronously so the ComboBox has "Vanilla" at binding time and
+        // renders it preselected on first open instead of an empty box.
+        foreach (var l in _modLoaderService.GetSupportedLoaders(""))
+            if (!AvailableLoaders.Contains(l)) AvailableLoaders.Add(l);
+        _ = LoadVersionsAsync();
+        _ = InitializeLoadersAsync();
+        LoadIcons();
+        InitializeResolutions();
+        InitializeJavaOptions();
+        try
+        {
+            var physMb = (int)(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (1024 * 1024));
+            if (physMb > 4096) MaxRamMb = physMb;
+        }
+        catch { }
+    }
+
+    [RelayCommand]
+    public void GoToStep(string stepStr)
+    {
+        if (int.TryParse(stepStr, out var s))
+        {
+            if (s == 1 && CurrentStep == 2)
+                CurrentStep = 1;
+            else if (s == 2 && CurrentStep == 1 && CanNextStep1)
+                CurrentStep = 2;
+        }
+    }
+
+    private string GenerateUniqueProfileName()
+    {
+        const string baseName = "My Minecraft Profile";
+        var instances = _instanceService.GetInstances().ToList();
+        if (!instances.Any(i => i.Name.Equals(baseName, StringComparison.OrdinalIgnoreCase)))
+            return baseName;
+        for (var n = 1; ; n++)
+        {
+            var candidate = $"{baseName} {n}";
+            if (!instances.Any(i => i.Name.Equals(candidate, StringComparison.OrdinalIgnoreCase)))
+                return candidate;
+        }
+    }
+
+    partial void OnCurrentStepChanged(int value)
+    {
+        OnPropertyChanged(nameof(IsStep1));
+        OnPropertyChanged(nameof(IsStep2));
+        OnPropertyChanged(nameof(StepTitle));
+    }
+
+    partial void OnProfileNameChanged(string value)
+    {
+        OnPropertyChanged(nameof(CanCreate));
+        OnPropertyChanged(nameof(CanNextStep1));
+        OnPropertyChanged(nameof(IsNameDuplicate));
+    }
+
+    partial void OnSelectedVersionChanged(string value)
+    {
+        OnPropertyChanged(nameof(CanCreate));
+        OnPropertyChanged(nameof(CanNextStep2));
+        InitializeJavaOptions();
+        // The loader list is static (every loader is always selectable) - it must NOT
+        // be rebuilt here: rebuilding reset the ComboBox selection and visually
+        // collapsed/blocked the loader dropdown whenever the user clicked a version.
+        _ = UpdateLoaderBuildsAsync();
+    }
+
+    partial void OnSelectedLoaderChanged(string value)
+    {
+        _ = UpdateLoaderBuildsAsync();
+        _ = RefreshLoaderGameFilterAsync();
+        OnPropertyChanged(nameof(CanSwapLoader));
+        OnPropertyChanged(nameof(CanCreate));
+        OnPropertyChanged(nameof(IsLoaderBuildsVisible));
+    }
+
+    partial void OnSelectedLoaderBuildChanged(string value) => OnPropertyChanged(nameof(CanCreate));
+
+    [RelayCommand]
+    private void NextStep()
+    {
+        if (CurrentStep == 1 && !CanNextStep1) return;
+        if (CurrentStep < 2) CurrentStep++;
+    }
+
+    [RelayCommand]
+    private void PreviousStep()
+    {
+        if (CurrentStep > 1) CurrentStep--;
+    }
+
+    public void RefreshDefaultRam(int? explicitRam = null)
+    {
+        var ram = explicitRam ?? _getDefaultRamMb?.Invoke();
+        if (ram.HasValue && ram.Value > 0)
+        {
+            SelectedRamMb = ram.Value;
+        }
+    }
+
+    [RelayCommand]
+    private void ResetWizard()
+    {
+        ProfileName = GenerateUniqueProfileName();
+        SelectedVersion = AvailableVersions.FirstOrDefault() ?? "";
+        SelectedLoader = "Vanilla";
+        SelectedIconOption = null;
+        IconPreview = null;
+        IconPath = "";
+        _pickedIconPath = null;
+        VersionSearchQuery = "";
+        CurrentStep = 1;
+        RefreshDefaultRam();
+    }
+
+    private static void ParseResolution(string res, out int width, out int height)
+    {
+        width = 1280;
+        height = 720;
+        var m = Regex.Match(res, @"^(\d+)x(\d+)");
+        if (m.Success && int.TryParse(m.Groups[1].Value, out var w) && int.TryParse(m.Groups[2].Value, out var h))
+        {
+            width = w;
+            height = h;
+        }
+    }
+
+    [RelayCommand]
+    private void Cancel() => RequestClose?.Invoke();
+
+    [RelayCommand]
+    private async Task CreateAsync()
+    {
+        if (string.IsNullOrWhiteSpace(SelectedVersion)) return;
+        var name = ProfileName.Trim();
+        if (string.IsNullOrWhiteSpace(name)) name = "My Minecraft Profile";
+        var inst = await _instanceService.CreateInstanceAsync(name, SelectedVersion, SelectedLoader, SelectedLoaderBuild);
+        if (inst != null)
+        {
+            inst.RamMb = SelectedRamMb;
+            inst.MaxMemoryMb = SelectedRamMb;
+            ParseResolution(SelectedResolution, out var w, out var h);
+            inst.GameWidth = w;
+            inst.GameHeight = h;
+            inst.IsFullscreen = IsFullscreen;
+            inst.JavaMode = SelectedJavaMode;
+            if (SelectedJavaMode == "Custom" && !string.IsNullOrWhiteSpace(EffectiveJavaPath))
+                inst.CustomJavaPath = EffectiveJavaPath;
+
+            if (!string.IsNullOrEmpty(_pickedIconPath) && File.Exists(_pickedIconPath))
+            {
+                var dest = Path.Combine(inst.Path, $"icon{Path.GetExtension(_pickedIconPath)}");
+                try { File.Copy(_pickedIconPath, dest, true); inst.IconPath = dest; } catch { }
+            }
+            await _instanceService.SaveInstanceAsync(inst);
+            ProfileCreated?.Invoke(inst);
+        }
+    }
+
+    public void Dispose()
+    {
+        try { IconPreview?.Dispose(); } catch { }
+        IconPreview = null;
+        AvailableIcons.Clear();
+        _cachedVersions.Clear();
+    }
+}

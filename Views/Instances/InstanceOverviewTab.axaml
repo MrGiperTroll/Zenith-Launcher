@@ -1,0 +1,102 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ZenithLauncher.ViewModels"
+             xmlns:converters="using:ZenithLauncher.Converters"
+             xmlns:controls="using:ZenithLauncher.Controls"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             xmlns:plugins="using:ZenithLauncher.Services.Plugins"
+             x:Class="ZenithLauncher.Views.Instances.InstanceOverviewTab"
+             x:DataType="vm:EditInstanceViewModel">
+    <ScrollViewer x:Name="OverviewScroll" VerticalScrollBarVisibility="Auto"
+                  controls:SnowCollider.PageKey="EditInstance:Overview" controls:SnowCollider.IsPageScope="True">
+        <StackPanel Spacing="16" Margin="14,10,14,24">
+            <!-- Instance Hero Card -->
+            <Border Classes="zenSection" controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="ei_hero_card">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" VerticalAlignment="Center">
+                    <!-- Instance Icon (Clickable, no border) -->
+                    <Button Command="{Binding ChangeIconCommand}" Cursor="Hand" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="16" ToolTip.Tip="{l10n:Tr Key=mi_change_icon}">
+                        <Border Width="72" Height="72" CornerRadius="16" ClipToBounds="True" Background="{DynamicResource ChipBrush}" BorderThickness="0">
+                            <Panel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Path IsVisible="{Binding !Instance.HasCustomIcon}"
+                                      Data="{StaticResource ZenithLogoGeometry}"
+                                      Fill="{DynamicResource AccentBrush}"
+                                      Stretch="Uniform"
+                                      Width="42" Height="42"
+                                      Margin="0,3.5,0,0"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <Image IsVisible="{Binding Instance.HasCustomIcon}"
+                                       Source="{Binding Instance.IconPath, Converter={x:Static converters:IconPathToBitmapConverter.Instance}}"
+                                       Stretch="UniformToFill"
+                                       Width="72" Height="72"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Panel>
+                        </Border>
+                    </Button>
+
+                    <!-- Instance Details -->
+                    <StackPanel Grid.Column="1" Margin="16,0,16,0" VerticalAlignment="Center" Spacing="6">
+                        <TextBox Classes="titleInput heroName"
+                                 Text="{Binding Instance.Name, Mode=TwoWay}"
+                                 VerticalAlignment="Center" VerticalContentAlignment="Center"
+                                 HorizontalAlignment="Left"
+                                 Padding="0" Margin="0"
+                                 MinWidth="80" MaxWidth="380"
+                                 SelectionBrush="{DynamicResource AccentBrush}"
+                                 SelectionForegroundBrush="{DynamicResource OnAccentBrush}"
+                                 DoubleTapped="OnTitleDoubleTapped"
+                                 LostFocus="OnInstanceNameLostFocus"
+                                 ToolTip.Tip="{l10n:Tr Key=tip_double_click_rename}"/>
+                        <TextBlock Text="{Binding Instance.DisplayVersion}" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" HorizontalAlignment="Left"/>
+                    </StackPanel>
+
+                    <!-- Actions Toolbar -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button Classes="primaryBtn" Command="{Binding LaunchCommand}" IsEnabled="{Binding CanLaunch}" Content="{l10n:Tr Key=btn_launch}" Height="34" Padding="16,0" FontSize="12.5" VerticalAlignment="Center"/>
+                        <Button Classes="subBtn" Command="{Binding OpenInstanceFolderCommand}" Content="{l10n:Tr Key=btn_open_folder}" Height="34" Padding="14,0" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" ToolTip.Tip="{l10n:Tr Key=btn_open_folder}"/>
+                        <ItemsControl ItemsSource="{Binding PluginOverviewActions}" IsVisible="{Binding HasPluginOverviewActions}" VerticalAlignment="Center">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" Spacing="8"/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="plugins:PluginInstanceActionItem">
+                                    <Button Classes="subBtn" Content="{Binding Title}" Command="{Binding ExecuteCommand}"
+                                            Height="34" Padding="14,0" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Statistics Section: directly underneath hero card without redundant header -->
+            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="12">
+                <!-- Playtime -->
+                <Border Grid.Column="0" Background="Transparent" Padding="16,12">
+                    <StackPanel Spacing="4">
+                        <TextBlock Classes="caption" Text="{l10n:Tr Key=stat_playtime}" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding Instance.PlaytimeDisplay}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Last Played -->
+                <Border Grid.Column="1" Background="Transparent" Padding="16,12">
+                    <StackPanel Spacing="4">
+                        <TextBlock Classes="caption" Text="{l10n:Tr Key=stat_last_played}" FontWeight="SemiBold"/>
+                        <TextBlock Classes="rowTitle" Text="{Binding Instance.LastPlayedDisplay}"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Created At -->
+                <Border Grid.Column="2" Background="Transparent" Padding="16,12">
+                    <StackPanel Spacing="4">
+                        <TextBlock Classes="caption" Text="{l10n:Tr Key=stat_created}" FontWeight="SemiBold"/>
+                        <TextBlock Classes="rowTitle" Text="{Binding Instance.CreatedAtDisplay}"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

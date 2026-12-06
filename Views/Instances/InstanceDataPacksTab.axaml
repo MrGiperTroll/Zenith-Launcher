@@ -1,0 +1,149 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ZenithLauncher.ViewModels"
+             xmlns:converters="using:ZenithLauncher.Converters"
+             xmlns:models="using:ZenithLauncher.Models"
+             xmlns:instances="using:ZenithLauncher.Views.Instances"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Instances.InstanceDataPacksTab"
+             x:DataType="vm:EditInstanceViewModel">
+    <Grid RowDefinitions="Auto,*,Auto" Margin="16">
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="10" Margin="0,0,0,10" VerticalAlignment="Center">
+            <Button Grid.Column="0" x:Name="DataPackWorldDropdownBtn" Classes="filterDropdownBtn" HorizontalAlignment="Stretch" VerticalAlignment="Center">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                    <Border Grid.Column="0" Width="22" Height="22" CornerRadius="5" Background="{DynamicResource IconChipBrush}" ClipToBounds="True" VerticalAlignment="Center">
+                        <Panel>
+                            <Image Source="{Binding SelectedWorldEntry.PreviewBytes, Converter={x:Static converters:BytesToBitmapConverter.Instance}}"
+                                   Stretch="UniformToFill" Width="22" Height="22"
+                                   IsVisible="{Binding SelectedWorldEntry.HasPreview, FallbackValue=False}"/>
+                            <PathIcon Data="M12 2A10 10 0 1 0 22 12 10 10 0 0 0 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"
+                                      Width="12" Height="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"
+                                      IsVisible="{Binding !SelectedWorldEntry.HasPreview, FallbackValue=True}"/>
+                        </Panel>
+                    </Border>
+                    <Panel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding SelectedWorldEntry.Title, FallbackValue=''}" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"
+                                   IsVisible="{Binding SelectedWorldEntry, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                        <TextBlock Text="{l10n:Tr Key=w_select_world}" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis"
+                                   IsVisible="{Binding SelectedWorldEntry, Converter={x:Static ObjectConverters.IsNull}}"/>
+                    </Panel>
+                    <PathIcon Grid.Column="2" Data="M7 10l5 5 5-5z" Width="10" Height="10"
+                              Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                </Grid>
+                <Button.Flyout>
+                    <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard">
+                        <Flyout.FlyoutPresenterTheme>
+                            <ControlTheme TargetType="FlyoutPresenter" BasedOn="{StaticResource {x:Type FlyoutPresenter}}">
+                                <Setter Property="Padding" Value="0"/>
+                                <Setter Property="Background" Value="{DynamicResource CardBrush}"/>
+                                <Setter Property="BorderBrush" Value="{DynamicResource BorderDarkBrush}"/>
+                                <Setter Property="BorderThickness" Value="1"/>
+                                <Setter Property="CornerRadius" Value="8"/>
+                                <Setter Property="ClipToBounds" Value="True"/>
+                            </ControlTheme>
+                        </Flyout.FlyoutPresenterTheme>
+                        <Border Width="340" MaxHeight="320" Background="{DynamicResource CardBrush}" Padding="4">
+                            <Panel>
+                                <TextBlock Text="{l10n:Tr Key=w_no_worlds}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"
+                                           TextWrapping="Wrap" TextAlignment="Center" Margin="14,16"
+                                           IsVisible="{Binding HasNoWorlds}"/>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" IsVisible="{Binding !HasNoWorlds}">
+                                    <ItemsControl ItemsSource="{Binding AvailableWorldEntries}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="models:InstanceFileEntry">
+                                                <Button Classes="flyoutOptionBtn" Click="OnDataPackWorldOptionClicked"
+                                                        Padding="8,7" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                                    <Classes.selected>
+                                                        <MultiBinding Converter="{x:Static converters:EditInstanceWindowConverters.AreStringsEqual}">
+                                                            <Binding Path="Name"/>
+                                                            <Binding Path="$parent[instances:InstanceDataPacksTab].((vm:EditInstanceViewModel)DataContext).SelectedWorld"/>
+                                                        </MultiBinding>
+                                                    </Classes.selected>
+                                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" VerticalAlignment="Center">
+                                                        <Border Grid.Column="0" Width="36" Height="36" CornerRadius="7" ClipToBounds="True" Background="{DynamicResource IconChipBrush}">
+                                                            <Panel>
+                                                                <Image Source="{Binding PreviewBytes, Converter={x:Static converters:BytesToBitmapConverter.Instance}}"
+                                                                       Stretch="UniformToFill" Width="36" Height="36" IsVisible="{Binding HasPreview}"/>
+                                                                <PathIcon Data="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"
+                                                                          Width="16" Height="16" Foreground="{DynamicResource TextMutedBrush}"
+                                                                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                          IsVisible="{Binding !HasPreview}"/>
+                                                            </Panel>
+                                                        </Border>
+                                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                                <TextBlock Text="{Binding RelativeTimeDisplay}" FontSize="10.5" Opacity="0.75"/>
+                                                                <TextBlock Text="{Binding Meta}" FontSize="10.5" Opacity="0.75"
+                                                                           IsVisible="{Binding Meta, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}"/>
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </Panel>
+                        </Border>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button Classes="subBtn" Content="{l10n:Tr Key=btn_open_folder}" Command="{Binding OpenDataPackFolderCommand}" Height="32" Padding="12,0" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" IsEnabled="{Binding SelectedWorld, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}"/>
+                <Button Classes="primaryBtn" Content="{l10n:Tr Key=btn_browse_datapacks}" Command="{Binding OpenContentBrowserCommand}" CommandParameter="Data Packs" Height="32" Padding="14,0" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" IsEnabled="{Binding AvailableWorldEntries.Count, Converter={x:Static converters:EditInstanceWindowConverters.IsNonZero}}"/>
+            </StackPanel>
+        </Grid>
+
+        <Border Grid.Row="1" Background="Transparent" Padding="0">
+            <Grid>
+                <ListBox x:Name="DataPacksList" ItemsSource="{Binding DataPacks}" Background="Transparent" BorderThickness="0" Padding="0,0,4,0"
+                         ScrollViewer.VerticalScrollBarVisibility="Visible" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         IsVisible="{Binding HasDataPacks}">
+                    <ListBox.ItemContainerTheme>
+                        <ControlTheme TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                            <Setter Property="Background" Value="Transparent"/>
+                            <Setter Property="BorderThickness" Value="0"/>
+                            <Setter Property="Padding" Value="0"/>
+                            <Setter Property="Margin" Value="0"/>
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                        </ControlTheme>
+                    </ListBox.ItemContainerTheme>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="models:InstanceFileEntry">
+                            <Border Classes="eiRowCard">
+                                <Grid ColumnDefinitions="52,*,Auto" ColumnSpacing="8">
+                                    <Border Width="44" Height="44" Background="{DynamicResource IconChipBrush}" CornerRadius="8" ClipToBounds="True" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <Panel>
+                                            <Image Source="{Binding PreviewBytes, Converter={x:Static converters:BytesToBitmapConverter.Instance}}" Stretch="UniformToFill" Width="44" Height="44" IsVisible="{Binding HasPreview}"/>
+                                            <Path Data="M14 2H6A2 2 0 0 0 4 4V20A2 2 0 0 0 6 22H18A2 2 0 0 0 20 20V6L14 2Z" Width="20" Height="20" Stretch="Uniform" Fill="{DynamicResource TextPlaceholderBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !HasPreview}"/>
+                                        </Panel>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2" Margin="0,0,8,0">
+                                        <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding ModifiedAt, StringFormat='{}{0:dd.MM.yyyy HH:mm}'}" FontSize="10.5" Foreground="{DynamicResource TextCaptionBrush}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Button Classes="rowActionBtn" Command="{Binding $parent[instances:InstanceDataPacksTab].((vm:EditInstanceViewModel)DataContext).OpenDataPackCommand}" CommandParameter="{Binding}" ToolTip.Tip="{l10n:Tr Key=fl_reveal_tip}" VerticalAlignment="Center">
+                                            <PathIcon Data="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" Width="14" Height="14"/>
+                                        </Button>
+                                        <Button Classes="rowDelBtn" Command="{Binding $parent[instances:InstanceDataPacksTab].((vm:EditInstanceViewModel)DataContext).DeleteDataPackCommand}" CommandParameter="{Binding}" ToolTip.Tip="{l10n:Tr Key=fl_delete}" VerticalAlignment="Center">
+                                            <PathIcon Data="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" Width="13" Height="13"/>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <TextBlock Text="{l10n:Tr Key=w_no_worlds}" Foreground="{DynamicResource TextPlaceholderBrush}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding HasNoWorlds}"/>
+                <TextBlock Text="{l10n:Tr Key=w_pick_hint}" Foreground="{DynamicResource TextPlaceholderBrush}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding HasNoSelectedWorld}"/>
+                <TextBlock Text="{l10n:Tr Key=w_none}" Foreground="{DynamicResource TextPlaceholderBrush}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding HasEmptyDataPacks}"/>
+            </Grid>
+        </Border>
+        <TextBlock Grid.Row="2" Text="{l10n:Tr Key=w_tip}" FontSize="11" Foreground="{DynamicResource TextCaptionBrush}" Margin="2,8,0,0"/>
+    </Grid>
+</UserControl>

@@ -1,0 +1,116 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ZenithLauncher.ViewModels"
+             xmlns:converters="using:ZenithLauncher.Converters"
+             xmlns:instances="using:ZenithLauncher.Views.Instances"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Instances.InstanceLogsTab"
+             x:DataType="vm:EditInstanceViewModel">
+    <Grid RowDefinitions="Auto,Auto,*" Margin="16">
+        <!-- Row 0: Search input & Log source Flyout dropdown -->
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="10" VerticalAlignment="Center" Margin="0,0,0,10">
+            <TextBox Grid.Column="0" Classes="darkInput" Text="{Binding LogSearchQuery, Mode=TwoWay}"
+                     PlaceholderText="{l10n:Tr Key=ph_search_logs}" FontSize="12" Height="36"
+                     HorizontalAlignment="Stretch" VerticalAlignment="Center">
+                <TextBox.InnerLeftContent>
+                    <PathIcon Data="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"
+                              Width="13" Height="13" Foreground="{DynamicResource TextPlaceholderBrush}" Margin="10,0,2,0"/>
+                </TextBox.InnerLeftContent>
+                <TextBox.InnerRightContent>
+                    <Button Command="{Binding ClearLogSearchCommand}"
+                            IsVisible="{Binding LogSearchQuery, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}"
+                            Background="Transparent" BorderThickness="0" Padding="8,0" Cursor="Hand" Content="✕"
+                            Foreground="{DynamicResource TextPlaceholderBrush}"/>
+                </TextBox.InnerRightContent>
+            </TextBox>
+
+            <Button Grid.Column="1" x:Name="LogSourceDropdownBtn" Classes="filterDropdownBtn" MinWidth="136" VerticalAlignment="Center">
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Grid.Column="0" Text="{Binding SelectedLogSource}" FontSize="12" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <PathIcon Grid.Column="1" Data="M7 10l5 5 5-5z" Width="10" Height="10"
+                              Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                </Grid>
+                <Button.Flyout>
+                    <Flyout Placement="BottomEdgeAlignedRight" ShowMode="Standard">
+                        <Flyout.FlyoutPresenterTheme>
+                            <ControlTheme TargetType="FlyoutPresenter" BasedOn="{StaticResource {x:Type FlyoutPresenter}}">
+                                <Setter Property="Padding" Value="0"/>
+                                <Setter Property="Background" Value="{DynamicResource CardBrush}"/>
+                                <Setter Property="BorderBrush" Value="{DynamicResource BorderDarkBrush}"/>
+                                <Setter Property="BorderThickness" Value="1"/>
+                                <Setter Property="CornerRadius" Value="8"/>
+                                <Setter Property="ClipToBounds" Value="True"/>
+                            </ControlTheme>
+                        </Flyout.FlyoutPresenterTheme>
+                        <Border Width="155" Background="{DynamicResource CardBrush}" Padding="2">
+                            <ItemsControl ItemsSource="{Binding LogSources}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="x:String">
+                                        <Button Classes="flyoutOptionBtn" Click="OnLogSourceOptionClicked"
+                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
+                                            <Classes.selected>
+                                                <MultiBinding Converter="{x:Static converters:EditInstanceWindowConverters.AreStringsEqual}">
+                                                    <Binding/>
+                                                    <Binding Path="$parent[instances:InstanceLogsTab].((vm:EditInstanceViewModel)DataContext).SelectedLogSource"/>
+                                                </MultiBinding>
+                                            </Classes.selected>
+                                            <TextBlock Text="{Binding}" FontWeight="SemiBold" FontSize="12"/>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Border>
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+        </Grid>
+
+        <!-- Row 1: Filter chips (All / Error / Warn / Info) + Expand & Copy actions -->
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto" VerticalAlignment="Center" Margin="0,0,0,12">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <PathIcon Data="M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z" Width="14" Height="14"
+                          Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                <Button Classes="chipBtn" Classes.active="{Binding IsFilterAll}" Content="{l10n:Tr Key=cb_tag_all}"
+                        Command="{Binding SelectLogFilterCommand}" CommandParameter="All"/>
+                <Button Classes="chipBtn" Classes.active="{Binding IsFilterError}" Content="{l10n:Tr Key=log_filter_error}"
+                        Command="{Binding SelectLogFilterCommand}" CommandParameter="Error"/>
+                <Button Classes="chipBtn" Classes.active="{Binding IsFilterWarn}" Content="{l10n:Tr Key=log_filter_warn}"
+                        Command="{Binding SelectLogFilterCommand}" CommandParameter="Warn"/>
+                <Button Classes="chipBtn" Classes.active="{Binding IsFilterInfo}" Content="{l10n:Tr Key=log_filter_info}"
+                        Command="{Binding SelectLogFilterCommand}" CommandParameter="Info"/>
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Button Classes="subBtn" Command="{Binding OpenLogFileCommand}" Content="{l10n:Tr Key=fl_open}" Height="32" Padding="12,0" FontSize="12" FontWeight="SemiBold"/>
+                <Button Classes="subBtn" Command="{Binding CopyLogsCommand}" Content="{l10n:Tr Key=btn_copy_logs}" Height="32" Padding="12,0" FontSize="12" FontWeight="SemiBold" ToolTip.Tip="{l10n:Tr Key=btn_copy_logs}"/>
+                <Button Classes="subBtn" Command="{Binding ToggleLogExpandCommand}" Content="{Binding LogExpandText}" Height="32" Padding="12,0" FontSize="12" FontWeight="SemiBold"/>
+            </StackPanel>
+        </Grid>
+
+        <!-- Row 2: Terminal Area (Clean Monospace Container) -->
+        <Border Grid.Row="2" Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderDarkBrush}"
+                BorderThickness="1" CornerRadius="10" ClipToBounds="True" Padding="14,10">
+            <Panel>
+                <TextBox x:Name="LogTextBox" Text="{Binding FilteredLogText, Mode=OneWay}" IsReadOnly="True"
+                         AcceptsReturn="True"
+                         ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         TextWrapping="{Binding LogTextWrapping}"
+                         FontFamily="Consolas, Cascadia Code, Courier New" FontSize="11.5"
+                         Background="Transparent" BorderThickness="0" Padding="0"
+                         Foreground="{DynamicResource TextSoftBrush}"
+                         SelectionBrush="{DynamicResource AccentBrush}"
+                         SelectionForegroundBrush="{DynamicResource OnAccentBrush}"
+                         IsVisible="{Binding LogHasContent}"/>
+
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" IsVisible="{Binding !LogHasContent}">
+                    <TextBlock Text="{l10n:Tr Key=logs_empty_hint}"
+                               FontSize="12.5"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               HorizontalAlignment="Center" TextAlignment="Center"/>
+                </StackPanel>
+            </Panel>
+        </Border>
+    </Grid>
+</UserControl>

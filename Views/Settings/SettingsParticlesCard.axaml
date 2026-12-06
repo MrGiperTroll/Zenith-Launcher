@@ -1,0 +1,379 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:pages="using:ZenithLauncher.ViewModels.Pages"
+             xmlns:controls="using:ZenithLauncher.Controls"
+             xmlns:zenith="using:ZenithLauncher.UI.Animations"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Settings.SettingsParticlesCard"
+             x:DataType="pages:LauncherSettingsViewModel">
+    <!-- Card 2: Background Particles -->
+    <Border Classes="settingsCard" IsVisible="{Binding IsSearchAppearanceVisible}"
+            controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="settings_card_particles">
+        <StackPanel Spacing="14">
+            <Border Background="Transparent" Cursor="Hand"
+                    PointerPressed="OnParticlesDetailsHeaderPointerPressed"
+                    ToolTip.Tip="{l10n:Tr particles_details}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" VerticalAlignment="Center">
+                    <StackPanel Grid.Column="0" Spacing="3" HorizontalAlignment="Left" VerticalAlignment="Center">
+                        <TextBlock Classes="sectionHeaderTitle" Text="{l10n:Tr particles_title}"/>
+                        <TextBlock Classes="sectionHeaderDesc" Text="{l10n:Tr particles_hint}"/>
+                    </StackPanel>
+                    <Panel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,2,0"
+                           IsVisible="{Binding AreParticlesEnabled}">
+                        <Path Data="M 1 1 L 5 5 L 9 1" Width="10" Height="6" Stretch="Uniform"
+                              Classes="expandChevron" Classes.expanded="{Binding IsParticlesDetailsExpanded}"
+                              StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
+                              VerticalAlignment="Center" HorizontalAlignment="Center"
+                              zenith:ZenithMotion.ChevronExpanded="{Binding IsParticlesDetailsExpanded}"/>
+                    </Panel>
+                </Grid>
+            </Border>
+
+            <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+            <!-- Particle Type Selector + Expandable Options (zero outer gap before ExpandOpen) -->
+            <StackPanel Spacing="0">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16" VerticalAlignment="Center">
+                    <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                        <TextBlock Classes="itemTitle" Text="{l10n:Tr particles_mode}"/>
+                        <TextBlock Classes="itemDesc" Text="{l10n:Tr particles_mode_hint}"/>
+                    </StackPanel>
+                    <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button Classes="pillSelectBtn" Classes.active="{Binding IsParticleOff}"
+                                Command="{Binding SelectParticleTypeCommand}" CommandParameter="Off"
+                                Content="{l10n:Tr particles_off}" Margin="0,0,6,4"/>
+                        <Button Classes="pillSelectBtn" Classes.active="{Binding IsParticleSnow}"
+                                Command="{Binding SelectParticleTypeCommand}" CommandParameter="Snow"
+                                Content="{l10n:Tr particles_snow}" Margin="0,0,6,4"/>
+                        <Button Classes="pillSelectBtn" Classes.active="{Binding IsParticleLeaves}"
+                                Command="{Binding SelectParticleTypeCommand}" CommandParameter="Leaves"
+                                Content="{l10n:Tr particles_leaves}" Margin="0,0,6,4"/>
+                        <Button Classes="pillSelectBtn" Classes.active="{Binding IsParticleSakura}"
+                                Command="{Binding SelectParticleTypeCommand}" CommandParameter="Sakura"
+                                Content="{l10n:Tr particles_sakura}" Margin="0,0,6,4"/>
+                        <Button Classes="pillSelectBtn" Classes.active="{Binding IsParticleCustom}"
+                                Command="{Binding SelectParticleTypeCommand}" CommandParameter="Custom"
+                                Content="{l10n:Tr particles_custom}" Margin="0,0,0,4"/>
+                    </WrapPanel>
+                </Grid>
+
+                <!-- Expandable Particle Options & Dynamic Weather -->
+                <Border zenith:ZenithMotion.ExpandOpen="{Binding IsParticlesDetailsExpanded}" Margin="0" Padding="0">
+                    <StackPanel Spacing="14" Margin="0,14,0,0">
+
+                        <!-- Leaves Palette Sub-Section -->
+                        <StackPanel Spacing="14" IsVisible="{Binding IsParticleLeaves}">
+                            <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16" VerticalAlignment="Center">
+                                <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr particles_palette}"/>
+                                    <TextBlock Classes="itemDesc" Text="{l10n:Tr particles_palette_hint}"/>
+                                </StackPanel>
+                                <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Button Classes="pillSelectBtn" Classes.active="{Binding IsLeafPaletteSpring}"
+                                            Command="{Binding SelectLeafPaletteCommand}" CommandParameter="Spring"
+                                            Content="{l10n:Tr particles_palette_spring}" Margin="0,0,6,4"/>
+                                    <Button Classes="pillSelectBtn" Classes.active="{Binding IsLeafPaletteGolden}"
+                                            Command="{Binding SelectLeafPaletteCommand}" CommandParameter="Golden"
+                                            Content="{l10n:Tr particles_palette_golden}" Margin="0,0,6,4"/>
+                                    <Button Classes="pillSelectBtn" Classes.active="{Binding IsLeafPaletteAutumn}"
+                                            Command="{Binding SelectLeafPaletteCommand}" CommandParameter="Autumn"
+                                            Content="{l10n:Tr particles_palette_autumn}" Margin="0,0,6,4"/>
+                                    <Button Classes="pillSelectBtn" Classes.active="{Binding IsLeafPaletteForest}"
+                                            Command="{Binding SelectLeafPaletteCommand}" CommandParameter="Forest"
+                                            Content="{l10n:Tr particles_palette_forest}" Margin="0,0,0,4"/>
+                                </WrapPanel>
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- Custom Particle Image Sub-Section -->
+                        <StackPanel Spacing="14" IsVisible="{Binding IsParticleCustom}">
+                            <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16" VerticalAlignment="Center">
+                                <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr particles_custom_image}"/>
+                                    <TextBlock Classes="itemDesc" Text="{l10n:Tr particles_custom_image_hint}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Border Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="6" Height="32" Padding="10,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding ParticleCustomImageDisplayName}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" MaxWidth="180" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <Button Classes="subBtn" Command="{Binding PickParticleImageCommand}" Height="32" Padding="12,0" Content="{l10n:Tr btn_browse}" VerticalAlignment="Center"/>
+                                    <Button Classes="subBtn" Command="{Binding ClearParticleImageCommand}" IsVisible="{Binding HasParticleCustomImage}" Width="32" Height="32" Padding="0" Content="✕" ToolTip.Tip="{l10n:Tr grp_clear}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- Dynamic Weather (Expandable) Sub-Section -->
+                        <StackPanel Spacing="0" IsVisible="{Binding IsDynamicWeatherSupported}">
+                            <Border Height="1" Background="{DynamicResource BorderDarkBrush}" Margin="0,0,0,12"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14" VerticalAlignment="Center">
+                                <Border Grid.Column="0" Background="Transparent" Cursor="Hand"
+                                        PointerPressed="OnSnowPhysicsHeaderPointerPressed"
+                                        ToolTip.Tip="{l10n:Tr particles_snow_details}"
+                                        VerticalAlignment="Center">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" VerticalAlignment="Center">
+                                        <StackPanel Grid.Column="0" Spacing="3" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <TextBlock Classes="itemTitle" Text="{l10n:Tr particles_snow_physics}"/>
+                                            <TextBlock Classes="itemDesc" Text="{l10n:Tr particles_snow_physics_hint}"/>
+                                        </StackPanel>
+                                        <Panel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,2,0">
+                                            <Path Data="M 1 1 L 5 5 L 9 1" Width="10" Height="6" Stretch="Uniform"
+                                                  Classes="expandChevron" Classes.expanded="{Binding IsSnowPhysicsDetailsExpanded}"
+                                                  StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
+                                                  VerticalAlignment="Center" HorizontalAlignment="Center"
+                                                  zenith:ZenithMotion.ChevronExpanded="{Binding IsSnowPhysicsDetailsExpanded}"/>
+                                        </Panel>
+                                    </Grid>
+                                </Border>
+                                <ToggleSwitch Grid.Column="1" IsChecked="{Binding SnowPhysicsEnabled, Mode=TwoWay}"
+                                              OnContent="{x:Null}" OffContent="{x:Null}"
+                                              HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+
+                            <Border zenith:ZenithMotion.ExpandOpen="{Binding IsSnowPhysicsDetailsExpanded}" Margin="0" Padding="0">
+                                <StackPanel Spacing="12" Margin="0,12,0,0">
+                                    <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                                    <!-- 0. Active Weather Modes (Snow / Leaves / Sakura) -->
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14" VerticalAlignment="Center">
+                                        <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <TextBlock Classes="itemTitle" Text="{l10n:Tr particles_weather_effects}"/>
+                                            <TextBlock Classes="itemDesc" Text="{l10n:Tr particles_weather_effects_hint}"/>
+                                        </StackPanel>
+                                        <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <Button Classes="pillSelectBtn" Classes.active="{Binding WeatherSnowEnabled}"
+                                                    IsEnabled="{Binding SnowPhysicsEnabled}"
+                                                    Command="{Binding ToggleWeatherSnowCommand}"
+                                                    Content="{l10n:Tr particles_snow}" Margin="0,0,6,0"/>
+                                            <Button Classes="pillSelectBtn" Classes.active="{Binding WeatherLeavesEnabled}"
+                                                    IsEnabled="{Binding SnowPhysicsEnabled}"
+                                                    Command="{Binding ToggleWeatherLeavesCommand}"
+                                                    Content="{l10n:Tr particles_leaves}" Margin="0,0,6,0"/>
+                                            <Button Classes="pillSelectBtn" Classes.active="{Binding WeatherSakuraEnabled}"
+                                                    IsEnabled="{Binding SnowPhysicsEnabled}"
+                                                    Command="{Binding ToggleWeatherSakuraCommand}"
+                                                    Content="{l10n:Tr particles_sakura}"/>
+                                        </WrapPanel>
+                                    </Grid>
+
+                                    <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                                    <!-- 1. Bottom Window Edge Accumulation -->
+                                    <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                        <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <TextBlock Classes="itemTitle" Text="{l10n:Tr particles_snow_bottom}"/>
+                                            <TextBlock Classes="itemDesc" Text="{l10n:Tr particles_snow_bottom_hint}"/>
+                                        </StackPanel>
+                                        <ToggleSwitch Grid.Column="1"
+                                                      IsChecked="{Binding SnowBottomAccumulationEnabled, Mode=TwoWay}"
+                                                      IsEnabled="{Binding SnowPhysicsEnabled}"
+                                                      OnContent="{x:Null}" OffContent="{x:Null}"
+                                                      HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                    </Grid>
+
+                                    <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                                    <!-- 2. Cursor Interaction -->
+                                    <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                        <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <TextBlock Classes="itemTitle" Text="{l10n:Tr particles_snow_cursor}"/>
+                                            <TextBlock Classes="itemDesc" Text="{l10n:Tr particles_snow_cursor_hint}"/>
+                                        </StackPanel>
+                                        <ToggleSwitch Grid.Column="1"
+                                                      IsChecked="{Binding SnowCursorInteractionEnabled, Mode=TwoWay}"
+                                                      IsEnabled="{Binding SnowPhysicsEnabled}"
+                                                      OnContent="{x:Null}" OffContent="{x:Null}"
+                                                      HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                    </Grid>
+
+                                    <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                                    <!-- 3. Persist Snowdrifts Across Restarts -->
+                                    <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                        <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <TextBlock Classes="itemTitle" Text="{l10n:Tr particles_snow_persist}"/>
+                                            <TextBlock Classes="itemDesc" Text="{l10n:Tr particles_snow_persist_hint}"/>
+                                        </StackPanel>
+                                        <ToggleSwitch Grid.Column="1"
+                                                      IsChecked="{Binding SnowPersistenceEnabled, Mode=TwoWay}"
+                                                      IsEnabled="{Binding SnowPhysicsEnabled}"
+                                                      OnContent="{x:Null}" OffContent="{x:Null}"
+                                                      HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                    </Grid>
+
+                                    <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                                    <!-- 4. Snow Accumulation Speed -->
+                                    <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                        <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <TextBlock Classes="itemTitle" Text="{l10n:Tr particles_snow_rate}"/>
+                                            <TextBlock Classes="itemDesc" Text="{l10n:Tr particles_snow_rate_hint}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <Slider Width="160" Minimum="0.3" Maximum="3.0" SmallChange="0.05" LargeChange="0.2"
+                                                    Value="{Binding SnowAccumulationRate, Mode=TwoWay}"
+                                                    IsEnabled="{Binding SnowPhysicsEnabled}"
+                                                    PointerCaptureLost="OnParticleSliderPointerCaptureLost"
+                                                    PointerReleased="OnParticleSliderPointerReleased"
+                                                    KeyUp="OnParticleSliderKeyUp"
+                                                    VerticalAlignment="Center"/>
+                                            <Border Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="6" Height="28" Width="58" Padding="6,0" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding SnowAccumulationRateText}" FontSize="11.5" FontWeight="Bold" FontFeatures="+tnum" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                                    <!-- 5. Maximum Snowdrift Height (Organic Ceiling) -->
+                                    <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                        <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <TextBlock Classes="itemTitle" Text="{l10n:Tr particles_snow_height}"/>
+                                            <TextBlock Classes="itemDesc" Text="{l10n:Tr particles_snow_height_hint}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <Slider Width="160" Minimum="6.0" Maximum="48.0" SmallChange="1.0" LargeChange="4.0"
+                                                    Value="{Binding SnowMaxHeight, Mode=TwoWay}"
+                                                    IsEnabled="{Binding SnowPhysicsEnabled}"
+                                                    PointerCaptureLost="OnParticleSliderPointerCaptureLost"
+                                                    PointerReleased="OnParticleSliderPointerReleased"
+                                                    KeyUp="OnParticleSliderKeyUp"
+                                                    VerticalAlignment="Center"/>
+                                            <Border Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="6" Height="28" Width="58" Padding="6,0" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding SnowMaxHeightText}" FontSize="11.5" FontWeight="Bold" FontFeatures="+tnum" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                                    <!-- 6. Clear All Accumulated Snow -->
+                                    <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                        <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <TextBlock Classes="itemTitle" Text="{l10n:Tr particles_clear_snow}"/>
+                                            <TextBlock Classes="itemDesc" Text="{l10n:Tr particles_clear_snow_hint}"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Classes="subBtn"
+                                                Command="{Binding ClearSnowAccumulationCommand}"
+                                                Content="{l10n:Tr particles_clear_snow}"
+                                                Height="30" Padding="14,0"
+                                                HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Particle Physics & Style Sliders -->
+                        <StackPanel Spacing="14" IsVisible="{Binding AreParticlesEnabled}">
+                            <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                            <!-- Density / Count -->
+                            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr particles_density}"/>
+                                    <TextBlock Classes="itemDesc" Text="{l10n:Tr particles_density_hint}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Slider Width="160" Minimum="10" Maximum="160" SmallChange="1" LargeChange="10"
+                                            Value="{Binding ParticleCount, Mode=TwoWay}"
+                                            PointerCaptureLost="OnParticleSliderPointerCaptureLost"
+                                            PointerReleased="OnParticleSliderPointerReleased"
+                                            KeyUp="OnParticleSliderKeyUp"
+                                            VerticalAlignment="Center"/>
+                                    <Border Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="6" Height="28" Width="58" Padding="6,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding ParticleCountText}" FontSize="11.5" FontWeight="Bold" FontFeatures="+tnum" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
+
+                            <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                            <!-- Fall Speed -->
+                            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr particles_speed}"/>
+                                    <TextBlock Classes="itemDesc" Text="{l10n:Tr particles_speed_hint}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Slider Width="160" Minimum="0.2" Maximum="2.5" SmallChange="0.05" LargeChange="0.2"
+                                            Value="{Binding ParticleSpeed, Mode=TwoWay}"
+                                            PointerCaptureLost="OnParticleSliderPointerCaptureLost"
+                                            PointerReleased="OnParticleSliderPointerReleased"
+                                            KeyUp="OnParticleSliderKeyUp"
+                                            VerticalAlignment="Center"/>
+                                    <Border Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="6" Height="28" Width="58" Padding="6,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding ParticleSpeedText}" FontSize="11.5" FontWeight="Bold" FontFeatures="+tnum" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
+
+                            <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                            <!-- Wind & Sway -->
+                            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr particles_wind}"/>
+                                    <TextBlock Classes="itemDesc" Text="{l10n:Tr particles_wind_hint}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Slider Width="160" Minimum="-1.5" Maximum="1.5" SmallChange="0.05" LargeChange="0.2"
+                                            Value="{Binding ParticleWind, Mode=TwoWay}"
+                                            PointerCaptureLost="OnParticleSliderPointerCaptureLost"
+                                            PointerReleased="OnParticleSliderPointerReleased"
+                                            KeyUp="OnParticleSliderKeyUp"
+                                            VerticalAlignment="Center"/>
+                                    <Border Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="6" Height="28" Width="58" Padding="6,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding ParticleWindText}" FontSize="11.5" FontWeight="Bold" FontFeatures="+tnum" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
+
+                            <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                            <!-- Size -->
+                            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr particles_size}"/>
+                                    <TextBlock Classes="itemDesc" Text="{l10n:Tr particles_size_hint}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Slider Width="160" Minimum="0.4" Maximum="2.2" SmallChange="0.05" LargeChange="0.2"
+                                            Value="{Binding ParticleSize, Mode=TwoWay}"
+                                            PointerCaptureLost="OnParticleSliderPointerCaptureLost"
+                                            PointerReleased="OnParticleSliderPointerReleased"
+                                            KeyUp="OnParticleSliderKeyUp"
+                                            VerticalAlignment="Center"/>
+                                    <Border Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="6" Height="28" Width="58" Padding="6,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding ParticleSizeText}" FontSize="11.5" FontWeight="Bold" FontFeatures="+tnum" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
+
+                            <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                            <!-- Opacity -->
+                            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr particles_opacity}"/>
+                                    <TextBlock Classes="itemDesc" Text="{l10n:Tr particles_opacity_hint}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Slider Width="160" Minimum="0.15" Maximum="1.0" SmallChange="0.02" LargeChange="0.1"
+                                            Value="{Binding ParticleOpacity, Mode=TwoWay}"
+                                            PointerCaptureLost="OnParticleSliderPointerCaptureLost"
+                                            PointerReleased="OnParticleSliderPointerReleased"
+                                            KeyUp="OnParticleSliderKeyUp"
+                                            VerticalAlignment="Center"/>
+                                    <Border Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="6" Height="28" Width="58" Padding="6,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding ParticleOpacityText}" FontSize="11.5" FontWeight="Bold" FontFeatures="+tnum" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

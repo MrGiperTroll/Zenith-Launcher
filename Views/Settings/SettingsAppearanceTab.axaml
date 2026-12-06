@@ -1,0 +1,231 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:pages="using:ZenithLauncher.ViewModels.Pages"
+             xmlns:converters="using:ZenithLauncher.Converters"
+             xmlns:controls="using:ZenithLauncher.Controls"
+             xmlns:settings="using:ZenithLauncher.Views.Settings"
+             xmlns:zenith="using:ZenithLauncher.UI.Animations"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Settings.SettingsAppearanceTab"
+             x:DataType="pages:LauncherSettingsViewModel">
+    <StackPanel Spacing="18"
+                controls:SnowCollider.PageKey="Settings:Appearance"
+                controls:SnowCollider.IsPageScope="True">
+
+        <settings:SettingsThemeCard/>
+        <settings:SettingsParticlesCard/>
+
+        <!-- Card 3: Interface Language, Typography & Scale -->
+        <Border Classes="settingsCard" IsVisible="{Binding IsSearchAppearanceVisible}"
+                controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="settings_card_language">
+            <StackPanel Spacing="14">
+                <!-- Language Selector -->
+                <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                    <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                        <TextBlock Classes="itemTitle" Text="{l10n:Tr set_language}"/>
+                        <TextBlock Classes="itemDesc" Text="{l10n:Tr set_language_hint}"/>
+                    </StackPanel>
+                    <ComboBox Grid.Column="1" ItemsSource="{Binding LanguageOptions}" SelectedItem="{Binding SelectedLanguage}" Classes="darkCombo" Width="180" Height="32" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+
+                <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                <!-- Font Style Selector -->
+                <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                    <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                        <TextBlock Classes="itemTitle" Text="{l10n:Tr set_font_style}"/>
+                        <TextBlock Classes="itemDesc" Text="{l10n:Tr set_font_style_hint}"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding CustomFontDisplayName}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" IsVisible="{Binding IsCustomFontOption}" MaxWidth="140" TextTrimming="CharacterEllipsis"/>
+                        <Button Classes="subBtn" Command="{Binding BrowseCustomFontCommand}" ToolTip.Tip="{l10n:Tr set_font_browse_tip}" Height="32" Padding="10,0" VerticalAlignment="Center" IsVisible="{Binding IsCustomFontOption}">
+                            <TextBlock Text="{l10n:Tr btn_browse}" FontSize="11.5"/>
+                        </Button>
+                        <ComboBox ItemsSource="{Binding FontStyleOptions}" SelectedItem="{Binding SelectedFontStyle}" Classes="darkCombo" Width="160" Height="32" FontSize="12" VerticalAlignment="Center">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Converter={x:Static converters:FontStyleDisplayConverter.Instance}}"/>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </StackPanel>
+                </Grid>
+
+                <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                <!-- UI Scale (Interface Scaling) -->
+                <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                    <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                        <TextBlock Classes="itemTitle" Text="{l10n:Tr set_ui_scale}"/>
+                        <TextBlock Classes="itemDesc" Text="{l10n:Tr set_ui_scale_hint}"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Slider Classes="scaleSlider" Width="140" Minimum="0.8" Maximum="1.5" SmallChange="0.01" LargeChange="0.05"
+                                Value="{Binding PendingLauncherScale, Mode=TwoWay}"
+                                PointerCaptureLost="OnScaleSliderPointerCaptureLost"
+                                PointerReleased="OnScaleSliderPointerReleased"
+                                KeyUp="OnScaleSliderKeyUp"
+                                VerticalAlignment="Center"/>
+                        <!-- Fixed-width badge container: never jumps between 2 and 3 digits -->
+                        <Border Background="{DynamicResource FieldBrush}"
+                                BorderBrush="{DynamicResource BorderDarkBrush}"
+                                BorderThickness="1"
+                                CornerRadius="6"
+                                Height="28"
+                                Width="68"
+                                Padding="6,0"
+                                VerticalAlignment="Center">
+                            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                <TextBox Grid.Column="0"
+                                         Classes="badgeInput"
+                                         Text="{Binding ScalePercentText, Mode=TwoWay}"
+                                         FontSize="11.5"
+                                         FontWeight="Bold"
+                                         MinWidth="0"
+                                         TextAlignment="Right"
+                                         VerticalAlignment="Center"
+                                         KeyDown="OnScaleInputKeyDown"
+                                         LostFocus="OnScaleInputLostFocus"/>
+                                <TextBlock Grid.Column="1"
+                                           Text="%"
+                                           FontSize="11.5"
+                                           FontWeight="Bold"
+                                           Foreground="{DynamicResource AccentBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="2,0,0,0"
+                                           IsHitTestVisible="False"/>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- Card 4: Expandable Interface Animations & Motion Details -->
+        <Border Classes="settingsCard" IsVisible="{Binding IsSearchAppearanceVisible}"
+                controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="settings_card_animations">
+            <StackPanel Spacing="14">
+                <!-- Master Row (Clickable Header + Minimalist Vector Chevron + Toggle) -->
+                <StackPanel Spacing="0">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14" VerticalAlignment="Center">
+                        <Border Grid.Column="0" Background="Transparent" Cursor="Hand"
+                                PointerPressed="OnAnimationHeaderPointerPressed"
+                                ToolTip.Tip="{l10n:Tr set_ui_anim_details}"
+                                VerticalAlignment="Center">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" VerticalAlignment="Center">
+                                <StackPanel Grid.Column="0" Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr set_ui_animations}"/>
+                                    <TextBlock Classes="itemDesc" Text="{l10n:Tr set_ui_animations_hint}"/>
+                                </StackPanel>
+                                <Panel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,2,0">
+                                    <Path Data="M 1 1 L 5 5 L 9 1" Width="10" Height="6" Stretch="Uniform"
+                                          Classes="expandChevron" Classes.expanded="{Binding IsAnimationDetailsExpanded}"
+                                          StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
+                                          VerticalAlignment="Center" HorizontalAlignment="Center"
+                                          zenith:ZenithMotion.ChevronExpanded="{Binding IsAnimationDetailsExpanded}"/>
+                                </Panel>
+                            </Grid>
+                        </Border>
+                        <ToggleSwitch Grid.Column="1" IsChecked="{Binding UiAnimationsEnabled, Mode=TwoWay}"
+                                      OnContent="{x:Null}" OffContent="{x:Null}"
+                                      HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                    </Grid>
+
+                    <!-- Expandable Fine-Grained Motion Toggles -->
+                    <Border zenith:ZenithMotion.ExpandOpen="{Binding IsAnimationDetailsExpanded}" Margin="0" Padding="0">
+                        <StackPanel Spacing="12" Margin="0,12,0,0">
+                            <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                            <!-- 1. Pages & Catalog Swipes -->
+                            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr set_ui_anim_pages}"/>
+                                    <TextBlock Classes="itemDesc" Text="{l10n:Tr set_ui_anim_pages_hint}"/>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              IsChecked="{Binding UiAnimPageTransitionsEnabled, Mode=TwoWay}"
+                                              IsEnabled="{Binding UiAnimationsEnabled}"
+                                              OnContent="{x:Null}" OffContent="{x:Null}"
+                                              HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+
+                            <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                            <!-- 2. Internal Tabs -->
+                            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr set_ui_anim_tabs}"/>
+                                    <TextBlock Classes="itemDesc" Text="{l10n:Tr set_ui_anim_tabs_hint}"/>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              IsChecked="{Binding UiAnimTabsEnabled, Mode=TwoWay}"
+                                              IsEnabled="{Binding UiAnimationsEnabled}"
+                                              OnContent="{x:Null}" OffContent="{x:Null}"
+                                              HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+
+                            <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                            <!-- 3. Modals & Dialogs -->
+                            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr set_ui_anim_modals}"/>
+                                    <TextBlock Classes="itemDesc" Text="{l10n:Tr set_ui_anim_modals_hint}"/>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              IsChecked="{Binding UiAnimModalsEnabled, Mode=TwoWay}"
+                                              IsEnabled="{Binding UiAnimationsEnabled}"
+                                              OnContent="{x:Null}" OffContent="{x:Null}"
+                                              HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+
+                            <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                            <!-- 4. Sidebars & Console -->
+                            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr set_ui_anim_sidebars}"/>
+                                    <TextBlock Classes="itemDesc" Text="{l10n:Tr set_ui_anim_sidebars_hint}"/>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              IsChecked="{Binding UiAnimSidebarsEnabled, Mode=TwoWay}"
+                                              IsEnabled="{Binding UiAnimationsEnabled}"
+                                              OnContent="{x:Null}" OffContent="{x:Null}"
+                                              HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+
+                            <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                            <!-- 5. Flyouts & Toasts -->
+                            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr set_ui_anim_popups}"/>
+                                    <TextBlock Classes="itemDesc" Text="{l10n:Tr set_ui_anim_popups_hint}"/>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              IsChecked="{Binding UiAnimPopupsEnabled, Mode=TwoWay}"
+                                              IsEnabled="{Binding UiAnimationsEnabled}"
+                                              OnContent="{x:Null}" OffContent="{x:Null}"
+                                              HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+
+                            <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                            <!-- 6. Smooth Scrolling (Independent of Master Toggle) -->
+                            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr set_ui_anim_scroll}"/>
+                                    <TextBlock Classes="itemDesc" Text="{l10n:Tr set_ui_anim_scroll_hint}"/>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              IsChecked="{Binding SmoothScrollEnabled, Mode=TwoWay}"
+                                              OnContent="{x:Null}" OffContent="{x:Null}"
+                                              HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

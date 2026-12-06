@@ -1,0 +1,189 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:pages="using:ZenithLauncher.ViewModels.Pages"
+             xmlns:controls="using:ZenithLauncher.Controls"
+             xmlns:settings="using:ZenithLauncher.Views.Settings"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Settings.SettingsThemeCard"
+             x:DataType="pages:LauncherSettingsViewModel">
+    <UserControl.Resources>
+        <Flyout x:Key="CustomThemeColorFlyout" Placement="BottomEdgeAlignedLeft" Closing="OnCustomColorFlyoutClosing">
+            <Flyout.FlyoutPresenterTheme>
+                <ControlTheme TargetType="FlyoutPresenter" BasedOn="{StaticResource {x:Type FlyoutPresenter}}">
+                    <Setter Property="Padding" Value="0"/>
+                    <Setter Property="Background" Value="{DynamicResource CardBrush}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}"/>
+                    <Setter Property="BorderThickness" Value="1"/>
+                    <Setter Property="CornerRadius" Value="12"/>
+                    <Setter Property="ClipToBounds" Value="True"/>
+                </ControlTheme>
+            </Flyout.FlyoutPresenterTheme>
+            <Border x:Name="CustomFlyoutRoot"
+                    x:DataType="pages:LauncherSettingsViewModel"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    Padding="14"
+                    Width="292">
+                <StackPanel Spacing="12">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" VerticalAlignment="Center">
+                        <Border Grid.Column="0" Width="16" Height="16" CornerRadius="5"
+                                Background="{Binding CustomColorPreviewBrush}"
+                                BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1"
+                                VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" Text="{l10n:Tr Key=theme_custom_picker_title}"
+                                   FontSize="12.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                        <Button Grid.Column="2" Classes="rowActionBtn" Width="24" Height="24"
+                                IsVisible="{Binding HasCustomColorSaved}"
+                                Command="{Binding ResetCustomThemeColorCommand}"
+                                ToolTip.Tip="{l10n:Tr Key=theme_custom_reset}">
+                            <PathIcon Data="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"
+                                      Width="12" Height="12"/>
+                        </Button>
+                    </Grid>
+
+                    <controls:ColorPadControl HorizontalAlignment="Stretch"
+                                              Height="156"
+                                              CornerRadius="10"
+                                              HsvColor="{Binding CustomHsvColor, Mode=TwoWay}"/>
+
+                    <ColorSlider Orientation="Horizontal"
+                                 ColorModel="Hsva"
+                                 ColorComponent="Component1"
+                                 IsPerceptive="False"
+                                 HorizontalAlignment="Stretch"
+                                 HsvColor="{Binding CustomHsvColor, Mode=TwoWay}"/>
+
+                    <ItemsControl ItemsSource="{Binding CustomColorSwatches}" HorizontalAlignment="Stretch">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Columns="10"/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="pages:ThemeSwatchModel">
+                                <Button Classes="swatchDotBtn"
+                                        Command="{Binding #CustomFlyoutRoot.((pages:LauncherSettingsViewModel)DataContext).PickCustomSwatchCommand}"
+                                        CommandParameter="{Binding Hex}"
+                                        ToolTip.Tip="{Binding Hex}">
+                                    <Border Width="18" Height="18" CornerRadius="9"
+                                            Background="{Binding ColorBrush}"
+                                            BorderBrush="{DynamicResource BorderStrongBrush}"
+                                            BorderThickness="1"/>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" VerticalAlignment="Center">
+                        <TextBox Grid.Column="0" Classes="darkInput" Height="32" FontSize="12"
+                                 MaxLength="7" Text="{Binding CustomColorHexInput, Mode=TwoWay}"
+                                 PlaceholderText="#RRGGBB"/>
+                        <Button Grid.Column="1" Classes="primaryBtn" Height="32" Padding="14,0" FontSize="12"
+                                Content="{l10n:Tr Key=theme_custom_apply}"
+                                Click="OnCustomColorApplyClicked"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </Flyout>
+    </UserControl.Resources>
+
+    <UserControl.Styles>
+        <Style Selector="Button.swatchDotBtn">
+            <Setter Property="Width" Value="22"/>
+            <Setter Property="Height" Value="22"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="CornerRadius" Value="11"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Button.swatchDotBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+        </Style>
+    </UserControl.Styles>
+
+    <!-- Card 1: Theme Settings -->
+    <Border Classes="settingsCard" IsVisible="{Binding IsSearchAppearanceVisible}"
+            controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="settings_card_themes">
+        <StackPanel Spacing="16">
+            <!-- Theme Header -->
+            <StackPanel Spacing="3" VerticalAlignment="Center">
+                <TextBlock Classes="sectionHeaderTitle" Text="{l10n:Tr theme_mode}"/>
+                <TextBlock Classes="sectionHeaderDesc" Text="{l10n:Tr theme_mode_desc}"/>
+            </StackPanel>
+
+            <!-- Theme Preview Cards Grid -->
+            <ItemsControl ItemsSource="{Binding ThemeCards}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel Orientation="Horizontal"/>
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="pages:ThemeCardModel">
+                        <Button Command="{Binding $parent[settings:SettingsThemeCard].((pages:LauncherSettingsViewModel)DataContext).SelectThemeCardCommand}"
+                                CommandParameter="{Binding Id}"
+                                Click="OnThemeCardClicked"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Padding="0"
+                                Margin="0,0,12,12"
+                                Cursor="Hand"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Top">
+                            <Button.Styles>
+                                <Style Selector="Button:pointerover /template/ ContentPresenter">
+                                    <Setter Property="Background" Value="Transparent"/>
+                                </Style>
+                                <Style Selector="Button:pressed /template/ ContentPresenter">
+                                    <Setter Property="Background" Value="Transparent"/>
+                                </Style>
+                            </Button.Styles>
+                            <StackPanel Spacing="7" Width="144">
+                                <!-- Outer Card Container -->
+                                <Border Background="{DynamicResource CardBrush}"
+                                        CornerRadius="8"
+                                        Height="84"
+                                        Padding="12,10"
+                                        BorderThickness="{Binding CardBorderThickness}"
+                                        BorderBrush="{Binding CardBorderBrush}">
+                                    <Grid RowDefinitions="Auto,Auto,*">
+                                        <!-- Row 0: Top Accent Pill -->
+                                        <Border Grid.Row="0" Width="48" Height="6" CornerRadius="3" Background="{Binding AccentBrush}" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+
+                                        <!-- Row 1: Sub line below pill -->
+                                        <Border Grid.Row="1" Width="36" Height="4" CornerRadius="2" Background="{DynamicResource BorderDarkBrush}" HorizontalAlignment="Left" Margin="0,5,0,6"/>
+
+                                        <!-- Row 2: Window surface with 2 mock bars -->
+                                        <Border Grid.Row="2" CornerRadius="5" Background="{DynamicResource BgBrush}" Padding="8,6" VerticalAlignment="Stretch">
+                                            <StackPanel Spacing="4" VerticalAlignment="Center">
+                                                <Border Width="42" Height="5" CornerRadius="2.5" Background="{Binding SoftBrush}" HorizontalAlignment="Left"/>
+                                                <Border Width="26" Height="5" CornerRadius="2.5" Background="{DynamicResource BorderDarkBrush}" HorizontalAlignment="Left"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Theme Name Label -->
+                                <Panel HorizontalAlignment="Center">
+                                    <TextBlock Text="{Binding Name}" FontSize="12"
+                                               IsVisible="{Binding !IsCustom}"
+                                               HorizontalAlignment="Center"
+                                               Foreground="{Binding NameForegroundBrush}"/>
+                                    <TextBlock Text="{l10n:Tr Key=theme_custom_card}" FontSize="12"
+                                               IsVisible="{Binding IsCustom}"
+                                               HorizontalAlignment="Center"
+                                               Foreground="{Binding NameForegroundBrush}"/>
+                                </Panel>
+                            </StackPanel>
+                        </Button>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+    </Border>
+</UserControl>

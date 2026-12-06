@@ -1,0 +1,176 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:pages="using:ZenithLauncher.ViewModels.Pages"
+             xmlns:converters="using:ZenithLauncher.Converters"
+             xmlns:controls="using:ZenithLauncher.Controls"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Settings.SettingsGameTab"
+             x:DataType="pages:LauncherSettingsViewModel">
+    <StackPanel Spacing="18"
+                controls:SnowCollider.PageKey="Settings:Game"
+                controls:SnowCollider.IsPageScope="True">
+
+        <!-- Section: Memory (RAM) Allocation -->
+        <Border Classes="settingsCard" IsVisible="{Binding IsSearchMemoryVisible}"
+                controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="settings_card_memory">
+            <StackPanel Spacing="14">
+                <StackPanel Spacing="3">
+                    <TextBlock Classes="sectionHeaderTitle" Text="{l10n:Tr set_memory}"/>
+                    <TextBlock Classes="sectionHeaderDesc" Text="{l10n:Tr set_memory_hint}"/>
+                </StackPanel>
+                <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                <!-- Min RAM -->
+                <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                    <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                        <TextBlock Classes="itemTitle" Text="{l10n:Tr set_min_memory}"/>
+                        <TextBlock Classes="itemDesc" Text="{l10n:Tr set_min_memory_hint}"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button Command="{Binding StepMinRamDownCommand}" Classes="subBtn" Width="30" Height="30" Padding="0" ToolTip.Tip="{l10n:Tr ram_decrease}">
+                            <PathIcon Data="M5 11h14v2H5z" Width="10" Height="10" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </Button>
+                        <Border Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="6" Height="30" Padding="12,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding MinRamMb, StringFormat='{}{0} MB'}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </Border>
+                        <Button Command="{Binding StepMinRamUpCommand}" Classes="subBtn" Width="30" Height="30" Padding="0" ToolTip.Tip="{l10n:Tr ram_increase}">
+                            <PathIcon Data="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" Width="10" Height="10" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                <!-- Max RAM -->
+                <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                    <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                        <TextBlock Classes="itemTitle" Text="{l10n:Tr set_max_memory}"/>
+                        <TextBlock Classes="itemDesc" Text="{l10n:Tr set_max_memory_hint}"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button Command="{Binding StepRamDownCommand}" Classes="subBtn" Width="30" Height="30" Padding="0" ToolTip.Tip="{l10n:Tr ram_decrease}">
+                            <PathIcon Data="M5 11h14v2H5z" Width="10" Height="10" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </Button>
+                        <Border Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="6" Height="30" Padding="12,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding RamMb, StringFormat='{}{0} MB'}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </Border>
+                        <Button Command="{Binding StepRamUpCommand}" Classes="subBtn" Width="30" Height="30" Padding="0" ToolTip.Tip="{l10n:Tr ram_increase}">
+                            <PathIcon Data="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" Width="10" Height="10" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- Section: Resolution & Display -->
+        <Border Classes="settingsCard" IsVisible="{Binding IsSearchResolutionVisible}"
+                controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="settings_card_resolution">
+            <StackPanel Spacing="14">
+                <StackPanel Spacing="3">
+                    <TextBlock Classes="sectionHeaderTitle" Text="{l10n:Tr set_window_resolution}"/>
+                    <TextBlock Classes="sectionHeaderDesc" Text="{l10n:Tr set_window_resolution_hint}"/>
+                </StackPanel>
+                <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                    <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                        <TextBlock Classes="itemTitle" Text="{l10n:Tr set_resolution}"/>
+                        <TextBlock Classes="itemDesc" Text="{l10n:Tr set_resolution_hint}"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <TextBox Classes="darkInput" Text="{Binding GameWidth}" Width="80" Height="32" FontSize="12" VerticalAlignment="Center" TextAlignment="Center"/>
+                        <TextBlock Text="✕" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                        <TextBox Classes="darkInput" Text="{Binding GameHeight}" Width="80" Height="32" FontSize="12" VerticalAlignment="Center" TextAlignment="Center"/>
+                    </StackPanel>
+                </Grid>
+
+                <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                    <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                        <TextBlock Classes="itemTitle" Text="{l10n:Tr set_lock_aspect_ratio}"/>
+                        <TextBlock Classes="itemDesc" Text="{l10n:Tr set_lock_aspect_ratio_hint}"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="1" IsChecked="{Binding IsLockAspectRatio}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+
+                <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center" IsVisible="{Binding IsSearchFullscreenVisible}">
+                    <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                        <TextBlock Classes="itemTitle" Text="{l10n:Tr set_fullscreen}"/>
+                        <TextBlock Classes="itemDesc" Text="{l10n:Tr set_fullscreen_hint}"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="1" IsChecked="{Binding IsFullscreen}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- Section: Storage Strategy -->
+        <Border Classes="settingsCard" IsVisible="{Binding IsSearchDirectoryVisible}"
+                controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="settings_card_directory">
+            <StackPanel Spacing="14">
+                <StackPanel Spacing="3">
+                    <TextBlock Classes="sectionHeaderTitle" Text="{l10n:Tr set_storage}"/>
+                    <TextBlock Classes="sectionHeaderDesc" Text="{l10n:Tr set_storage_hint}"/>
+                </StackPanel>
+                <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                    <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                        <TextBlock Classes="itemTitle" Text="{l10n:Tr set_dirstrategy}"/>
+                        <TextBlock Classes="itemDesc" Text="{l10n:Tr set_dirstrategy_hint}"/>
+                    </StackPanel>
+                    <ComboBox Grid.Column="1" ItemsSource="{Binding DirectoryModes}" SelectedItem="{Binding SelectedDirectoryMode}" Classes="darkCombo" Width="260" Height="32" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Converter={x:Static converters:DirectoryModeDisplayConverter.Instance}}"/>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- Section: Version Filters -->
+        <Border Classes="settingsCard" IsVisible="{Binding IsSearchVersionFiltersVisible}"
+                controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="settings_card_versions">
+            <StackPanel Spacing="14">
+                <StackPanel Spacing="3">
+                    <TextBlock Classes="sectionHeaderTitle" Text="{l10n:Tr set_versionfilters}"/>
+                    <TextBlock Classes="sectionHeaderDesc" Text="{l10n:Tr set_versionfilters_hint}"/>
+                </StackPanel>
+                <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                <StackPanel Orientation="Horizontal" Spacing="22" VerticalAlignment="Center">
+                    <CheckBox Content="{l10n:Tr Key=vf_releases}" IsChecked="{Binding ShowReleases}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12.5"/>
+                    <CheckBox Content="{l10n:Tr Key=vf_snapshots}" IsChecked="{Binding ShowSnapshots}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12.5"/>
+                    <CheckBox Content="{l10n:Tr Key=vf_betas}" IsChecked="{Binding ShowBetas}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12.5"/>
+                    <CheckBox Content="{l10n:Tr Key=vf_alphas}" IsChecked="{Binding ShowAlphas}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12.5"/>
+                </StackPanel>
+
+                <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                    <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                        <TextBlock Classes="itemTitle" Text="{l10n:Tr set_flat_version_list}"/>
+                        <TextBlock Classes="itemDesc" Text="{l10n:Tr set_flat_version_list_hint}"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="1" IsChecked="{Binding UseFlatVersionList}" OnContent="{x:Null}" OffContent="{x:Null}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- Section: Custom JVM Arguments -->
+        <Border Classes="settingsCard" IsVisible="{Binding IsSearchJvmArgsVisible}"
+                controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="settings_card_jvmargs">
+            <StackPanel Spacing="12">
+                <StackPanel Spacing="3">
+                    <TextBlock Classes="sectionHeaderTitle" Text="{l10n:Tr set_jvmargs}"/>
+                    <TextBlock Classes="sectionHeaderDesc" Text="{l10n:Tr set_jvmargs_hint}"/>
+                </StackPanel>
+                <TextBox Classes="darkInput" Text="{Binding JvmArgs}" PlaceholderText="-XX:+UseG1GC -Dsun.rmi.dgc.server.gcInterval=2147483646" Height="36" FontSize="12"/>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

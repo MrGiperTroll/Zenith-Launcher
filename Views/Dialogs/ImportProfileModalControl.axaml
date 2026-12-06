@@ -1,0 +1,318 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="using:ZenithLauncher.ViewModels"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             xmlns:anim="using:ZenithLauncher.UI.Animations"
+             mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="780"
+             x:Class="ZenithLauncher.Views.Dialogs.ImportProfileModalControl"
+             x:DataType="vm:MainWindowViewModel">
+
+    <UserControl.Styles>
+        <Style Selector="Button.impSideTab">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="11,9"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Button.impSideTab:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+        </Style>
+        <Style Selector="Button.impSideTab.active /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentDimBrush}"/>
+        </Style>
+        <Style Selector="Button.impSideTab TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        </Style>
+        <Style Selector="Button.impSideTab.active TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style Selector="Button.impSideTab.active PathIcon.tabGlyph">
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+        </Style>
+
+        <Style Selector="Button.impIconBtn">
+            <Setter Property="Background" Value="{DynamicResource FieldBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Button.impIconBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Panel>
+        <!-- Import Picker In-App Modal (Prism-inspired two-pane layout in Zenith UI) -->
+        <Border Background="{DynamicResource OverlayBrush}" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsImportPickerOpen}" ZIndex="1000"
+                HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+            <Border Background="{DynamicResource CardBrush}" CornerRadius="14" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1"
+                    Width="690" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="22">
+                <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="18">
+                    <!-- Top Row: Large Icon Square (top-left) + Name & Group Inputs (spaced right) + Close -->
+                    <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="22" VerticalAlignment="Center">
+                        <Panel Grid.Column="0" Width="78" Height="78" VerticalAlignment="Center">
+                            <Button Classes="impIconBtn" Width="78" Height="78" CornerRadius="14"
+                                    Command="{Binding InstancesManager.PickImportIconCommand}"
+                                    ToolTip.Tip="{l10n:Tr Key=imp_pick_icon_tip}"
+                                    ClipToBounds="True">
+                                <Panel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Path IsVisible="{Binding !InstancesManager.HasImportCustomIcon}"
+                                          Data="{StaticResource ZenithLogoGeometry}"
+                                          Fill="{DynamicResource AccentBrush}"
+                                          Stretch="Uniform" Width="40" Height="40" Margin="0,3,0,0"/>
+                                    <Image IsVisible="{Binding InstancesManager.HasImportCustomIcon}"
+                                           Source="{Binding InstancesManager.ImportCustomIconPreview}"
+                                           Stretch="UniformToFill" Width="76" Height="76"/>
+                                </Panel>
+                            </Button>
+                            <Button Classes="rowActionBtn" Width="20" Height="20"
+                                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-4,-4,0"
+                                    IsVisible="{Binding InstancesManager.HasImportCustomIcon}"
+                                    Command="{Binding InstancesManager.ClearImportIconCommand}"
+                                    Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1">
+                                <PathIcon Data="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" Width="8" Height="8"/>
+                            </Button>
+                        </Panel>
+
+                        <Grid Grid.Column="1" RowDefinitions="Auto,Auto" RowSpacing="10" VerticalAlignment="Center">
+                            <Grid Grid.Row="0" ColumnDefinitions="76,*" ColumnSpacing="10" VerticalAlignment="Center">
+                                <TextBlock Grid.Column="0" Text="{l10n:Tr Key=imp_profile_name}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                                <TextBox Grid.Column="1" Classes="darkInput" Height="34" FontSize="12.5"
+                                         Text="{Binding InstancesManager.ImportProfileName}"
+                                         PlaceholderText="{l10n:Tr Key=imp_ph_name}"/>
+                            </Grid>
+                            <Grid Grid.Row="1" ColumnDefinitions="76,*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
+                                <TextBlock Grid.Column="0" Text="{l10n:Tr Key=imp_profile_group}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                                <TextBox Grid.Column="1" Classes="darkInput" Height="34" FontSize="12.5"
+                                         Text="{Binding InstancesManager.ImportProfileGroup}"
+                                         PlaceholderText="{l10n:Tr Key=imp_ph_group}"/>
+                                <Button Grid.Column="2" x:Name="ImportGroupFlyoutBtn" Classes="filterDropdownBtn" Height="34" Width="34" Padding="0"
+                                        IsVisible="{Binding HasProfileGroups}" ToolTip.Tip="{l10n:Tr Key=grp_modal_suggestions}">
+                                    <PathIcon Data="M7 10l5 5 5-5z" Width="13" Height="13" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center"/>
+                                    <Button.Flyout>
+                                        <Flyout Placement="BottomEdgeAlignedRight">
+                                            <Flyout.FlyoutPresenterTheme>
+                                                <ControlTheme TargetType="FlyoutPresenter" BasedOn="{StaticResource {x:Type FlyoutPresenter}}">
+                                                    <Setter Property="Padding" Value="4"/>
+                                                    <Setter Property="Background" Value="{DynamicResource CardBrush}"/>
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}"/>
+                                                    <Setter Property="BorderThickness" Value="1"/>
+                                                    <Setter Property="CornerRadius" Value="10"/>
+                                                    <Setter Property="MinWidth" Value="170"/>
+                                                </ControlTheme>
+                                            </Flyout.FlyoutPresenterTheme>
+                                            <ItemsControl ItemsSource="{Binding ProfileGroups}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="x:String">
+                                                        <Button Classes="flyoutOptionBtn"
+                                                                Tag="{Binding}" Click="OnImportGroupOptionClicked">
+                                                            <TextBlock Text="{Binding}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                                        </Button>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </Flyout>
+                                    </Button.Flyout>
+                                </Button>
+                            </Grid>
+                        </Grid>
+
+                        <Button Grid.Column="2" Command="{Binding CloseImportPickerCommand}" Classes="rowActionBtn"
+                                Background="Transparent" VerticalAlignment="Top" ToolTip.Tip="{l10n:Tr Key=close}">
+                            <PathIcon Data="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" Width="12" Height="12"/>
+                        </Button>
+                    </Grid>
+
+                    <!-- Middle Two-Pane: Fixed Height prevents layout jitter on tab switches -->
+                    <Grid Grid.Row="1" ColumnDefinitions="192,*" ColumnSpacing="14" Height="296">
+                        <!-- Left Rail -->
+                        <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Top">
+                            <Button Classes="impSideTab" Classes.active="{Binding InstancesManager.IsImportTabSingle}"
+                                    Command="{Binding InstancesManager.SelectImportTabCommand}" CommandParameter="Single">
+                                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                    <PathIcon Classes="tabGlyph"
+                                              Data="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"
+                                              Width="16" Height="16" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{l10n:Tr Key=imp_single_t}" FontSize="12.5" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button Classes="impSideTab" Classes.active="{Binding InstancesManager.IsImportTabModrinth}"
+                                    Command="{Binding InstancesManager.SelectImportTabCommand}" CommandParameter="Modrinth">
+                                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                    <PathIcon Data="M12.252.004a11.78 11.768 0 0 0-8.92 3.73 11 10.999 0 0 0-2.17 3.11 11.37 11.359 0 0 0-1.16 5.169c0 1.42.17 2.5.6 3.77.24.759.77 1.899 1.17 2.529a12.3 12.298 0 0 0 8.85 5.639c.44.05 2.54.07 2.76.02.2-.04.22.1-.26-1.7l-.36-1.37-1.01-.06a8.5 8.489 0 0 1-5.18-1.8 5.34 5.34 0 0 1-1.3-1.26c0-.05.34-.28.74-.5a37.572 37.545 0 0 1 2.88-1.629c.03 0 .5.45 1.06.98l1 .97 2.07-.43 2.06-.43 1.47-1.47c.8-.8 1.48-1.5 1.48-1.52 0-.09-.42-1.63-.46-1.7-.04-.06-.2-.03-1.02.18-.53.13-1.2.3-1.45.4l-.48.15-.53.53-.53.53-.93.1-.93.07-.52-.5a2.7 2.7 0 0 1-.96-1.7l-.13-.6.43-.57c.68-.9.68-.9 1.46-1.1.4-.1.65-.2.83-.33.13-.099.65-.579 1.14-1.069l.9-.9-.7-.7-.7-.7-1.95.54c-1.07.3-1.96.53-1.97.53-.03 0-2.23 2.48-2.63 2.97l-.29.35.28 1.03c.16.56.3 1.16.31 1.34l.03.3-.34.23c-.37.23-2.22 1.3-2.84 1.63-.36.2-.37.2-.44.1-.08-.1-.23-.6-.32-1.03-.18-.86-.17-2.75.02-3.73a8.84 8.839 0 0 1 7.9-6.93c.43-.03.77-.08.78-.1.06-.17.5-2.999.47-3.039-.01-.02-.1-.02-.2-.03Zm3.68.67c-.2 0-.3.1-.37.38-.06.23-.46 2.42-.46 2.52 0 .04.1.11.22.16a8.51 8.499 0 0 1 2.99 2 8.38 8.379 0 0 1 2.16 3.449 6.9 6.9 0 0 1 .4 2.8c0 1.07 0 1.27-.1 1.73a9.37 9.369 0 0 1-1.76 3.769c-.32.4-.98 1.06-1.37 1.38-.38.32-1.54 1.1-1.7 1.14-.1.03-.1.06-.07.26.03.18.64 2.56.7 2.78l.06.06a12.07 12.058 0 0 0 7.27-9.4c.13-.77.13-2.58 0-3.4a11.96 11.948 0 0 0-5.73-8.578c-.7-.42-2.05-1.06-2.25-1.06Z"
+                                              Width="16" Height="16" Foreground="{DynamicResource ModrinthBrandBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{l10n:Tr Key=imp_src_modrinth}" FontSize="12.5" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button Classes="impSideTab" Classes.active="{Binding InstancesManager.IsImportTabCurseForge}"
+                                    Command="{Binding InstancesManager.SelectImportTabCommand}" CommandParameter="CurseForge">
+                                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                    <PathIcon Data="M18.326 9.2145S23.2261 8.4418 24 6.1882h-7.5066V4.4H0l2.0318 2.3576V9.173s5.1267-.2665 7.1098 1.2372c2.7146 2.516-3.053 5.917-3.053 5.917L5.0995 19.6c1.5465-1.4726 4.494-3.3775 9.8983-3.2857-2.0565.65-4.1245 1.6651-5.7344 3.2857h10.9248l-1.0288-3.2726s-7.918-4.6688-.8336-7.1127z"
+                                              Width="16" Height="16" Foreground="{DynamicResource CurseForgeBrandBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{l10n:Tr Key=imp_src_curseforge}" FontSize="12.5" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button Classes="impSideTab" Classes.active="{Binding InstancesManager.IsImportTabMultiMC}"
+                                    Command="{Binding InstancesManager.SelectImportTabCommand}" CommandParameter="MultiMC">
+                                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                    <Image Source="{Binding MultiMCImportIcon}" Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{l10n:Tr Key=imp_mmc_t}" FontSize="12.5" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button Classes="impSideTab" Classes.active="{Binding InstancesManager.IsImportTabPrism}"
+                                    Command="{Binding InstancesManager.SelectImportTabCommand}" CommandParameter="Prism">
+                                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                    <Image Source="{Binding PrismImportIcon}" Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{l10n:Tr Key=imp_prism_t}" FontSize="12.5" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+
+                        <!-- Right Panel -->
+                        <Border x:Name="ImportTabContentCard" Grid.Column="1" Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1"
+                                CornerRadius="10" Padding="18" Height="296" ClipToBounds="True">
+                            <Grid x:Name="ImportTabContentInner" RowDefinitions="62,Auto,*" RowSpacing="12">
+                                <StackPanel Grid.Row="0" Spacing="4" VerticalAlignment="Top">
+                                    <TextBlock Text="{Binding InstancesManager.ImportTabHeading}" FontSize="14.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                    <TextBlock Text="{Binding InstancesManager.ImportTabDescription}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" LineHeight="17"/>
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="1" Spacing="6">
+                                    <TextBlock Text="{l10n:Tr Key=imp_path_label}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    <TextBox Classes="darkInput" Height="34" FontSize="12"
+                                             Text="{Binding InstancesManager.ImportSourceInput}"
+                                             PlaceholderText="{Binding InstancesManager.ImportInputWatermark}"/>
+                                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                                        <Button Classes="subBtn" Command="{Binding InstancesManager.BrowseImportFileCommand}" Height="32" Padding="14,0" HorizontalAlignment="Left">
+                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <PathIcon Data="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"
+                                                          Width="13" Height="13" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{l10n:Tr Key=imp_choose_file}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Classes="subBtn" Command="{Binding InstancesManager.BrowseImportFolderCommand}" Height="32" Padding="14,0" HorizontalAlignment="Left">
+                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <PathIcon Data="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"
+                                                          Width="13" Height="13" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{l10n:Tr Key=imp_choose_folder}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <!-- Detected Info / Error Box -->
+                                <Border Grid.Row="2" Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1"
+                                        CornerRadius="8" Padding="12,10" Height="60" VerticalAlignment="Bottom">
+                                    <Panel VerticalAlignment="Center">
+                                        <TextBlock IsVisible="{Binding InstancesManager.HasImportError}"
+                                                   Text="{Binding InstancesManager.ImportErrorText}"
+                                                   FontSize="12" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap"/>
+                                        <TextBlock IsVisible="{Binding InstancesManager.HasImportPreview}"
+                                                   Text="{Binding InstancesManager.ImportPreviewText}"
+                                                   FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap"/>
+                                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" LineHeight="16"
+                                                   Text="{l10n:Tr Key=imp_preview_empty}">
+                                            <TextBlock.IsVisible>
+                                                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                                    <Binding Path="!InstancesManager.HasImportError"/>
+                                                    <Binding Path="!InstancesManager.HasImportPreview"/>
+                                                </MultiBinding>
+                                            </TextBlock.IsVisible>
+                                        </TextBlock>
+                                    </Panel>
+                                </Border>
+                            </Grid>
+                        </Border>
+                    </Grid>
+
+                    <!-- Footer -->
+                    <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" VerticalAlignment="Center">
+                        <TextBlock Grid.Column="0" IsVisible="{Binding InstancesManager.IsImporting}"
+                                   Text="{l10n:Tr Key=profile_importing}" FontSize="12" Foreground="{DynamicResource AccentBrush}"
+                                   VerticalAlignment="Center"/>
+                        <Button Grid.Column="1" Classes="subBtn" Content="{l10n:Tr Key=cancel}"
+                                Command="{Binding CloseImportPickerCommand}"
+                                IsEnabled="{Binding !InstancesManager.IsImporting}"
+                                Height="34" Padding="18,0" FontSize="12" FontWeight="SemiBold"/>
+                        <Button Grid.Column="2" Classes="primaryBtn" Content="{l10n:Tr Key=imp_btn_import}"
+                                Command="{Binding InstancesManager.ConfirmImportCommand}"
+                                IsEnabled="{Binding InstancesManager.CanConfirmImport}"
+                                Height="34" Padding="20,0" FontSize="12"/>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Border>
+
+        <!-- Set Profile Group Modal -->
+        <Border Background="{DynamicResource OverlayBrush}" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding InstancesManager.IsGroupDialogOpen}" ZIndex="1050"
+                HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+            <Border Background="{DynamicResource CardBrush}" CornerRadius="12" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1"
+                    Width="400" HorizontalAlignment="Center" VerticalAlignment="Center" BoxShadow="0 18 46 0 #55000000" Padding="22">
+                <StackPanel Spacing="14">
+                    <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                        <TextBlock Text="{l10n:Tr Key=grp_modal_title}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                        <Button Grid.Column="1" Command="{Binding InstancesManager.CloseGroupDialogCommand}" Classes="rowActionBtn"
+                                Background="Transparent" VerticalAlignment="Center" ToolTip.Tip="{l10n:Tr Key=close}">
+                            <PathIcon Data="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" Width="12" Height="12"/>
+                        </Button>
+                    </Grid>
+
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="{l10n:Tr Key=grp_modal_label}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        <TextBox Classes="darkInput" Height="34" FontSize="12.5"
+                                 Text="{Binding InstancesManager.EditingGroupName}"
+                                 PlaceholderText="{l10n:Tr Key=grp_modal_ph}"/>
+                    </StackPanel>
+
+                    <StackPanel Spacing="6" IsVisible="{Binding HasProfileGroups}">
+                        <TextBlock Text="{l10n:Tr Key=grp_modal_suggestions}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"/>
+                        <ItemsControl ItemsSource="{Binding ProfileGroups}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel Orientation="Horizontal"/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <Button Classes="subBtn" Margin="0,0,6,6" Padding="10,4" Height="26" HorizontalAlignment="Left"
+                                            Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).InstancesManager.PickGroupSuggestionCommand}"
+                                            CommandParameter="{Binding}">
+                                        <TextBlock Text="{Binding}" FontSize="11.5" FontWeight="SemiBold"/>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="0,4,0,0">
+                        <Button Grid.Column="0" Classes="subBtn" Content="{l10n:Tr Key=grp_clear}"
+                                Command="{Binding InstancesManager.PickGroupSuggestionCommand}" CommandParameter=""
+                                Height="32" Padding="12,0" FontSize="12"/>
+                        <Button Grid.Column="2" Classes="subBtn" Content="{l10n:Tr Key=cancel}"
+                                Command="{Binding InstancesManager.CloseGroupDialogCommand}"
+                                Height="32" Padding="14,0" FontSize="12"/>
+                        <Button Grid.Column="3" Classes="primaryBtn" Content="{l10n:Tr Key=grp_save}"
+                                Command="{Binding InstancesManager.SaveGroupDialogCommand}"
+                                Height="32" Padding="16,0" FontSize="12"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </Border>
+    </Panel>
+</UserControl>

@@ -1,0 +1,503 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Jint;
+using Jint.Native;
+using Jint.Native.Object;
+using Jint.Runtime;
+using Jint.Runtime.Interop;
+using ZenithLauncher.PluginApi;
+
+namespace ZenithLauncher.Services.Plugins.Js;
+
+internal sealed class JsPluginInstance : IPluginInstance
+{
+    private readonly object _engineLock = new();
+    private readonly Engine _engine;
+    private readonly IPluginHost _host;
+    private readonly Dictionary<string, JsonElement> _configData;
+    private readonly Action<string, Exception> _onRuntimeError;
+
+    internal readonly List<JsValue> BeforeLaunchHandlers = new();
+    internal readonly List<JsValue> GameLaunchedHandlers = new();
+    internal readonly List<JsValue> GameExitedHandlers = new();
+    internal readonly List<JsValue> LogReceivedHandlers = new();
+    internal readonly List<JsValue> InstanceCreatedHandlers = new();
+    internal readonly List<JsValue> InstanceDeletedHandlers = new();
+    internal readonly List<JsValue> InstanceSelectedHandlers = new();
+    internal readonly List<JsValue> ThemeChangedHandlers = new();
+    internal readonly List<JsValue> LanguageChangedHandlers = new();
+    internal readonly List<JsValue> SettingChangedHandlers = new();
+    internal readonly Dictionary<string, JsValue> SettingButtonHandlers = new(StringComparer.Ordinal);
+    internal readonly List<PluginProfileActionDefinition> ProfileActionList = new();
+    internal readonly JsTimerController Timers;
+    private bool _disposed;
+
+    public JsPluginInstance(
+        Engine engine,
+        PluginManifest manifest,
+        IReadOnlyList<PluginSettingSchema> settingsSchema,
+        Dictionary<string, JsonElement> configData,
+        IPluginHost host,
+        Action<string, Exception> onRuntimeError)
+    {
+        _engine = engine;
+        Manifest = manifest;
+        SettingsSchema = settingsSchema;
+        _configData = configData;
+        _host = host;
+        _onRuntimeError = onRuntimeError;
+        Timers = new JsTimerController(this);
+    }
+
+    public PluginManifest Manifest { get; }
+    public IReadOnlyList<PluginSettingSchema> SettingsSchema { get; }
+    public IReadOnlyList<PluginProfileActionDefinition> ProfileActions => ProfileActionList;
+    public bool SubscribesToLogReceived => LogReceivedHandlers.Count > 0;
+
+    internal Engine Engine => _engine;
+    internal object EngineLock => _engineLock;
+    internal IPluginHost Host => _host;
+    internal Dictionary<string, JsonElement> ConfigData => _configData;
+    internal bool IsDisposed => _disposed;
+
+    internal void ReportRuntimeError(Exception ex) => _onRuntimeError(Manifest.Id, ex);
+
+    internal static bool IsNullOrUndef(JsValue val) => val.IsNull() || val.IsUndefined();
+
+    internal static JsValue ArgAt(JsValue[] args, int index) =>
+        index >= 0 && index < args.Length ? args[index] : JsValue.Undefined;
+
+    internal static JsBoolean ToJsBool(bool value) => value ? JsBoolean.True : JsBoolean.False;
+
+    internal static string? ReadJsString(JsValue v) =>
+        v.IsString() ? v.AsString() : null;
+
+    internal static double? ReadJsNumber(JsValue v) =>
+        v.IsNumber() ? v.AsNumber() : null;
+
+    internal ClrFunction HostFn(string name, Func<JsValue, JsValue[], JsValue> body) =>
+        new(_engine, name, (thisObj, fnArgs) =>
+        {
+            try
+            {
+                return body(thisObj, fnArgs);
+            }
+            catch (Exception ex) when (ex is not JavaScriptException and not JintException and not OperationCanceledException)
+            {
+                throw new JavaScriptException(_engine.Intrinsics.Error, ex.Message);
+            }
+        });
+
+    internal JsValue RunBoolPromise(Func<Task<bool>> work)
+    {
+        var promise = _engine.Advanced.RegisterPromise();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var ok = await work().ConfigureAwait(false);
+                lock (_engineLock)
+                {
+                    if (_disposed) return;
+                    promise.Resolve(ToJsBool(ok));
+                    _engine.Advanced.ProcessTasks();
+                }
+            }
+            catch (Exception ex)
+            {
+                lock (_engineLock)
+                {
+                    if (_disposed) return;
+                    promise.Reject(new JsString(ex.Message));
+                    _engine.Advanced.ProcessTasks();
+                }
+            }
+        });
+
+        return promise.Promise;
+    }
+
+    public Task<BeforeLaunchContext> InvokeBeforeGameLaunchAsync(BeforeLaunchContext context, CancellationToken ct = default)
+    {
+        if (BeforeLaunchHandlers.Count == 0)
+            return Task.FromResult(context);
+
+        return Task.Run(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            lock (_engineLock)
+            {
+                if (_disposed)
+                    return context;
+
+                var info = context.Instance;
+                foreach (var cb in BeforeLaunchHandlers)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        _engine.Constraints.Reset();
+                        var ctxObj = new JsObject(_engine);
+                        var jvmArray = new JsArray(_engine, context.ExtraJvmArgs.Select(a => (JsValue)new JsString(a)).ToArray());
+                        var envObj = new JsObject(_engine);
+                        foreach (var kv in context.EnvVars)
+                            envObj.Set(kv.Key, kv.Value);
+                        var gameArgsArray = new JsArray(_engine, context.GameArgs.Select(a => (JsValue)new JsString(a)).ToArray());
+
+                        ctxObj.Set("instance", ToJsInstanceObject(info));
+                        ctxObj.Set("extraJvmArgs", jvmArray);
+                        ctxObj.Set("envVars", envObj);
+                        ctxObj.Set("gameArgs", gameArgsArray);
+                        ctxObj.Set("cancel", ToJsBool(context.Cancel));
+                        ctxObj.Set("cancelReason", new JsString(context.CancelReason ?? string.Empty));
+                        ctxObj.Set("addJvmArg", new ClrFunction(_engine, "addJvmArg", (_, fnArgs) =>
+                        {
+                            var val0 = ArgAt(fnArgs, 0);
+                            var val = IsNullOrUndef(val0) ? null : val0.ToString();
+                            if (!string.IsNullOrWhiteSpace(val))
+                                jvmArray.Push(new JsString(val));
+                            return JsValue.Undefined;
+                        }));
+                        ctxObj.Set("setEnv", new ClrFunction(_engine, "setEnv", (_, fnArgs) =>
+                        {
+                            var key0 = ArgAt(fnArgs, 0);
+                            var val1 = ArgAt(fnArgs, 1);
+                            var keyStr = IsNullOrUndef(key0) ? null : key0.ToString();
+                            if (!string.IsNullOrWhiteSpace(keyStr))
+                                envObj.Set(keyStr.Trim(), IsNullOrUndef(val1) ? string.Empty : val1.ToString());
+                            return JsValue.Undefined;
+                        }));
+                        ctxObj.Set("addGameArg", new ClrFunction(_engine, "addGameArg", (_, fnArgs) =>
+                        {
+                            var val0 = ArgAt(fnArgs, 0);
+                            var val = IsNullOrUndef(val0) ? null : val0.ToString();
+                            if (!string.IsNullOrWhiteSpace(val))
+                                gameArgsArray.Push(new JsString(val));
+                            return JsValue.Undefined;
+                        }));
+
+                        _engine.Call(cb, new JsValue[] { ctxObj });
+
+                        context.Cancel = TypeConverter.ToBoolean(ctxObj.Get("cancel"));
+                        var reasonVal = ctxObj.Get("cancelReason");
+                        if (!IsNullOrUndef(reasonVal))
+                        {
+                            var reasonStr = reasonVal.ToString();
+                            if (!string.IsNullOrWhiteSpace(reasonStr))
+                                context.CancelReason = reasonStr;
+                        }
+
+                        var updatedArgs = ctxObj.Get("extraJvmArgs");
+                        context.ExtraJvmArgs.Clear();
+                        if (!IsNullOrUndef(updatedArgs) && updatedArgs.IsArray())
+                        {
+                            foreach (var item in updatedArgs.AsArray())
+                            {
+                                if (!IsNullOrUndef(item))
+                                {
+                                    var argStr = item.ToString().Trim();
+                                    if (!string.IsNullOrEmpty(argStr))
+                                        context.ExtraJvmArgs.Add(argStr);
+                                }
+                            }
+                        }
+
+                        var updatedEnv = ctxObj.Get("envVars");
+                        context.EnvVars.Clear();
+                        if (updatedEnv is ObjectInstance updatedEnvObj && updatedEnv is not JsArray)
+                        {
+                            foreach (var prop in updatedEnvObj.GetOwnProperties())
+                            {
+                                var envKey = prop.Key.AsString();
+                                if (!string.IsNullOrWhiteSpace(envKey) && !IsNullOrUndef(prop.Value.Value))
+                                    context.EnvVars[envKey.Trim()] = prop.Value.Value.ToString();
+                            }
+                        }
+
+                        var updatedGameArgs = ctxObj.Get("gameArgs");
+                        context.GameArgs.Clear();
+                        if (!IsNullOrUndef(updatedGameArgs) && updatedGameArgs.IsArray())
+                        {
+                            foreach (var item in updatedGameArgs.AsArray())
+                            {
+                                if (!IsNullOrUndef(item))
+                                {
+                                    var argStr = item.ToString().Trim();
+                                    if (!string.IsNullOrEmpty(argStr))
+                                        context.GameArgs.Add(argStr);
+                                }
+                            }
+                        }
+
+                        if (context.Cancel)
+                            break;
+                    }
+                    catch (Exception ex)
+                    {
+                        _onRuntimeError(Manifest.Id, ex);
+                    }
+                }
+            }
+
+            return context;
+        }, ct);
+    }
+
+    public Task InvokeGameLaunchedAsync(PluginInstanceInfo instance) =>
+        InvokeHandlersAsync(GameLaunchedHandlers, () => new JsValue[] { ToJsInstanceObject(instance) });
+
+    public Task InvokeGameExitedAsync(PluginInstanceInfo instance, int exitCode) =>
+        InvokeGameExitedAsync(new PluginGameExitInfo { Instance = instance, ExitCode = exitCode });
+
+    public Task InvokeGameExitedAsync(PluginGameExitInfo exitInfo) =>
+        InvokeHandlersAsync(GameExitedHandlers, () =>
+        {
+            var details = new JsObject(_engine);
+            var tailArr = new JsArray(_engine, exitInfo.TailLogs.Select(l => (JsValue)new JsString(l ?? string.Empty)).ToArray());
+            details.Set("tailLogs", tailArr);
+            details.Set("crashReportPath", string.IsNullOrWhiteSpace(exitInfo.CrashReportPath)
+                ? JsValue.Null
+                : new JsString(exitInfo.CrashReportPath));
+            details.Set("latestLogPath", string.IsNullOrWhiteSpace(exitInfo.LatestLogPath)
+                ? JsValue.Null
+                : new JsString(exitInfo.LatestLogPath));
+            details.Set("jvmErrorLogPath", string.IsNullOrWhiteSpace(exitInfo.JvmErrorLogPath)
+                ? JsValue.Null
+                : new JsString(exitInfo.JvmErrorLogPath));
+
+            return new JsValue[]
+            {
+                ToJsInstanceObject(exitInfo.Instance),
+                new JsNumber(exitInfo.ExitCode),
+                details
+            };
+        });
+
+    public void InvokeLogReceived(string line)
+    {
+        if (LogReceivedHandlers.Count == 0)
+            return;
+
+        lock (_engineLock)
+        {
+            if (_disposed) return;
+            foreach (var cb in LogReceivedHandlers)
+            {
+                try
+                {
+                    _engine.Constraints.Reset();
+                    _engine.Call(cb, new JsValue[] { new JsString(line) });
+                }
+                catch (Exception ex)
+                {
+                    _onRuntimeError(Manifest.Id, ex);
+                }
+            }
+        }
+    }
+
+    public Task InvokeInstanceCreatedAsync(PluginInstanceInfo instance) =>
+        InvokeHandlersAsync(InstanceCreatedHandlers, () => new JsValue[] { ToJsInstanceObject(instance) });
+
+    public Task InvokeInstanceDeletedAsync(string instanceId) =>
+        InvokeHandlersAsync(InstanceDeletedHandlers, () => new JsValue[] { new JsString(instanceId) });
+
+    public Task InvokeInstanceSelectedAsync(PluginInstanceInfo? instance) =>
+        InvokeHandlersAsync(InstanceSelectedHandlers, () => new JsValue[] { instance == null ? JsValue.Null : ToJsInstanceObject(instance) });
+
+    public Task InvokeThemeChangedAsync(string accentHex) =>
+        InvokeHandlersAsync(ThemeChangedHandlers, () => new JsValue[] { new JsString(accentHex ?? string.Empty) });
+
+    public Task InvokeLanguageChangedAsync(string languageCode) =>
+        InvokeHandlersAsync(LanguageChangedHandlers, () => new JsValue[] { new JsString(languageCode ?? string.Empty) });
+
+    public void NotifySettingChanged(string key, object? value)
+    {
+        lock (_engineLock)
+        {
+            if (_disposed) return;
+            _configData[key] = PluginJsonHelper.ToJsonElement(value);
+            if (SettingChangedHandlers.Count == 0)
+                return;
+
+            var jsVal = JsonElementToJsValue(_configData[key]);
+            foreach (var cb in SettingChangedHandlers)
+            {
+                try
+                {
+                    _engine.Constraints.Reset();
+                    _engine.Call(cb, new JsValue[] { new JsString(key), jsVal });
+                }
+                catch (Exception ex)
+                {
+                    _onRuntimeError(Manifest.Id, ex);
+                }
+            }
+        }
+    }
+
+    public Task InvokeSettingButtonAsync(string key)
+    {
+        if (!SettingButtonHandlers.TryGetValue(key, out var cb))
+            return Task.CompletedTask;
+
+        return Task.Run(() =>
+        {
+            lock (_engineLock)
+            {
+                if (_disposed) return;
+                try
+                {
+                    _engine.Constraints.Reset();
+                    _engine.Call(cb, Array.Empty<JsValue>());
+                }
+                catch (Exception ex)
+                {
+                    _onRuntimeError(Manifest.Id, ex);
+                }
+            }
+        });
+    }
+
+    internal void DispatchJsCallbackAsync(JsValue fn, params object?[] args) =>
+        _ = Task.Run(() => InvokeJsCallbackDirect(fn, args));
+
+    internal void InvokeJsCallbackDirect(JsValue fn, params object?[] args)
+    {
+        lock (_engineLock)
+        {
+            if (_disposed) return;
+            try
+            {
+                _engine.Constraints.Reset();
+                var jsArgs = args.Select(ClrToJsValue).ToArray();
+                _engine.Call(fn, jsArgs);
+                _engine.Advanced.ProcessTasks();
+            }
+            catch (Exception ex)
+            {
+                _onRuntimeError(Manifest.Id, ex);
+            }
+        }
+    }
+
+    internal JsObject ToJsInstanceObject(PluginInstanceInfo info)
+    {
+        var obj = new JsObject(_engine);
+        obj.Set("id", info.Id);
+        obj.Set("name", info.Name);
+        obj.Set("version", info.Version);
+        obj.Set("loaderType", info.LoaderType);
+        obj.Set("loaderVersion", info.LoaderVersion);
+        obj.Set("path", info.Path);
+        obj.Set("group", info.Group);
+        obj.Set("isRunning", ToJsBool(info.IsRunning));
+        return obj;
+    }
+
+    internal JsObject ToJsAccountListObject(PluginAccountListEntry acc)
+    {
+        var obj = new JsObject(_engine);
+        obj.Set("id", acc.Id);
+        obj.Set("username", acc.Username);
+        obj.Set("accountType", acc.AccountType);
+        obj.Set("isActive", ToJsBool(acc.IsActive));
+        return obj;
+    }
+
+    internal JsValue JsonElementToJsValue(JsonElement elem)
+    {
+        return elem.ValueKind switch
+        {
+            JsonValueKind.True => JsBoolean.True,
+            JsonValueKind.False => JsBoolean.False,
+            JsonValueKind.Null or JsonValueKind.Undefined => JsValue.Null,
+            JsonValueKind.Number => new JsNumber(elem.GetDouble()),
+            JsonValueKind.String => new JsString(elem.GetString() ?? string.Empty),
+            JsonValueKind.Array or JsonValueKind.Object => new Jint.Native.Json.JsonParser(_engine).Parse(elem.GetRawText()),
+            _ => JsValue.Undefined
+        };
+    }
+
+    internal JsonElement JsValueToJsonElement(JsValue val)
+    {
+        if (IsNullOrUndef(val))
+            return PluginJsonHelper.ToJsonElement(null);
+        if (val.IsBoolean())
+            return PluginJsonHelper.ToJsonElement(val.AsBoolean());
+        if (val.IsNumber())
+            return PluginJsonHelper.ToJsonElement(val.AsNumber());
+        if (val.IsString())
+            return PluginJsonHelper.ToJsonElement(val.AsString());
+
+        var raw = new Jint.Native.Json.JsonSerializer(_engine).Serialize(val).ToString();
+        using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(raw) ? "null" : raw);
+        return doc.RootElement.Clone();
+    }
+
+    internal JsValue ClrToJsValue(object? val) => val switch
+    {
+        null => JsValue.Null,
+        bool b => ToJsBool(b),
+        int i => new JsNumber(i),
+        long l => new JsNumber(l),
+        double d => new JsNumber(d),
+        float f => new JsNumber(f),
+        string s => new JsString(s),
+        _ => new JsString(val.ToString() ?? string.Empty)
+    };
+
+    private Task InvokeHandlersAsync(List<JsValue> handlers, Func<JsValue[]> argsFactory)
+    {
+        if (handlers.Count == 0)
+            return Task.CompletedTask;
+
+        return Task.Run(() =>
+        {
+            lock (_engineLock)
+            {
+                if (_disposed) return;
+                foreach (var cb in handlers)
+                {
+                    try
+                    {
+                        _engine.Constraints.Reset();
+                        _engine.Call(cb, argsFactory());
+                    }
+                    catch (Exception ex)
+                    {
+                        _onRuntimeError(Manifest.Id, ex);
+                    }
+                }
+            }
+        });
+    }
+
+    public void Dispose()
+    {
+        Timers.CancelAll();
+
+        lock (_engineLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            BeforeLaunchHandlers.Clear();
+            GameLaunchedHandlers.Clear();
+            GameExitedHandlers.Clear();
+            LogReceivedHandlers.Clear();
+            InstanceCreatedHandlers.Clear();
+            InstanceDeletedHandlers.Clear();
+            InstanceSelectedHandlers.Clear();
+            ThemeChangedHandlers.Clear();
+            LanguageChangedHandlers.Clear();
+            SettingChangedHandlers.Clear();
+            SettingButtonHandlers.Clear();
+            ProfileActionList.Clear();
+            _engine.Dispose();
+        }
+    }
+}

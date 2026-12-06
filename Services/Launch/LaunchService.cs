@@ -1,0 +1,433 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia.Threading;
+using CmlLib.Core;
+using CmlLib.Core.ProcessBuilder;
+using CmlLib.Core.Version;
+using ZenithLauncher.Models;
+using ZenithLauncher.Services.Launch;
+
+namespace ZenithLauncher.Services;
+
+public partial class LaunchService : ILaunchService
+{
+    private readonly IInstanceService _instanceService;
+    private readonly ConcurrentDictionary<string, Process> _runningProcesses = new();
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> InstallLocks = new();
+    private static readonly HttpClientHandler HttpHandler = new()
+    {
+        AllowAutoRedirect = true,
+    };
+
+    internal static readonly HttpClient SharedHttp = new(HttpHandler)
+    {
+        Timeout = TimeSpan.FromSeconds(120),
+    };
+
+    static LaunchService()
+    {
+        SharedHttp.DefaultRequestHeaders.UserAgent.ParseAdd("ZenithLauncher");
+        SharedHttp.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("*/*"));
+    }
+
+    // CmlLib rewrites <root>\version_manifest_v2.json on every InstallAsync /
+    // GetAllVersionsAsync / GetVersionAsync call. When two flows run at once
+    // they fight over that file; retry transient IOException conflicts.
+    public static async Task<T> WithManifestRetryAsync<T>(Func<Task<T>> action, CancellationToken cancellationToken = default)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                return await action().ConfigureAwait(false);
+            }
+            catch (IOException) when (attempt < 6)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt), cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    public static Task WithManifestRetryAsync(Func<Task> action, CancellationToken cancellationToken = default) =>
+        WithManifestRetryAsync<object?>(async () => { await action().ConfigureAwait(false); return null; }, cancellationToken);
+
+    private static LauncherConfigData GetConfig() => LauncherConfigData.Load();
+
+    public event Action<int>? ProgressChanged;
+    public event Action<string>? LogReceived;
+    public event Action<string>? CurrentFileChanged;
+
+    /// <summary>Raised on a background thread right after the game process started.</summary>
+    public event Action<InstanceModel, string>? GameLaunched;
+
+    /// <summary>Raised on a background thread when the game process exits (any exit code).</summary>
+    public event Action<InstanceModel, int>? GameExited;
+
+    private DateTime _lastProgressUpdate = DateTime.MinValue;
+
+    public LaunchService(IInstanceService instanceService)
+    {
+        _instanceService = instanceService;
+    }
+
+    private void ThrottledProgress(int percent)
+    {
+        var now = DateTime.UtcNow;
+        if ((now - _lastProgressUpdate).TotalMilliseconds < 50) return;
+        _lastProgressUpdate = now;
+        ProgressChanged?.Invoke(percent);
+    }
+
+    private static string? TryGetFileProgressName(object e)
+    {
+        var t = e.GetType();
+        foreach (var propName in new[] { "FileName", "Name" })
+        {
+            var p = t.GetProperty(propName);
+            if (p == null || p.PropertyType != typeof(string)) continue;
+            try
+            {
+                var v = p.GetValue(e) as string;
+                if (!string.IsNullOrWhiteSpace(v)) return v;
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    public void KillProcess(string instanceId)
+    {
+        if (_runningProcesses.TryRemove(instanceId, out var proc) && !proc.HasExited)
+        {
+            try
+            {
+                proc.Kill(entireProcessTree: true);
+                LogReceived?.Invoke($"Process {instanceId} terminated.");
+            }
+            catch (Exception ex)
+            {
+                LogReceived?.Invoke($"Failed to kill process: {ex.Message}");
+            }
+        }
+    }
+
+    public Task<bool> DownloadJavaRuntimeAsync(int major, string zenithRoot, bool forceRedownload = false, IProgress<double>? progress = null) =>
+        JavaRuntimeService.DownloadJavaRuntimeAsync(major, zenithRoot, msg => LogReceived?.Invoke(msg), forceRedownload, progress);
+
+    public Task<string?> ResolveJavaForDisplayAsync(string? instanceVersion) =>
+        JavaRuntimeService.ResolveJavaForDisplayAsync(instanceVersion);
+
+    public async Task<Process?> LaunchAsync(
+        InstanceModel instance,
+        AccountModel account,
+        string? extraGameArgs = null,
+        CancellationToken cancellationToken = default,
+        IReadOnlyList<string>? extraJvmArgs = null,
+        IReadOnlyDictionary<string, string>? envVars = null)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var config = GetConfig();
+        var zenithRoot = ZenithPaths.AppDataDir;
+        string basePath = !string.IsNullOrWhiteSpace(instance.Path)
+            ? instance.Path
+            : Path.Combine(ZenithPaths.AppDataDir, "instances", instance.Id);
+        EnsureInstanceDirectories(basePath);
+
+        var logsDir = Path.Combine(ZenithPaths.AppDataDir, "logs");
+        Directory.CreateDirectory(logsDir);
+        var logFilePath = Path.Combine(logsDir, $"instance_{instance.Id}.log");
+        LaunchLogWriter.SafeWrite(logFilePath, $"--- Launching {instance.Name} ({instance.LoaderType} {instance.Version}) ---\n");
+
+        var mcPath = new MinecraftPath(zenithRoot) { BasePath = basePath };
+        var launcher = CreateTrackedLauncher(mcPath);
+
+        LogReceived?.Invoke($"Preparing {instance.Name} ({instance.LoaderType} {instance.Version})...");
+
+        var (targetVersion, version) = await InstallVersionAndLoaderAsync(
+            instance, config, zenithRoot, launcher, logFilePath, cancellationToken).ConfigureAwait(false);
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var nativesDir = Path.Combine(basePath, "natives");
+        Directory.CreateDirectory(nativesDir);
+
+        var launchOption = new MLaunchOption
+        {
+            Path = mcPath,
+            StartVersion = version,
+            Session = CreateSession(account),
+            MaximumRamMb = instance.RamMb ?? ResolveDefaultRamMb(config, instance.Version),
+            ScreenWidth = instance.GameWidth ?? (config?.GameWidth > 0 ? config.GameWidth : 1280),
+            ScreenHeight = instance.GameHeight ?? (config?.GameHeight > 0 ? config.GameHeight : 720),
+            FullScreen = instance.IsFullscreen ?? (config?.IsFullscreen ?? false),
+            NativesDirectory = nativesDir
+        };
+
+        var jvmArgs = BuildConfiguredJvmArgs(instance, account, config, extraJvmArgs);
+
+        if (account.Type == AccountType.ElyBy)
+        {
+            await PrepareElyByAuthlibAsync(zenithRoot, jvmArgs, cancellationToken).ConfigureAwait(false);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var requiredJava = ResolveRequiredJavaMajor(instance, version);
+        launchOption.JavaPath = await JavaRuntimeService.ResolveLaunchJavaAsync(
+            instance, config, requiredJava, zenithRoot, msg => LogReceived?.Invoke(msg), cancellationToken).ConfigureAwait(false);
+
+        var actualJavaMajor = JavaVersionHelper.GetJavaMajor(launchOption.JavaPath);
+        var targetJavaMajor = actualJavaMajor > 0 ? actualJavaMajor : requiredJava;
+
+        ApplyJava4ShellMitigationIfNeeded(launchOption.JavaPath, jvmArgs);
+
+        var safeArgs = targetJavaMajor <= 11 ? LegacySafeJvmArgs : ModernSafeJvmArgs;
+        launchOption.JvmArgumentOverrides = BuildFinalJvmArgumentOverrides(version, jvmArgs, safeArgs, targetJavaMajor);
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        NativesExtractor.EnsureNativesExtracted(version, zenithRoot, nativesDir, targetVersion, instance.Version, msg => LogReceived?.Invoke(msg));
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var process = await launcher.BuildProcessAsync(targetVersion, launchOption, cancellationToken).ConfigureAwait(false);
+
+        ApplyPluginOverrides(process, extraGameArgs, envVars);
+        LogCommandLine(process, logFilePath);
+
+        return StartMonitoredGameProcess(instance, account, process, logFilePath, cancellationToken);
+    }
+
+    private MinecraftLauncher CreateTrackedLauncher(MinecraftPath mcPath)
+    {
+        var launcher = new MinecraftLauncher(mcPath);
+        launcher.FileProgressChanged += (_, e) =>
+        {
+            if (e.TotalTasks > 0)
+                ThrottledProgress((int)((double)e.ProgressedTasks / e.TotalTasks * 100));
+
+            var file = TryGetFileProgressName(e);
+            if (file != null)
+                CurrentFileChanged?.Invoke(file);
+        };
+        launcher.ByteProgressChanged += (_, e) =>
+        {
+            if (e.TotalBytes > 0)
+                ThrottledProgress((int)((double)e.ProgressedBytes / e.TotalBytes * 100));
+        };
+        return launcher;
+    }
+
+    private static void EnsureInstanceDirectories(string basePath)
+    {
+        Directory.CreateDirectory(basePath);
+        Directory.CreateDirectory(Path.Combine(basePath, "mods"));
+        Directory.CreateDirectory(Path.Combine(basePath, "config"));
+        Directory.CreateDirectory(Path.Combine(basePath, "shaderpacks"));
+        Directory.CreateDirectory(Path.Combine(basePath, "resourcepacks"));
+        Directory.CreateDirectory(Path.Combine(basePath, "saves"));
+    }
+
+    private async Task<(string TargetVersion, IVersion Version)> InstallVersionAndLoaderAsync(
+        InstanceModel instance,
+        LauncherConfigData? config,
+        string zenithRoot,
+        MinecraftLauncher launcher,
+        string logFilePath,
+        CancellationToken cancellationToken)
+    {
+        // Serialize install of the same Minecraft version to avoid file conflicts
+        // when launching multiple instances of the same version in parallel.
+        var installLock = InstallLocks.GetOrAdd($"{instance.Version}:{instance.LoaderType}:{instance.LoaderVersion}", _ => new SemaphoreSlim(1, 1));
+        await installLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await WithManifestRetryAsync(() => launcher.InstallAsync(instance.Version, cancellationToken).AsTask(), cancellationToken).ConfigureAwait(false);
+            var targetVersion = instance.Version;
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!instance.LoaderType.Equals("Vanilla", StringComparison.OrdinalIgnoreCase))
+            {
+                var reqJavaForInstaller = JavaVersionHelper.InferRequiredJavaMajor(instance.Version);
+                Action<string> log = msg => LogReceived?.Invoke(msg);
+                var resolvedInstallerJava = await JavaRuntimeService.ResolveInstallerJavaAsync(
+                    instance, config, reqJavaForInstaller, zenithRoot, log, cancellationToken).ConfigureAwait(false);
+                var javaExeToUse = "java";
+                if (!string.IsNullOrWhiteSpace(resolvedInstallerJava))
+                {
+                    var consoleExe = Path.Combine(Path.GetDirectoryName(resolvedInstallerJava)!, "java.exe");
+                    javaExeToUse = File.Exists(consoleExe) ? consoleExe : resolvedInstallerJava;
+                }
+
+                if (string.IsNullOrWhiteSpace(resolvedInstallerJava) && !await JavaRuntimeService.TryFindJavaAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    LogReceived?.Invoke("[ERROR] Java not found on PATH or runtime. Cannot install mod loader.");
+                    throw new InvalidOperationException($"Java {reqJavaForInstaller} is required but was not found on PATH or runtime.");
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                if (instance.LoaderType.Equals("Forge", StringComparison.OrdinalIgnoreCase))
+                {
+                    targetVersion = await ModLoaderInstaller.InstallForgeAsync(instance, zenithRoot, javaExeToUse, log, cancellationToken).ConfigureAwait(false);
+                }
+                else if (instance.LoaderType.Equals("Fabric", StringComparison.OrdinalIgnoreCase))
+                {
+                    targetVersion = await ModLoaderInstaller.InstallFabricAsync(instance, zenithRoot, log, cancellationToken).ConfigureAwait(false);
+                }
+                else if (instance.LoaderType.Equals("NeoForge", StringComparison.OrdinalIgnoreCase))
+                {
+                    targetVersion = await ModLoaderInstaller.InstallNeoForgeAsync(instance, zenithRoot, javaExeToUse, log, cancellationToken).ConfigureAwait(false);
+                }
+                else if (instance.LoaderType.Equals("Quilt", StringComparison.OrdinalIgnoreCase))
+                {
+                    targetVersion = await ModLoaderInstaller.InstallQuiltAsync(instance, zenithRoot, log, cancellationToken).ConfigureAwait(false);
+                }
+                else if (instance.LoaderType.Equals("OptiFine", StringComparison.OrdinalIgnoreCase))
+                {
+                    targetVersion = await ModLoaderInstaller.InstallOptiFineAsync(instance, zenithRoot, javaExeToUse, log, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            await WithManifestRetryAsync(() => launcher.GetAllVersionsAsync(cancellationToken).AsTask(), cancellationToken).ConfigureAwait(false);
+            var version = await WithManifestRetryAsync(() => launcher.GetVersionAsync(targetVersion, cancellationToken).AsTask(), cancellationToken).ConfigureAwait(false);
+            return (targetVersion, version);
+        }
+        catch (OperationCanceledException)
+        {
+            LogReceived?.Invoke("Launch cancelled.");
+            LaunchLogWriter.SafeAppend(logFilePath, "[INFO] Launch cancelled by user.\n");
+            LaunchLogWriter.FlushQueue(logFilePath);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            LogReceived?.Invoke($"[FATAL] Loader installation failed: {ex.Message}");
+            LogReceived?.Invoke($"[FATAL] Stack trace: {ex}");
+            LaunchLogWriter.SafeAppend(logFilePath, $"[FATAL] Loader installation failed: {ex}\n");
+            throw;
+        }
+        finally
+        {
+            installLock.Release();
+        }
+    }
+
+    private void LogCommandLine(Process process, string logFilePath)
+    {
+        var fullCommandLine = $"\"{process.StartInfo.FileName}\" {process.StartInfo.Arguments}";
+        var safeCommandLine = Regex.Replace(
+            fullCommandLine, @"--accessToken\s+\S+", "--accessToken [REDACTED]");
+        LogReceived?.Invoke("[DEBUG] Full command line:");
+        LogReceived?.Invoke($"[DEBUG] {safeCommandLine}");
+        LaunchLogWriter.SafeAppend(logFilePath, $"[DEBUG] Full command line:\n[DEBUG] {safeCommandLine}\n");
+    }
+
+    private Process StartMonitoredGameProcess(
+        InstanceModel instance,
+        AccountModel account,
+        Process process,
+        string logFilePath,
+        CancellationToken cancellationToken)
+    {
+        process.StartInfo.UseShellExecute = false;
+        process.StartInfo.RedirectStandardOutput = true;
+        process.StartInfo.RedirectStandardError = true;
+        process.EnableRaisingEvents = true;
+
+        process.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data != null)
+            {
+                try
+                {
+                    LogReceived?.Invoke(e.Data);
+                    LaunchLogWriter.SafeAppend(logFilePath, e.Data + "\n");
+                }
+                catch { }
+            }
+        };
+        process.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data != null)
+            {
+                try
+                {
+                    LogReceived?.Invoke(e.Data);
+                    LaunchLogWriter.SafeAppend(logFilePath, "[STDERR] " + e.Data + "\n");
+                }
+                catch { }
+            }
+        };
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var launchStartTime = DateTime.UtcNow;
+        instance.LastPlayed = DateTime.UtcNow;
+        _ = _instanceService.SaveInstanceAsync(instance);
+
+        process.Exited += (_, _) =>
+        {
+            _runningProcesses.TryRemove(instance.Id, out _);
+            Dispatcher.UIThread.Post(() => instance.IsRunning = false);
+            var exitCode = 1;
+            try { exitCode = process.ExitCode; } catch { }
+
+            var sessionDuration = (DateTime.UtcNow - launchStartTime).TotalSeconds;
+            if (sessionDuration > 0)
+            {
+                instance.PlaytimeSeconds += (long)sessionDuration;
+                _ = _instanceService.SaveInstanceAsync(instance);
+            }
+
+            try
+            {
+                LogReceived?.Invoke($"Game {instance.Name} exited with code {exitCode}.");
+                LaunchLogWriter.SafeAppend(logFilePath, $"[DEBUG] Process exited with code {exitCode}\n");
+            }
+            catch { }
+
+            LaunchLogWriter.FlushQueue(logFilePath);
+
+            GameExited?.Invoke(instance, exitCode);
+        };
+
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            process.Start();
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+        }
+        catch (OperationCanceledException)
+        {
+            _runningProcesses.TryRemove(instance.Id, out _);
+            Dispatcher.UIThread.Post(() => instance.IsRunning = false);
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _runningProcesses.TryRemove(instance.Id, out _);
+            Dispatcher.UIThread.Post(() => instance.IsRunning = false);
+            throw new InvalidOperationException($"Failed to start Minecraft process: {ex.Message}", ex);
+        }
+
+        _runningProcesses[instance.Id] = process;
+        Dispatcher.UIThread.Post(() => instance.IsRunning = true);
+
+        GameLaunched?.Invoke(instance, account.Type.ToString());
+
+        return process;
+    }
+}

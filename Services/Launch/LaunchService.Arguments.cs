@@ -1,0 +1,388 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using CmlLib.Core.Auth;
+using CmlLib.Core.ProcessBuilder;
+using CmlLib.Core.Version;
+using ZenithLauncher.Models;
+
+namespace ZenithLauncher.Services;
+
+public partial class LaunchService
+{
+    // Safe JVM args for modern Java (17/21) — no deprecated/removed flags
+    private static readonly MArgument[] ModernSafeJvmArgs =
+    [
+        new MArgument("-XX:+UseG1GC"),
+        new MArgument("-XX:MaxGCPauseMillis=50"),
+        new MArgument("-Dlog4j2.formatMsgNoLookups=true"),
+    ];
+
+    // Safe JVM args for legacy Java (8/11) — standard flags, compatible with Java 8
+    private static readonly MArgument[] LegacySafeJvmArgs =
+    [
+        new MArgument("-XX:+UseG1GC"),
+        new MArgument("-Dlog4j2.formatMsgNoLookups=true"),
+        new MArgument("-Dsun.java2d.noddraw=true"),
+        new MArgument("-Dsun.java2d.d3d=false"),
+    ];
+
+    private static IEnumerable<MArgument> SanitizeJvmArgs(IEnumerable<MArgument> args, int javaMajor)
+    {
+        var obsoleteOnModern = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "-XX:+UseConcMarkSweepGC",
+            "-XX:+CMSIncrementalMode",
+            "-XX:+CMSClassUnloadingEnabled",
+            "-XX:+CMSPermGenSweepingEnabled",
+            "-XX:+UseParNewGC",
+            "-Xincgc",
+            "-XX:+AggressiveOpts",
+        };
+
+        var modernOnlyPrefixes = new[]
+        {
+            "--add-opens",
+            "--add-exports",
+            "--add-modules",
+            "--add-reads",
+            "--patch-module",
+            "--enable-preview",
+            "-XX:+UseZGC",
+            "-XX:+UseShenandoahGC",
+        };
+
+        var seenFlags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var arg in args)
+        {
+            var val = arg.ToString()?.Trim() ?? "";
+            if (string.IsNullOrEmpty(val)) continue;
+
+            if (javaMajor >= 17)
+            {
+                if (obsoleteOnModern.Any(o => val.StartsWith(o, StringComparison.OrdinalIgnoreCase)) ||
+                    val.StartsWith("-XX:PermSize=", StringComparison.OrdinalIgnoreCase) ||
+                    val.StartsWith("-XX:MaxPermSize=", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+            }
+            else if (javaMajor <= 11)
+            {
+                if (modernOnlyPrefixes.Any(p => val.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                if (javaMajor <= 8)
+                {
+                    if (val.Equals("-XX:+DisableExplicitGC", StringComparison.OrdinalIgnoreCase) ||
+                        val.Equals("-XX:+UnlockExperimentalVMOptions", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                }
+            }
+
+            if (val.StartsWith("-XX:") || val.StartsWith("-D"))
+            {
+                if (!seenFlags.Add(val))
+                    continue;
+            }
+
+            yield return arg;
+        }
+    }
+
+    private static int ResolveDefaultRamMb(LauncherConfigData? config, string version)
+    {
+        if (config?.RamMb > 0) return config.RamMb;
+        return version.StartsWith("1.7") || version.StartsWith("1.8") ? 2048 : 4096;
+    }
+
+    private static MSession CreateSession(AccountModel account) =>
+        account.Type == AccountType.Offline
+            ? MSession.CreateOfflineSession(account.Username)
+            : new MSession
+            {
+                Username = account.Username,
+                UUID = account.Uuid,
+                AccessToken = account.AccessToken,
+                UserType = account.Type == AccountType.Microsoft ? "msa" : "mojang"
+            };
+
+    private static int ResolveRequiredJavaMajor(InstanceModel instance, IVersion version)
+    {
+        var requiredJava = JavaVersionHelper.InferRequiredJavaMajor(instance.Version);
+        if (version.JavaVersion != null)
+        {
+            var jv = version.JavaVersion.MajorVersion;
+            if (!string.IsNullOrEmpty(jv) && int.TryParse(jv, out var parsed))
+                requiredJava = parsed;
+        }
+        return requiredJava;
+    }
+
+    private static List<MArgument> BuildConfiguredJvmArgs(
+        InstanceModel instance,
+        AccountModel account,
+        LauncherConfigData? config,
+        IReadOnlyList<string>? extraJvmArgs)
+    {
+        var jvmArgs = new List<MArgument>();
+
+        if (account.Type == AccountType.Offline && instance.Version.StartsWith("1.16"))
+        {
+            jvmArgs.Add(new MArgument("-Dminecraft.api.session.host=http://localhost"));
+            jvmArgs.Add(new MArgument("-Dminecraft.api.secure=false"));
+        }
+
+        if (account.Type == AccountType.Offline)
+        {
+            jvmArgs.Add(new MArgument("-Dminecraft.launcher.brand=vanilla"));
+            jvmArgs.Add(new MArgument("-Dminecraft.launcher.version=2.0"));
+        }
+
+        var minRam = instance.MinRamMb ?? (config?.MinRamMb > 0 ? config.MinRamMb : 512);
+        if (minRam > 0)
+        {
+            jvmArgs.Add(new MArgument($"-Xms{minRam}m"));
+        }
+
+        if (!string.IsNullOrWhiteSpace(instance.JvmArgs))
+        {
+            var args = instance.JvmArgs.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Select(a => new MArgument(a))
+                .ToArray();
+            jvmArgs.AddRange(args);
+        }
+        else if (config != null && !string.IsNullOrWhiteSpace(config.JvmArgs))
+        {
+            var args = config.JvmArgs.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Select(a => new MArgument(a))
+                .ToArray();
+            jvmArgs.AddRange(args);
+        }
+
+        if (extraJvmArgs is { Count: > 0 })
+        {
+            foreach (var pluginArg in extraJvmArgs)
+            {
+                if (!string.IsNullOrWhiteSpace(pluginArg))
+                    jvmArgs.Add(new MArgument(pluginArg.Trim()));
+            }
+        }
+
+        if (instance.LoaderType.Equals("Forge", StringComparison.OrdinalIgnoreCase) ||
+            instance.LoaderType.Equals("NeoForge", StringComparison.OrdinalIgnoreCase))
+        {
+            var versionParts = instance.Version.Split('.');
+            if (versionParts.Length >= 2)
+            {
+                if (int.TryParse(versionParts[0], out var major) && int.TryParse(versionParts[1], out var minor) && (major > 1 || (major == 1 && minor >= 18)))
+                {
+                    jvmArgs.Add(new MArgument("--add-opens=java.base/java.lang.invoke=ALL-UNNAMED"));
+                    jvmArgs.Add(new MArgument("--add-opens=java.base/java.lang.reflect=ALL-UNNAMED"));
+                    jvmArgs.Add(new MArgument("--add-opens=java.base/java.io=ALL-UNNAMED"));
+                    jvmArgs.Add(new MArgument("--add-opens=java.base/java.util=ALL-UNNAMED"));
+                }
+            }
+        }
+
+        return jvmArgs;
+    }
+
+    private void ApplyJava4ShellMitigationIfNeeded(string javaPath, List<MArgument> jvmArgs)
+    {
+        if (JavaVersionHelper.IsVulnerableToJava4Shell(javaPath, out _, out var currVer, out var minSafeVer))
+        {
+            LogReceived?.Invoke($"[SECURITY WARN] Java runtime ({currVer}) is vulnerable to CVE-2026-114938 (Java4Shell). Minimum safe version: {minSafeVer}.");
+            if (Environment.Is64BitOperatingSystem)
+            {
+                LogReceived?.Invoke("[SECURITY] Applying HotSpot Base64 intrinsics mitigation: -XX:-UseBASE64Intrinsics");
+                jvmArgs.Add(new MArgument("-XX:-UseBASE64Intrinsics"));
+            }
+        }
+    }
+
+    private static MArgument[] BuildFinalJvmArgumentOverrides(
+        IVersion version,
+        List<MArgument> jvmArgs,
+        MArgument[] safeArgs,
+        int targetJavaMajor)
+    {
+        var versionJvmArgs = version.ConcatInheritedJvmArguments()
+            .Where(a => a.Values == null || a.Values.All(v => !v.Contains("sun-misc-unsafe-memory-access")))
+            .ToList();
+
+        var combinedJvmArgs = versionJvmArgs
+            .Concat(jvmArgs)
+            .Concat(safeArgs);
+
+        return SanitizeJvmArgs(combinedJvmArgs, targetJavaMajor).ToArray();
+    }
+
+    private static void ApplyPluginOverrides(
+        Process process,
+        string? extraGameArgs,
+        IReadOnlyDictionary<string, string>? envVars)
+    {
+        if (!string.IsNullOrWhiteSpace(extraGameArgs))
+        {
+            process.StartInfo.Arguments = string.IsNullOrWhiteSpace(process.StartInfo.Arguments)
+                ? extraGameArgs
+                : $"{process.StartInfo.Arguments} {extraGameArgs}";
+        }
+
+        if (envVars is { Count: > 0 })
+        {
+            foreach (var (envKey, envVal) in envVars)
+            {
+                if (!string.IsNullOrWhiteSpace(envKey))
+                    process.StartInfo.Environment[envKey.Trim()] = envVal ?? string.Empty;
+            }
+        }
+    }
+
+    private static async Task PrepareElyByAuthlibAsync(string zenithRoot, List<MArgument> jvmArgs, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            var authlibPath = Path.Combine(zenithRoot, "authlib-injector.jar");
+            if (!File.Exists(authlibPath) || new FileInfo(authlibPath).Length <= 0)
+            {
+                LauncherLog.Info("authlib-injector.jar missing or empty - downloading now...");
+                await DownloadAuthlibInjectorAsync(authlibPath, cancellationToken).ConfigureAwait(false);
+            }
+
+            var authlibFile = new FileInfo(authlibPath);
+            if (!authlibFile.Exists || authlibFile.Length <= 0)
+                throw new InvalidOperationException(
+                    $"authlib-injector.jar is not available at {authlibPath} " +
+                    $"(exists={authlibFile.Exists}, size={authlibFile.Length}). Ely.by launch aborted.");
+
+            LauncherLog.Info($"authlib-injector.jar verified: {authlibPath} ({authlibFile.Length} bytes) - starting game.");
+            jvmArgs.Add(new MArgument($"-javaagent:{authlibPath}=https://authserver.ely.by/api/authlib-injector"));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            LauncherLog.Error("Ely.by launch preparation failed - aborting launch (see log above).");
+            throw;
+        }
+    }
+
+    private static async Task DownloadAuthlibInjectorAsync(string destPath, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var metaUrls = new[]
+        {
+            "https://authlib-injector.yushi.moe/artifact/latest.json",
+            "https://bmclapi2.bangbang93.com/mirrors/authlib-injector/artifact/latest.json"
+        };
+
+        foreach (var metaUrl in metaUrls)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                LauncherLog.Info($"Fetching authlib-injector metadata: {metaUrl}");
+                var json = await SharedHttp.GetStringAsync(metaUrl, cancellationToken).ConfigureAwait(false);
+
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+
+                string? dlUrl = null;
+                if (root.TryGetProperty("download_url", out var du) && du.ValueKind == JsonValueKind.String)
+                    dlUrl = du.GetString();
+
+                if (string.IsNullOrWhiteSpace(dlUrl) &&
+                    root.TryGetProperty("urls", out var urlsEl) && urlsEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var u in urlsEl.EnumerateArray())
+                    {
+                        var s = u.GetString();
+                        if (!string.IsNullOrWhiteSpace(s))
+                        {
+                            dlUrl = s;
+                            break;
+                        }
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(dlUrl))
+                {
+                    LauncherLog.Error("authlib-injector metadata contains no download_url.");
+                    continue;
+                }
+
+                if (await TryDownloadAuthlibJarAsync(dlUrl!, destPath, cancellationToken).ConfigureAwait(false))
+                    return;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                LauncherLog.Error($"Metadata source failed ({metaUrl}): {ex.Message}");
+            }
+        }
+
+        var directUrls = new[]
+        {
+            "https://github.com/yushijinhun/authlib-injector/releases/download/v1.2.8/authlib-injector-1.2.8.jar",
+            "https://github.com/yawk/authlib-injector/releases/download/v1.2.8/authlib-injector-1.2.8.jar"
+        };
+
+        foreach (var url in directUrls)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (await TryDownloadAuthlibJarAsync(url, destPath, cancellationToken).ConfigureAwait(false))
+                return;
+        }
+
+        throw new InvalidOperationException(
+            "All authlib-injector download sources failed (metadata mirrors, GitHub v1.2.8).");
+    }
+
+    private static async Task<bool> TryDownloadAuthlibJarAsync(string url, string destPath, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            LauncherLog.Info($"Downloading {url} ...");
+            await ResilientDownloadService.DownloadFileAsync(new[] { url }, destPath, ct: cancellationToken).ConfigureAwait(false);
+
+            var fi = new FileInfo(destPath);
+            if (!fi.Exists || fi.Length < 51200)
+            {
+                LauncherLog.Error($"Rejected {url}: got {(fi.Exists ? fi.Length : 0)} bytes (too small for the jar).");
+                try { File.Delete(destPath); } catch { }
+                return false;
+            }
+
+            LauncherLog.Info($"authlib-injector.jar saved ({fi.Length} bytes).");
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Error($"Download failed ({url}): {ex.Message}");
+            return false;
+        }
+    }
+}

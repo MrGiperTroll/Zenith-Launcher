@@ -25,6 +25,9 @@ internal sealed class PluginScopedHost : IPluginHost
     private readonly IPluginModalService _scopedModalService;
     private readonly IPluginThemeService _scopedThemeService;
     private readonly IPluginUiPatchService _scopedPatchService;
+    private readonly IPluginCatalogService _scopedCatalogService;
+    private readonly IPluginJavaService _scopedJavaService;
+    private readonly IPluginModAuditService _scopedModAuditService;
     private readonly PluginScopedServiceProvider _services;
 
     public PluginScopedHost(
@@ -47,13 +50,19 @@ internal sealed class PluginScopedHost : IPluginHost
         _scopedModalService = inner.ModalCoordinator.CreateScopedService(pluginId, scope);
         _scopedThemeService = inner.ThemeService.CreateScopedService(pluginId, scope);
         _scopedPatchService = inner.VisualPatchService.CreateScopedService(pluginId, scope);
+        _scopedCatalogService = inner.CatalogOperations.CreateScopedCatalogService(EnsurePermission, isFullTrust);
+        _scopedJavaService = inner.CatalogOperations.CreateScopedJavaService(EnsurePermission, isFullTrust);
+        _scopedModAuditService = inner.CatalogOperations.CreateScopedModAuditService(EnsurePermission, isFullTrust);
         _services = new PluginScopedServiceProvider(
             this,
             inner.ServiceRegistry,
             _scopedModalService,
             _scopedThemeService,
             _scopedPatchService,
-            isFullTrust);
+            isFullTrust,
+            _scopedCatalogService,
+            _scopedJavaService,
+            _scopedModAuditService);
     }
 
     public IServiceProvider Services => _services;
@@ -62,6 +71,9 @@ internal sealed class PluginScopedHost : IPluginHost
     internal IPluginModalService ScopedModalService => _scopedModalService;
     internal IPluginThemeService ScopedThemeService => _scopedThemeService;
     internal IPluginUiPatchService ScopedPatchService => _scopedPatchService;
+    internal IPluginCatalogService ScopedCatalogService => _scopedCatalogService;
+    internal IPluginJavaService ScopedJavaService => _scopedJavaService;
+    internal IPluginModAuditService ScopedModAuditService => _scopedModAuditService;
     internal PluginLifecycleScope? LifecycleScope => _scope;
     internal bool IsFullTrust => _isFullTrust;
 
@@ -243,6 +255,14 @@ internal sealed class PluginScopedHost : IPluginHost
         _inner.OpenInstanceFolder(instanceId, subfolder);
     }
 
+    public bool OpenInstanceFile(string instanceId, string relativePath)
+    {
+        if (!_isFullTrust)
+            EnsurePermission(PluginPermissions.FsInstances, "instances.openFile", $"Open file '{instanceId}':{relativePath}");
+
+        return _inner.OpenInstanceFile(instanceId, relativePath);
+    }
+
     public IReadOnlyList<PluginModInfo> GetInstanceMods(string instanceId)
         => _inner.GetInstanceMods(instanceId);
 
@@ -254,7 +274,12 @@ internal sealed class PluginScopedHost : IPluginHost
         if (!_isFullTrust)
             EnsurePermission(PluginPermissions.FsInstances, "instances.updateSettings", instanceId);
 
-        return _inner.UpdateInstanceSettingsAsync(instanceId, update);
+        bool allowAdvancedJvmArgs = _isFullTrust || _hasPermission(_pluginId, PluginPermissions.JvmAdvanced);
+        return _inner.UpdateInstanceSettingsInternalAsync(
+            instanceId,
+            update,
+            allowAdvancedJvmArgs,
+            msg => _recordAudit(_pluginId, "jvm.filter", msg, PluginAuditOutcome.Filtered));
     }
 
     public Task<bool> SetModEnabledAsync(string instanceId, string modFileName, bool enabled)
@@ -431,7 +456,7 @@ internal sealed class PluginScopedHost : IPluginHost
         return false;
     }
 
-    private static string? ResolveLinkTargetIfPresent(string fullPath)
+    internal static string? ResolveLinkTargetIfPresent(string fullPath)
     {
         try
         {

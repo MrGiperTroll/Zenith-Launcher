@@ -144,6 +144,9 @@ public sealed class PluginGameExitInfo
 public sealed class PluginInstanceSettingsInfo
 {
     public string InstanceId { get; init; } = string.Empty;
+    public string GameVersion { get; init; } = string.Empty;
+    public string LoaderType { get; init; } = "Vanilla";
+    public string LoaderVersion { get; init; } = string.Empty;
     public int EffectiveRamMb { get; init; } = 4096;
     public int? InstanceRamMb { get; init; }
     public int GlobalRamMb { get; init; } = 4096;
@@ -157,7 +160,14 @@ public sealed class PluginInstanceSettingsInfo
 
 public sealed class PluginInstanceSettingsUpdate
 {
+    public string? GameVersion { get; init; }
+    public string? LoaderType { get; init; }
+    public string? LoaderVersion { get; init; }
+    public string? JavaMode { get; init; }
+    public string? CustomJavaPath { get; init; }
+    public int? MinRamMb { get; init; }
     public int? RamMb { get; init; }
+    public string? JvmArgs { get; init; }
     public bool ResetJavaToRecommended { get; init; }
     public bool ClearInstanceJvmArgs { get; init; }
     public IReadOnlyList<string>? RemoveJvmArgTokens { get; init; }
@@ -290,6 +300,7 @@ public interface IPluginHost
 
     Window? GetMainWindow();
     void OpenInstanceFolder(string instanceId, string? subfolder = null);
+    bool OpenInstanceFile(string instanceId, string relativePath) => false;
     IReadOnlyList<PluginModInfo> GetInstanceMods(string instanceId);
     PluginInstanceSettingsInfo? GetInstanceSettings(string instanceId);
     Task<bool> UpdateInstanceSettingsAsync(string instanceId, PluginInstanceSettingsUpdate update);

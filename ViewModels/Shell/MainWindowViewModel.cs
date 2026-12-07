@@ -404,12 +404,22 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         AccountsVm.RefreshAccounts();
 
+        var liveStates = Instances.ToDictionary(
+            i => i.Id,
+            i => (i.IsRunning, i.IsLaunching),
+            StringComparer.OrdinalIgnoreCase);
+
         Instances.Clear();
         foreach (var inst in _instanceService.GetInstances())
         {
             inst.IsSelected = (inst.Id == SelectedInstanceId);
-            inst.IsRunning = false;
-            inst.IsLaunching = false;
+            if (liveStates.TryGetValue(inst.Id, out var prev))
+            {
+                if (prev.IsRunning)
+                    inst.IsRunning = true;
+                if (prev.IsLaunching)
+                    inst.IsLaunching = true;
+            }
             Instances.Add(inst);
         }
 

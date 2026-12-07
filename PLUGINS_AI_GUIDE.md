@@ -177,6 +177,9 @@ export function register(api) {
   ```ts
   {
     instanceId: string,
+    gameVersion: string,
+    loaderType: string,
+    loaderVersion: string,
     effectiveRamMb: number,
     instanceRamMb: number | null,
     globalRamMb: number,
@@ -188,12 +191,18 @@ export function register(api) {
     systemMemoryMb: number
   }
   ```
-- `api.instances.updateSettings(instanceId, patch)` *(требует `fs.instances`)* -> `Promise<boolean>`. Принимает `{ ramMb?, resetJavaToRecommended?, clearInstanceJvmArgs?, removeJvmArgTokens? }`:
-  - `ramMb`: безопасно ограничивается диапазоном `[512, systemMemoryMb]`;
+- `api.instances.updateSettings(instanceId, patch)` *(требует `fs.instances`; `jvm.advanced` для `-javaagent`/`-agentlib`/`-agentpath`/`-XX:OnError`/`-Xbootclasspath`)* -> `Promise<boolean>`. Принимает:
+  - `{ gameVersion?, loaderType?, loaderVersion?, javaMode?, customJavaPath?, minRamMb?, ramMb?, jvmArgs?, resetJavaToRecommended?, clearInstanceJvmArgs?, removeJvmArgTokens? }`
+  - `loaderType`: нормализуется к каноническим значениям (`Vanilla`, `Fabric`, `Quilt`, `OptiFine`, `Forge`, `NeoForge`).
+  - `javaMode` и `customJavaPath`: изменяются **только если переданы явно** (при отсутствии не перезаписывают пользовательский выбор Java).
+  - `jvmArgs`: если у плагина нет `jvm.advanced`, опасные флаги фильтруются автоматически с записью в журнал аудита.
+  - `ramMb` / `minRamMb`: безопасно ограничиваются системной памятью;
   - `resetJavaToRecommended: true`: сбрасывает `CustomJavaPath` и переключает `JavaMode` на `"Recommended"` **только при явном действии пользователя**;
   - `clearInstanceJvmArgs: true` / `removeJvmArgTokens: string[]`: удаляет проблемные флаги JVM у сборки.
 - `api.instances.setModEnabled(instanceId, modFileName, enabled)` *(требует `fs.instances`)* -> `Promise<boolean>`. Переключает `<mod>.jar` <-> `<mod>.jar.disabled` строго внутри `<instance.path>\mods\`.
 - `api.instances.openSettings(instanceId, tab?)` *(без повышенных прав)* -> открывает окно/страницу редактирования профиля на указанной вкладке (`"Overview"`, `"Mods"`, `"Settings"`, `"Logs"`, `"Worlds"`, `"Servers"` и т.д.).
+- `api.instances.openFile(instanceId, relativePath)` *(требует `fs.instances`)* -> `boolean`. Безопасно открывает файл **только внутри каталога сборки** с защитой от path traversal (`..`), выхода симлинков и строгим белым списком расширений: **`.log`, `.txt`, `.json`, `.toml`**. Возвращает `false`, если файл отсутствует.
+- `api.instances.auditMods(instanceId)` *(требует `fs.instances`)* -> `ModCompatibilityReport | null`. Сканирует включённые `.jar` в `mods/` через `ModCompatibilityAuditService`, различая поломку отдельных модов и несовпадение версии/лоадера всей сборки (`dominantLoader`, `dominantLoaderShare`, `dominantMinecraftVersion`, `dominantVersionShare`, `isWholeModpackMismatch`, `issues[]`).
 
 ### 3.4. `api.launch` — запуск и остановка сборок
 Полноценный запуск через `LaunchViewModel` / `LaunchService` с сохранением всех проверок и приоритета выбранной пользователем Java:
@@ -407,6 +416,20 @@ api.theme.resetBrush("BgBrush");
 api.theme.resetAll();
 ```
 
+### 3.16. Каталог модов и безопасная замена (`api.catalog`)
+- `api.catalog.identifyMod(filePath)` *(требует `network` и `fs.instances`)* -> `Promise<IdentifyResult>`: определяет проект по SHA-512 / SHA-1 через batch API Modrinth с fallback на локальный `ContentInstalledRegistry` и поиск по `modId`/имени файла.
+- `api.catalog.identifyMods(filePaths: string[])` *(требует `network` и `fs.instances`)* -> `Promise<{ [filePath]: IdentifyResult }>`.
+- `api.catalog.findCompatibleVersion(request)` *(требует `network`)* -> `Promise<CatalogVersionInfo | null>`: принимает `{ projectId?, modId?, query?, source?: "auto" | "modrinth" | "curseforge", gameVersion?, loader?, fileNameHint? }` и подбирает совместимую версию мода (Modrinth с fallback на CurseForge).
+- `api.catalog.installMod(request, onProgress?)` *(требует `network` и `fs.instances`)* -> `Promise<{ success, instanceId, installedFileName, installedPath, backupFilePath, error }>`:
+  - Скачивает файл во временный `.part`, проверяет `expectedSha512` / `expectedSha1`.
+  - При `replaceFileName` перемещает старый `.jar` строго **вне** `mods/` в `<instance.path>\.zenith_backups\mods\<timestamp>_<fileName>` (чтобы не вызывать ложные конфликты дубликатов).
+  - Обновляет `ContentInstalledRegistry` и мгновенно синхронизирует открытый `EditInstanceView`.
+
+### 3.17. Инвентарь Java и Adoptium (`api.java`)
+- `api.java.getRecommendedMajor(gameVersion)` *(без повышенных прав)* -> `number` (`8`, `17`, `21`, `25`).
+- `api.java.listInstalled()` *(без повышенных прав)* -> `Promise<Array<{ path, majorVersion, versionText, architecture, source, isValid, isVulnerable }>>`. Сканирует кэш `%AppData%\.zenith\runtime\`, настроенные слоты, `JAVA_HOME`, `PATH`, каталоги вендоров и реестр Windows.
+- `api.java.download(majorVersion, onProgress?)` *(требует `network`)* -> `Promise<{ success, majorVersion, javaPath, error }>`. Скачивает/устанавливает сборку Adoptium в `%AppData%\.zenith\runtime\` без неявного изменения выбранной пользователем Java у профилей.
+
 ---
 
 ## 4. Управляемые .NET-плагины (`.dll`, Full Trust)
@@ -583,6 +606,9 @@ public sealed class PluginGameExitInfo
 public sealed class PluginInstanceSettingsInfo
 {
     public string InstanceId { get; init; } = string.Empty;
+    public string GameVersion { get; init; } = string.Empty;
+    public string LoaderType { get; init; } = "Vanilla";
+    public string LoaderVersion { get; init; } = string.Empty;
     public int EffectiveRamMb { get; init; } = 4096;
     public int? InstanceRamMb { get; init; }
     public int GlobalRamMb { get; init; } = 4096;
@@ -596,7 +622,14 @@ public sealed class PluginInstanceSettingsInfo
 
 public sealed class PluginInstanceSettingsUpdate
 {
+    public string? GameVersion { get; init; }
+    public string? LoaderType { get; init; }
+    public string? LoaderVersion { get; init; }
+    public string? JavaMode { get; init; }
+    public string? CustomJavaPath { get; init; }
+    public int? MinRamMb { get; init; }
     public int? RamMb { get; init; }
+    public string? JvmArgs { get; init; }
     public bool ResetJavaToRecommended { get; init; }
     public bool ClearInstanceJvmArgs { get; init; }
     public IReadOnlyList<string>? RemoveJvmArgTokens { get; init; }
@@ -710,6 +743,7 @@ public interface IPluginHost
 
     Window? GetMainWindow();
     void OpenInstanceFolder(string instanceId, string? subfolder = null);
+    bool OpenInstanceFile(string instanceId, string relativePath) => false;
     IReadOnlyList<PluginModInfo> GetInstanceMods(string instanceId);
     PluginInstanceSettingsInfo? GetInstanceSettings(string instanceId);
     Task<bool> UpdateInstanceSettingsAsync(string instanceId, PluginInstanceSettingsUpdate update);
@@ -855,6 +889,27 @@ public interface IPluginUiPatchService
     IDisposable RegisterVisualPatch(VisualPatchDescriptor descriptor);
 }
 
+// v2 Catalog, Java & Mod Audit сервисы (ZenithLauncher.PluginApi / PluginContractsV2.CatalogAndJava.cs):
+public interface IPluginCatalogService
+{
+    Task<PluginCatalogIdentifyResult> IdentifyModAsync(string filePath, CancellationToken ct = default);
+    Task<IReadOnlyDictionary<string, PluginCatalogIdentifyResult>> IdentifyModsAsync(IReadOnlyList<string> filePaths, CancellationToken ct = default);
+    Task<PluginCatalogVersionInfo?> FindCompatibleVersionAsync(PluginCatalogFindRequest request, CancellationToken ct = default);
+    Task<PluginCatalogInstallResult> InstallModAsync(PluginCatalogInstallRequest request, IProgress<double>? progress = null, CancellationToken ct = default);
+}
+
+public interface IPluginJavaService
+{
+    int GetRecommendedMajor(string? gameVersion);
+    Task<IReadOnlyList<PluginJavaInstallation>> ListInstalledAsync(CancellationToken ct = default);
+    Task<PluginJavaDownloadResult> DownloadAdoptiumAsync(int majorVersion, IProgress<double>? progress = null, CancellationToken ct = default);
+}
+
+public interface IPluginModAuditService
+{
+    PluginModCompatibilityReport? AnalyzeInstance(string instanceId);
+}
+
 public interface ICustomSettingsViewPlugin
 {
     Control? CreateSettingsView();
@@ -894,7 +949,7 @@ public interface IZenithPlugin : IDisposable
   - **Шрифт**: `AppFontFamily`
   - **Классы кнопок**: `"primaryBtn"`, `"subBtn"`, `"dangerBtn"`
 - **UI-поток**: любые обращения к Avalonia UI из фоновых задач (`Task.Run`, таймеры, события игры) выполняйте через `Dispatcher.UIThread.Post(...)`.
-- **Доступ к сервисам хоста (`IServiceProvider`)**: Full-Trust `.dll`-плагины могут запрашивать через `host.GetService<T>()` как v2-сервисы (`IPluginModalService`, `IPluginThemeService`, `IPluginUiPatchService`), так и сервисы ядра лаунчера (`IInstanceService`, `ILaunchService`, `IAccountService`, `ModLoaderService`, `MainWindow`). Для обратной совместимости с хостом сборка `Zenith Launcher` подгружается из `Default` ALC.
+- **Доступ к сервисам хоста (`IServiceProvider`)**: Full-Trust `.dll`-плагины могут запрашивать через `host.GetService<T>()` как v2-сервисы (`IPluginModalService`, `IPluginThemeService`, `IPluginUiPatchService`, `IPluginCatalogService`, `IPluginJavaService`, `IPluginModAuditService`), так и сервисы ядра лаунчера (`IInstanceService`, `ILaunchService`, `IAccountService`, `ModLoaderService`, `CatalogModResolverService`, `JavaInventoryService`, `MainWindow`). Для обратной совместимости с хостом сборка `Zenith Launcher` подгружается из `Default` ALC.
 - **Корректная выгрузка collectible `AssemblyLoadContext`**: создавайте UI-деревья через композицию стандартных контролов Avalonia (`new StackPanel`, `new Grid`, `new Border`, `new Button`), **не наследуйтесь от `Control`/`StackPanel`/`UserControl`** внутри сборки плагина — статические реестры `AvaloniaPropertyRegistry` / `Type` удерживают подклассы `Control` в памяти и блокируют выгрузку ALC.
 - **Чистка ресурсов**: в `Dispose()` обязательно вызывайте `_host.UnregisterUiSlot(...)` и отменяйте подписки на события; `IDisposable`-хендлы `InjectStyle`, `InjectResourceDictionary`, `RegisterScreenInterceptor` и `RegisterVisualPatch` также автоматически откатываются через `PluginLifecycleScope`.
 

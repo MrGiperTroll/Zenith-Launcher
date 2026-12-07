@@ -18,10 +18,26 @@ public partial class InstanceModel : ObservableObject
     public string Name { get => _name; set => SetProperty(ref _name, value); }
 
     private string _version = "1.20.1";
-    public string Version { get => _version; set => SetProperty(ref _version, value); }
+    public string Version
+    {
+        get => _version;
+        set
+        {
+            if (SetProperty(ref _version, value))
+                OnPropertyChanged(nameof(DisplayVersion));
+        }
+    }
 
     private string _loaderType = "Vanilla";
-    public string LoaderType { get => _loaderType; set => SetProperty(ref _loaderType, value); }
+    public string LoaderType
+    {
+        get => _loaderType;
+        set
+        {
+            if (SetProperty(ref _loaderType, value))
+                OnPropertyChanged(nameof(DisplayVersion));
+        }
+    }
 
     private string _loaderVersion = "";
     public string LoaderVersion { get => _loaderVersion; set => SetProperty(ref _loaderVersion, value); }

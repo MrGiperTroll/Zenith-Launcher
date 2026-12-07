@@ -76,6 +76,9 @@ internal sealed class PluginScopedServiceProvider : IServiceProvider
     private readonly IPluginModalService? _modalService;
     private readonly IPluginThemeService? _themeService;
     private readonly IPluginUiPatchService? _uiPatchService;
+    private readonly IPluginCatalogService? _catalogService;
+    private readonly IPluginJavaService? _javaService;
+    private readonly IPluginModAuditService? _modAuditService;
     private readonly bool _isFullTrust;
 
     public PluginScopedServiceProvider(
@@ -84,7 +87,10 @@ internal sealed class PluginScopedServiceProvider : IServiceProvider
         IPluginModalService? modalService,
         IPluginThemeService? themeService,
         IPluginUiPatchService? uiPatchService,
-        bool isFullTrust)
+        bool isFullTrust,
+        IPluginCatalogService? catalogService = null,
+        IPluginJavaService? javaService = null,
+        IPluginModAuditService? modAuditService = null)
     {
         _scopedHost = scopedHost;
         _rootRegistry = rootRegistry;
@@ -92,6 +98,9 @@ internal sealed class PluginScopedServiceProvider : IServiceProvider
         _themeService = themeService;
         _uiPatchService = uiPatchService;
         _isFullTrust = isFullTrust;
+        _catalogService = catalogService;
+        _javaService = javaService;
+        _modAuditService = modAuditService;
     }
 
     public object? GetService(Type serviceType)
@@ -110,6 +119,15 @@ internal sealed class PluginScopedServiceProvider : IServiceProvider
 
         if (serviceType == typeof(IPluginUiPatchService))
             return _uiPatchService;
+
+        if (serviceType == typeof(IPluginCatalogService))
+            return _catalogService;
+
+        if (serviceType == typeof(IPluginJavaService))
+            return _javaService;
+
+        if (serviceType == typeof(IPluginModAuditService))
+            return _modAuditService;
 
         if (!_isFullTrust || _rootRegistry == null)
             return null;

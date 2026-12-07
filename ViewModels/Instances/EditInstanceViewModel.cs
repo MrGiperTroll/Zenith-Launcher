@@ -92,9 +92,6 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
         ResourcePackList.OpenProjectDetails = null;
         ShaderList.OpenProjectDetails = null;
 
-        HasModsSupport = IsLoaderWithModsSupport(instance.LoaderType);
-        HasShaderSupport = HasShaderSupportFor(instance.LoaderType);
-
         _logTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2000) };
         _logTimer.Tick += OnLogTimerTick;
         if (SelectedTab == "Logs")
@@ -236,9 +233,23 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
         _jvmArgsDirty = !string.IsNullOrEmpty(Instance.JvmArgs);
         _memoryDirty = Instance.RamMb.HasValue;
 
+        NotifyResetState(
+            nameof(CanResetJava), nameof(IsJavaInherited),
+            nameof(CanResetJvmArgs), nameof(IsJvmArgsInherited),
+            nameof(CanResetMemory), nameof(IsMemoryInherited));
+
+        OnPropertyChanged(nameof(HasModsSupport));
+        OnPropertyChanged(nameof(HasShaderSupport));
+        OnPropertyChanged(nameof(IsModsTab));
+        OnPropertyChanged(nameof(IsShaderPacksTab));
+        OnPropertyChanged(nameof(RequiredJavaMajor));
+        OnPropertyChanged(nameof(JavaCardTitle));
+
         UpdateJavaDisplay();
         ValidateJvmArgs();
         RefreshTabContent(SelectedTab);
+        if (HasModsSupport && SelectedTab != "Mods")
+            _ = ModList.RefreshAsync();
     }
 
     private void RefreshTabContent(string? tab)
@@ -277,8 +288,8 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
         }
     }
 
-    public bool HasModsSupport { get; }
-    public bool HasShaderSupport { get; }
+    public bool HasModsSupport => IsLoaderWithModsSupport(Instance.LoaderType);
+    public bool HasShaderSupport => HasShaderSupportFor(Instance.LoaderType);
 
     private static bool IsLoaderWithModsSupport(string loader)
     {

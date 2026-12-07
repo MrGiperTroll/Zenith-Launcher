@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -6,10 +7,29 @@ using System.Text.Json;
 
 namespace ZenithLauncher.Services;
 
+public sealed record ModDependencyRequirement(
+    string ModId,
+    string VersionRange,
+    string Kind,
+    bool IsMandatory);
+
+public sealed class ModDetailedMetadata
+{
+    public string ModId { get; init; } = string.Empty;
+    public string? Name { get; init; }
+    public string? Version { get; init; }
+    public IReadOnlyList<string> DetectedLoaders { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> MinecraftVersionRanges { get; init; } = Array.Empty<string>();
+    public string? LoaderDependencyRange { get; init; }
+    public IReadOnlyList<ModDependencyRequirement> Dependencies { get; init; } = Array.Empty<ModDependencyRequirement>();
+    public IReadOnlyList<string> Provides { get; init; } = Array.Empty<string>();
+    public int? DeclaredJavaMajor { get; init; }
+    public int? BytecodeJavaMajor { get; init; }
+}
+
 /// <summary>
-/// Extracts the stable mod/plugin identifier from a jar, used for duplicate
-/// detection. Fabric/Quilt expose "id", Forge/NeoForge use the first
-/// [[mods]] modId, legacy mods use mcmod.info modid, Bukkit plugins use name.
+/// Extracts mod identifiers, display metadata, loaders, Minecraft version constraints,
+/// dependency requirements, and bytecode target Java versions from mod jar archives.
 /// </summary>
 public static class ModMetaReader
 {
@@ -18,127 +38,505 @@ public static class ModMetaReader
 
     public static bool TryReadModInfo(string jarPath, out string modId, out string? name, out string? version)
     {
+        if (TryReadDetailedMetadata(jarPath, out var detailed))
+        {
+            modId = detailed.ModId;
+            name = detailed.Name;
+            version = detailed.Version;
+            return modId.Length > 0;
+        }
+
         modId = "";
         name = null;
         version = null;
-        try
-        {
-            if (!File.Exists(jarPath)) return false;
-            using var zip = ZipFile.OpenRead(jarPath);
-
-            var fabric = FindEntry(zip, "fabric.mod.json");
-            if (fabric != null)
-            {
-                using var s = fabric.Open();
-                using var doc = JsonDocument.Parse(s);
-                var r = doc.RootElement;
-                if (r.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String)
-                {
-                    modId = (id.GetString() ?? "").Trim().ToLowerInvariant();
-                    if (r.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String)
-                        name = n.GetString();
-                    if (r.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String)
-                        version = v.GetString();
-                    return modId.Length > 0;
-                }
-            }
-
-            var toml = FindEntry(zip, "META-INF/mods.toml") ?? FindEntry(zip, "META-INF/neoforge.mods.toml");
-            if (toml != null)
-            {
-                using var s = new StreamReader(toml.Open());
-                if (TryParseFirstModInfo(s.ReadToEnd(), out var tid, out var tname, out var tver))
-                {
-                    modId = tid;
-                    name = tname;
-                    version = tver;
-                    return true;
-                }
-            }
-
-            var mcmod = FindEntry(zip, "mcmod.info");
-            if (mcmod != null)
-            {
-                using var s = mcmod.Open();
-                using var doc = JsonDocument.Parse(s);
-                if (doc.RootElement.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var e in doc.RootElement.EnumerateArray())
-                    {
-                        if (e.TryGetProperty("modid", out var id) && id.ValueKind == JsonValueKind.String)
-                        {
-                            modId = (id.GetString() ?? "").Trim().ToLowerInvariant();
-                            if (e.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String)
-                                name = n.GetString();
-                            if (e.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String)
-                                version = v.GetString();
-                            if (modId.Length > 0) return true;
-                        }
-                    }
-                }
-            }
-
-            var pluginYml = FindEntry(zip, "plugin.yml") ?? FindEntry(zip, "paper-plugin.yml");
-            if (pluginYml != null)
-            {
-                using var s = new StreamReader(pluginYml.Open());
-                string? line;
-                while ((line = s.ReadLine()) != null)
-                {
-                    var t = line.Trim();
-                    if (t.StartsWith("name:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var rawName = t[5..].Trim(' ', '"', '\'');
-                        modId = rawName.ToLowerInvariant();
-                        name = rawName;
-                    }
-                    else if (t.StartsWith("version:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        version = t[8..].Trim(' ', '"', '\'');
-                    }
-                }
-                return modId.Length > 0;
-            }
-        }
-        catch { }
         return false;
     }
 
-    private static bool TryParseFirstModInfo(string text, out string modId, out string? displayName, out string? version)
+    public static bool TryReadDetailedMetadata(string jarPath, out ModDetailedMetadata metadata)
     {
-        modId = "";
-        displayName = null;
-        version = null;
+        metadata = new ModDetailedMetadata();
         try
         {
-            var inMods = false;
-            string? id = null, ver = null, disp = null;
-            foreach (var raw in text.Split('\n'))
-            {
-                var line = raw.Trim();
-                if (line.StartsWith("[[mods]]", StringComparison.Ordinal)) { inMods = true; continue; }
-                if (line.StartsWith("[", StringComparison.Ordinal)) { if (inMods) break; continue; }
-                if (!inMods || line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
-                var eq = line.IndexOf('=');
-                if (eq <= 0) continue;
-                var key = line[..eq].Trim().Trim('"');
-                var val = line[(eq + 1)..].Trim().Trim('"');
-                if (key.Equals("modId", StringComparison.OrdinalIgnoreCase)) id = val;
-                else if (key.Equals("displayName", StringComparison.OrdinalIgnoreCase)) disp = val;
-                else if (key.Equals("version", StringComparison.OrdinalIgnoreCase)) ver = val;
-            }
-            if (string.IsNullOrWhiteSpace(id)) return false;
-            modId = id.Trim().ToLowerInvariant();
-            displayName = disp;
-            version = ver;
-            return true;
+            if (string.IsNullOrWhiteSpace(jarPath) || !File.Exists(jarPath))
+                return false;
+
+            using var zip = ZipFile.OpenRead(jarPath);
+            int? bytecodeJava = TryReadJarClassJavaMajor(zip);
+
+            var fabric = FindEntry(zip, "fabric.mod.json");
+            if (fabric != null && TryParseFabricModJson(fabric, bytecodeJava, out metadata))
+                return true;
+
+            var quilt = FindEntry(zip, "quilt.mod.json");
+            if (quilt != null && TryParseQuiltModJson(quilt, bytecodeJava, out metadata))
+                return true;
+
+            var neoToml = FindEntry(zip, "META-INF/neoforge.mods.toml");
+            if (neoToml != null && TryParseModsToml(neoToml, forceNeoForge: true, bytecodeJava, out metadata))
+                return true;
+
+            var forgeToml = FindEntry(zip, "META-INF/mods.toml");
+            if (forgeToml != null && TryParseModsToml(forgeToml, forceNeoForge: false, bytecodeJava, out metadata))
+                return true;
+
+            var mcmod = FindEntry(zip, "mcmod.info");
+            if (mcmod != null && TryParseMcmodInfo(mcmod, bytecodeJava, out metadata))
+                return true;
+
+            var pluginYml = FindEntry(zip, "plugin.yml") ?? FindEntry(zip, "paper-plugin.yml");
+            if (pluginYml != null && TryParseBukkitPluginYml(pluginYml, bytecodeJava, out metadata))
+                return true;
         }
-        catch { return false; }
+        catch
+        {
+            // Malformed or unreadable zip archive
+        }
+
+        return false;
     }
 
-    private static ZipArchiveEntry? FindEntry(ZipArchive zip, string name)
+    private static bool TryParseFabricModJson(ZipArchiveEntry entry, int? bytecodeJava, out ModDetailedMetadata metadata)
     {
-        return zip.Entries.FirstOrDefault(e =>
-            e.FullName.Equals(name, StringComparison.OrdinalIgnoreCase));
+        metadata = new ModDetailedMetadata();
+        using var s = entry.Open();
+        using var doc = JsonDocument.Parse(s);
+        var r = doc.RootElement;
+        if (!r.TryGetProperty("id", out var idEl) || idEl.ValueKind != JsonValueKind.String)
+            return false;
+
+        var modId = (idEl.GetString() ?? "").Trim().ToLowerInvariant();
+        if (modId.Length == 0)
+            return false;
+
+        var name = r.TryGetProperty("name", out var nEl) && nEl.ValueKind == JsonValueKind.String ? nEl.GetString() : null;
+        var version = r.TryGetProperty("version", out var vEl) && vEl.ValueKind == JsonValueKind.String ? vEl.GetString() : null;
+
+        var provides = new List<string>();
+        if (r.TryGetProperty("provides", out var provEl) && provEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var p in provEl.EnumerateArray())
+            {
+                if (p.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(p.GetString()))
+                    provides.Add(p.GetString()!.Trim().ToLowerInvariant());
+            }
+        }
+
+        var mcRanges = new List<string>();
+        var deps = new List<ModDependencyRequirement>();
+        string? loaderRange = null;
+        int? declaredJava = null;
+
+        if (r.TryGetProperty("depends", out var depObj) && depObj.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in depObj.EnumerateObject())
+            {
+                var key = prop.Name.Trim().ToLowerInvariant();
+                var vals = ReadStringOrArray(prop.Value);
+                if (key == "minecraft")
+                    mcRanges.AddRange(vals);
+                else if (key is "fabricloader" or "fabric-loader")
+                    loaderRange = string.Join(" ", vals);
+                else if (key == "java")
+                    declaredJava ??= TryExtractJavaMajorFromRange(vals);
+                else
+                    deps.Add(new ModDependencyRequirement(key, string.Join(" || ", vals), "depends", IsMandatory: true));
+            }
+        }
+
+        if (r.TryGetProperty("recommends", out var recObj) && recObj.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in recObj.EnumerateObject())
+            {
+                var key = prop.Name.Trim().ToLowerInvariant();
+                var vals = ReadStringOrArray(prop.Value);
+                deps.Add(new ModDependencyRequirement(key, string.Join(" || ", vals), "recommends", IsMandatory: false));
+            }
+        }
+
+        ReadFabricConflicts(r, "breaks", deps);
+        ReadFabricConflicts(r, "conflicts", deps);
+
+        metadata = new ModDetailedMetadata
+        {
+            ModId = modId,
+            Name = name,
+            Version = version,
+            DetectedLoaders = new[] { "Fabric" },
+            MinecraftVersionRanges = mcRanges,
+            LoaderDependencyRange = loaderRange,
+            Dependencies = deps,
+            Provides = provides,
+            DeclaredJavaMajor = declaredJava,
+            BytecodeJavaMajor = bytecodeJava
+        };
+        return true;
     }
+
+    private static void ReadFabricConflicts(JsonElement root, string section, List<ModDependencyRequirement> deps)
+    {
+        if (!root.TryGetProperty(section, out var obj) || obj.ValueKind != JsonValueKind.Object)
+            return;
+
+        foreach (var prop in obj.EnumerateObject())
+        {
+            var key = prop.Name.Trim().ToLowerInvariant();
+            var vals = ReadStringOrArray(prop.Value);
+            deps.Add(new ModDependencyRequirement(key, string.Join(" || ", vals), "conflicts", IsMandatory: false));
+        }
+    }
+
+    private static bool TryParseQuiltModJson(ZipArchiveEntry entry, int? bytecodeJava, out ModDetailedMetadata metadata)
+    {
+        metadata = new ModDetailedMetadata();
+        using var s = entry.Open();
+        using var doc = JsonDocument.Parse(s);
+        if (!doc.RootElement.TryGetProperty("quilt_loader", out var ql) || ql.ValueKind != JsonValueKind.Object)
+            return false;
+
+        if (!ql.TryGetProperty("id", out var idEl) || idEl.ValueKind != JsonValueKind.String)
+            return false;
+
+        var modId = (idEl.GetString() ?? "").Trim().ToLowerInvariant();
+        if (modId.Length == 0)
+            return false;
+
+        string? name = null;
+        if (ql.TryGetProperty("metadata", out var metaEl) && metaEl.ValueKind == JsonValueKind.Object &&
+            metaEl.TryGetProperty("name", out var nEl) && nEl.ValueKind == JsonValueKind.String)
+        {
+            name = nEl.GetString();
+        }
+        var version = ql.TryGetProperty("version", out var vEl) && vEl.ValueKind == JsonValueKind.String ? vEl.GetString() : null;
+
+        var provides = new List<string>();
+        if (ql.TryGetProperty("provides", out var provArr) && provArr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in provArr.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                {
+                    provides.Add(item.GetString()!.Trim().ToLowerInvariant());
+                }
+                else if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("id", out var pidEl) && pidEl.ValueKind == JsonValueKind.String)
+                {
+                    var pid = pidEl.GetString()?.Trim().ToLowerInvariant();
+                    if (!string.IsNullOrEmpty(pid))
+                        provides.Add(pid);
+                }
+            }
+        }
+
+        var mcRanges = new List<string>();
+        var deps = new List<ModDependencyRequirement>();
+        string? loaderRange = null;
+
+        if (ql.TryGetProperty("depends", out var depArr) && depArr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in depArr.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                {
+                    deps.Add(new ModDependencyRequirement(item.GetString()!.Trim().ToLowerInvariant(), "*", "depends", true));
+                }
+                else if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("id", out var didEl))
+                {
+                    var depId = (didEl.GetString() ?? "").Trim().ToLowerInvariant();
+                    var versions = item.TryGetProperty("versions", out var dvEl) ? ReadStringOrArray(dvEl) : new List<string> { "*" };
+                    bool optional = item.TryGetProperty("optional", out var optEl) && optEl.ValueKind == JsonValueKind.True;
+                    if (depId == "minecraft")
+                        mcRanges.AddRange(versions);
+                    else if (depId == "quilt_loader")
+                        loaderRange = string.Join(" ", versions);
+                    else if (!string.IsNullOrEmpty(depId))
+                        deps.Add(new ModDependencyRequirement(depId, string.Join(" || ", versions), optional ? "recommends" : "depends", !optional));
+                }
+            }
+        }
+
+        metadata = new ModDetailedMetadata
+        {
+            ModId = modId,
+            Name = name,
+            Version = version,
+            DetectedLoaders = new[] { "Quilt" },
+            MinecraftVersionRanges = mcRanges,
+            LoaderDependencyRange = loaderRange,
+            Dependencies = deps,
+            Provides = provides,
+            BytecodeJavaMajor = bytecodeJava
+        };
+        return true;
+    }
+
+    private static bool TryParseModsToml(ZipArchiveEntry entry, bool forceNeoForge, int? bytecodeJava, out ModDetailedMetadata metadata)
+    {
+        metadata = new ModDetailedMetadata();
+        using var reader = new StreamReader(entry.Open());
+        var text = reader.ReadToEnd();
+
+        string? modId = null, disp = null, ver = null, loaderVersion = null, modLoaderHeader = null;
+        var deps = new List<ModDependencyRequirement>();
+        var mcRanges = new List<string>();
+        string? loaderRange = null;
+        bool hasNeoForgeDep = forceNeoForge;
+        bool hasForgeDep = false;
+
+        string currentSection = string.Empty;
+        int modsBlockIndex = 0;
+        string? curDepModId = null, curDepType = null, curDepRange = null;
+        bool? curDepMandatory = null;
+
+        void FlushCurrentDependency()
+        {
+            if (string.IsNullOrWhiteSpace(curDepModId))
+                return;
+
+            var cleanId = curDepModId.Trim().ToLowerInvariant();
+            var range = string.IsNullOrWhiteSpace(curDepRange) ? "*" : curDepRange.Trim();
+            bool mandatory = curDepMandatory ??
+                (!string.Equals(curDepType, "optional", StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(curDepType, "incompatible", StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(curDepType, "discouraged", StringComparison.OrdinalIgnoreCase));
+
+            if (cleanId == "minecraft")
+            {
+                if (mandatory && range != "*")
+                    mcRanges.Add(range);
+            }
+            else if (cleanId == "neoforge")
+            {
+                hasNeoForgeDep = true;
+                loaderRange = range;
+            }
+            else if (cleanId == "forge")
+            {
+                hasForgeDep = true;
+                loaderRange = range;
+            }
+            else
+            {
+                var kind = string.Equals(curDepType, "incompatible", StringComparison.OrdinalIgnoreCase)
+                    ? "conflicts"
+                    : (mandatory ? "depends" : "recommends");
+                deps.Add(new ModDependencyRequirement(cleanId, range, kind, mandatory));
+            }
+
+            curDepModId = curDepType = curDepRange = null;
+            curDepMandatory = null;
+        }
+
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = StripTomlComment(raw).Trim();
+            if (line.Length == 0)
+                continue;
+
+            if (line.StartsWith("[[", StringComparison.Ordinal) || line.StartsWith("[", StringComparison.Ordinal))
+            {
+                if (currentSection.StartsWith("dependencies", StringComparison.OrdinalIgnoreCase))
+                    FlushCurrentDependency();
+
+                currentSection = line.Trim('[', ']', ' ');
+                if (currentSection.Equals("mods", StringComparison.OrdinalIgnoreCase))
+                    modsBlockIndex++;
+                continue;
+            }
+
+            var eq = line.IndexOf('=');
+            if (eq <= 0)
+                continue;
+
+            var key = line[..eq].Trim().Trim('"', '\'');
+            var val = line[(eq + 1)..].Trim().Trim('"', '\'');
+
+            if (currentSection.Length == 0)
+            {
+                if (key.Equals("modLoader", StringComparison.OrdinalIgnoreCase)) modLoaderHeader = val;
+                else if (key.Equals("loaderVersion", StringComparison.OrdinalIgnoreCase)) loaderVersion = val;
+            }
+            else if (currentSection.Equals("mods", StringComparison.OrdinalIgnoreCase))
+            {
+                if (modsBlockIndex <= 1)
+                {
+                    if (key.Equals("modId", StringComparison.OrdinalIgnoreCase)) modId ??= val;
+                    else if (key.Equals("displayName", StringComparison.OrdinalIgnoreCase)) disp ??= val;
+                    else if (key.Equals("version", StringComparison.OrdinalIgnoreCase)) ver ??= val;
+                }
+            }
+            else if (currentSection.StartsWith("dependencies", StringComparison.OrdinalIgnoreCase))
+            {
+                if (key.Equals("modId", StringComparison.OrdinalIgnoreCase)) curDepModId = val;
+                else if (key.Equals("versionRange", StringComparison.OrdinalIgnoreCase)) curDepRange = val;
+                else if (key.Equals("type", StringComparison.OrdinalIgnoreCase)) curDepType = val;
+                else if (key.Equals("mandatory", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (bool.TryParse(val, out var b))
+                        curDepMandatory = b;
+                }
+            }
+        }
+
+        if (currentSection.StartsWith("dependencies", StringComparison.OrdinalIgnoreCase))
+            FlushCurrentDependency();
+
+        if (string.IsNullOrWhiteSpace(modId))
+            return false;
+
+        var loaders = new List<string>();
+        if (hasNeoForgeDep || (modLoaderHeader?.Contains("neoforge", StringComparison.OrdinalIgnoreCase) ?? false))
+            loaders.Add("NeoForge");
+        if (hasForgeDep || loaders.Count == 0)
+            loaders.Add("Forge");
+
+        metadata = new ModDetailedMetadata
+        {
+            ModId = modId.Trim().ToLowerInvariant(),
+            Name = disp,
+            Version = ver,
+            DetectedLoaders = loaders.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+            MinecraftVersionRanges = mcRanges,
+            LoaderDependencyRange = loaderRange ?? loaderVersion,
+            Dependencies = deps,
+            BytecodeJavaMajor = bytecodeJava
+        };
+        return true;
+    }
+
+    private static bool TryParseMcmodInfo(ZipArchiveEntry entry, int? bytecodeJava, out ModDetailedMetadata metadata)
+    {
+        metadata = new ModDetailedMetadata();
+        using var s = entry.Open();
+        using var doc = JsonDocument.Parse(s);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array)
+            return false;
+
+        foreach (var e in doc.RootElement.EnumerateArray())
+        {
+            if (!e.TryGetProperty("modid", out var idEl) || idEl.ValueKind != JsonValueKind.String)
+                continue;
+
+            var modId = (idEl.GetString() ?? "").Trim().ToLowerInvariant();
+            if (modId.Length == 0)
+                continue;
+
+            var name = e.TryGetProperty("name", out var nEl) && nEl.ValueKind == JsonValueKind.String ? nEl.GetString() : null;
+            var version = e.TryGetProperty("version", out var vEl) && vEl.ValueKind == JsonValueKind.String ? vEl.GetString() : null;
+            var mcVersion = e.TryGetProperty("mcversion", out var mcEl) && mcEl.ValueKind == JsonValueKind.String ? mcEl.GetString() : null;
+
+            metadata = new ModDetailedMetadata
+            {
+                ModId = modId,
+                Name = name,
+                Version = version,
+                DetectedLoaders = new[] { "Forge" },
+                MinecraftVersionRanges = string.IsNullOrWhiteSpace(mcVersion) ? Array.Empty<string>() : new[] { mcVersion.Trim() },
+                BytecodeJavaMajor = bytecodeJava
+            };
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryParseBukkitPluginYml(ZipArchiveEntry entry, int? bytecodeJava, out ModDetailedMetadata metadata)
+    {
+        metadata = new ModDetailedMetadata();
+        using var s = new StreamReader(entry.Open());
+        string modId = "", version = "";
+        string? name = null;
+        string? line;
+        while ((line = s.ReadLine()) != null)
+        {
+            var t = line.Trim();
+            if (t.StartsWith("name:", StringComparison.OrdinalIgnoreCase))
+            {
+                var rawName = t[5..].Trim(' ', '"', '\'');
+                modId = rawName.ToLowerInvariant();
+                name = rawName;
+            }
+            else if (t.StartsWith("version:", StringComparison.OrdinalIgnoreCase))
+            {
+                version = t[8..].Trim(' ', '"', '\'');
+            }
+        }
+
+        if (modId.Length == 0)
+            return false;
+
+        metadata = new ModDetailedMetadata
+        {
+            ModId = modId,
+            Name = name,
+            Version = version,
+            DetectedLoaders = new[] { "Bukkit" },
+            BytecodeJavaMajor = bytecodeJava
+        };
+        return true;
+    }
+
+    private static List<string> ReadStringOrArray(JsonElement el)
+    {
+        var list = new List<string>();
+        if (el.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(el.GetString()))
+            list.Add(el.GetString()!.Trim());
+        else if (el.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in el.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                    list.Add(item.GetString()!.Trim());
+            }
+        }
+        return list;
+    }
+
+    private static int? TryExtractJavaMajorFromRange(IReadOnlyList<string> vals)
+    {
+        foreach (var v in vals)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(v, @"(\d+)");
+            if (m.Success && int.TryParse(m.Groups[1].Value, out var major) && major is >= 8 and <= 30)
+                return major;
+        }
+        return null;
+    }
+
+    private static string StripTomlComment(string raw)
+    {
+        bool inQuotes = false;
+        for (int i = 0; i < raw.Length; i++)
+        {
+            if (raw[i] == '"' && (i == 0 || raw[i - 1] != '\\'))
+                inQuotes = !inQuotes;
+            else if (raw[i] == '#' && !inQuotes)
+                return raw[..i];
+        }
+        return raw;
+    }
+
+    private static int? TryReadJarClassJavaMajor(ZipArchive zip)
+    {
+        var entry = zip.Entries.FirstOrDefault(e => e.FullName.EndsWith(".class", StringComparison.OrdinalIgnoreCase));
+        if (entry == null)
+            return null;
+
+        try
+        {
+            using var stream = entry.Open();
+            var header = new byte[8];
+            if (stream.Read(header, 0, 8) == 8 &&
+                header[0] == 0xCA && header[1] == 0xFE && header[2] == 0xBA && header[3] == 0xBE)
+            {
+                int classMajor = (header[6] << 8) | header[7];
+                if (classMajor >= 45)
+                    return classMajor - 44;
+            }
+        }
+        catch { /* ignore unreadable class entry */ }
+
+        return null;
+    }
+
+    private static ZipArchiveEntry? FindEntry(ZipArchive zip, string name) =>
+        zip.Entries.FirstOrDefault(e => e.FullName.Equals(name, StringComparison.OrdinalIgnoreCase));
 }

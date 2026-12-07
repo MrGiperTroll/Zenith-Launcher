@@ -167,6 +167,9 @@ internal static class JsProfilesAndLaunchApi
 
             var obj = new JsObject(engine);
             obj.Set("instanceId", settings.InstanceId);
+            obj.Set("gameVersion", settings.GameVersion);
+            obj.Set("loaderType", settings.LoaderType);
+            obj.Set("loaderVersion", settings.LoaderVersion);
             obj.Set("effectiveRamMb", settings.EffectiveRamMb);
             obj.Set("instanceRamMb", settings.InstanceRamMb.HasValue ? new JsNumber(settings.InstanceRamMb.Value) : JsValue.Null);
             obj.Set("globalRamMb", settings.GlobalRamMb);
@@ -184,13 +187,31 @@ internal static class JsProfilesAndLaunchApi
             var id = JsPluginInstance.IsNullOrUndef(idArg) ? string.Empty : idArg.ToString();
             var patchArg = JsPluginInstance.ArgAt(args, 1);
 
+            string? gameVersion = null;
+            string? loaderType = null;
+            string? loaderVersion = null;
+            string? javaMode = null;
+            string? customJavaPath = null;
+            int? minRamMb = null;
             int? ramMb = null;
+            string? jvmArgs = null;
             bool resetJava = false;
             bool clearJvmArgs = false;
             var removeTokens = new List<string>();
 
             if (patchArg is ObjectInstance patchObj)
             {
+                gameVersion = JsPluginInstance.ReadJsString(patchObj.Get("gameVersion"));
+                loaderType = JsPluginInstance.ReadJsString(patchObj.Get("loaderType"));
+                loaderVersion = JsPluginInstance.ReadJsString(patchObj.Get("loaderVersion"));
+                javaMode = JsPluginInstance.ReadJsString(patchObj.Get("javaMode"));
+                customJavaPath = JsPluginInstance.ReadJsString(patchObj.Get("customJavaPath"));
+                jvmArgs = JsPluginInstance.ReadJsString(patchObj.Get("jvmArgs"));
+
+                var minRamVal = patchObj.Get("minRamMb");
+                if (minRamVal.IsNumber())
+                    minRamMb = (int)minRamVal.AsNumber();
+
                 var ramVal = patchObj.Get("ramMb");
                 if (ramVal.IsNumber())
                     ramMb = (int)ramVal.AsNumber();
@@ -220,13 +241,33 @@ internal static class JsProfilesAndLaunchApi
 
             var update = new PluginInstanceSettingsUpdate
             {
+                GameVersion = gameVersion,
+                LoaderType = loaderType,
+                LoaderVersion = loaderVersion,
+                JavaMode = javaMode,
+                CustomJavaPath = customJavaPath,
+                MinRamMb = minRamMb,
                 RamMb = ramMb,
+                JvmArgs = jvmArgs,
                 ResetJavaToRecommended = resetJava,
                 ClearInstanceJvmArgs = clearJvmArgs,
                 RemoveJvmArgTokens = removeTokens
             };
 
             return ctx.RunBoolPromise(() => ctx.Host.UpdateInstanceSettingsAsync(id, update));
+        }));
+        profilesObj.Set("openFile", ctx.HostFn("openFile", (_, args) =>
+        {
+            var id = JsPluginInstance.ReadJsString(JsPluginInstance.ArgAt(args, 0)) ?? string.Empty;
+            var relPath = JsPluginInstance.ReadJsString(JsPluginInstance.ArgAt(args, 1)) ?? string.Empty;
+            return JsPluginInstance.ToJsBool(ctx.Host.OpenInstanceFile(id, relPath));
+        }));
+        profilesObj.Set("auditMods", ctx.HostFn("auditMods", (_, args) =>
+        {
+            var id = JsPluginInstance.ReadJsString(JsPluginInstance.ArgAt(args, 0)) ?? string.Empty;
+            var auditService = ctx.Host.GetRequiredService<IPluginModAuditService>();
+            var report = auditService.AnalyzeInstance(id);
+            return report == null ? JsValue.Null : ToJsModAuditReport(engine, report);
         }));
         profilesObj.Set("setModEnabled", ctx.HostFn("setModEnabled", (_, args) =>
         {
@@ -304,5 +345,42 @@ internal static class JsProfilesAndLaunchApi
             return JsPluginInstance.ToJsBool(ctx.Host.KillInstance(id));
         }));
         return launchObj;
+    }
+
+    private static JsObject ToJsModAuditReport(Engine engine, PluginModCompatibilityReport report)
+    {
+        var obj = new JsObject(engine);
+        obj.Set("instanceId", report.InstanceId);
+        obj.Set("instanceGameVersion", report.InstanceGameVersion);
+        obj.Set("instanceLoader", report.InstanceLoader);
+        obj.Set("totalEnabledMods", report.TotalEnabledMods);
+        obj.Set("compatibleModsCount", report.CompatibleModsCount);
+        obj.Set("incompatibleModsCount", report.IncompatibleModsCount);
+        obj.Set("unknownModsCount", report.UnknownModsCount);
+        obj.Set("dominantLoader", report.DominantLoader == null ? JsValue.Null : new JsString(report.DominantLoader));
+        obj.Set("dominantLoaderShare", report.DominantLoaderShare);
+        obj.Set("dominantMinecraftVersion", report.DominantMinecraftVersion == null ? JsValue.Null : new JsString(report.DominantMinecraftVersion));
+        obj.Set("dominantVersionShare", report.DominantVersionShare);
+        obj.Set("isWholeModpackMismatch", JsPluginInstance.ToJsBool(report.IsWholeModpackMismatch));
+
+        var issuesArr = new JsValue[report.Issues.Count];
+        for (int i = 0; i < report.Issues.Count; i++)
+        {
+            var issue = report.Issues[i];
+            var io = new JsObject(engine);
+            io.Set("fileName", issue.FileName);
+            io.Set("modId", issue.ModId);
+            io.Set("modName", issue.ModName);
+            io.Set("installedVersion", issue.InstalledVersion);
+            io.Set("kind", issue.Kind);
+            io.Set("reason", issue.Reason);
+            io.Set("detectedLoaders", JsCatalogAndJavaApi.ToJsStringArray(engine, issue.DetectedLoaders));
+            io.Set("expectedMinecraftRanges", JsCatalogAndJavaApi.ToJsStringArray(engine, issue.ExpectedMinecraftRanges));
+            io.Set("requiredModId", issue.RequiredModId == null ? JsValue.Null : new JsString(issue.RequiredModId));
+            io.Set("requiredVersionRange", issue.RequiredVersionRange == null ? JsValue.Null : new JsString(issue.RequiredVersionRange));
+            issuesArr[i] = io;
+        }
+        obj.Set("issues", new JsArray(engine, issuesArr));
+        return obj;
     }
 }

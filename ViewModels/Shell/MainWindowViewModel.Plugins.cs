@@ -142,6 +142,9 @@ public partial class MainWindowViewModel
         PluginServices.Register(PluginModals);
         PluginServices.Register(PluginThemeService);
         PluginServices.Register(VisualPatchService);
+        PluginServices.Register(pluginHost.CatalogResolver);
+        PluginServices.Register(pluginHost.JavaInventory);
+        PluginServices.Register<IPluginJavaService>(pluginHost.JavaInventory);
         PluginServices.Register(this);
         PluginServices.Register<IPluginHost>(pluginHost);
 

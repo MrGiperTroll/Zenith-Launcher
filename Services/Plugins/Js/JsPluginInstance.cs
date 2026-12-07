@@ -92,18 +92,21 @@ internal sealed class JsPluginInstance : IPluginInstance
             }
         });
 
-    internal JsValue RunBoolPromise(Func<Task<bool>> work)
+    internal JsValue RunBoolPromise(Func<Task<bool>> work) =>
+        RunJsPromise(work, ToJsBool);
+
+    internal JsValue RunJsPromise<T>(Func<Task<T>> work, Func<T, JsValue> mapResult)
     {
         var promise = _engine.Advanced.RegisterPromise();
         _ = Task.Run(async () =>
         {
             try
             {
-                var ok = await work().ConfigureAwait(false);
+                var value = await work().ConfigureAwait(false);
                 lock (_engineLock)
                 {
                     if (_disposed) return;
-                    promise.Resolve(ToJsBool(ok));
+                    promise.Resolve(mapResult(value));
                     _engine.Advanced.ProcessTasks();
                 }
             }

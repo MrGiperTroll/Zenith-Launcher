@@ -15,6 +15,7 @@ internal static class JsApiBuilder
         JsThemeApi.Attach(ctx, api);
         AttachConfigApi(ctx, api);
         JsProfilesAndLaunchApi.Attach(ctx, api);
+        JsCatalogAndJavaApi.Attach(ctx, api);
         api.Set("timers", ctx.Timers.BuildApiObject());
         api.Set("minecraft", JsTimersAndPingApi.BuildMinecraftApiObject(ctx));
         AttachLogApi(ctx, api);

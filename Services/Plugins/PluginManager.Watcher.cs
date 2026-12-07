@@ -178,7 +178,7 @@ public sealed partial class PluginManager
 
     private void OnPluginsWatcherChanged(object sender, FileSystemEventArgs e)
     {
-        if (_isDisposed || IsWatcherSuppressed())
+        if (_isDisposed || IsWatcherSuppressed() || !IsWatchingCurrentPluginsDir())
             return;
 
         if (!IsRelevantWatcherPath(e.ChangeType, e.FullPath))
@@ -189,7 +189,7 @@ public sealed partial class PluginManager
 
     private void OnPluginsWatcherRenamed(object sender, RenamedEventArgs e)
     {
-        if (_isDisposed || IsWatcherSuppressed())
+        if (_isDisposed || IsWatcherSuppressed() || !IsWatchingCurrentPluginsDir())
             return;
 
         bool relevant = IsRelevantWatcherPath(WatcherChangeTypes.Created, e.FullPath) ||
@@ -202,12 +202,30 @@ public sealed partial class PluginManager
 
     private void OnPluginsWatcherError(object sender, ErrorEventArgs e)
     {
-        if (_isDisposed)
+        if (_isDisposed || !IsWatchingCurrentPluginsDir())
             return;
 
         LauncherLog.Warn($"[PluginManager] FileSystemWatcher error: {e.GetException().Message}");
         if (!IsWatcherSuppressed())
             ScheduleWatcherReload();
+    }
+
+    private bool IsWatchingCurrentPluginsDir()
+    {
+        try
+        {
+            var current = Path.GetFullPath(ZenithPaths.PluginsDir)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            lock (_watcherGate)
+            {
+                return !string.IsNullOrEmpty(_watchedPluginsDir) &&
+                       string.Equals(_watchedPluginsDir, current, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private bool IsRelevantWatcherPath(WatcherChangeTypes changeType, string? rawPath)
@@ -447,7 +465,7 @@ public sealed partial class PluginManager
 
     private void RunWatcherReloadCore()
     {
-        if (_isDisposed || IsWatcherSuppressed() || _host == null)
+        if (_isDisposed || IsWatcherSuppressed() || _host == null || !IsWatchingCurrentPluginsDir())
             return;
 
         ReloadPlugins();

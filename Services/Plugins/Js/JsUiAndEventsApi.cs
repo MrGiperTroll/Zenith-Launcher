@@ -7,6 +7,7 @@ using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
 using ZenithLauncher.PluginApi;
+using ZenithLauncher.Services.Plugins.Ui;
 
 namespace ZenithLauncher.Services.Plugins.Js;
 
@@ -144,6 +145,7 @@ internal static class JsUiAndEventsApi
         uiObj.Set("copyToClipboard", copyTextFn);
         uiObj.Set("addProfileMenuItem", registerActionFn);
         AttachUiSlotsToJs(ctx, uiObj);
+        JsModalApi.Attach(ctx, uiObj);
         api.Set("ui", uiObj);
     }
 
@@ -448,7 +450,7 @@ internal static class JsUiAndEventsApi
         }
     }
 
-    private static IReadOnlyList<PluginUiBlock> ParseUiBlocksSafe(JsPluginInstance ctx, JsValue val)
+    internal static IReadOnlyList<PluginUiBlock> ParseUiBlocksSafe(JsPluginInstance ctx, JsValue val)
     {
         if (JsPluginInstance.IsNullOrUndef(val) || !val.IsArray())
             return Array.Empty<PluginUiBlock>();
@@ -474,6 +476,9 @@ internal static class JsUiAndEventsApi
         var style = JsPluginInstance.ReadJsString(obj.Get("style")) ?? "sub";
         var tone = JsPluginInstance.ReadJsString(obj.Get("tone")) ?? "neutral";
         var muted = !JsPluginInstance.IsNullOrUndef(obj.Get("muted")) && TypeConverter.ToBoolean(obj.Get("muted"));
+        var disabled = !JsPluginInstance.IsNullOrUndef(obj.Get("disabled")) && TypeConverter.ToBoolean(obj.Get("disabled"));
+        var indeterminate = !JsPluginInstance.IsNullOrUndef(obj.Get("indeterminate")) && TypeConverter.ToBoolean(obj.Get("indeterminate"));
+        var maxHeight = obj.Get("maxHeight").IsNumber() ? obj.Get("maxHeight").AsNumber() : 0.0;
 
         var valProp = obj.Get("value");
         if (type.Equals("input", StringComparison.OrdinalIgnoreCase) || type.Equals("select", StringComparison.OrdinalIgnoreCase))
@@ -506,12 +511,33 @@ internal static class JsUiAndEventsApi
                 if (el is ObjectInstance itemObj)
                 {
                     var itemCb = itemObj.Get("onClick");
+                    var itemActionCb = itemObj.Get("onActionClick");
                     items.Add(new PluginUiListItem
                     {
                         Title = JsPluginInstance.ReadJsString(itemObj.Get("title")) ?? string.Empty,
                         Subtitle = JsPluginInstance.ReadJsString(itemObj.Get("subtitle")) ?? string.Empty,
                         RightText = JsPluginInstance.ReadJsString(itemObj.Get("rightText")) ?? string.Empty,
-                        OnClick = JsPluginInstance.IsNullOrUndef(itemCb) ? null : () => ctx.DispatchJsCallbackAsync(itemCb)
+                        ActionText = JsPluginInstance.ReadJsString(itemObj.Get("actionText")) ?? string.Empty,
+                        ActionStyle = JsPluginInstance.ReadJsString(itemObj.Get("actionStyle")) ?? "sub",
+                        OnClick = JsPluginInstance.IsNullOrUndef(itemCb) ? null : () => ctx.DispatchJsCallbackAsync(itemCb),
+                        OnActionClick = JsPluginInstance.IsNullOrUndef(itemActionCb) ? null : () => ctx.DispatchJsCallbackAsync(itemActionCb)
+                    });
+                }
+            }
+        }
+
+        var entries = new List<PluginUiKvEntry>();
+        if (obj.Get("entries") is JsArray entriesArr)
+        {
+            foreach (var el in entriesArr)
+            {
+                if (el is ObjectInstance kvObj)
+                {
+                    entries.Add(new PluginUiKvEntry
+                    {
+                        Key = JsPluginInstance.ReadJsString(kvObj.Get("key")) ?? string.Empty,
+                        Value = JsPluginInstance.ReadJsString(kvObj.Get("value")) ?? string.Empty,
+                        Tone = JsPluginInstance.ReadJsString(kvObj.Get("tone")) ?? "neutral"
                     });
                 }
             }
@@ -533,6 +559,9 @@ internal static class JsUiAndEventsApi
             Style = style,
             Tone = tone,
             Muted = muted,
+            IsEnabled = !disabled,
+            IsIndeterminate = indeterminate,
+            MaxHeight = maxHeight,
             BoolValue = boolVal,
             NumberValue = numVal,
             MaxValue = maxVal,
@@ -540,6 +569,7 @@ internal static class JsUiAndEventsApi
             Wrap = wrap,
             Options = options,
             Items = items,
+            Entries = entries,
             Children = children,
             OnClick = JsPluginInstance.IsNullOrUndef(onClickVal) ? null : () => ctx.DispatchJsCallbackAsync(onClickVal),
             OnChange = JsPluginInstance.IsNullOrUndef(onChangeVal) ? null : v => ctx.DispatchJsCallbackAsync(onChangeVal, v)

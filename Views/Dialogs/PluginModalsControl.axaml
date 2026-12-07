@@ -6,11 +6,93 @@
              xmlns:l10n="using:ZenithLauncher.Extensions"
              xmlns:anim="using:ZenithLauncher.UI.Animations"
              xmlns:plugins="using:ZenithLauncher.Services.Plugins"
+             xmlns:dialogs="using:ZenithLauncher.ViewModels.Dialogs"
              mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="780"
              x:Class="ZenithLauncher.Views.Dialogs.PluginModalsControl"
              x:DataType="vm:MainWindowViewModel">
 
     <Panel>
+        <!-- MODAL: Dynamic Plugin Modal v2 -->
+        <Border IsVisible="False"
+                anim:ZenithMotion.ModalOpen="{Binding PluginModals.IsOpen}"
+                Background="{DynamicResource OverlayBrush}"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Stretch"
+                ZIndex="980"
+                PointerPressed="OnPluginModalBackdropPointerPressed">
+            <Border Background="{DynamicResource CardAltBrush}"
+                    BorderBrush="{DynamicResource BorderStrongBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Width="{Binding PluginModals.ModalWidth}"
+                    MaxHeight="{Binding PluginModals.ModalMaxHeight}"
+                    Padding="22"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    PointerPressed="OnPluginModalCardPointerPressed">
+                <Grid RowDefinitions="Auto,*,Auto" RowSpacing="14">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
+                        <StackPanel Grid.Column="0" Spacing="3">
+                            <TextBlock Text="{Binding PluginModals.Title}"
+                                       FontSize="16"
+                                       FontWeight="Bold"
+                                       TextWrapping="Wrap"
+                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                       FontFamily="{DynamicResource AppFontFamily}"/>
+                            <TextBlock IsVisible="{Binding PluginModals.HasSubtitle}"
+                                       Text="{Binding PluginModals.Subtitle}"
+                                       FontSize="12"
+                                       TextWrapping="Wrap"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       FontFamily="{DynamicResource AppFontFamily}"/>
+                        </StackPanel>
+                        <Button Grid.Column="1"
+                                Classes="rowActionBtn"
+                                Width="28"
+                                Height="28"
+                                VerticalAlignment="Top"
+                                IsVisible="{Binding PluginModals.ShowCloseButton}"
+                                Command="{Binding PluginModals.RequestCloseButtonCommand}"
+                                ToolTip.Tip="{l10n:Tr Key=close}">
+                            <PathIcon Data="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" Width="10" Height="10"/>
+                        </Button>
+                    </Grid>
+
+                    <ScrollViewer Grid.Row="1"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  Loaded="OnSmoothScrollLoaded">
+                        <ContentControl Content="{Binding PluginModals.ActiveContent}" Margin="0,0,2,0"/>
+                    </ScrollViewer>
+
+                    <ItemsControl Grid.Row="2"
+                                  IsVisible="{Binding PluginModals.HasActions}"
+                                  ItemsSource="{Binding PluginModals.Actions}"
+                                  HorizontalAlignment="Right">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="8"/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="dialogs:PluginModalFooterButton">
+                                <Button Content="{Binding Text}"
+                                        IsEnabled="{Binding IsEnabled}"
+                                        Classes.primaryBtn="{Binding IsPrimary}"
+                                        Classes.dangerBtn="{Binding IsDanger}"
+                                        Classes.subBtn="{Binding IsSub}"
+                                        Height="34"
+                                        Padding="16,0"
+                                        FontFamily="{DynamicResource AppFontFamily}"
+                                        Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).PluginModals.ExecuteActionCommand}"
+                                        CommandParameter="{Binding}"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Grid>
+            </Border>
+        </Border>
+
         <!-- MODAL: Plugin Security Trust Confirmation (Simplified) -->
         <Border IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsPluginTrustModalOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1000">
             <Border Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1" CornerRadius="12" Width="460" Padding="22" HorizontalAlignment="Center" VerticalAlignment="Center">

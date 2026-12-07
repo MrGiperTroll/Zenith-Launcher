@@ -236,6 +236,9 @@ public sealed class PluginServerPingResult
 /// </summary>
 public interface IPluginHost
 {
+    IServiceProvider Services => EmptyPluginServiceProvider.Instance;
+    CancellationToken LifetimeToken => CancellationToken.None;
+
     string LauncherVersion { get; }
     string PluginsDirectory { get; }
     string CurrentLanguage { get; }

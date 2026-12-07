@@ -16,7 +16,9 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using ZenithLauncher.Models;
+using ZenithLauncher.PluginApi;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Plugins.Ui;
 using ZenithLauncher.UI.Animations;
 using ZenithLauncher.ViewModels;
 
@@ -79,6 +81,9 @@ public partial class MainWindow : Window
         if (_observedVm != null)
         {
             _observedVm.PropertyChanged -= OnMainVmPropertyChanged;
+            _observedVm.VisualPatchService.PatchesChanged -= OnVisualPatchesChanged;
+            _observedVm.VisualPatchService.ClearMountedScreens();
+            _observedVm.RegisterMainWindowService(null);
             if (_observedVm.LauncherSettingsVm != null)
                 _observedVm.LauncherSettingsVm.ClearSnowAccumulationRequested = null;
             _observedVm = null;
@@ -90,8 +95,12 @@ public partial class MainWindow : Window
             _lastAnimatedPage = vm.CurrentPage;
             _lastPageVmInstance = GetPageSubVm(vm, vm.CurrentPage);
             vm.PropertyChanged += OnMainVmPropertyChanged;
+            vm.RegisterMainWindowService(this);
+            vm.VisualPatchService.PatchesChanged += OnVisualPatchesChanged;
             if (vm.LauncherSettingsVm != null)
                 vm.LauncherSettingsVm.ClearSnowAccumulationRequested = () => ParticleOverlay?.ClearSnowAccumulation();
+            MountStaticScreens(vm);
+            vm.VisualPatchService.ApplyVisualPatchesOnly(LauncherScreenId.MainWindow, this);
             SyncSecondaryPanes(vm);
             _isPageMotionReady = true;
         }
@@ -106,10 +115,31 @@ public partial class MainWindow : Window
         if (_observedVm != null)
         {
             _observedVm.PropertyChanged -= OnMainVmPropertyChanged;
+            _observedVm.VisualPatchService.PatchesChanged -= OnVisualPatchesChanged;
+            _observedVm.VisualPatchService.ClearMountedScreens();
+            _observedVm.RegisterMainWindowService(null);
             if (_observedVm.LauncherSettingsVm != null)
                 _observedVm.LauncherSettingsVm.ClearSnowAccumulationRequested = null;
             _observedVm = null;
         }
+    }
+
+    private void MountStaticScreens(MainWindowViewModel vm)
+    {
+        if (SidebarHost != null && SidebarView != null)
+            vm.VisualPatchService.MountScreen(SidebarHost, LauncherScreenId.Sidebar, SidebarView, vm);
+        if (ProfilesPane != null && ProfilesViewControl != null)
+            vm.VisualPatchService.MountScreen(ProfilesPane, LauncherScreenId.Profiles, ProfilesViewControl, vm);
+        if (BottomBarHost != null && BottomLaunchBarView != null)
+            vm.VisualPatchService.MountScreen(BottomBarHost, LauncherScreenId.BottomLaunchBar, BottomLaunchBarView, vm);
+        if (PluginPagePane != null && PluginPageScrollViewer != null)
+            vm.VisualPatchService.MountScreen(PluginPagePane, LauncherScreenId.PluginPage, PluginPageScrollViewer, vm);
+    }
+
+    private void OnVisualPatchesChanged()
+    {
+        if (_observedVm != null)
+            _observedVm.VisualPatchService.ApplyVisualPatchesOnly(LauncherScreenId.MainWindow, this);
     }
 
     private void OnMainWindowLayoutUpdated(object? sender, EventArgs e)
@@ -156,14 +186,15 @@ public partial class MainWindow : Window
         var page = vm.CurrentPage;
         bool anyUnloaded = false;
 
-        anyUnloaded |= SyncPane<Pages.ModpacksView>(ModpacksPane, page == LauncherNavPage.Modpacks, explicitDataContext: null, hasExplicitDc: false);
-        anyUnloaded |= SyncPane<EditInstanceView>(EditInstancePane, page == LauncherNavPage.EditInstance, vm.CurrentEditInstanceVm, hasExplicitDc: true);
-        anyUnloaded |= SyncPane<ContentBrowserView>(ContentBrowserPane, page == LauncherNavPage.ContentBrowser, vm.CurrentContentBrowserVm, hasExplicitDc: true);
-        anyUnloaded |= SyncPane<LauncherSettingsView>(SettingsPane, page == LauncherNavPage.Settings, vm.LauncherSettingsVm, hasExplicitDc: true);
-        anyUnloaded |= SyncPane<ServerManagerView>(ServerManagerPane, page == LauncherNavPage.ServerManager, vm.CurrentServerManagerVm, hasExplicitDc: true);
-        anyUnloaded |= SyncPane<AccountsView>(AccountsPane, page == LauncherNavPage.Accounts, vm.AccountsVm, hasExplicitDc: true);
-        anyUnloaded |= SyncPane<CreateProfileView>(CreateProfilePane, page == LauncherNavPage.CreateProfile, vm.CreateProfileVm, hasExplicitDc: true);
-        anyUnloaded |= SyncPane<CreateServerView>(CreateServerPane, page == LauncherNavPage.CreateServer, vm.CreateServerVm, hasExplicitDc: true);
+        var patches = vm.VisualPatchService;
+        anyUnloaded |= SyncPane<Pages.ModpacksView>(ModpacksPane, LauncherScreenId.Modpacks, page == LauncherNavPage.Modpacks, explicitDataContext: null, hasExplicitDc: false, patches);
+        anyUnloaded |= SyncPane<EditInstanceView>(EditInstancePane, LauncherScreenId.EditInstance, page == LauncherNavPage.EditInstance, vm.CurrentEditInstanceVm, hasExplicitDc: true, patches);
+        anyUnloaded |= SyncPane<ContentBrowserView>(ContentBrowserPane, LauncherScreenId.ContentBrowser, page == LauncherNavPage.ContentBrowser, vm.CurrentContentBrowserVm, hasExplicitDc: true, patches);
+        anyUnloaded |= SyncPane<LauncherSettingsView>(SettingsPane, LauncherScreenId.Settings, page == LauncherNavPage.Settings, vm.LauncherSettingsVm, hasExplicitDc: true, patches);
+        anyUnloaded |= SyncPane<ServerManagerView>(ServerManagerPane, LauncherScreenId.ServerManager, page == LauncherNavPage.ServerManager, vm.CurrentServerManagerVm, hasExplicitDc: true, patches);
+        anyUnloaded |= SyncPane<AccountsView>(AccountsPane, LauncherScreenId.Accounts, page == LauncherNavPage.Accounts, vm.AccountsVm, hasExplicitDc: true, patches);
+        anyUnloaded |= SyncPane<CreateProfileView>(CreateProfilePane, LauncherScreenId.CreateProfile, page == LauncherNavPage.CreateProfile, vm.CreateProfileVm, hasExplicitDc: true, patches);
+        anyUnloaded |= SyncPane<CreateServerView>(CreateServerPane, LauncherScreenId.CreateServer, page == LauncherNavPage.CreateServer, vm.CreateServerVm, hasExplicitDc: true, patches);
 
         if (anyUnloaded)
         {
@@ -293,7 +324,13 @@ public partial class MainWindow : Window
         }, token);
     }
 
-    private static bool SyncPane<TView>(Panel? pane, bool active, object? explicitDataContext, bool hasExplicitDc)
+    private static bool SyncPane<TView>(
+        Panel? pane,
+        LauncherScreenId screenId,
+        bool active,
+        object? explicitDataContext,
+        bool hasExplicitDc,
+        PluginVisualPatchService? patchService = null)
         where TView : Control, new()
     {
         if (pane == null) return false;
@@ -302,6 +339,7 @@ public partial class MainWindow : Window
         {
             if (pane.Children.Count > 0)
             {
+                patchService?.UnmountScreen(screenId);
                 if (hasExplicitDc)
                 {
                     foreach (var child in pane.Children)
@@ -318,11 +356,19 @@ public partial class MainWindow : Window
             var view = new TView();
             if (hasExplicitDc)
                 view.DataContext = explicitDataContext;
-            pane.Children.Add(view);
+
+            if (patchService != null)
+                patchService.MountScreen(pane, screenId, view, hasExplicitDc ? explicitDataContext : pane.DataContext);
+            else
+                pane.Children.Add(view);
         }
-        else if (hasExplicitDc && !ReferenceEquals(pane.Children[0].DataContext, explicitDataContext))
+        else if (hasExplicitDc)
         {
-            pane.Children[0].DataContext = explicitDataContext;
+            if (patchService == null || !patchService.UpdateMountedDataContext(screenId, explicitDataContext))
+            {
+                if (!ReferenceEquals(pane.Children[0].DataContext, explicitDataContext))
+                    pane.Children[0].DataContext = explicitDataContext;
+            }
         }
         return false;
     }

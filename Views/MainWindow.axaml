@@ -143,14 +143,18 @@
                 <Grid Grid.Row="1" ColumnDefinitions="220,*">
 
                     <!-- Discord-Style Left Sidebar (Width 220) -->
-                    <components:SidebarNavigationControl Grid.Column="0" />
+                    <Panel x:Name="SidebarHost" Grid.Column="0">
+                        <components:SidebarNavigationControl x:Name="SidebarView"/>
+                    </Panel>
 
                     <!-- Workspace Column (RowDefinitions="*,Auto") -->
                     <Grid Grid.Column="1" RowDefinitions="*,Auto">
                         <!-- Center Workspace Content (Row 0) -->
                         <Grid Grid.Row="0" Margin="0">
                     <!-- Profiles View (kept mounted for instant return) -->
-                    <pages:ProfilesView x:Name="ProfilesPane" Classes="viewPane" IsVisible="{Binding IsProfilesView}"/>
+                    <Panel x:Name="ProfilesPane" Classes="viewPane" IsVisible="{Binding IsProfilesView}">
+                        <pages:ProfilesView x:Name="ProfilesViewControl"/>
+                    </Panel>
 
                     <!-- Secondary Views (lazy-mounted on visit and unloaded on leave to minimize idle RAM) -->
                     <Panel x:Name="ModpacksPane" Classes="viewPane" IsVisible="{Binding IsModpacksView}"/>
@@ -170,14 +174,16 @@
                     <Panel x:Name="CreateServerPane" Classes="viewPane" IsVisible="{Binding IsCreateServerView}" Margin="24,16,16,0"/>
 
                     <Panel x:Name="PluginPagePane" Classes="viewPane" IsVisible="{Binding IsPluginPageView}" Margin="0" UseLayoutRounding="True">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="24,16,16,16">
+                        <ScrollViewer x:Name="PluginPageScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="24,16,16,16">
                             <ContentControl Content="{Binding ActivePluginSidebarContent}"/>
                         </ScrollViewer>
                     </Panel>
                 </Grid>
 
                 <!-- Full-Width Bottom Launch Bar -->
-                <components:BottomLaunchBarControl Grid.Row="1" />
+                <Panel x:Name="BottomBarHost" Grid.Row="1">
+                    <components:BottomLaunchBarControl x:Name="BottomLaunchBarView"/>
+                </Panel>
             </Grid>
         </Grid>
 

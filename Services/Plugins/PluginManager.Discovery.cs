@@ -38,16 +38,19 @@ public sealed partial class PluginManager
 
             foreach (var (filePath, runtime) in candidates)
             {
-                var entry = LoadSinglePluginLocked(filePath, runtime, out var activeInstance);
+                var entry = LoadSinglePluginLocked(filePath, runtime, out var activeInstance, out var activeScope);
                 entries.Add(entry);
                 if (activeInstance != null)
                 {
                     if (_loadedInstances.TryGetValue(entry.Id, out var duplicate))
                     {
                         LauncherLog.Warn($"[PluginManager] Duplicate plugin ID '{entry.Id}'; replacing previous instance.");
+                        RollbackScopeLocked(entry.Id);
                         try { duplicate.Dispose(); } catch { /* ignore */ }
                     }
                     _loadedInstances[entry.Id] = activeInstance;
+                    if (activeScope != null)
+                        _scopes[entry.Id] = activeScope;
                 }
             }
 
@@ -70,9 +73,11 @@ public sealed partial class PluginManager
     private PluginEntryViewModel LoadSinglePluginLocked(
         string filePath,
         IPluginRuntime runtime,
-        out IPluginInstance? activeInstance)
+        out IPluginInstance? activeInstance,
+        out PluginLifecycleScope? activeScope)
     {
         activeInstance = null;
+        activeScope = null;
         var probe = runtime.ProbeMetadata(filePath);
         var manifest = probe.Manifest;
         var currentHash = manifest.FileHash;
@@ -157,11 +162,13 @@ public sealed partial class PluginManager
             return vm;
         }
 
+        var scope = new PluginLifecycleScope(manifest.Id);
         try
         {
-            var scopedHost = CreateScopedHost(manifest.Id, manifest.RuntimeKind);
+            var scopedHost = CreateScopedHost(manifest.Id, manifest.RuntimeKind, scope);
             var instance = runtime.Load(filePath, currentHash, scopedHost, RecordPluginRuntimeError);
             activeInstance = instance;
+            activeScope = scope;
             vm.ApplyManifest(instance.Manifest);
             vm.Status = PluginLoadStatus.Loaded;
             vm.LastError = null;
@@ -181,6 +188,8 @@ public sealed partial class PluginManager
         }
         catch (Exception ex)
         {
+            var bridge = _host as PluginHostBridge;
+            scope.ExecuteRollback(bridge?.ModalCoordinator, bridge?.VisualPatchService, bridge?.ThemeService, _slotRegistry);
             LauncherLog.Error($"[Plugin:{manifest.Id}] Failed to load '{manifest.FileName}': {ex}");
             RecordAudit(manifest.Id, "plugin.load", ex.Message, PluginAuditOutcome.Error);
             vm.Status = PluginLoadStatus.Error;
@@ -514,11 +523,16 @@ public sealed partial class PluginManager
 
     private void UnloadAllInstancesLocked()
     {
+        var ids = _loadedInstances.Keys.Union(_scopes.Keys, StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (var id in ids)
+            RollbackScopeLocked(id);
+
         foreach (var instance in _loadedInstances.Values)
         {
             try { instance.Dispose(); } catch { /* ignore dispose failure */ }
         }
         _loadedInstances.Clear();
+        _scopes.Clear();
         _slotRegistry.ClearAll();
         DiscordPresenceService.ClearPluginOverride();
     }

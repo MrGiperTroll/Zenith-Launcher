@@ -87,9 +87,9 @@ public partial class MainWindowViewModel : ViewModelBase
                 OnPropertyChanged(e.PropertyName);
         };
 
+        _modLoaderService = new ModLoaderService();
         InitializePluginHostBridge(seedBundledPlugins);
 
-        _modLoaderService = new ModLoaderService();
         InstancesManager = CreateInstancesViewModel();
         WireInstancesManagerEvents();
 

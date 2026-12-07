@@ -20,7 +20,12 @@ internal sealed class PluginScopedHost : IPluginHost
     private readonly Func<string, string, bool> _hasPermission;
     private readonly Action<string, string, string, PluginAuditOutcome> _recordAudit;
     private readonly PluginUiSlotRegistry? _slotRegistry;
+    private readonly PluginLifecycleScope? _scope;
     private readonly bool _isFullTrust;
+    private readonly IPluginModalService _scopedModalService;
+    private readonly IPluginThemeService _scopedThemeService;
+    private readonly IPluginUiPatchService _scopedPatchService;
+    private readonly PluginScopedServiceProvider _services;
 
     public PluginScopedHost(
         string pluginId,
@@ -28,15 +33,37 @@ internal sealed class PluginScopedHost : IPluginHost
         Func<string, string, bool> hasPermission,
         Action<string, string, string, PluginAuditOutcome> recordAudit,
         PluginUiSlotRegistry? slotRegistry = null,
-        bool isFullTrust = false)
+        bool isFullTrust = false,
+        PluginLifecycleScope? scope = null)
     {
         _pluginId = pluginId;
         _inner = inner;
         _hasPermission = hasPermission;
         _recordAudit = recordAudit;
         _slotRegistry = slotRegistry;
+        _scope = scope;
         _isFullTrust = isFullTrust;
+
+        _scopedModalService = inner.ModalCoordinator.CreateScopedService(pluginId, scope);
+        _scopedThemeService = inner.ThemeService.CreateScopedService(pluginId, scope);
+        _scopedPatchService = inner.VisualPatchService.CreateScopedService(pluginId, scope);
+        _services = new PluginScopedServiceProvider(
+            this,
+            inner.ServiceRegistry,
+            _scopedModalService,
+            _scopedThemeService,
+            _scopedPatchService,
+            isFullTrust);
     }
+
+    public IServiceProvider Services => _services;
+    public CancellationToken LifetimeToken => _scope?.LifetimeToken ?? CancellationToken.None;
+
+    internal IPluginModalService ScopedModalService => _scopedModalService;
+    internal IPluginThemeService ScopedThemeService => _scopedThemeService;
+    internal IPluginUiPatchService ScopedPatchService => _scopedPatchService;
+    internal PluginLifecycleScope? LifecycleScope => _scope;
+    internal bool IsFullTrust => _isFullTrust;
 
     public string LauncherVersion => _inner.LauncherVersion;
     public string PluginsDirectory => _inner.PluginsDirectory;

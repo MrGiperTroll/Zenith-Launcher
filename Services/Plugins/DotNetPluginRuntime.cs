@@ -456,13 +456,15 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
         {
             var simple = assemblyName.Name ?? string.Empty;
             if (simple.Equals("ZenithLauncher.PluginApi", StringComparison.OrdinalIgnoreCase) ||
+                simple.Equals("Zenith Launcher", StringComparison.OrdinalIgnoreCase) ||
+                simple.Equals("ZenithLauncher", StringComparison.OrdinalIgnoreCase) ||
                 simple.StartsWith("Avalonia", StringComparison.OrdinalIgnoreCase) ||
                 simple.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
                 simple.Equals("netstandard", StringComparison.OrdinalIgnoreCase) ||
                 simple.Equals("mscorlib", StringComparison.OrdinalIgnoreCase) ||
                 simple.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase))
             {
-                return null; // Resolve shared API, UI, and BCL contracts from Default ALC
+                return null; // Resolve shared API, host services, UI, and BCL contracts from Default ALC
             }
 
             var resolvedPath = _resolver.ResolveAssemblyToPath(assemblyName);

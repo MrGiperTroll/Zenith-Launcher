@@ -10,6 +10,8 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using ZenithLauncher.Models;
 using ZenithLauncher.PluginApi;
+using ZenithLauncher.Services.Plugins.Ui;
+using ZenithLauncher.ViewModels.Dialogs;
 
 namespace ZenithLauncher.Services.Plugins;
 
@@ -34,6 +36,11 @@ public sealed class PluginHostBridge : IPluginHost
     private readonly Action<string, string?>? _openInstanceSettings;
     private readonly Action<string>? _onInstanceMutated;
     private PluginUiSlotRegistry? _slotRegistry;
+    private PluginServiceRegistry? _serviceRegistry;
+    private PluginModalCoordinator? _modalCoordinator;
+    private PluginThemeAndStyleService? _themeService;
+    private PluginVisualPatchService? _visualPatchService;
+    private bool _ownsThemeService;
 
     public PluginHostBridge(
         IInstanceService instanceService,
@@ -66,6 +73,68 @@ public sealed class PluginHostBridge : IPluginHost
     }
 
     internal void AttachSlotRegistry(PluginUiSlotRegistry registry) => _slotRegistry = registry;
+
+    internal PluginServiceRegistry ServiceRegistry => _serviceRegistry ??= CreateDefaultServiceRegistry();
+
+    internal PluginModalCoordinator ModalCoordinator => _modalCoordinator ??= new PluginModalCoordinator();
+
+    internal PluginThemeAndStyleService ThemeService
+    {
+        get
+        {
+            if (_themeService == null)
+            {
+                _themeService = new PluginThemeAndStyleService();
+                _ownsThemeService = true;
+            }
+            return _themeService;
+        }
+    }
+
+    internal PluginVisualPatchService VisualPatchService => _visualPatchService ??= new PluginVisualPatchService();
+
+    public IServiceProvider Services => ServiceRegistry;
+
+    internal void AttachV2Services(
+        PluginServiceRegistry? serviceRegistry,
+        PluginModalCoordinator? modalCoordinator,
+        PluginThemeAndStyleService? themeService,
+        PluginVisualPatchService? visualPatchService)
+    {
+        if (serviceRegistry != null)
+            _serviceRegistry = serviceRegistry;
+        if (modalCoordinator != null)
+            _modalCoordinator = modalCoordinator;
+        if (themeService != null)
+        {
+            if (_ownsThemeService)
+                _themeService?.Dispose();
+            _themeService = themeService;
+            _ownsThemeService = false;
+        }
+        if (visualPatchService != null)
+            _visualPatchService = visualPatchService;
+    }
+
+    internal void DisposeOwnedV2Services()
+    {
+        if (_ownsThemeService)
+        {
+            _themeService?.Dispose();
+            _themeService = null;
+            _ownsThemeService = false;
+        }
+    }
+
+    private PluginServiceRegistry CreateDefaultServiceRegistry()
+    {
+        var registry = new PluginServiceRegistry();
+        registry.Register(_instanceService);
+        registry.Register(_accountService);
+        registry.Register<IPluginHost>(this);
+        registry.RegisterFactory<Window>(GetMainWindow);
+        return registry;
+    }
 
     public string LauncherVersion => _getLauncherVersion?.Invoke() ??
         (typeof(PluginHostBridge).Assembly.GetName().Version?.ToString(3) ?? "1.0.0");

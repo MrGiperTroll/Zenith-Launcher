@@ -158,14 +158,14 @@ public sealed partial class PluginManager
                     SaveStateStore(_stateStore);
                 }
 
+                RollbackScopeLocked(vm.Id);
+
                 if (_loadedInstances.Remove(vm.Id, out var loaded))
                 {
                     PluginUiDispatch.Run(() => vm.CustomSettingsView = null);
                     try { loaded.Dispose(); } catch { /* ignore dispose errors */ }
                 }
 
-                _slotRegistry.ClearPluginSlots(vm.Id);
-                DiscordPresenceService.ClearPluginOverride(vm.Id);
                 menuItems = BuildProfileMenuItemsLocked();
             }
 
@@ -321,13 +321,12 @@ public sealed partial class PluginManager
                 sourcePath = vm.SourcePath;
             }
 
+            RollbackScopeLocked(pluginId);
+
             if (_loadedInstances.Remove(pluginId, out var active))
             {
                 try { active.Dispose(); } catch { /* ignore */ }
             }
-
-            _slotRegistry.ClearPluginSlots(pluginId);
-            DiscordPresenceService.ClearPluginOverride(pluginId);
 
             _stateStore = LoadStateStore();
             _stateStore.Plugins.Remove(pluginId);

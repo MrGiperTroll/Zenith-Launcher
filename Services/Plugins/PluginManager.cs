@@ -25,6 +25,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
     private readonly object _stateLock = new();
     private readonly object _auditLock = new();
     private readonly Dictionary<string, IPluginInstance> _loadedInstances = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, PluginLifecycleScope> _scopes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<PluginAuditEntry>> _auditLogs = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTime> _launchTimestamps = new(StringComparer.OrdinalIgnoreCase);
 
@@ -206,7 +207,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         });
     }
 
-    private IPluginHost CreateScopedHost(string pluginId, PluginRuntimeKind runtimeKind)
+    private IPluginHost CreateScopedHost(string pluginId, PluginRuntimeKind runtimeKind, PluginLifecycleScope? scope = null)
     {
         if (_host is PluginHostBridge bridge)
         {
@@ -216,9 +217,31 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
                 (pid, perm) => runtimeKind == PluginRuntimeKind.ManagedDll || IsPermissionGranted(pid, perm),
                 RecordAudit,
                 _slotRegistry,
-                isFullTrust: runtimeKind == PluginRuntimeKind.ManagedDll);
+                isFullTrust: runtimeKind == PluginRuntimeKind.ManagedDll,
+                scope: scope);
         }
         return _host!;
+    }
+
+    private void RollbackScopeLocked(string pluginId)
+    {
+        var bridge = _host as PluginHostBridge;
+        if (_scopes.Remove(pluginId, out var scope))
+        {
+            scope.ExecuteRollback(
+                bridge?.ModalCoordinator,
+                bridge?.VisualPatchService,
+                bridge?.ThemeService,
+                _slotRegistry);
+        }
+        else
+        {
+            bridge?.ModalCoordinator.CloseModalsForPlugin(pluginId);
+            bridge?.VisualPatchService.RevertPlugin(pluginId);
+            bridge?.ThemeService.RevertPlugin(pluginId);
+            _slotRegistry.ClearPluginSlots(pluginId);
+            DiscordPresenceService.ClearPluginOverride(pluginId);
+        }
     }
 
     private List<PluginProfileMenuItem> BuildProfileMenuItemsLocked()
@@ -303,6 +326,19 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             throw new InvalidOperationException("PluginManager must be initialized with an IPluginHost first.");
     }
 
+    internal WeakReference? GetLoadedLoadContextWeakRefForTests(string pluginId)
+    {
+        lock (_stateLock)
+        {
+            if (_loadedInstances.TryGetValue(pluginId, out var instance) &&
+                instance is DotNetPluginRuntime.DotNetPluginInstance dotNet)
+            {
+                return dotNet.LoadContextWeakRef;
+            }
+            return null;
+        }
+    }
+
     public void Dispose()
     {
         if (_isDisposed) return;
@@ -333,6 +369,9 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         {
             UnloadAllInstancesLocked();
         }
+        if (_host is PluginHostBridge ownedBridge)
+            ownedBridge.DisposeOwnedV2Services();
+
         foreach (var runtime in _runtimes)
         {
             try { runtime.Dispose(); } catch { /* ignore */ }

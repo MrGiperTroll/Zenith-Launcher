@@ -1,0 +1,367 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Media;
+
+namespace ZenithLauncher.Services.Plugins.Ui;
+
+/// <summary>
+/// Renders declarative plugin UI block descriptors into native Avalonia controls
+/// styled exclusively via DynamicResource palette tokens.
+/// </summary>
+internal static partial class PluginDeclarativeBlockRenderers
+{
+    private static readonly FontFamily MonospaceFont =
+        FontFamily.Parse("Consolas, Cascadia Code, Cascadia Mono, Courier New, monospace");
+
+    public static Control RenderBlocks(IReadOnlyList<PluginUiBlock> blocks, double spacing = 10.0)
+    {
+        int inputOrdinal = 0;
+        return RenderBlocks(blocks, ref inputOrdinal, spacing);
+    }
+
+    internal static Control RenderBlocks(IReadOnlyList<PluginUiBlock> blocks, ref int inputOrdinal, double spacing = 10.0)
+    {
+        var root = new StackPanel { Spacing = spacing };
+        foreach (var block in blocks)
+        {
+            var ctrl = RenderBlock(block, ref inputOrdinal);
+            if (ctrl != null)
+                root.Children.Add(ctrl);
+        }
+
+        return root;
+    }
+
+    internal static Control? RenderBlock(PluginUiBlock block, ref int inputOrdinal)
+    {
+        return NormalizeBlockType(block.Type) switch
+        {
+            "heading" => RenderHeading(block),
+            "text" => RenderText(block),
+            "badge" => RenderBadge(block),
+            "callout" => RenderCallout(block),
+            "code" => RenderCode(block),
+            "kv" => RenderKv(block),
+            "divider" => RenderDivider(),
+            "card" => RenderCard(block, ref inputOrdinal),
+            "row" => RenderRow(block, ref inputOrdinal),
+            "list" => RenderList(block),
+            "input" => RenderInput(block, ref inputOrdinal),
+            "toggle" => RenderToggle(block),
+            "select" => RenderSelect(block),
+            "button" => RenderButton(block),
+            "progress" => RenderProgress(block),
+            _ => RenderText(block)
+        };
+    }
+
+    internal static string NormalizeBlockType(string? rawType) =>
+        (rawType ?? "text").Trim().ToLowerInvariant();
+
+    internal static string ResolveInputKey(PluginUiBlock block, ref int inputOrdinal)
+    {
+        int idx = inputOrdinal++;
+        return !string.IsNullOrWhiteSpace(block.Id)
+            ? $"id:{block.Id.Trim()}"
+            : $"ord:{idx}:{block.Label}";
+    }
+
+    internal static (string BgKey, string BorderKey, string FgKey) ResolveToneKeys(string? tone, bool isBadge = false)
+    {
+        return (tone ?? "neutral").Trim().ToLowerInvariant() switch
+        {
+            "accent" => ("AccentDimBrush", "AccentBorderBrush", "AccentBrush"),
+            "success" => ("SuccessBgBrush", "SuccessBrush", "SuccessBrush"),
+            "warning" => ("WarningBgBrush", "WarningBorderBrush", "WarningBrightBrush"),
+            "danger" => ("DangerBgDeepBrush", "DangerBorderBrush", "DangerLightBrush"),
+            "info" => isBadge
+                ? ("AccentDimBrush", "AccentBorderBrush", "AccentBrush")
+                : ("PanelBrush", "BorderStrongBrush", "TextPrimaryBrush"),
+            _ => isBadge
+                ? ("ChipBrush", "BorderDarkBrush", "TextSecondaryBrush")
+                : ("PanelBrush", "BorderDarkBrush", "TextPrimaryBrush")
+        };
+    }
+
+    internal static string ResolveButtonClass(string? style) =>
+        (style ?? "sub").Trim().ToLowerInvariant() switch
+        {
+            "primary" => "primaryBtn",
+            "danger" => "dangerBtn",
+            _ => "subBtn"
+        };
+
+    internal static void ApplyDynamicFont(TemplatedControl ctrl) =>
+        ctrl[!TemplatedControl.FontFamilyProperty] = new DynamicResourceExtension("AppFontFamily");
+
+    internal static void ApplyDynamicFont(TextBlock tb) =>
+        tb[!TextBlock.FontFamilyProperty] = new DynamicResourceExtension("AppFontFamily");
+
+    private static Control RenderHeading(PluginUiBlock block)
+    {
+        var title = new TextBlock
+        {
+            Text = block.Text,
+            FontSize = 15,
+            FontWeight = FontWeight.SemiBold,
+            TextWrapping = TextWrapping.Wrap
+        };
+        ApplyDynamicFont(title);
+        title[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("TextPrimaryBrush");
+
+        var sub = new TextBlock
+        {
+            Text = block.Subtitle,
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            IsVisible = !string.IsNullOrWhiteSpace(block.Subtitle)
+        };
+        ApplyDynamicFont(sub);
+        sub[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("TextSecondaryBrush");
+
+        return new StackPanel
+        {
+            Spacing = 3,
+            Children = { title, sub },
+            Tag = new RenderedBlockTag
+            {
+                BlockType = "heading",
+                PrimaryText = title,
+                SecondaryText = sub
+            }
+        };
+    }
+
+    private static Control RenderText(PluginUiBlock block)
+    {
+        var tb = new TextBlock
+        {
+            Text = block.Text,
+            FontSize = 12.5,
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 18
+        };
+        ApplyDynamicFont(tb);
+        tb[!TextBlock.ForegroundProperty] = new DynamicResourceExtension(block.Muted ? "TextMutedBrush" : "TextSecondaryBrush");
+        tb.Tag = new RenderedBlockTag
+        {
+            BlockType = "text",
+            PrimaryText = tb
+        };
+        return tb;
+    }
+
+    private static Control RenderBadge(PluginUiBlock block)
+    {
+        var (bgKey, borderKey, fgKey) = ResolveToneKeys(block.Tone, isBadge: true);
+
+        var label = new TextBlock
+        {
+            Text = block.Text,
+            FontSize = 11,
+            FontWeight = FontWeight.SemiBold
+        };
+        ApplyDynamicFont(label);
+        label[!TextBlock.ForegroundProperty] = new DynamicResourceExtension(fgKey);
+
+        var border = new Border
+        {
+            CornerRadius = new CornerRadius(5),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(8, 3),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Child = label
+        };
+        border[!Border.BackgroundProperty] = new DynamicResourceExtension(bgKey);
+        border[!Border.BorderBrushProperty] = new DynamicResourceExtension(borderKey);
+        border.Tag = new RenderedBlockTag
+        {
+            BlockType = "badge",
+            ContainerBorder = border,
+            PrimaryText = label
+        };
+        return border;
+    }
+
+    private static Control RenderCallout(PluginUiBlock block)
+    {
+        var (bgKey, borderKey, fgKey) = ResolveToneKeys(block.Tone);
+
+        var title = new TextBlock
+        {
+            Text = block.Title,
+            FontSize = 12.5,
+            FontWeight = FontWeight.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+            IsVisible = !string.IsNullOrWhiteSpace(block.Title)
+        };
+        ApplyDynamicFont(title);
+        title[!TextBlock.ForegroundProperty] = new DynamicResourceExtension(fgKey);
+
+        var body = new TextBlock
+        {
+            Text = block.Text,
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17,
+            IsVisible = !string.IsNullOrWhiteSpace(block.Text)
+        };
+        ApplyDynamicFont(body);
+        body[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("TextSoftBrush");
+
+        var border = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(12, 10),
+            Child = new StackPanel
+            {
+                Spacing = 4,
+                Children = { title, body }
+            }
+        };
+        border[!Border.BackgroundProperty] = new DynamicResourceExtension(bgKey);
+        border[!Border.BorderBrushProperty] = new DynamicResourceExtension(borderKey);
+        border.Tag = new RenderedBlockTag
+        {
+            BlockType = "callout",
+            ContainerBorder = border,
+            PrimaryText = title,
+            SecondaryText = body
+        };
+        return border;
+    }
+
+    private static Control RenderCode(PluginUiBlock block)
+    {
+        var title = new TextBlock
+        {
+            Text = block.Title,
+            FontSize = 11.5,
+            FontWeight = FontWeight.SemiBold,
+            IsVisible = !string.IsNullOrWhiteSpace(block.Title)
+        };
+        ApplyDynamicFont(title);
+        title[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("TextMutedBrush");
+
+        var codeText = new SelectableTextBlock
+        {
+            Text = block.Text,
+            FontFamily = MonospaceFont,
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.NoWrap
+        };
+        codeText[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("TextSoftBrush");
+
+        var scroll = new ScrollViewer
+        {
+            MaxHeight = block.MaxHeight > 0 ? block.MaxHeight : 260,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            Content = codeText
+        };
+
+        var border = new Border
+        {
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 8),
+            Child = new StackPanel
+            {
+                Spacing = 6,
+                Children = { title, scroll }
+            }
+        };
+        border[!Border.BackgroundProperty] = new DynamicResourceExtension("PanelBrush");
+        border[!Border.BorderBrushProperty] = new DynamicResourceExtension("BorderDarkBrush");
+        border.Tag = new RenderedBlockTag
+        {
+            BlockType = "code",
+            ContainerBorder = border,
+            PrimaryText = title,
+            CodeBlock = codeText,
+            CodeScroll = scroll
+        };
+        return border;
+    }
+
+    private static Control RenderKv(PluginUiBlock block)
+    {
+        var stack = new StackPanel { Spacing = 6 };
+        PopulateKvRows(stack, block.Entries);
+
+        var border = new Border
+        {
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 10),
+            Child = stack,
+            Tag = new RenderedBlockTag
+            {
+                BlockType = "kv",
+                InnerStack = stack
+            }
+        };
+        border[!Border.BackgroundProperty] = new DynamicResourceExtension("PanelBrush");
+        border[!Border.BorderBrushProperty] = new DynamicResourceExtension("BorderDarkBrush");
+        return border;
+    }
+
+    internal static void PopulateKvRows(StackPanel stack, IReadOnlyList<PluginUiKvEntry> entries)
+    {
+        stack.Children.Clear();
+        foreach (var entry in entries)
+        {
+            var keyBlock = new TextBlock
+            {
+                Text = entry.Key,
+                FontSize = 11.5,
+                MinWidth = 110,
+                VerticalAlignment = VerticalAlignment.Top
+            };
+            ApplyDynamicFont(keyBlock);
+            keyBlock[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("TextMutedBrush");
+
+            var (_, _, fgKey) = ResolveToneKeys(entry.Tone);
+            var valBlock = new TextBlock
+            {
+                Text = entry.Value,
+                FontSize = 12,
+                FontWeight = FontWeight.Medium,
+                TextWrapping = TextWrapping.Wrap
+            };
+            ApplyDynamicFont(valBlock);
+            valBlock[!TextBlock.ForegroundProperty] = new DynamicResourceExtension(fgKey);
+
+            var row = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+                ColumnSpacing = 12,
+                Children = { keyBlock, valBlock }
+            };
+            Grid.SetColumn(keyBlock, 0);
+            Grid.SetColumn(valBlock, 1);
+            stack.Children.Add(row);
+        }
+    }
+
+    private static Control RenderDivider()
+    {
+        var line = new Border
+        {
+            Height = 1,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(0, 2),
+            Tag = new RenderedBlockTag { BlockType = "divider" }
+        };
+        line[!Border.BackgroundProperty] = new DynamicResourceExtension("BorderSoftBrush");
+        return line;
+    }
+}

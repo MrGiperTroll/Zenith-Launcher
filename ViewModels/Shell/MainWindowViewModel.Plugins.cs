@@ -12,13 +12,19 @@ using ZenithLauncher.Models;
 using ZenithLauncher.PluginApi;
 using ZenithLauncher.Services;
 using ZenithLauncher.Services.Plugins;
+using ZenithLauncher.Services.Plugins.Ui;
 using ZenithLauncher.ViewModels.Components;
+using ZenithLauncher.ViewModels.Dialogs;
 
 namespace ZenithLauncher.ViewModels;
 
 public partial class MainWindowViewModel
 {
     public PluginManager PluginsManager { get; } = new();
+    public PluginModalCoordinator PluginModals { get; } = new();
+    internal PluginServiceRegistry PluginServices { get; } = new();
+    internal PluginThemeAndStyleService PluginThemeService { get; } = new();
+    internal PluginVisualPatchService VisualPatchService { get; } = new();
     public ObservableCollection<PluginProfileMenuItem> PluginProfileActions => PluginsManager.ProfileMenuItems;
     public bool HasPluginProfileActions => PluginsManager.HasProfileMenuItems;
     public InstanceModel? ContextMenuTargetInstance { get; set; }
@@ -126,7 +132,35 @@ public partial class MainWindowViewModel
             killInstance: KillPluginInstance,
             openInstanceSettings: OpenPluginInstanceSettings,
             onInstanceMutated: NotifyPluginInstanceMutated);
+
+        PluginServices.Register<IInstanceService>(_instanceService);
+        PluginServices.Register<ILaunchService>(_launchService);
+        PluginServices.Register<IAccountService>(_accountService);
+        PluginServices.Register(_modLoaderService);
+        PluginServices.Register(PluginsManager);
+        PluginServices.Register(PluginServices);
+        PluginServices.Register(PluginModals);
+        PluginServices.Register(PluginThemeService);
+        PluginServices.Register(VisualPatchService);
+        PluginServices.Register(this);
+        PluginServices.Register<IPluginHost>(pluginHost);
+
+        pluginHost.AttachV2Services(PluginServices, PluginModals, PluginThemeService, VisualPatchService);
         PluginsManager.Initialize(pluginHost, seedBundledPlugins);
+    }
+
+    internal void RegisterMainWindowService(Window? window)
+    {
+        if (window == null)
+        {
+            PluginServices.Unregister<Window>();
+            PluginServices.Unregister<Views.MainWindow>();
+            return;
+        }
+
+        PluginServices.Register<Window>(window);
+        if (window is Views.MainWindow mw)
+            PluginServices.Register(mw);
     }
 
     [RelayCommand]

@@ -366,6 +366,69 @@ internal sealed class JsPluginInstance : IPluginInstance
     internal void DispatchJsCallbackAsync(JsValue fn, params object?[] args) =>
         _ = Task.Run(() => InvokeJsCallbackDirect(fn, args));
 
+    internal Task InvokeJsCallbackMaybePromiseAsync(JsValue fn, params JsValue[] args)
+    {
+        if (IsNullOrUndef(fn))
+            return Task.CompletedTask;
+
+        return Task.Run(async () =>
+        {
+            Task? awaitedPromise = null;
+            lock (_engineLock)
+            {
+                if (_disposed)
+                    return;
+
+                try
+                {
+                    _engine.Constraints.Reset();
+                    var result = _engine.Call(fn, args);
+                    if (result is ObjectInstance obj && !IsNullOrUndef(obj.Get("then")))
+                    {
+                        var thenVal = obj.Get("then");
+                        if (thenVal is Jint.Native.Function.Function)
+                        {
+                            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                            var onResolve = new ClrFunction(_engine, "onFulfilled", (_, _) =>
+                            {
+                                tcs.TrySetResult();
+                                return JsValue.Undefined;
+                            });
+                            var onReject = new ClrFunction(_engine, "onRejected", (_, errArgs) =>
+                            {
+                                var msg = errArgs.Length > 0 && !IsNullOrUndef(errArgs[0])
+                                    ? errArgs[0].ToString()
+                                    : "JS Promise rejected.";
+                                tcs.TrySetException(new InvalidOperationException(msg));
+                                return JsValue.Undefined;
+                            });
+                            _engine.Invoke(thenVal, obj, new JsValue[] { onResolve, onReject });
+                            awaitedPromise = tcs.Task;
+                        }
+                    }
+
+                    _engine.Advanced.ProcessTasks();
+                }
+                catch (Exception ex)
+                {
+                    _onRuntimeError(Manifest.Id, ex);
+                }
+            }
+
+            if (awaitedPromise != null)
+            {
+                try
+                {
+                    await awaitedPromise.ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _onRuntimeError(Manifest.Id, ex);
+                }
+            }
+        });
+    }
+
     internal void InvokeJsCallbackDirect(JsValue fn, params object?[] args)
     {
         lock (_engineLock)

@@ -1,0 +1,561 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media;
+using Avalonia.Media.Immutable;
+using Avalonia.Styling;
+using ZenithLauncher.PluginApi;
+using ZenithLauncher.UI.Theming;
+
+namespace ZenithLauncher.Services.Plugins.Ui;
+
+/// <summary>
+/// Manages per-plugin runtime theme brush overrides, injected Avalonia Styles, and ResourceDictionaries
+/// with stacked override resolution and deterministic rollback on disable/unload.
+/// </summary>
+public sealed class PluginThemeAndStyleService : IDisposable
+{
+    private sealed class BrushOverrideEntry
+    {
+        public string PluginId { get; init; } = string.Empty;
+        public string Key { get; init; } = string.Empty;
+        public string Hex { get; init; } = string.Empty;
+        public IBrush Brush { get; init; } = Brushes.Transparent;
+    }
+
+    private sealed class BaselineEntry
+    {
+        public bool HasLocalValue { get; init; }
+        public object? LocalValue { get; init; }
+    }
+
+    private readonly object _lock = new();
+    private readonly List<BrushOverrideEntry> _brushOverrides = new();
+    private readonly Dictionary<string, BaselineEntry> _hostBaseline = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _fallbackResources = new(StringComparer.Ordinal);
+    private readonly List<(string PluginId, IStyle Style)> _injectedStyles = new();
+    private readonly List<(string PluginId, IResourceProvider Dictionary)> _injectedDictionaries = new();
+    private bool _disposed;
+
+    public PluginThemeAndStyleService()
+    {
+        ZenithTheme.ThemeApplied += OnHostThemeApplied;
+    }
+
+    public string CurrentAccentHex
+    {
+        get
+        {
+            lock (_lock)
+            {
+                var topAccent = FindTopOverrideLocked("AccentBrush");
+                if (topAccent != null)
+                    return topAccent.Hex;
+            }
+            return ZenithTheme.AccentHex;
+        }
+    }
+
+    public IPluginThemeService CreateScopedService(string pluginId, PluginLifecycleScope? scope = null)
+    {
+        return new ScopedPluginThemeService(pluginId, this, scope);
+    }
+
+    public IReadOnlyDictionary<string, string> GetPaletteHexMap()
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        var app = Application.Current;
+
+        if (app != null)
+        {
+            PluginUiDispatch.Run(() =>
+            {
+                CollectResourceBrushes(app.Resources, result);
+                foreach (var dict in app.Resources.MergedDictionaries)
+                    CollectResourceBrushes(dict, result);
+            });
+        }
+
+        lock (_lock)
+        {
+            foreach (var kv in _fallbackResources)
+                result[kv.Key] = kv.Value;
+
+            foreach (var entry in _brushOverrides)
+                result[entry.Key] = entry.Hex;
+        }
+
+        return result;
+    }
+
+    public string? GetBrushHex(string resourceKey)
+    {
+        if (string.IsNullOrWhiteSpace(resourceKey))
+            return null;
+
+        var key = resourceKey.Trim();
+
+        lock (_lock)
+        {
+            var top = FindTopOverrideLocked(key);
+            if (top != null)
+                return top.Hex;
+
+            if (_fallbackResources.TryGetValue(key, out var fallbackHex))
+                return fallbackHex;
+        }
+
+        string? resolved = null;
+        var app = Application.Current;
+        if (app != null)
+        {
+            PluginUiDispatch.Run(() =>
+            {
+                if (app.Resources.TryGetValue(key, out var localVal) && TryFormatColor(localVal, out var hex))
+                {
+                    resolved = hex;
+                    return;
+                }
+
+                if (app.TryGetResource(key, app.ActualThemeVariant, out var inherited) && TryFormatColor(inherited, out var inheritedHex))
+                    resolved = inheritedHex;
+            });
+        }
+
+        return resolved;
+    }
+
+    public bool SetBrush(string pluginId, string resourceKey, string hexColor)
+    {
+        if (string.IsNullOrWhiteSpace(pluginId) ||
+            string.IsNullOrWhiteSpace(resourceKey) ||
+            string.IsNullOrWhiteSpace(hexColor))
+        {
+            return false;
+        }
+
+        if (!TryParseColor(hexColor.Trim(), out var color))
+            return false;
+
+        var key = resourceKey.Trim();
+        var canonicalHex = FormatColorHex(color);
+        var brush = new ImmutableSolidColorBrush(color);
+
+        lock (_lock)
+        {
+            if (_disposed)
+                return false;
+
+            // Remove existing entry for same plugin+key so the new override rises cleanly to top of stack
+            _brushOverrides.RemoveAll(e =>
+                e.PluginId.Equals(pluginId, StringComparison.OrdinalIgnoreCase) &&
+                e.Key.Equals(key, StringComparison.Ordinal));
+
+            _brushOverrides.Add(new BrushOverrideEntry
+            {
+                PluginId = pluginId,
+                Key = key,
+                Hex = canonicalHex,
+                Brush = brush
+            });
+        }
+
+        ApplyEffectiveKey(key);
+        return true;
+    }
+
+    public void SetBrushes(string pluginId, IReadOnlyDictionary<string, string>? overrides)
+    {
+        if (string.IsNullOrWhiteSpace(pluginId) || overrides == null || overrides.Count == 0)
+            return;
+
+        foreach (var kv in overrides)
+            SetBrush(pluginId, kv.Key, kv.Value);
+    }
+
+    public void ResetBrush(string pluginId, string resourceKey)
+    {
+        if (string.IsNullOrWhiteSpace(pluginId) || string.IsNullOrWhiteSpace(resourceKey))
+            return;
+
+        var key = resourceKey.Trim();
+        bool removed;
+
+        lock (_lock)
+        {
+            removed = _brushOverrides.RemoveAll(e =>
+                e.PluginId.Equals(pluginId, StringComparison.OrdinalIgnoreCase) &&
+                e.Key.Equals(key, StringComparison.Ordinal)) > 0;
+        }
+
+        if (removed)
+            ApplyEffectiveKey(key);
+    }
+
+    public void ResetAllBrushes(string pluginId)
+    {
+        if (string.IsNullOrWhiteSpace(pluginId))
+            return;
+
+        List<string> affectedKeys;
+        lock (_lock)
+        {
+            affectedKeys = _brushOverrides
+                .Where(e => e.PluginId.Equals(pluginId, StringComparison.OrdinalIgnoreCase))
+                .Select(e => e.Key)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+
+            if (affectedKeys.Count == 0)
+                return;
+
+            _brushOverrides.RemoveAll(e => e.PluginId.Equals(pluginId, StringComparison.OrdinalIgnoreCase));
+        }
+
+        foreach (var key in affectedKeys)
+            ApplyEffectiveKey(key);
+    }
+
+    public IDisposable InjectStyle(string pluginId, IStyle style, PluginLifecycleScope? scope = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(pluginId);
+        ArgumentNullException.ThrowIfNull(style);
+
+        lock (_lock)
+        {
+            if (_disposed)
+                return NoopDisposable.Instance;
+            _injectedStyles.Add((pluginId, style));
+        }
+
+        PluginUiDispatch.Run(() =>
+        {
+            var app = Application.Current;
+            if (app != null && !app.Styles.Contains(style))
+                app.Styles.Add(style);
+        });
+
+        var handle = new StyleRegistrationHandle(() => RemoveInjectedStyle(pluginId, style), scope);
+        scope?.RegisterDisposable(handle);
+        return handle;
+    }
+
+    public IDisposable InjectResourceDictionary(string pluginId, IResourceProvider dictionary, PluginLifecycleScope? scope = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(pluginId);
+        ArgumentNullException.ThrowIfNull(dictionary);
+
+        lock (_lock)
+        {
+            if (_disposed)
+                return NoopDisposable.Instance;
+            _injectedDictionaries.Add((pluginId, dictionary));
+        }
+
+        PluginUiDispatch.Run(() =>
+        {
+            var app = Application.Current;
+            if (app != null && !app.Resources.MergedDictionaries.Contains(dictionary))
+                app.Resources.MergedDictionaries.Add(dictionary);
+        });
+
+        var handle = new StyleRegistrationHandle(() => RemoveInjectedDictionary(pluginId, dictionary), scope);
+        scope?.RegisterDisposable(handle);
+        return handle;
+    }
+
+    public void RevertPlugin(string pluginId)
+    {
+        if (string.IsNullOrWhiteSpace(pluginId))
+            return;
+
+        List<IStyle> stylesToRemove;
+        List<IResourceProvider> dictsToRemove;
+
+        lock (_lock)
+        {
+            stylesToRemove = _injectedStyles
+                .Where(x => x.PluginId.Equals(pluginId, StringComparison.OrdinalIgnoreCase))
+                .Select(x => x.Style)
+                .ToList();
+            _injectedStyles.RemoveAll(x => x.PluginId.Equals(pluginId, StringComparison.OrdinalIgnoreCase));
+
+            dictsToRemove = _injectedDictionaries
+                .Where(x => x.PluginId.Equals(pluginId, StringComparison.OrdinalIgnoreCase))
+                .Select(x => x.Dictionary)
+                .ToList();
+            _injectedDictionaries.RemoveAll(x => x.PluginId.Equals(pluginId, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (stylesToRemove.Count > 0 || dictsToRemove.Count > 0)
+        {
+            PluginUiDispatch.Run(() =>
+            {
+                var app = Application.Current;
+                if (app == null)
+                    return;
+
+                foreach (var style in stylesToRemove)
+                    app.Styles.Remove(style);
+
+                foreach (var dict in dictsToRemove)
+                    app.Resources.MergedDictionaries.Remove(dict);
+            });
+        }
+
+        ResetAllBrushes(pluginId);
+    }
+
+    public void Dispose()
+    {
+        lock (_lock)
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+        }
+
+        ZenithTheme.ThemeApplied -= OnHostThemeApplied;
+
+        List<string> pluginIds;
+        lock (_lock)
+        {
+            pluginIds = _brushOverrides.Select(x => x.PluginId)
+                .Concat(_injectedStyles.Select(x => x.PluginId))
+                .Concat(_injectedDictionaries.Select(x => x.PluginId))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        foreach (var id in pluginIds)
+            RevertPlugin(id);
+    }
+
+    private void OnHostThemeApplied(string _)
+    {
+        List<BrushOverrideEntry> activeTops;
+        lock (_lock)
+        {
+            if (_disposed || _brushOverrides.Count == 0)
+                return;
+
+            activeTops = _brushOverrides
+                .GroupBy(e => e.Key, StringComparer.Ordinal)
+                .Select(g => g.Last())
+                .ToList();
+        }
+
+        PluginUiDispatch.Run(() =>
+        {
+            var app = Application.Current;
+            if (app == null)
+                return;
+
+            foreach (var entry in activeTops)
+            {
+                // Refresh host baseline to the newly applied host theme before re-applying plugin overrides
+                var hasLocal = app.Resources.TryGetValue(entry.Key, out var freshHostVal);
+                lock (_lock)
+                {
+                    _hostBaseline[entry.Key] = new BaselineEntry
+                    {
+                        HasLocalValue = hasLocal,
+                        LocalValue = freshHostVal
+                    };
+                }
+
+                app.Resources[entry.Key] = entry.Brush;
+            }
+        });
+    }
+
+    private void ApplyEffectiveKey(string key)
+    {
+        BrushOverrideEntry? top;
+        lock (_lock)
+            top = FindTopOverrideLocked(key);
+
+        if (Application.Current == null)
+        {
+            lock (_lock)
+            {
+                if (top != null)
+                    _fallbackResources[key] = top.Hex;
+                else
+                    _fallbackResources.Remove(key);
+            }
+            return;
+        }
+
+        PluginUiDispatch.Run(() =>
+        {
+            var app = Application.Current;
+            if (app == null)
+                return;
+
+            lock (_lock)
+            {
+                top = FindTopOverrideLocked(key);
+
+                if (top != null)
+                {
+                    if (!_hostBaseline.ContainsKey(key))
+                    {
+                        var hasLocal = app.Resources.TryGetValue(key, out var existing);
+                        _hostBaseline[key] = new BaselineEntry
+                        {
+                            HasLocalValue = hasLocal,
+                            LocalValue = existing
+                        };
+                    }
+
+                    app.Resources[key] = top.Brush;
+                }
+                else if (_hostBaseline.Remove(key, out var baseline))
+                {
+                    if (baseline.HasLocalValue)
+                        app.Resources[key] = baseline.LocalValue;
+                    else
+                        app.Resources.Remove(key);
+                }
+            }
+        });
+    }
+
+    private BrushOverrideEntry? FindTopOverrideLocked(string key)
+    {
+        for (int i = _brushOverrides.Count - 1; i >= 0; i--)
+        {
+            if (_brushOverrides[i].Key.Equals(key, StringComparison.Ordinal))
+                return _brushOverrides[i];
+        }
+        return null;
+    }
+
+    private void RemoveInjectedStyle(string pluginId, IStyle style)
+    {
+        lock (_lock)
+        {
+            _injectedStyles.RemoveAll(x =>
+                x.PluginId.Equals(pluginId, StringComparison.OrdinalIgnoreCase) &&
+                ReferenceEquals(x.Style, style));
+        }
+
+        PluginUiDispatch.Run(() => Application.Current?.Styles.Remove(style));
+    }
+
+    private void RemoveInjectedDictionary(string pluginId, IResourceProvider dictionary)
+    {
+        lock (_lock)
+        {
+            _injectedDictionaries.RemoveAll(x =>
+                x.PluginId.Equals(pluginId, StringComparison.OrdinalIgnoreCase) &&
+                ReferenceEquals(x.Dictionary, dictionary));
+        }
+
+        PluginUiDispatch.Run(() => Application.Current?.Resources.MergedDictionaries.Remove(dictionary));
+    }
+
+    private static void CollectResourceBrushes(IResourceProvider provider, Dictionary<string, string> target)
+    {
+        if (provider is IResourceDictionary dict)
+        {
+            foreach (var merged in dict.MergedDictionaries)
+                CollectResourceBrushes(merged, target);
+
+            foreach (var kv in dict)
+            {
+                if (kv.Key is string keyStr && TryFormatColor(kv.Value, out var hex))
+                    target[keyStr] = hex;
+            }
+        }
+    }
+
+    private static bool TryParseColor(string input, out Color color)
+    {
+        try
+        {
+            return Color.TryParse(input, out color);
+        }
+        catch
+        {
+            color = default;
+            return false;
+        }
+    }
+
+    private static bool TryFormatColor(object? value, out string hex)
+    {
+        switch (value)
+        {
+            case ISolidColorBrush brush:
+                hex = FormatColorHex(brush.Color);
+                return true;
+            case Color c:
+                hex = FormatColorHex(c);
+                return true;
+            default:
+                hex = string.Empty;
+                return false;
+        }
+    }
+
+    private static string FormatColorHex(Color c) =>
+        c.A == byte.MaxValue
+            ? $"#{c.R:X2}{c.G:X2}{c.B:X2}"
+            : $"#{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}";
+
+    private sealed class StyleRegistrationHandle : IDisposable
+    {
+        private readonly Action _disposeAction;
+        private readonly PluginLifecycleScope? _scope;
+        private int _disposed;
+
+        public StyleRegistrationHandle(Action disposeAction, PluginLifecycleScope? scope)
+        {
+            _disposeAction = disposeAction;
+            _scope = scope;
+        }
+
+        public void Dispose()
+        {
+            if (System.Threading.Interlocked.Exchange(ref _disposed, 1) != 0)
+                return;
+
+            _scope?.UnregisterDisposable(this);
+            _disposeAction();
+        }
+    }
+
+    private sealed class NoopDisposable : IDisposable
+    {
+        public static readonly NoopDisposable Instance = new();
+        public void Dispose() { }
+    }
+
+    private sealed class ScopedPluginThemeService : IPluginThemeService
+    {
+        private readonly string _pluginId;
+        private readonly PluginThemeAndStyleService _inner;
+        private readonly PluginLifecycleScope? _scope;
+
+        public ScopedPluginThemeService(string pluginId, PluginThemeAndStyleService inner, PluginLifecycleScope? scope)
+        {
+            _pluginId = pluginId;
+            _inner = inner;
+            _scope = scope;
+        }
+
+        public string CurrentAccentHex => _inner.CurrentAccentHex;
+        public IReadOnlyDictionary<string, string> GetPaletteHexMap() => _inner.GetPaletteHexMap();
+        public string? GetBrushHex(string resourceKey) => _inner.GetBrushHex(resourceKey);
+        public bool SetBrush(string resourceKey, string hexColor) => _inner.SetBrush(_pluginId, resourceKey, hexColor);
+        public void SetBrushes(IReadOnlyDictionary<string, string> overrides) => _inner.SetBrushes(_pluginId, overrides);
+        public void ResetBrush(string resourceKey) => _inner.ResetBrush(_pluginId, resourceKey);
+        public void ResetAllBrushes() => _inner.ResetAllBrushes(_pluginId);
+        public IDisposable InjectStyle(IStyle style) => _inner.InjectStyle(_pluginId, style, _scope);
+        public IDisposable InjectResourceDictionary(IResourceProvider dictionary) => _inner.InjectResourceDictionary(_pluginId, dictionary, _scope);
+    }
+}

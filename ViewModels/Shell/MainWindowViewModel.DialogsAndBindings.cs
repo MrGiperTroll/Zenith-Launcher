@@ -594,6 +594,9 @@ public partial class MainWindowViewModel
     [RelayCommand]
     private void CloseDialogs()
     {
+        if (PluginModals.RequestEscapeClose())
+            return;
+
         SaveLauncherConfig();
         IsCreateDialogOpen = false;
         IsJavaInstallerOpen = false;

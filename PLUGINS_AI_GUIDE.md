@@ -25,11 +25,13 @@
 1. После добавления файла лаунчер извлекает метаданные **статически (без исполнения кода)** (AST-парсер для `.js`, пассивный `MetadataReader` + `<name>.plugin.json` для `.dll`).
 2. Новый или изменённый (по SHA-256) плагин переходит в статус `NeedsTrustConfirmation`, пока пользователь не нажмёт **«Подтвердить»** в UI лаунчера (с просмотром запрашиваемых `permissions`).
 3. После включения плагин загружается, применяются значения настроек по умолчанию (`SettingsSchema`), создаются UI-слоты, а плагин подписывается на события.
-4. При выключении (`Disabled`), удалении или перезагрузке (`ReloadPlugins`) лаунчер:
-   - отменяет все таймеры плагина;
-   - удаляет все его UI-слоты (`SidebarPages`, `HomeWidgets`, `InstanceTabs`, `InstanceActions`, `Overlays`, `ProfileMenuItems`);
-   - **автоматически сбрасывает Discord Rich Presence override** этого плагина (`ClearDiscordOverride`);
-   - вызывает `Dispose()`.
+4. При выключении (`Disabled`), удалении или перезагрузке (`ReloadPlugins`) лаунчер запускает детерминированный откат **`PluginLifecycleScope`** строго до `Dispose()` / выгрузки сборки:
+   - отменяет `host.LifetimeToken` и все таймеры плагина;
+   - закрывает все активные и очередные модальные окна плагина (`PluginModalCoordinator`);
+   - откатывает все визуальные патчи (`VisualPatchDescriptor`) и перехватчики экранов (`IScreenInterceptor`), восстанавливая исходные view;
+   - откатывает все переопределённые кисти темы, инъекции `Style` и `ResourceDictionary` (с сохранением базовых значений текущей темы хоста);
+   - удаляет все UI-слоты (`SidebarPages`, `HomeWidgets`, `InstanceTabs`, `InstanceActions`, `Overlays`, `ProfileMenuItems`) и сбрасывает Discord Rich Presence override (`ClearDiscordOverride`);
+   - вызывает зарегистрированные `IDisposable`, а затем `Dispose()` и `AssemblyLoadContext.Unload()` для `.dll`-плагинов.
 
 ---
 
@@ -334,23 +336,76 @@ api.ui.removeSlot(slotId);
    - `api.ui.showToast(message)`
    - `api.ui.showDialog(title, message)`
    - `api.ui.copyText(text)` (алиас `copyToClipboard`)
+7. **Центрированные интерактивные модальные окна v2 (`api.ui.showModal`)**:
+   - Открывает центрированную карточку в `PluginModalsControl` поверх интерфейса (с поддержкой FIFO-очереди, `Interface Animations`, скролла контента, `Esc` и клика по фону):
+   ```ts
+   const modal = api.ui.showModal({
+     title: "Анализ конфликта",
+     subtitle: "Необязательный подзаголовок",
+     width: 560,               // 320..960, по умолчанию 540
+     maxHeight: 640,           // 260..860, по умолчанию 640
+     showCloseButton: true,    // крестик в шапке
+     closeOnBackdrop: true,
+     closeOnEscape: true,
+     blocks: [ ... ],          // массив декларативных UI-блоков (см. 3.14)
+     actions: [
+       {
+         id: "fix",
+         text: "Исправить",
+         style: "primary",     // "sub" | "primary" | "danger"
+         disabled: false,
+         closesModal: false,   // false = не закрывать после клика (для шага/прогресса)
+         onClick: async (handle) => {
+           handle.update({ blocks: [ /* обновлённый прогресс */ ] });
+           // при возврате Promise кнопка автоматически блокируется на время выполнения
+         }
+       },
+       { id: "close", text: "Закрыть", style: "sub", closesModal: true }
+     ],
+     onClose: (result) => { /* необязательный коллбэк */ }
+   });
+
+   // Возвращает JsModalHandle:
+   modal.update([ ...newBlocks ]); // или modal.update({ title?, subtitle?, canClose?, blocks?, actions? })
+   modal.close("custom-id", { fixed: true });
+   const res = await modal.result;
+   // res = { actionId: string | null, closedBy: "action" | "closeButton" | "backdrop" | "escape" | "pluginCall" | "pluginUnloaded" | "cancelled", cancelled: boolean, payload: any }
+   ```
+   - При выключении плагина активное/очередное окно автоматически закрывается и отсоединяется, а Promise в уже выгруженном JS не продолжает выполнение на закрытом движке.
 
 ### 3.14. Схема декларативных UI-блоков (для JS-плагинов)
-Любой блок — JS-объект с полем `type`. Рендерер `PluginDeclarativeUiRenderer` автоматически применяет тему лаунчера (`{DynamicResource ...}`) и **сохраняет фокус и позицию курсора** активного `input` при вызовах `handle.update(...)`, если у `input` задан стабильный `id` (или неизменная позиция в разметке).
+Любой блок — JS-объект с полем `type`. Рендерер (`PluginDeclarativeBlockRenderers` + `PluginDeclarativeReconciler`) применяет токены `{DynamicResource ...}` и **обновляет контролы на месте (in-place)** при `handle.update(...)`, сохраняя сам экземпляр `ProgressBar`, скролл, а также фокус и позицию курсора активного `input` (по `id` или позиции).
 
 | `type` | Поддерживаемые свойства |
 |---|---|
 | `"heading"` | `text: string`, `subtitle?: string` (или `description`) |
 | `"text"` | `text: string`, `muted?: boolean` |
-| `"badge"` | `text: string`, `tone?: "neutral" \| "accent" \| "danger"` |
+| `"badge"` | `text: string`, `tone?: "neutral" \| "accent" \| "warning" \| "danger" \| "success" \| "info"` |
+| `"callout"` | `tone?: "info" \| "accent" \| "warning" \| "danger" \| "success"`, `title?: string`, `text?: string` |
+| `"code"` | `title?: string`, `text: string`, `maxHeight?: number` (по умолчанию `260`, прокручиваемый моноширинный `SelectableTextBlock`) |
+| `"kv"` | `entries: [{ key: string, value: string, tone?: "neutral" \| "accent" \| "warning" \| "danger" \| "success" \| "info" }]` |
+| `"divider"` | визуальный разделитель `1px` (`BorderSoftBrush`) |
 | `"card"` | `title?: string`, `children: Block[]` |
 | `"row"` | `spacing?: number` (по умолчанию `8`), `wrap?: boolean` (по умолчанию `true`), `children: Block[]` |
-| `"list"` | `items: [{ title: string, subtitle?: string, rightText?: string, onClick?: () => void }]` |
-| `"input"` | `id?: string`, `label?: string`, `value?: string` (или `text`), `placeholder?: string`, `onChange?: (text: string) => void` |
-| `"toggle"` | `label: string`, `subtitle?: string` (или `description`), `value?: boolean`, `onChange?: (checked: boolean) => void` |
-| `"select"` | `label?: string`, `options: string[]`, `value?: string` (или `text`), `onChange?: (selected: string) => void` |
-| `"button"` | `text: string`, `style?: "sub" \| "primary" \| "danger"`, `onClick?: () => void` |
-| `"progress"` | `label?: string`, `value: number`, `max?: number` (по умолчанию `100`) |
+| `"list"` | `items: [{ title: string, subtitle?: string, rightText?: string, actionText?: string, actionStyle?: "sub" \| "primary" \| "danger", onClick?: () => void, onActionClick?: () => void }]` |
+| `"input"` | `id?: string`, `label?: string`, `value?: string` (или `text`), `placeholder?: string`, `disabled?: boolean`, `onChange?: (text: string) => void` |
+| `"toggle"` | `label: string`, `subtitle?: string` (или `description`), `value?: boolean`, `disabled?: boolean`, `onChange?: (checked: boolean) => void` |
+| `"select"` | `label?: string`, `options: string[]`, `value?: string` (или `text`), `disabled?: boolean`, `onChange?: (selected: string) => void` |
+| `"button"` | `text: string`, `style?: "sub" \| "primary" \| "danger"`, `disabled?: boolean`, `onClick?: () => void` |
+| `"progress"` | `label?: string`, `value: number`, `max?: number` (по умолчанию `100`), `indeterminate?: boolean` (при `false` отображает проценты с `+tnum`) |
+
+### 3.15. Переопределение темы (`api.theme`)
+Позволяет читать и временно переопределять кисти палитры (`ImmutableSolidColorBrush` с поддержкой `{DynamicResource}`). При смене темы пользователем через `ZenithTheme.Apply` переопределения плагина сохраняются поверх обновлённой базы хоста, а при выключении плагина или `resetAll()` гарантированно откатываются в исходную палитру.
+
+```ts
+api.theme.getAccent();                 // -> "#10B981"
+api.theme.getPalette();                // -> { AccentBrush: "#10B981", BgBrush: "#111216", ... }
+api.theme.getBrush("AccentBrush");     // -> string | null
+api.theme.setBrush("AccentBrush", "#E11D48"); // -> boolean
+api.theme.setBrushes({ AccentBrush: "#E11D48", BgBrush: "#141418" });
+api.theme.resetBrush("BgBrush");
+api.theme.resetAll();
+```
 
 ---
 
@@ -673,6 +728,131 @@ public interface IPluginHost
     void RegisterOverlayControl(PluginOverlayDescriptor descriptor);
     void UpdateSlotTitle(string slotId, string title);
     void UnregisterUiSlot(string slotId);
+
+    // v2 SDK свойства
+    IServiceProvider Services { get; }
+    CancellationToken LifetimeToken { get; }
+}
+
+// v2 контракты (ZenithLauncher.PluginApi / PluginContractsV2.cs):
+public static class PluginHostExtensions
+{
+    public static T? GetService<T>(this IPluginHost host) where T : class;
+    public static T GetRequiredService<T>(this IPluginHost host) where T : class;
+}
+
+public enum PluginModalClosedBy { Action, CloseButton, Backdrop, Escape, PluginCall, PluginUnloaded, Cancelled }
+
+public sealed class PluginModalActionDescriptor
+{
+    public string Id { get; init; } = string.Empty;
+    public string Text { get; init; } = string.Empty;
+    public string Style { get; init; } = "sub";
+    public bool IsEnabled { get; init; } = true;
+    public bool ClosesModal { get; init; } = true;
+    public Func<IPluginModalHandle, Task>? OnClick { get; init; }
+}
+
+public sealed class PluginNativeModalRequest
+{
+    public string Title { get; init; } = string.Empty;
+    public string? Subtitle { get; init; }
+    public double Width { get; init; } = 540;
+    public double MaxHeight { get; init; } = 640;
+    public bool ShowCloseButton { get; init; } = true;
+    public bool CloseOnBackdrop { get; init; } = true;
+    public bool CloseOnEscape { get; init; } = true;
+    public Func<IPluginModalHandle, Control?> ContentFactory { get; init; } = static _ => null;
+    public IReadOnlyList<PluginModalActionDescriptor> Actions { get; init; } = Array.Empty<PluginModalActionDescriptor>();
+}
+
+public sealed class PluginModalResult
+{
+    public string? ActionId { get; init; }
+    public PluginModalClosedBy ClosedBy { get; init; }
+    public object? Payload { get; init; }
+    public bool IsCancelled { get; }
+}
+
+public interface IPluginModalHandle
+{
+    string ModalId { get; }
+    CancellationToken CancellationToken { get; }
+    void UpdateHeader(string? title, string? subtitle = null);
+    void SetCanClose(bool canClose);
+    void UpdateActions(IReadOnlyList<PluginModalActionDescriptor> actions);
+    void Close(string? actionId = null, object? payload = null);
+}
+
+public interface IPluginModalService
+{
+    Task<PluginModalResult> ShowModalControlAsync(PluginNativeModalRequest request, CancellationToken ct = default);
+    void CloseAllForPlugin();
+}
+
+public interface IPluginThemeService
+{
+    string CurrentAccentHex { get; }
+    IReadOnlyDictionary<string, string> GetPaletteHexMap();
+    string? GetBrushHex(string resourceKey);
+    bool SetBrush(string resourceKey, string hexColor);
+    void SetBrushes(IReadOnlyDictionary<string, string> overrides);
+    void ResetBrush(string resourceKey);
+    void ResetAllBrushes();
+    IDisposable InjectStyle(IStyle style);
+    IDisposable InjectResourceDictionary(IResourceProvider dictionary);
+}
+
+public enum LauncherScreenId
+{
+    MainWindow, Sidebar, BottomLaunchBar, Profiles, Modpacks,
+    EditInstance, ContentBrowser, Settings, ServerManager, Accounts,
+    CreateProfile, CreateServer, PluginPage
+}
+
+public sealed class ScreenPatchContext
+{
+    public LauncherScreenId ScreenId { get; }
+    public Control OriginalControl { get; }
+    public Control CurrentControl { get; }
+    public object? DataContext { get; }
+    public void ReplaceContent(Control replacement);
+    public void WrapContent(Func<Control, Control> wrapperFactory);
+}
+
+public interface IScreenInterceptor
+{
+    LauncherScreenId TargetScreen { get; }
+    int Order => 100;
+    void Intercept(ScreenPatchContext context);
+}
+
+public sealed class VisualPatchContext
+{
+    public LauncherScreenId ScreenId { get; }
+    public Control Target { get; }
+    public void SetProperty<T>(AvaloniaProperty<T> property, T value);
+    public void InsertChild(Panel panel, int index, Control child);
+    public void AddChild(Panel panel, Control child);
+    public void AddClass(Control control, string className);
+    public void OnRevert(Action revertAction);
+}
+
+public sealed class VisualPatchDescriptor
+{
+    public string Id { get; init; } = string.Empty;
+    public LauncherScreenId? TargetScreen { get; init; }
+    public string? ElementName { get; init; }
+    public Type? TargetType { get; init; }
+    public Func<Control, bool>? Predicate { get; init; }
+    public Action<VisualPatchContext> Apply { get; init; } = static _ => { };
+}
+
+public interface IPluginUiPatchService
+{
+    IDisposable RegisterScreenInterceptor(IScreenInterceptor interceptor);
+    IDisposable RegisterScreenInterceptor(LauncherScreenId screenId, Action<ScreenPatchContext> intercept, int order = 100);
+    IDisposable RegisterVisualPatch(VisualPatchDescriptor descriptor);
 }
 
 public interface ICustomSettingsViewPlugin
@@ -714,7 +894,9 @@ public interface IZenithPlugin : IDisposable
   - **Шрифт**: `AppFontFamily`
   - **Классы кнопок**: `"primaryBtn"`, `"subBtn"`, `"dangerBtn"`
 - **UI-поток**: любые обращения к Avalonia UI из фоновых задач (`Task.Run`, таймеры, события игры) выполняйте через `Dispatcher.UIThread.Post(...)`.
-- **Чистка ресурсов**: в `Dispose()` обязательно вызывайте `_host.UnregisterUiSlot(...)` для всех зарегистрированных слотов (хост также чистит реестр при выгрузке, но явный `Dispose` отменяет таймеры/подписки без утечек).
+- **Доступ к сервисам хоста (`IServiceProvider`)**: Full-Trust `.dll`-плагины могут запрашивать через `host.GetService<T>()` как v2-сервисы (`IPluginModalService`, `IPluginThemeService`, `IPluginUiPatchService`), так и сервисы ядра лаунчера (`IInstanceService`, `ILaunchService`, `IAccountService`, `ModLoaderService`, `MainWindow`). Для обратной совместимости с хостом сборка `Zenith Launcher` подгружается из `Default` ALC.
+- **Корректная выгрузка collectible `AssemblyLoadContext`**: создавайте UI-деревья через композицию стандартных контролов Avalonia (`new StackPanel`, `new Grid`, `new Border`, `new Button`), **не наследуйтесь от `Control`/`StackPanel`/`UserControl`** внутри сборки плагина — статические реестры `AvaloniaPropertyRegistry` / `Type` удерживают подклассы `Control` в памяти и блокируют выгрузку ALC.
+- **Чистка ресурсов**: в `Dispose()` обязательно вызывайте `_host.UnregisterUiSlot(...)` и отменяйте подписки на события; `IDisposable`-хендлы `InjectStyle`, `InjectResourceDictionary`, `RegisterScreenInterceptor` и `RegisterVisualPatch` также автоматически откатываются через `PluginLifecycleScope`.
 
 ---
 

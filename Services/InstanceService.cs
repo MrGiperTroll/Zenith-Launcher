@@ -18,7 +18,7 @@ public enum DirectoryMode
     Shared
 }
 
-public class InstanceService : IInstanceService
+public partial class InstanceService : IInstanceService, IDisposable
 {
     private readonly string _instancesFilePath;
     private readonly string _instancesDir;
@@ -27,11 +27,6 @@ public class InstanceService : IInstanceService
     private string? _selectedInstanceId;
     private readonly object _lock = new();
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _instanceWriteLocks = new(StringComparer.OrdinalIgnoreCase);
-    private readonly object _watcherGate = new();
-    private CancellationTokenSource? _watcherDebounceCts;
-    private int _suppressWatcherCount;
-    private long _suppressWatcherUntilTicks;
-    private FileSystemWatcher? _watcher;
 
     public InstanceService()
     {
@@ -44,152 +39,12 @@ public class InstanceService : IInstanceService
         Directory.CreateDirectory(_instancesDir);
 
         LoadInstances();
-
-        try
-        {
-            _watcher = new FileSystemWatcher(_instancesDir)
-            {
-                NotifyFilter = NotifyFilters.DirectoryName
-            };
-            _watcher.Created += OnWatcherCreated;
-            _watcher.Deleted += OnWatcherDeleted;
-            _watcher.Renamed += OnWatcherRenamed;
-            _watcher.EnableRaisingEvents = true;
-        }
-        catch (Exception ex)
-        {
-            LauncherLog.Warn($"InstanceService FileSystemWatcher disabled: {ex.Message}");
-        }
+        StartWatchers();
     }
 
     public event Action? InstancesChanged;
     public event Action<InstanceModel>? InstanceCreated;
     public event Action<string>? InstanceDeleted;
-
-    private void BeginSuppressWatcher()
-    {
-        Interlocked.Increment(ref _suppressWatcherCount);
-        Interlocked.Exchange(ref _suppressWatcherUntilTicks, Environment.TickCount64 + 1000);
-    }
-
-    private void EndSuppressWatcher()
-    {
-        Interlocked.Exchange(ref _suppressWatcherUntilTicks, Environment.TickCount64 + 1000);
-        var remaining = Interlocked.Decrement(ref _suppressWatcherCount);
-        if (remaining < 0)
-            Interlocked.Exchange(ref _suppressWatcherCount, 0);
-    }
-
-    private bool IsWatcherSuppressed() =>
-        Volatile.Read(ref _suppressWatcherCount) > 0 ||
-        Environment.TickCount64 < Volatile.Read(ref _suppressWatcherUntilTicks);
-
-    private bool IsUnderInstancesDir(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return false;
-        try
-        {
-            var full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            return full.StartsWith(_instancesDirFullPrefix, StringComparison.OrdinalIgnoreCase);
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private void OnWatcherCreated(object sender, FileSystemEventArgs e)
-    {
-        if (IsWatcherSuppressed()) return;
-        ScheduleWatcherReload();
-    }
-
-    private void OnWatcherDeleted(object sender, FileSystemEventArgs e)
-    {
-        if (IsWatcherSuppressed()) return;
-        ScheduleWatcherReload(pruneDeletedUnderInstancesDir: true);
-    }
-
-    private void OnWatcherRenamed(object sender, RenamedEventArgs e)
-    {
-        if (IsWatcherSuppressed()) return;
-
-        bool changed = false;
-        lock (_lock)
-        {
-            var renamed = _instances.FirstOrDefault(i =>
-                !string.IsNullOrWhiteSpace(i.Path) &&
-                string.Equals(Path.GetFullPath(i.Path), Path.GetFullPath(e.OldFullPath), StringComparison.OrdinalIgnoreCase));
-
-            if (renamed != null)
-            {
-                renamed.Path = e.FullPath;
-                if (!string.IsNullOrWhiteSpace(e.Name) &&
-                    string.Equals(renamed.Name, Path.GetFileName(e.OldFullPath), StringComparison.OrdinalIgnoreCase))
-                {
-                    renamed.Name = e.Name;
-                }
-                SaveInstances();
-                changed = true;
-            }
-        }
-
-        if (changed)
-            InstancesChanged?.Invoke();
-        else
-            ScheduleWatcherReload(pruneDeletedUnderInstancesDir: true);
-    }
-
-    private void ScheduleWatcherReload(bool pruneDeletedUnderInstancesDir = false)
-    {
-        CancellationToken token;
-        lock (_watcherGate)
-        {
-            _watcherDebounceCts?.Cancel();
-            _watcherDebounceCts?.Dispose();
-            _watcherDebounceCts = new CancellationTokenSource();
-            token = _watcherDebounceCts.Token;
-        }
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await Task.Delay(500, token).ConfigureAwait(false);
-                if (token.IsCancellationRequested || IsWatcherSuppressed())
-                    return;
-
-                if (pruneDeletedUnderInstancesDir)
-                    PruneDeletedInstancesDirEntries();
-
-                LoadInstances();
-                InstancesChanged?.Invoke();
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception ex)
-            {
-                LauncherLog.Warn($"InstanceService watcher reload error: {ex.Message}");
-            }
-        }, token);
-    }
-
-    private void PruneDeletedInstancesDirEntries()
-    {
-        lock (_lock)
-        {
-            int removed = _instances.RemoveAll(i => IsUnderInstancesDir(i.Path) && !Directory.Exists(i.Path));
-            if (removed > 0)
-            {
-                if (string.IsNullOrWhiteSpace(_selectedInstanceId) || !_instances.Any(i => i.Id == _selectedInstanceId))
-                    _selectedInstanceId = _instances.FirstOrDefault()?.Id;
-
-                foreach (var inst in _instances)
-                    inst.IsSelected = inst.Id == _selectedInstanceId;
-
-                SaveInstances();
-            }
-        }
-    }
 
     public IReadOnlyList<InstanceModel> GetInstances() { lock (_lock) return _instances.ToList().AsReadOnly(); }
 
@@ -313,6 +168,7 @@ public class InstanceService : IInstanceService
             finally
             {
                 EndSuppressWatcher();
+                lock (_lock) CaptureDiskSnapshotLocked();
             }
         }
 
@@ -543,6 +399,7 @@ public class InstanceService : IInstanceService
             {
                 SaveInstances();
             }
+            CaptureDiskSnapshotLocked();
         }
     }
 
@@ -556,7 +413,16 @@ public class InstanceService : IInstanceService
                 SelectedInstanceId = _selectedInstanceId
             };
             var json = JsonSerializer.Serialize(store, LauncherJsonContext.Default.InstancesStore);
-            AtomicFileWriter.WriteAllText(_instancesFilePath, json);
+            BeginSuppressWatcher();
+            try
+            {
+                AtomicFileWriter.WriteAllText(_instancesFilePath, json);
+            }
+            finally
+            {
+                EndSuppressWatcher();
+            }
+            CaptureDiskSnapshotLocked();
         }
         catch (Exception ex)
         {

@@ -242,6 +242,7 @@ public static class InstanceImportService
 
             int imported = 0, skipped = 0;
             var normalizedGroup = group?.Trim() ?? "";
+            using var mutationScope = svc.BeginExternalMutationScope();
             foreach (var f in found)
             {
                 ct.ThrowIfCancellationRequested();

@@ -175,56 +175,80 @@ public partial class InstancesViewModel : ViewModelBase
 
     public void RebuildFilteredInstances()
     {
-        FilteredInstances.Clear();
+        var desiredFiltered = new List<InstanceModel>(Instances.Count);
         foreach (var inst in Instances)
         {
             if (string.IsNullOrEmpty(SelectedProfileGroup) ||
                 string.Equals(inst.Group?.Trim(), SelectedProfileGroup, StringComparison.OrdinalIgnoreCase))
             {
-                FilteredInstances.Add(inst);
+                desiredFiltered.Add(inst);
             }
+        }
+
+        if (!FilteredInstances.SequenceEqual(desiredFiltered))
+        {
+            FilteredInstances.Clear();
+            foreach (var inst in desiredFiltered)
+                FilteredInstances.Add(inst);
         }
 
         foreach (var existing in GroupedInstances)
             _groupExpandedStates[existing.GroupKey] = existing.IsExpanded;
 
-        GroupedInstances.Clear();
         if (!HasProfileGroups)
+        {
+            if (GroupedInstances.Count > 0)
+                GroupedInstances.Clear();
             return;
+        }
 
+        var desiredGroups = new List<(string key, bool isUngrouped, string title, List<InstanceModel> items)>();
         if (string.IsNullOrEmpty(SelectedProfileGroup))
         {
-            var ungrouped = FilteredInstances.Where(i => string.IsNullOrWhiteSpace(i.Group)).ToList();
+            var ungrouped = desiredFiltered.Where(i => string.IsNullOrWhiteSpace(i.Group)).ToList();
             if (ungrouped.Count > 0)
-            {
-                var sec = new InstanceGroupSection("", true, L10n.T("grp_ungrouped"), ungrouped);
-                if (_groupExpandedStates.TryGetValue("", out var exp))
-                    sec.IsExpanded = exp;
-                GroupedInstances.Add(sec);
-            }
+                desiredGroups.Add(("", true, L10n.T("grp_ungrouped"), ungrouped));
 
             foreach (var grp in ProfileGroups)
             {
-                var items = FilteredInstances
+                var items = desiredFiltered
                     .Where(i => string.Equals(i.Group?.Trim(), grp, StringComparison.OrdinalIgnoreCase))
                     .ToList();
-                if (items.Count == 0) continue;
-                var sec = new InstanceGroupSection(grp, false, grp, items);
-                if (_groupExpandedStates.TryGetValue(grp, out var exp))
-                    sec.IsExpanded = exp;
-                GroupedInstances.Add(sec);
+                if (items.Count > 0)
+                    desiredGroups.Add((grp, false, grp, items));
             }
         }
-        else
+        else if (desiredFiltered.Count > 0)
         {
-            var items = FilteredInstances.ToList();
-            if (items.Count > 0)
+            desiredGroups.Add((SelectedProfileGroup, false, SelectedProfileGroup, desiredFiltered));
+        }
+
+        bool groupsUnchanged = GroupedInstances.Count == desiredGroups.Count;
+        if (groupsUnchanged)
+        {
+            for (int i = 0; i < desiredGroups.Count; i++)
             {
-                var sec = new InstanceGroupSection(SelectedProfileGroup, false, SelectedProfileGroup, items);
-                if (_groupExpandedStates.TryGetValue(SelectedProfileGroup, out var exp))
-                    sec.IsExpanded = exp;
-                GroupedInstances.Add(sec);
+                var existingSec = GroupedInstances[i];
+                var target = desiredGroups[i];
+                if (!string.Equals(existingSec.GroupKey, target.key, StringComparison.OrdinalIgnoreCase) ||
+                    !existingSec.Items.SequenceEqual(target.items))
+                {
+                    groupsUnchanged = false;
+                    break;
+                }
             }
+        }
+
+        if (groupsUnchanged)
+            return;
+
+        GroupedInstances.Clear();
+        foreach (var (key, isUngrouped, title, items) in desiredGroups)
+        {
+            var sec = new InstanceGroupSection(key, isUngrouped, title, items);
+            if (_groupExpandedStates.TryGetValue(key, out var exp))
+                sec.IsExpanded = exp;
+            GroupedInstances.Add(sec);
         }
     }
 

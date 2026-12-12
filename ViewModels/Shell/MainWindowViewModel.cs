@@ -14,7 +14,7 @@ using ZenithLauncher.ViewModels.Pages;
 
 namespace ZenithLauncher.ViewModels;
 
-public partial class MainWindowViewModel : ViewModelBase
+public partial class MainWindowViewModel : ViewModelBase, IDisposable
 {
     public ConsoleViewModel Console { get; } = new();
     public LaunchViewModel Launch { get; }
@@ -27,8 +27,11 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private readonly IAccountService _accountService;
     private readonly IInstanceService _instanceService;
+    private readonly bool _ownsInstanceService;
     private readonly ILaunchService _launchService;
     private readonly ModLoaderService _modLoaderService;
+    private long _lastDiskSyncTicks;
+    private volatile bool _isDisposed;
 
     private EditInstanceViewModel? _observedEditInstanceForContext;
 
@@ -74,6 +77,7 @@ public partial class MainWindowViewModel : ViewModelBase
         _accountService = accountService ?? new AccountService();
         AccountsVm = CreateAccountsViewModel();
 
+        _ownsInstanceService = instanceService == null;
         _instanceService = instanceService ?? new InstanceService();
         _launchService = launchService ?? new LaunchService(_instanceService);
 
@@ -315,6 +319,7 @@ public partial class MainWindowViewModel : ViewModelBase
         };
 
         _launchService.LogReceived += line => PluginsManager.InvokeLogReceived(line);
+        _instanceService.InstancesChanged += OnInstanceServiceChanged;
         _instanceService.InstanceCreated += inst => _ = PluginsManager.InvokeInstanceCreatedAsync(inst);
         _instanceService.InstanceDeleted += id => _ = PluginsManager.InvokeInstanceDeletedAsync(id);
 
@@ -401,41 +406,111 @@ public partial class MainWindowViewModel : ViewModelBase
         });
     }
 
+    private void OnInstanceServiceChanged()
+    {
+        if (_isDisposed)
+            return;
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_isDisposed)
+                SyncInstancesFromService();
+        });
+    }
+
+    public void TriggerThrottledDiskSync(int cooldownMs = 2500)
+    {
+        if (_isDisposed)
+            return;
+
+        long now = Environment.TickCount64;
+        long prev = System.Threading.Interlocked.Read(ref _lastDiskSyncTicks);
+        if (prev != 0 && now - prev < cooldownMs)
+            return;
+
+        if (System.Threading.Interlocked.CompareExchange(ref _lastDiskSyncTicks, now, prev) != prev)
+            return;
+
+        _ = Task.Run(() =>
+        {
+            if (_isDisposed)
+                return;
+            try
+            {
+                _instanceService.SyncFromDiskIfChanged();
+            }
+            catch (Exception ex)
+            {
+                LauncherLog.Warn($"Background instance disk sync failed: {ex.Message}");
+            }
+        });
+    }
+
     public void RefreshState()
     {
         AccountsVm.RefreshAccounts();
+        SyncInstancesFromService();
+    }
 
-        var liveStates = Instances.ToDictionary(
-            i => i.Id,
-            i => (i.IsRunning, i.IsLaunching, i.HasLaunchedInCurrentSession),
-            StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// Reconciles the UI <see cref="Instances"/> collection with <see cref="IInstanceService"/>
+    /// via in-place diff by Id, preserving object references, scroll position, selection, and runtime flags.
+    /// </summary>
+    public void SyncInstancesFromService()
+    {
+        var latest = _instanceService.GetInstances();
+        var latestIds = latest.Select(i => i.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        Instances.Clear();
-        foreach (var inst in _instanceService.GetInstances())
+        for (int i = Instances.Count - 1; i >= 0; i--)
         {
-            inst.IsSelected = (inst.Id == SelectedInstanceId);
-            if (liveStates.TryGetValue(inst.Id, out var prev))
+            if (!latestIds.Contains(Instances[i].Id))
+                Instances.RemoveAt(i);
+        }
+
+        var existingById = Instances.ToDictionary(i => i.Id, StringComparer.OrdinalIgnoreCase);
+
+        for (int i = 0; i < latest.Count; i++)
+        {
+            var src = latest[i];
+            if (existingById.TryGetValue(src.Id, out var existing))
             {
-                if (prev.IsRunning)
-                    inst.IsRunning = true;
-                if (prev.IsLaunching)
-                    inst.IsLaunching = true;
-                if (prev.HasLaunchedInCurrentSession)
-                    inst.HasLaunchedInCurrentSession = true;
+                if (!ReferenceEquals(existing, src))
+                    ApplyPersistedMetadata(existing, src);
+
+                int currentIdx = Instances.IndexOf(existing);
+                if (currentIdx >= 0 && currentIdx != i)
+                    Instances.Move(currentIdx, i);
             }
-            Instances.Add(inst);
+            else
+            {
+                src.IsSelected = string.Equals(src.Id, SelectedInstanceId, StringComparison.OrdinalIgnoreCase);
+                Instances.Insert(i, src);
+                existingById[src.Id] = src;
+            }
         }
 
         HasInstances = Instances.Count > 0;
         InstancesManager.RefreshGroupsAndFilter();
 
-        var selected = _instanceService.GetSelectedInstance();
-        if (selected != null)
+        var targetId = !string.IsNullOrEmpty(SelectedInstanceId) && existingById.ContainsKey(SelectedInstanceId)
+            ? SelectedInstanceId
+            : _instanceService.GetSelectedInstance()?.Id;
+
+        InstanceModel? resolvedSelected = null;
+        if (!string.IsNullOrEmpty(targetId) && existingById.TryGetValue(targetId, out var found))
+            resolvedSelected = found;
+        else if (Instances.Count > 0)
+            resolvedSelected = Instances[0];
+
+        foreach (var inst in Instances)
+            inst.IsSelected = resolvedSelected != null && ReferenceEquals(inst, resolvedSelected);
+
+        if (resolvedSelected != null)
         {
-            SelectedInstance = selected;
-            SelectedInstanceId = selected.Id;
-            SelectedInstanceName = selected.Name;
-            SelectedInstanceDetails = selected.DisplayVersion;
+            SelectedInstance = resolvedSelected;
+            SelectedInstanceId = resolvedSelected.Id;
+            SelectedInstanceName = resolvedSelected.Name;
+            SelectedInstanceDetails = resolvedSelected.DisplayVersion;
         }
         else
         {
@@ -445,6 +520,47 @@ public partial class MainWindowViewModel : ViewModelBase
             SelectedInstanceDetails = L10n.T("ei_click_create");
             IsRightSidebarOpen = false;
         }
+    }
+
+    private static void ApplyPersistedMetadata(InstanceModel target, InstanceModel source)
+    {
+        target.Name = source.Name;
+        target.Version = source.Version;
+        target.LoaderType = source.LoaderType;
+        target.LoaderVersion = source.LoaderVersion;
+        target.Path = source.Path;
+        target.MaxMemoryMb = source.MaxMemoryMb;
+        target.IconPath = source.IconPath;
+        target.Group = source.Group;
+        target.ModpackId = source.ModpackId;
+        target.ModpackVersion = source.ModpackVersion;
+        target.GameWidth = source.GameWidth;
+        target.GameHeight = source.GameHeight;
+        target.IsFullscreen = source.IsFullscreen;
+        target.JavaMode = source.JavaMode;
+        target.CustomJavaPath = source.CustomJavaPath;
+        target.JvmArgs = source.JvmArgs;
+        target.MinRamMb = source.MinRamMb;
+        target.RamMb = source.RamMb;
+        target.LogsFollowOutput = source.LogsFollowOutput;
+        target.LogsWrapLines = source.LogsWrapLines;
+        target.LogsShowSystemMessages = source.LogsShowSystemMessages;
+        target.LogsFullJava = source.LogsFullJava;
+        target.PlaytimeSeconds = source.PlaytimeSeconds;
+        target.LastPlayed = source.LastPlayed;
+        target.CreatedAt = source.CreatedAt;
+    }
+
+    public void Dispose()
+    {
+        if (_isDisposed)
+            return;
+
+        _isDisposed = true;
+        _instanceService.InstancesChanged -= OnInstanceServiceChanged;
+        if (_ownsInstanceService && _instanceService is IDisposable disposable)
+            disposable.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     [RelayCommand]

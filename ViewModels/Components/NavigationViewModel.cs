@@ -187,6 +187,7 @@ public partial class NavigationViewModel : ViewModelBase
             Page = LauncherNavPage.Profiles,
             Title = L10n.T("nav_home")
         });
+        _getHost()?.TriggerThrottledDiskSync();
     }
 
     public void NavigateToModpacks()

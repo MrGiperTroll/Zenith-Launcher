@@ -27,6 +27,7 @@ public static class ModpackInstallerService
         string installedVersion = "",
         CancellationToken token = default)
     {
+        using var mutationScope = instanceService.BeginExternalMutationScope();
         try
         {
             var extractDir = Path.Combine(tempDir, "extracted");

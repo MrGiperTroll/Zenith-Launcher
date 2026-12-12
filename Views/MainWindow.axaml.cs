@@ -48,6 +48,7 @@ public partial class MainWindow : Window
         }
 
         DataContextChanged += OnMainDataContextChanged;
+        Activated += OnMainWindowActivated;
         Closed += OnMainWindowClosed;
         LayoutUpdated += OnMainWindowLayoutUpdated;
 
@@ -105,8 +106,14 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnMainWindowActivated(object? sender, EventArgs e)
+    {
+        _observedVm?.TriggerThrottledDiskSync();
+    }
+
     private void OnMainWindowClosed(object? sender, EventArgs e)
     {
+        Activated -= OnMainWindowActivated;
         try { _observedVm?.CurrentEditInstanceVm?.FlushSettings(syncToDisk: true); } catch { }
         try { _observedVm?.FlushPendingConfigSave(syncToDisk: true); } catch { }
         try { ParticleOverlay?.FlushSnowPersistence(); } catch { }
@@ -120,6 +127,7 @@ public partial class MainWindow : Window
             _observedVm.RegisterMainWindowService(null);
             if (_observedVm.LauncherSettingsVm != null)
                 _observedVm.LauncherSettingsVm.ClearSnowAccumulationRequested = null;
+            _observedVm.Dispose();
             _observedVm = null;
         }
     }

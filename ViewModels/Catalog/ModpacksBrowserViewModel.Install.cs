@@ -296,6 +296,11 @@ public partial class ModpacksBrowserViewModel
     private async Task InstallSpecificVersionAsync(ModrinthProjectItemViewModel project, ModrinthProjectVersion version)
     {
         if (project == null || project.IsInstalling) return;
+        if (TargetInstance != null)
+        {
+            await InstallToTargetInstanceSpecificVersionAsync(project, version);
+            return;
+        }
         if (IsDataPacksTab || string.Equals(project.ProjectType, "datapack", StringComparison.OrdinalIgnoreCase))
         {
             OpenAddToInstanceModal(project);

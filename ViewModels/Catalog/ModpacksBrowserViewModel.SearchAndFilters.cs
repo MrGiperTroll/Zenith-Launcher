@@ -87,8 +87,10 @@ public partial class ModpacksBrowserViewModel
     [RelayCommand]
     public void SelectProjectType(string type)
     {
-        if (string.IsNullOrWhiteSpace(type) || SelectedProjectType == type) return;
-        SelectedProjectType = type;
+        if (string.IsNullOrWhiteSpace(type)) return;
+        var resolved = HasTargetInstance ? ResolveAllowedProjectTypeForTarget(type) : type;
+        if (SelectedProjectType == resolved) return;
+        SelectedProjectType = resolved;
         OnPropertyChanged(nameof(IsModpacksTab));
         OnPropertyChanged(nameof(IsModsTab));
         OnPropertyChanged(nameof(IsResourcePacksTab));
@@ -98,7 +100,9 @@ public partial class ModpacksBrowserViewModel
         OnPropertyChanged(nameof(IsWorldsTab));
         OnPropertyChanged(nameof(SearchPlaceholder));
         OnPropertyChanged(nameof(WeatherContextKey));
-        _ = Search();
+        OnPropertyChanged(nameof(IsTargetDataPackMode));
+        if (!_suppressFilterReload)
+            _ = Search();
     }
 
     [RelayCommand]
@@ -123,6 +127,7 @@ public partial class ModpacksBrowserViewModel
 
     partial void OnSearchQueryChanged(string value)
     {
+        if (_suppressFilterReload) return;
         _searchCts?.Cancel();
         _searchCts?.Dispose();
         _searchCts = new CancellationTokenSource();
@@ -257,17 +262,25 @@ public partial class ModpacksBrowserViewModel
 
     partial void OnSelectedVersionChanged(string value)
     {
+        if (_suppressFilterReload) return;
         RefreshAvailableLoaders();
         _ = ReloadAsync();
     }
 
-    partial void OnSelectedCategoryChanged(string value) => _ = ReloadAsync();
-    partial void OnSelectedLoaderChanged(string value) => _ = ReloadAsync();
+    partial void OnSelectedCategoryChanged(string value)
+    {
+        if (!_suppressFilterReload) _ = ReloadAsync();
+    }
+
+    partial void OnSelectedLoaderChanged(string value)
+    {
+        if (!_suppressFilterReload) _ = ReloadAsync();
+    }
 
     partial void OnSelectedSortChanged(string value)
     {
         BrowserSortFilter.SetSelected(value, notifyEvent: false);
-        _ = ReloadAsync();
+        if (!_suppressFilterReload) _ = ReloadAsync();
     }
 
     /// <summary>
@@ -276,6 +289,14 @@ public partial class ModpacksBrowserViewModel
     /// Forge exists since 1.1, Fabric/Quilt since 1.14, NeoForge since 1.20.
     /// </summary>
     private void RefreshAvailableLoaders()
+    {
+        if (Avalonia.Application.Current == null || Dispatcher.UIThread.CheckAccess())
+            RefreshAvailableLoadersSync();
+        else
+            Dispatcher.UIThread.Post(RefreshAvailableLoadersSync);
+    }
+
+    private void RefreshAvailableLoadersSync()
     {
         long key = string.IsNullOrWhiteSpace(SelectedVersion) ? long.MaxValue : ParseVersion(SelectedVersion);
         var defs = new List<(string Id, string DisplayName)>();
@@ -287,22 +308,34 @@ public partial class ModpacksBrowserViewModel
         var loaders = new List<string> { "" };
         foreach (var d in defs) loaders.Add(d.Id);
 
-        Dispatcher.UIThread.Post(() =>
-        {
-            AvailableLoaders.Clear();
-            foreach (var l in loaders) AvailableLoaders.Add(l);
-            if (!AvailableLoaders.Contains(SelectedLoader))
-                SelectedLoader = "";
-            OnPropertyChanged(nameof(SelectedLoader));
+        AvailableLoaders.Clear();
+        foreach (var l in loaders) AvailableLoaders.Add(l);
+        if (!AvailableLoaders.Contains(SelectedLoader))
+            SelectedLoader = "";
+        OnPropertyChanged(nameof(SelectedLoader));
 
-            BrowserLoaderFilter.SetAvailableLoaders(defs);
-        });
+        BrowserLoaderFilter.SetAvailableLoaders(defs);
     }
 
     private string[] LoaderFacets =>
         BrowserLoaderFilter.SelectedLoaders.Count > 0
             ? BrowserLoaderFilter.SelectedLoaders.ToArray()
             : (string.IsNullOrWhiteSpace(SelectedLoader) ? Array.Empty<string>() : new[] { SelectedLoader.Trim().ToLowerInvariant() });
+
+    internal string EffectiveVersion =>
+        BrowserVersionFilter.SelectedVersions.Count > 0
+            ? BrowserVersionFilter.SelectedVersions[0]
+            : SelectedVersion;
+
+    internal string[] EffectiveLoaderFacets =>
+        SelectedProjectType is "mod" or "modpack"
+            ? LoaderFacets
+            : Array.Empty<string>();
+
+    internal string EffectiveCurseForgeLoader =>
+        SelectedProjectType is "mod" or "modpack"
+            ? (LoaderFacets.FirstOrDefault() ?? SelectedLoader)
+            : "";
 
     [RelayCommand]
     public void ClearSearch()
@@ -313,16 +346,42 @@ public partial class ModpacksBrowserViewModel
     [RelayCommand]
     public void ResetFilters()
     {
+        ResetFiltersCore(reload: true);
+    }
+
+    public void ResetFiltersCore(bool reload)
+    {
         CatalogFirstPageCache.Clear();
         _searchCts?.Cancel();
-        SearchQuery = "";
-        SelectedVersion = "";
-        SelectedCategory = "";
-        SelectedLoader = "";
-        SelectedSort = "Relevance";
-        BrowserVersionFilter.ClearCommand.Execute(null);
-        BrowserLoaderFilter.ClearCommand.Execute(null);
-        _ = ReloadAsync(bypassCache: true);
+
+        _suppressFilterReload = true;
+        try
+        {
+            SearchQuery = "";
+            SelectedCategory = "";
+            SelectedSort = "Relevance";
+            BrowserSortFilter.SetSelected("Relevance", notifyEvent: false);
+
+            if (HasTargetInstance && TargetInstance != null)
+            {
+                ApplyTargetInstanceDefaultsToFilters();
+            }
+            else
+            {
+                SelectedVersion = "";
+                SelectedLoader = "";
+                BrowserVersionFilter.SelectVersions(Array.Empty<string>(), notifyEvent: false);
+                RefreshAvailableLoadersSync();
+                BrowserLoaderFilter.SelectLoaders(Array.Empty<string>(), notifyEvent: false);
+            }
+        }
+        finally
+        {
+            _suppressFilterReload = false;
+        }
+
+        if (reload)
+            _ = ReloadAsync(bypassCache: true);
     }
 
     [RelayCommand]
@@ -334,12 +393,12 @@ public partial class ModpacksBrowserViewModel
         return ReloadAsync(_searchCts.Token);
     }
 
-    private string BuildFirstPageCacheKey()
+    internal string BuildFirstPageCacheKey()
     {
         var vers = BrowserVersionFilter.SelectedVersions.Count > 0
             ? string.Join(",", BrowserVersionFilter.SelectedVersions)
             : SelectedVersion;
-        var ldrs = string.Join(",", LoaderFacets);
+        var ldrs = string.Join(",", EffectiveLoaderFacets);
         return $"mp|{SelectedSource}|{SelectedProjectType}|{SelectedSort}|{SearchQuery.Trim()}|{vers}|{SelectedCategory}|{ldrs}";
     }
 
@@ -390,8 +449,8 @@ public partial class ModpacksBrowserViewModel
                 var cfTask = CurseForgeApiService.SearchProjectsAsync(
                     SearchQuery,
                     SelectedProjectType,
-                    SelectedVersion,
-                    SelectedLoader,
+                    EffectiveVersion,
+                    EffectiveCurseForgeLoader,
                     0,
                     PageSize,
                     SelectedSort,
@@ -400,8 +459,8 @@ public partial class ModpacksBrowserViewModel
 
                 var mrTask = ModrinthApiService.SearchAsync(
                     SearchQuery,
-                    SelectedVersion,
-                    LoaderFacets,
+                    EffectiveVersion,
+                    EffectiveLoaderFacets,
                     SelectedProjectType,
                     sort,
                     categoryFilter,
@@ -437,8 +496,8 @@ public partial class ModpacksBrowserViewModel
                 var res = await CurseForgeApiService.SearchProjectsAsync(
                     SearchQuery,
                     SelectedProjectType,
-                    SelectedVersion,
-                    SelectedLoader,
+                    EffectiveVersion,
+                    EffectiveCurseForgeLoader,
                     0,
                     PageSize,
                     SelectedSort,
@@ -463,7 +522,7 @@ public partial class ModpacksBrowserViewModel
                 return;
             }
 
-            var page = await ModrinthApiService.SearchAsync(SearchQuery, SelectedVersion, LoaderFacets, SelectedProjectType, sort, categoryFilter, 0, PageSize, token, BrowserVersionFilter.SelectedVersions);
+            var page = await ModrinthApiService.SearchAsync(SearchQuery, EffectiveVersion, EffectiveLoaderFacets, SelectedProjectType, sort, categoryFilter, 0, PageSize, token, BrowserVersionFilter.SelectedVersions);
             if (token.IsCancellationRequested || gen != _searchGeneration) return;
             if (page == null)
             {
@@ -522,8 +581,8 @@ public partial class ModpacksBrowserViewModel
                 var cfTask = CurseForgeApiService.SearchProjectsAsync(
                     SearchQuery,
                     SelectedProjectType,
-                    SelectedVersion,
-                    SelectedLoader,
+                    EffectiveVersion,
+                    EffectiveCurseForgeLoader,
                     _offset / 2,
                     PageSize,
                     SelectedSort,
@@ -531,13 +590,15 @@ public partial class ModpacksBrowserViewModel
 
                 var mrTask = ModrinthApiService.SearchAsync(
                     SearchQuery,
-                    SelectedVersion,
-                    LoaderFacets,
+                    EffectiveVersion,
+                    EffectiveLoaderFacets,
                     SelectedProjectType,
                     sort,
                     categoryFilter,
                     _offset / 2,
-                    PageSize);
+                    PageSize,
+                    default,
+                    BrowserVersionFilter.SelectedVersions);
 
                 await Task.WhenAll(cfTask, mrTask);
                 if (gen != _searchGeneration) return;
@@ -566,8 +627,8 @@ public partial class ModpacksBrowserViewModel
                 var res = await CurseForgeApiService.SearchProjectsAsync(
                     SearchQuery,
                     SelectedProjectType,
-                    SelectedVersion,
-                    SelectedLoader,
+                    EffectiveVersion,
+                    EffectiveCurseForgeLoader,
                     _offset,
                     PageSize,
                     SelectedSort,
@@ -586,7 +647,7 @@ public partial class ModpacksBrowserViewModel
                 return;
             }
 
-            var page = await ModrinthApiService.SearchAsync(SearchQuery, SelectedVersion, LoaderFacets, SelectedProjectType, sort, categoryFilter, _offset, PageSize);
+            var page = await ModrinthApiService.SearchAsync(SearchQuery, EffectiveVersion, EffectiveLoaderFacets, SelectedProjectType, sort, categoryFilter, _offset, PageSize, default, BrowserVersionFilter.SelectedVersions);
             if (page != null && gen == _searchGeneration)
             {
                 if (page.Hits.Count == 0)

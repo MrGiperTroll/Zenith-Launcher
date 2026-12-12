@@ -70,11 +70,27 @@ public static class ContentInstalledRegistry
         string selectedWorld,
         IEnumerable<ModrinthProjectItemViewModel> results)
     {
+        var resolved = ResolveInstalledStates(instancePath, contentType, selectedWorld, results);
+        foreach (var (item, isInstalled) in resolved)
+            item.IsInstalled = isInstalled;
+    }
+
+    public static List<(ModrinthProjectItemViewModel Item, bool IsInstalled)> ResolveInstalledStates(
+        string instancePath,
+        ContentType contentType,
+        string selectedWorld,
+        IEnumerable<ModrinthProjectItemViewModel> results)
+    {
+        var items = results as IReadOnlyList<ModrinthProjectItemViewModel> ?? results.ToList();
+        var states = new List<(ModrinthProjectItemViewModel Item, bool IsInstalled)>(items.Count);
+        if (items.Count == 0)
+            return states;
+
         var targetFolder = contentType.InstallFolder(instancePath, selectedWorld);
         if (!Directory.Exists(targetFolder))
         {
-            foreach (var p in results) p.IsInstalled = false;
-            return;
+            foreach (var p in items) states.Add((p, false));
+            return states;
         }
 
         HashSet<string> installedLower;
@@ -84,32 +100,32 @@ public static class ContentInstalledRegistry
             var dirs = Directory.GetDirectories(targetFolder).Select(d => Path.GetFileName(d).ToLowerInvariant()).ToList();
             installedLower = new HashSet<string>(files.Concat(dirs), StringComparer.OrdinalIgnoreCase);
         }
-        catch
+        catch (Exception ex)
         {
-            return;
+            LauncherLog.Error($"Failed to scan installed content in '{targetFolder}': {ex.Message}");
+            return states;
         }
 
         var installedMap = LoadMap(instancePath);
-        foreach (var p in results)
+        foreach (var p in items)
         {
             if (installedMap.TryGetValue(p.ProjectId, out var savedFile))
             {
                 var fullPath = Path.Combine(targetFolder, savedFile);
                 if (File.Exists(fullPath) || Directory.Exists(fullPath) || File.Exists(fullPath + ".disabled"))
                 {
-                    p.IsInstalled = true;
+                    states.Add((p, true));
                     continue;
                 }
                 var savedLower = savedFile.ToLowerInvariant();
                 if (installedLower.Contains(savedLower) || installedLower.Contains(savedLower + ".disabled"))
                 {
-                    p.IsInstalled = true;
+                    states.Add((p, true));
                     continue;
                 }
             }
 
             var slugNorm = p.Slug?.ToLowerInvariant().Replace("-", "").Replace("_", "") ?? "";
-            var slugHyphenNorm = p.Slug?.ToLowerInvariant().Replace("-", "").Replace("_", "") ?? "";
             bool isInstalled = false;
             if (!string.IsNullOrWhiteSpace(slugNorm) && slugNorm.Length > 3)
             {
@@ -119,11 +135,13 @@ public static class ContentInstalledRegistry
                     if (baseName.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase))
                         baseName = Path.GetFileNameWithoutExtension(baseName);
                     var fNorm = baseName.Replace("-", "").Replace("_", "");
-                    return fNorm == slugNorm || fNorm == slugHyphenNorm || fNorm.StartsWith(slugNorm) || fNorm.StartsWith(slugHyphenNorm);
+                    return fNorm == slugNorm || fNorm.StartsWith(slugNorm);
                 });
             }
-            p.IsInstalled = isInstalled;
+            states.Add((p, isInstalled));
         }
+
+        return states;
     }
 
     public static bool DeleteInstalledProject(

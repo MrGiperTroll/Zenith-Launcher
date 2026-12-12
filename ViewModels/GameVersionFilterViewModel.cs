@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Catalog;
 
 namespace ZenithLauncher.ViewModels;
 
@@ -80,13 +81,53 @@ public partial class GameVersionFilterViewModel : ObservableObject, IDisposable
 
     partial void OnShowAllVersionsChanged(bool value) => ApplyFilter();
 
+    private bool _suppressItemEvents;
+
     [RelayCommand]
     public void Clear()
     {
-        foreach (var item in Items)
-            item.IsSelected = false;
+        SelectVersions(Array.Empty<string>(), notifyEvent: true);
+    }
+
+    public void SelectVersions(IEnumerable<string>? versions, bool notifyEvent = true)
+    {
+        var desired = (versions ?? Array.Empty<string>())
+            .Where(v => !string.IsNullOrWhiteSpace(v) && !v.Equals("All versions", StringComparison.OrdinalIgnoreCase))
+            .Select(v => v.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var desiredSet = new HashSet<string>(desired, StringComparer.OrdinalIgnoreCase);
+
+        _suppressItemEvents = true;
+        try
+        {
+            foreach (var item in Items)
+                item.IsSelected = desiredSet.Contains(item.Name);
+
+            foreach (var v in desired)
+            {
+                if (!Items.Any(i => i.Name.Equals(v, StringComparison.OrdinalIgnoreCase)))
+                {
+                    var added = new GameVersionFilterItem
+                    {
+                        Name = v,
+                        IsSnapshot = !IsStableRelease(v),
+                        IsSelected = true
+                    };
+                    added.PropertyChanged += OnItemPropertyChanged;
+                    Items.Insert(0, added);
+                }
+            }
+        }
+        finally
+        {
+            _suppressItemEvents = false;
+        }
+
+        ApplyFilter();
         NotifySelectionState();
-        FilterChanged?.Invoke();
+        if (notifyEvent)
+            FilterChanged?.Invoke();
     }
 
     public void ApplyFilter()
@@ -119,7 +160,7 @@ public partial class GameVersionFilterViewModel : ObservableObject, IDisposable
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var sorted = ContentBrowserViewModel.SortGameVersionsDesc(distinct)
+        var sorted = CatalogMergeHelper.SortGameVersionsDesc(distinct)
             .Where(v => !v.Equals("All versions", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
@@ -149,6 +190,7 @@ public partial class GameVersionFilterViewModel : ObservableObject, IDisposable
 
     private void OnItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (_suppressItemEvents) return;
         if (e.PropertyName == nameof(GameVersionFilterItem.IsSelected))
         {
             NotifySelectionState();

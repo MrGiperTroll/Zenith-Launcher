@@ -75,11 +75,13 @@ public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
         };
         BrowserVersionFilter.FilterChanged += () =>
         {
-            _ = ReloadAsync();
+            if (!_suppressFilterReload)
+                _ = ReloadAsync();
         };
         BrowserLoaderFilter.FilterChanged += () =>
         {
-            _ = ReloadAsync();
+            if (!_suppressFilterReload)
+                _ = ReloadAsync();
         };
         BrowserSortFilter.SortChanged += (newSort) =>
         {

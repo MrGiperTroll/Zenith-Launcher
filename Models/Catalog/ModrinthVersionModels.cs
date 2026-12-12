@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
+using ZenithLauncher.Services;
 
 namespace ZenithLauncher.Models;
 
@@ -77,6 +78,7 @@ dependencies {{
     public IReadOnlyList<string> GroupedGameVersions => ModrinthFullProject.FormatGroupedVersions(GameVersions);
     public string[] Loaders { get; init; } = Array.Empty<string>();
     public List<ModrinthVersionFile> Files { get; init; } = new();
+    public List<ModrinthDependency> Dependencies { get; init; } = new();
     public string PrimaryFileName =>
         Files.Count > 0 ? Files[0].Filename : "";
     public long PrimaryFileSize =>

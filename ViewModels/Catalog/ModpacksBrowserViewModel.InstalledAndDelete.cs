@@ -9,6 +9,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Catalog;
 using ZenithLauncher.ViewModels.Items;
 
 namespace ZenithLauncher.ViewModels;
@@ -74,6 +75,14 @@ public partial class ModpacksBrowserViewModel
                 return IsDetailsInstallButtonHovered ? L10n.T("btn_cancel") : L10n.T("mi_installing");
             }
             if (SelectedProject == null || !SelectedProject.IsInstalled) return L10n.T("mi_install");
+
+            if (TargetInstance != null)
+            {
+                return SelectedVersionForDetails == null ||
+                       string.Equals(SelectedVersionForDetails.VersionNumber, SelectedProject.InstalledVersion, StringComparison.OrdinalIgnoreCase)
+                    ? L10n.T("mi_reinstall")
+                    : L10n.T("mi_install");
+            }
 
             var instances = _instanceService.GetInstances();
             var slug = SelectedProject.Slug?.ToLowerInvariant() ?? "";
@@ -156,15 +165,48 @@ public partial class ModpacksBrowserViewModel
 
     public void UpdateInstalledFlags()
     {
+        _ = UpdateInstalledFlagsAsync();
+    }
+
+    public Task UpdateInstalledFlagsAsync()
+    {
         var flagGen = Interlocked.Increment(ref _installedFlagsGeneration);
         var searchGen = _searchGeneration;
         var items = Results.ToList();
-        var instances = _instanceService.GetInstances().ToList();
 
         if (items.Count == 0)
-            return;
+            return Task.CompletedTask;
 
-        _ = Task.Run(() =>
+        if (TargetInstance is { } target)
+        {
+            var instancePath = target.Path;
+            var contentType = ResolveTargetContentType(SelectedProjectType);
+            var selectedWorld = SelectedTargetWorld ?? "";
+
+            return Task.Run(async () =>
+            {
+                var states = ContentInstalledRegistry.ResolveInstalledStates(instancePath, contentType, selectedWorld, items);
+                if (flagGen != _installedFlagsGeneration || searchGen != _searchGeneration)
+                    return;
+
+                void ApplyStates()
+                {
+                    if (flagGen != _installedFlagsGeneration || searchGen != _searchGeneration)
+                        return;
+                    foreach (var (item, isInstalled) in states)
+                        item.IsInstalled = isInstalled;
+                }
+
+                if (Avalonia.Application.Current != null)
+                    await Dispatcher.UIThread.InvokeAsync(ApplyStates);
+                else
+                    ApplyStates();
+            });
+        }
+
+        var instances = _instanceService.GetInstances().ToList();
+
+        return Task.Run(async () =>
         {
             var updates = new List<(ModrinthProjectItemViewModel Item, bool IsInstalled, string GameVersion, string PackVersion)>(items.Count);
 
@@ -186,7 +228,7 @@ public partial class ModpacksBrowserViewModel
                 updates.Add((p, matching != null, matching?.Version ?? "", matching?.ModpackVersion ?? ""));
             }
 
-            Dispatcher.UIThread.Post(() =>
+            void ApplyUpdates()
             {
                 if (flagGen != _installedFlagsGeneration || searchGen != _searchGeneration)
                     return;
@@ -200,7 +242,12 @@ public partial class ModpacksBrowserViewModel
                     }
                     item.IsInstalled = isInstalled;
                 }
-            });
+            }
+
+            if (Avalonia.Application.Current != null)
+                await Dispatcher.UIThread.InvokeAsync(ApplyUpdates);
+            else
+                ApplyUpdates();
         });
     }
 
@@ -216,6 +263,11 @@ public partial class ModpacksBrowserViewModel
         if (project.IsInstalled)
         {
             PendingDelete = project;
+            return;
+        }
+        if (TargetInstance != null)
+        {
+            _ = InstallToTargetInstanceLatestAsync(project);
             return;
         }
         if (project.ProjectType != "modpack" && SelectedProjectType != "modpack")
@@ -238,6 +290,22 @@ public partial class ModpacksBrowserViewModel
         if (SelectedProject.IsInstalling)
         {
             CancelInstall(SelectedProject);
+            return;
+        }
+
+        if (TargetInstance != null)
+        {
+            if (SelectedVersionForDetails != null)
+            {
+                InstallSelectedVersion(SelectedVersionForDetails);
+                return;
+            }
+            if (!SelectedProject.IsInstalled)
+            {
+                _ = InstallToTargetInstanceLatestAsync(SelectedProject);
+                return;
+            }
+            OpenVersionSelector(SelectedProject);
             return;
         }
 
@@ -340,6 +408,11 @@ public partial class ModpacksBrowserViewModel
         var project = PendingDelete;
         if (project == null) return;
         PendingDelete = null;
+        if (TargetInstance != null)
+        {
+            await DeleteFromTargetInstanceAsync(project);
+            return;
+        }
         await DeleteModpackAsync(project);
     }
 

@@ -237,9 +237,6 @@ public partial class ContentBrowserViewModel
         RefreshPagination();
     }
 
-    public static List<string> SortGameVersionsDesc(IEnumerable<string>? rawVersions) =>
-        CatalogMergeHelper.SortGameVersionsDesc(rawVersions);
-
     [RelayCommand]
     public void OpenGalleryModal(ModrinthGalleryItem? item)
     {

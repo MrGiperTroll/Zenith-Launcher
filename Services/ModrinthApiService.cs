@@ -611,6 +611,25 @@ public static class ModrinthApiService
                     }
                 }
 
+                var dependencies = new List<ModrinthDependency>();
+                if (v.TryGetProperty("dependencies", out var depsArr) && depsArr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var d in depsArr.EnumerateArray())
+                    {
+                        var depProjectId = GetString(d, "project_id") ?? "";
+                        var depType = GetString(d, "dependency_type") ?? "";
+                        if (!string.IsNullOrWhiteSpace(depProjectId) && !string.IsNullOrWhiteSpace(depType))
+                        {
+                            dependencies.Add(new ModrinthDependency
+                            {
+                                ProjectId = depProjectId,
+                                VersionId = GetString(d, "version_id") ?? "",
+                                DependencyType = depType,
+                            });
+                        }
+                    }
+                }
+
                 versions.Add(new ModrinthProjectVersion
                 {
                     Id = GetString(v, "id") ?? "",
@@ -625,6 +644,7 @@ public static class ModrinthApiService
                     GameVersions = GetStringArray(v, "game_versions"),
                     Loaders = GetStringArray(v, "loaders"),
                     Files = files,
+                    Dependencies = dependencies,
                 });
             }
             return versions;

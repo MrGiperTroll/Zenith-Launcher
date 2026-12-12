@@ -232,9 +232,6 @@ public partial class ModpacksBrowserViewModel
         RefreshPagination();
     }
 
-    public static List<string> SortGameVersionsDesc(IEnumerable<string>? rawVersions) =>
-        CatalogMergeHelper.SortGameVersionsDesc(rawVersions);
-
     [RelayCommand]
     public void OpenGalleryModal(ModrinthGalleryItem? item)
     {
@@ -406,9 +403,9 @@ public partial class ModpacksBrowserViewModel
         OnPropertyChanged(nameof(InstallButtonVisible));
         OnPropertyChanged(nameof(ReinstallText));
         SelectedVersionForDetails = null;
-        SelectedCompatibilityVersion = "";
-        if (value != null) _ = LoadFullProjectAsync(value);
-        else FullProject = null;
+        SelectedCompatibilityVersion = TargetInstance?.Version ?? "";
+        if (value != null && !_isLoadingByProjectId) _ = LoadFullProjectAsync(value);
+        else if (value == null) FullProject = null;
         OnProjectSelectedChanged?.Invoke(value);
     }
 
@@ -542,8 +539,8 @@ public partial class ModpacksBrowserViewModel
                 GameVersionFilter,
                 PlatformFilterItems,
                 IsGalleryTab,
-                autoSelectGameVersion: null,
-                autoSelectLoaderType: null,
+                autoSelectGameVersion: TargetInstance?.Version,
+                autoSelectLoaderType: TargetInstance?.LoaderType,
                 ApplyLoadedProjectImmediate,
                 () =>
                 {

@@ -64,13 +64,36 @@ public partial class LoaderFilterViewModel : ObservableObject, IDisposable
         Items.Clear();
     }
 
+    private bool _suppressItemEvents;
+
     [RelayCommand]
     public void Clear()
     {
-        foreach (var item in Items)
-            item.IsSelected = false;
+        SelectLoaders(Array.Empty<string>(), notifyEvent: true);
+    }
+
+    public void SelectLoaders(IEnumerable<string>? loaderIds, bool notifyEvent = true)
+    {
+        var desired = new HashSet<string>(
+            (loaderIds ?? Array.Empty<string>())
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+
+        _suppressItemEvents = true;
+        try
+        {
+            foreach (var item in Items)
+                item.IsSelected = desired.Contains(item.Id);
+        }
+        finally
+        {
+            _suppressItemEvents = false;
+        }
+
         NotifySelectionState();
-        FilterChanged?.Invoke();
+        if (notifyEvent)
+            FilterChanged?.Invoke();
     }
 
     public void NotifySelectionState()
@@ -84,6 +107,7 @@ public partial class LoaderFilterViewModel : ObservableObject, IDisposable
 
     private void OnItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (_suppressItemEvents) return;
         if (e.PropertyName == nameof(LoaderFilterItem.IsSelected))
         {
             NotifySelectionState();

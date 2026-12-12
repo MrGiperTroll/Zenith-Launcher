@@ -53,6 +53,7 @@ public partial class LaunchViewModel : ViewModelBase
         OnPropertyChanged(nameof(LaunchButtonText));
         OnPropertyChanged(nameof(CanLaunchOrCancel));
         OnPropertyChanged(nameof(IsDownloading));
+        OnPropertyChanged(nameof(IsLaunchProgressIndeterminate));
     }
 
     [ObservableProperty]
@@ -61,6 +62,7 @@ public partial class LaunchViewModel : ViewModelBase
     partial void OnLaunchProgressChanged(double value)
     {
         OnPropertyChanged(nameof(IsDownloading));
+        OnPropertyChanged(nameof(IsLaunchProgressIndeterminate));
     }
 
     [ObservableProperty]
@@ -75,6 +77,7 @@ public partial class LaunchViewModel : ViewModelBase
     private string _currentDownloadFile = string.Empty;
 
     public bool IsDownloading => IsLaunching && LaunchProgress < 100;
+    public bool IsLaunchProgressIndeterminate => IsLaunching && LaunchProgress <= 0.5;
 
     public bool CanLaunch
     {

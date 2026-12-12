@@ -138,15 +138,17 @@
                                                   IsVisible="{Binding !NeedsTrust}"
                                                   OnContent="{x:Null}" OffContent="{x:Null}" VerticalAlignment="Center"/>
 
-                                    <!-- Chevron only when plugin exposes settings or has an error -->
-                                    <Button Classes="pluginChevronBtn" Command="{Binding ToggleExpandCommand}"
-                                            IsVisible="{Binding CanExpandSettings}">
-                                        <Path Data="M 1 1 L 5 5 L 9 1" Width="10" Height="6" Stretch="Uniform"
-                                              Classes="expandChevron" Classes.expanded="{Binding IsExpanded}"
-                                              StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
-                                              VerticalAlignment="Center" HorizontalAlignment="Center"
-                                              zenith:ZenithMotion.ChevronExpanded="{Binding IsExpanded}"/>
-                                    </Button>
+                                    <!-- Reserve chevron column width so ToggleSwitch aligns uniformly across all plugin rows -->
+                                    <Border Width="28" Height="28" VerticalAlignment="Center">
+                                        <Button Classes="pluginChevronBtn" Command="{Binding ToggleExpandCommand}"
+                                                IsVisible="{Binding CanExpandSettings}">
+                                            <Path Data="M 1 1 L 5 5 L 9 1" Width="10" Height="6" Stretch="Uniform"
+                                                  Classes="expandChevron" Classes.expanded="{Binding IsExpanded}"
+                                                  StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round"
+                                                  VerticalAlignment="Center" HorizontalAlignment="Center"
+                                                  zenith:ZenithMotion.ChevronExpanded="{Binding IsExpanded}"/>
+                                        </Button>
+                                    </Border>
 
                                     <!-- Overflow menu: Details & Audit modal + Delete -->
                                     <Button Classes="rowActionBtn" Width="28" Height="28">

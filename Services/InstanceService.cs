@@ -363,14 +363,46 @@ public class InstanceService : IInstanceService
             InstanceDeleted?.Invoke(instanceId);
     }
 
+    private SemaphoreSlim GetInstanceWriteGate(InstanceModel instance)
+    {
+        var lockKey = !string.IsNullOrWhiteSpace(instance.Id)
+            ? instance.Id
+            : (!string.IsNullOrWhiteSpace(instance.Path) ? Path.GetFullPath(instance.Path) : "default");
+        return _instanceWriteLocks.GetOrAdd(lockKey, _ => new SemaphoreSlim(1, 1));
+    }
+
+    public void SaveInstance(InstanceModel instance)
+    {
+        if (instance == null) return;
+
+        var writeGate = GetInstanceWriteGate(instance);
+        writeGate.Wait();
+        try
+        {
+            if (!string.IsNullOrEmpty(instance.Path) && Directory.Exists(instance.Path))
+            {
+                var jsonPath = Path.Combine(instance.Path, "instance.json");
+                var json = JsonSerializer.Serialize(instance, LauncherJsonContext.Default.InstanceModel);
+                AtomicFileWriter.WriteAllText(jsonPath, json);
+            }
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Error($"Failed to save instance.json for '{instance.Name}'", ex);
+        }
+        finally
+        {
+            writeGate.Release();
+        }
+
+        lock (_lock) { SaveInstances(); }
+    }
+
     public async Task SaveInstanceAsync(InstanceModel instance)
     {
         if (instance == null) return;
 
-        var lockKey = !string.IsNullOrWhiteSpace(instance.Id)
-            ? instance.Id
-            : (!string.IsNullOrWhiteSpace(instance.Path) ? Path.GetFullPath(instance.Path) : "default");
-        var writeGate = _instanceWriteLocks.GetOrAdd(lockKey, _ => new SemaphoreSlim(1, 1));
+        var writeGate = GetInstanceWriteGate(instance);
 
         await writeGate.WaitAsync().ConfigureAwait(false);
         try

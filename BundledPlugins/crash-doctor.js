@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.1.0",
+  version: "2.2.0",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network"]
@@ -1566,6 +1566,7 @@ export function register(api) {
       preferredJavaMajor: api.java.getRecommendedMajor(inst.version),
       bulkPreview: null,
       busy: null,
+      busyFixIds: {},
       inlineFeedback: null
     };
 
@@ -1576,6 +1577,7 @@ export function register(api) {
   function reauditReport(report) {
     const inst = api.instances.getById(report.instanceId);
     if (!inst) return;
+    if (!report.busyFixIds) report.busyFixIds = {};
     report.instanceVersion = inst.version;
     report.loaderType = inst.loaderType;
     report.audit = safeAuditMods(inst.id);
@@ -1606,6 +1608,37 @@ export function register(api) {
   function clearBusy(report) {
     report.busy = null;
     syncAllViews(report);
+  }
+
+  function getFixBusyKey(fix) {
+    if (!fix) return "";
+    if (fix.id) return String(fix.id);
+    return [fix.kind || "", fix.depModId || "", fix.modFileName || "", fix.flag || ""].join(":");
+  }
+
+  function isFixBusy(report, fix) {
+    if (!report) return false;
+    if (report.busy) return true;
+    const key = getFixBusyKey(fix);
+    return Boolean(key && report.busyFixIds && report.busyFixIds[key]);
+  }
+
+  function setFixBusy(report, fix, busy) {
+    if (!report) return;
+    if (!report.busyFixIds) report.busyFixIds = {};
+    const key = getFixBusyKey(fix);
+    if (!key) return;
+    const currentlyBusy = Boolean(report.busyFixIds[key]);
+    if (Boolean(busy) === currentlyBusy) return;
+    if (busy) report.busyFixIds[key] = true;
+    else delete report.busyFixIds[key];
+    syncAllViews(report);
+  }
+
+  function clearFixBusySilent(report, fix) {
+    if (!report || !report.busyFixIds) return;
+    const key = getFixBusyKey(fix);
+    if (key) delete report.busyFixIds[key];
   }
 
   function clearInlineError(report) {
@@ -1650,12 +1683,11 @@ export function register(api) {
   async function runReinstallModFix(report, inst, fix) {
     const modName = fix.modName || fix.modFileName;
     clearInlineError(report);
+    setFixBusy(report, fix, true);
     try {
-      setBusy(report, t("step_identifying", modName), 10, false);
       const jarPath = api.fs.join(inst.path, "mods", fix.modFileName);
       const identified = await api.catalog.identifyMod(jarPath);
 
-      setBusy(report, t("step_searching", modName), 40, false);
       const compatible = await api.catalog.findCompatibleVersion({
         projectId: identified && identified.found && identified.projectId ? identified.projectId : undefined,
         modId: fix.modId || (identified ? identified.modId : undefined),
@@ -1666,6 +1698,7 @@ export function register(api) {
       });
 
       if (!compatible) {
+        clearFixBusySilent(report, fix);
         setInlineError(
           report,
           fix.causeRuleId,
@@ -1676,22 +1709,13 @@ export function register(api) {
         return;
       }
 
-      let lastPct = 55;
-      setBusy(report, t("step_installing", compatible.fileName || modName), lastPct, false);
       const res = await api.catalog.installMod({
         instanceId: inst.id,
         version: compatible,
         replaceFileName: fix.modFileName
-      }, p => {
-        const pct = 55 + Math.round(Number(p || 0) * 45);
-        if (pct !== lastPct && report.busy) {
-          lastPct = pct;
-          report.busy.value = pct;
-          syncAllViews(report);
-        }
       });
 
-      clearBusy(report);
+      clearFixBusySilent(report, fix);
       if (!res || !res.success) {
         const errText = t("toast_fix_failed", (res && res.error) || "install failed");
         setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), errText, errText);
@@ -1704,16 +1728,19 @@ export function register(api) {
       recordApplied(report, fix.id, t("toast_reinstalled_mod", res.installedFileName || modName));
       api.ui.showToast(t("toast_reinstalled_mod", res.installedFileName || modName));
     } catch (err) {
+      clearFixBusySilent(report, fix);
       const errText = t("toast_fix_failed", err);
       setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), errText, errText);
+    } finally {
+      setFixBusy(report, fix, false);
     }
   }
 
   async function runInstallDependencyFix(report, inst, fix) {
     const depId = fix.depModId;
     clearInlineError(report);
+    setFixBusy(report, fix, true);
     try {
-      setBusy(report, t("step_searching", depId), 20, false);
       const requesterFilePath = fix.requesterFileName ? api.fs.join(inst.path, "mods", fix.requesterFileName) : undefined;
       const compatible = await api.catalog.findCompatibleVersion({
         modId: depId,
@@ -1725,6 +1752,7 @@ export function register(api) {
       });
 
       if (!compatible) {
+        clearFixBusySilent(report, fix);
         setInlineError(
           report,
           fix.causeRuleId,
@@ -1735,21 +1763,12 @@ export function register(api) {
         return;
       }
 
-      let lastPct = 45;
-      setBusy(report, t("step_installing", compatible.fileName || depId), lastPct, false);
       const res = await api.catalog.installMod({
         instanceId: inst.id,
         version: compatible
-      }, p => {
-        const pct = 45 + Math.round(Number(p || 0) * 55);
-        if (pct !== lastPct && report.busy) {
-          lastPct = pct;
-          report.busy.value = pct;
-          syncAllViews(report);
-        }
       });
 
-      clearBusy(report);
+      clearFixBusySilent(report, fix);
       if (!res || !res.success) {
         const errText = t("toast_fix_failed", (res && res.error) || "install failed");
         setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), errText, errText);
@@ -1762,8 +1781,11 @@ export function register(api) {
       recordApplied(report, fix.id, t("toast_installed_dep", installedName));
       api.ui.showToast(t("toast_installed_dep", installedName));
     } catch (err) {
+      clearFixBusySilent(report, fix);
       const errText = t("toast_fix_failed", err);
       setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), errText, errText);
+    } finally {
+      setFixBusy(report, fix, false);
     }
   }
 
@@ -1918,6 +1940,8 @@ export function register(api) {
   }
 
   function applyFix(report, fix) {
+    if (isFixBusy(report, fix)) return;
+
     const inst = api.instances.getById(report.instanceId);
     if (!inst) {
       setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("no_profile"), t("no_profile"));
@@ -2262,7 +2286,7 @@ export function register(api) {
             type: "button",
             text: label,
             style: idx === 0 ? "primary" : "sub",
-            disabled: Boolean(report.busy),
+            disabled: isFixBusy(report, fix),
             onClick: () => applyFix(report, fix)
           };
         });
@@ -2371,11 +2395,11 @@ export function register(api) {
   }
 
   function formatModalTitle(report) {
-    return t("nav_title") + " — " + report.instanceName;
+    return "";
   }
 
   function formatModalSubtitle(report) {
-    return report.instanceVersion + " " + report.loaderType + " · " + formatStatusLabel(report);
+    return "";
   }
 
   function openCrashModal(report) {
@@ -2430,7 +2454,7 @@ export function register(api) {
     if (!api.config.get("saveHistory", true) || !report) return;
     try {
       const p = api.fs.join(api.fs.dataDir(), "report-" + report.instanceId + ".json");
-      const snapshot = Object.assign({}, report, { rawBlob: undefined, javaMap: undefined, busy: null, inlineFeedback: null });
+      const snapshot = Object.assign({}, report, { rawBlob: undefined, javaMap: undefined, busy: null, busyFixIds: undefined, inlineFeedback: null });
       api.fs.writeText(p, JSON.stringify(snapshot, null, 2));
     } catch (e) {
       api.log.warn("Crash Doctor save skipped: " + e);
@@ -2515,6 +2539,8 @@ export function register(api) {
     refreshed.appliedFixes = existing.appliedFixes || [];
     refreshed.toggledMods = existing.toggledMods || {};
     refreshed.fixedMods = existing.fixedMods || {};
+    refreshed.busyFixIds = existing.busyFixIds || {};
+    refreshed.busy = existing.busy || null;
     refreshed.selectedJavaLabel = existing.selectedJavaLabel || refreshed.selectedJavaLabel;
     reportsByInstance[session.instanceId] = refreshed;
     persistReport(refreshed);

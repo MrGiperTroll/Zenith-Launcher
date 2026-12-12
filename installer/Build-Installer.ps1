@@ -60,23 +60,15 @@ if (Test-Path -LiteralPath $pluginApiDll) {
     Copy-Item -LiteralPath $pluginApiDll -Destination (Join-Path $publishDir 'ZenithLauncher.PluginApi.dll') -Force
 }
 
-# Ensure built-in plugins (including compiled SaveGuard .dll + .plugin.json) ship in BundledPlugins\
+# Ensure built-in Crash Doctor plugin ships in BundledPlugins\
 $bundledSrc = Join-Path $root 'BundledPlugins'
 $bundledDest = Join-Path $publishDir 'BundledPlugins'
 if (-not (Test-Path -LiteralPath $bundledSrc)) { throw "Missing BundledPlugins directory at $bundledSrc" }
+if (Test-Path -LiteralPath $bundledDest) { Remove-Item -LiteralPath $bundledDest -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $bundledDest | Out-Null
 Copy-Item -LiteralPath (Join-Path $bundledSrc '*') -Destination $bundledDest -Recurse -Force
 
-$saveGuardProj = Join-Path $root 'Plugins\SaveGuard\Zenith.SaveGuard.csproj'
-dotnet build $saveGuardProj -c Release | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "SaveGuard plugin build failed (exit $LASTEXITCODE)" }
-
-$saveGuardOutDir = Join-Path $bundledDest 'save-guard'
-New-Item -ItemType Directory -Force -Path $saveGuardOutDir | Out-Null
-Copy-Item -LiteralPath (Join-Path $root 'Plugins\SaveGuard\bin\Release\net10.0\Zenith.SaveGuard.dll') -Destination (Join-Path $saveGuardOutDir 'Zenith.SaveGuard.dll') -Force
-Copy-Item -LiteralPath (Join-Path $root 'Plugins\SaveGuard\Zenith.SaveGuard.plugin.json') -Destination (Join-Path $saveGuardOutDir 'Zenith.SaveGuard.plugin.json') -Force
-
-foreach ($requiredBundled in @('crash-doctor.js', 'launch-guard.js', 'modpack-pulse.js', 'save-guard\Zenith.SaveGuard.dll', 'save-guard\Zenith.SaveGuard.plugin.json')) {
+foreach ($requiredBundled in @('crash-doctor.js')) {
     $checkPath = Join-Path $bundledDest $requiredBundled
     if (-not (Test-Path -LiteralPath $checkPath)) {
         throw "Missing staged bundled plugin asset: $checkPath"

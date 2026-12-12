@@ -133,6 +133,15 @@
         <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="BorderBrush" Value="Transparent"/>
     </Style>
+    <Style Selector="Button.primaryBtn:disabled">
+        <Setter Property="Cursor" Value="Arrow"/>
+    </Style>
+    <Style Selector="Button.primaryBtn:disabled /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource ChipBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderDarkBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+    </Style>
     <Style Selector="Button.primaryBtn.installed">
         <Setter Property="Background" Value="{DynamicResource ChipBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
@@ -170,6 +179,14 @@
         <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+    </Style>
+    <Style Selector="Button.subBtn:disabled">
+        <Setter Property="Cursor" Value="Arrow"/>
+    </Style>
+    <Style Selector="Button.subBtn:disabled /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource ChipBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderDarkBrush}"/>
     </Style>
 
     <!-- Danger Buttons -->

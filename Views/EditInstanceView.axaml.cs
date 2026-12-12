@@ -25,7 +25,11 @@ public partial class EditInstanceView : UserControl
         }
 
         DataContextChanged += OnDataContextChanged;
-        DetachedFromVisualTree += (_, _) => _boundVm = null;
+        DetachedFromVisualTree += (_, _) =>
+        {
+            _boundVm?.FlushSettings(syncToDisk: true);
+            _boundVm = null;
+        };
         AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
     }
 

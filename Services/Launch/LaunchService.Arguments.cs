@@ -150,6 +150,9 @@ public partial class LaunchService
         }
 
         var minRam = instance.MinRamMb ?? (config?.MinRamMb > 0 ? config.MinRamMb : 512);
+        var maxRam = instance.RamMb ?? ResolveDefaultRamMb(config, instance.Version);
+        if (maxRam > 0 && minRam > maxRam)
+            minRam = maxRam;
         if (minRam > 0)
         {
             jvmArgs.Add(new MArgument($"-Xms{minRam}m"));

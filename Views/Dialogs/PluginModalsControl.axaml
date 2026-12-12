@@ -30,10 +30,11 @@
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     PointerPressed="OnPluginModalCardPointerPressed">
-                <Grid RowDefinitions="Auto,*,Auto" RowSpacing="16">
+                <Grid RowDefinitions="Auto,*,Auto" RowSpacing="12">
                     <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
-                        <StackPanel Grid.Column="0" Spacing="3">
-                            <TextBlock Text="{Binding PluginModals.Title}"
+                        <StackPanel Grid.Column="0" Spacing="3" IsVisible="{Binding PluginModals.HasHeaderText}">
+                            <TextBlock IsVisible="{Binding PluginModals.HasTitle}"
+                                       Text="{Binding PluginModals.Title}"
                                        FontSize="16"
                                        FontWeight="Bold"
                                        TextWrapping="Wrap"

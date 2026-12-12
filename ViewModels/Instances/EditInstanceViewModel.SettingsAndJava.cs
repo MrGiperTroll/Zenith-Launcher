@@ -1,6 +1,7 @@
 using System;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Platform.Storage;
@@ -24,6 +25,10 @@ public partial class EditInstanceViewModel
     private bool _jvmArgsDirty;
     private bool _memoryDirty;
     private bool _windowDirty;
+    private bool _isInitializing;
+    private bool _hasPendingSettingsSave;
+    private readonly object _settingsSaveGate = new();
+    private CancellationTokenSource? _settingsSaveCts;
 
     public bool CanResetJava => _javaDirty;
     public bool IsJavaInherited => !_javaDirty;
@@ -34,10 +39,10 @@ public partial class EditInstanceViewModel
     public bool CanResetWindow => _windowDirty;
     public bool IsWindowInherited => !_windowDirty;
 
-    private void MarkJavaDirty() { _javaDirty = true; NotifyResetState(nameof(CanResetJava), nameof(IsJavaInherited)); }
-    private void MarkJvmArgsDirty() { _jvmArgsDirty = true; NotifyResetState(nameof(CanResetJvmArgs), nameof(IsJvmArgsInherited)); }
-    private void MarkMemoryDirty() { _memoryDirty = true; NotifyResetState(nameof(CanResetMemory), nameof(IsMemoryInherited)); }
-    private void MarkWindowDirty() { _windowDirty = true; NotifyResetState(nameof(CanResetWindow), nameof(IsWindowInherited)); }
+    private void MarkJavaDirty() { _javaDirty = true; NotifyResetState(nameof(CanResetJava), nameof(IsJavaInherited)); ScheduleSettingsSave(); }
+    private void MarkJvmArgsDirty() { _jvmArgsDirty = true; NotifyResetState(nameof(CanResetJvmArgs), nameof(IsJvmArgsInherited)); ScheduleSettingsSave(); }
+    private void MarkMemoryDirty() { _memoryDirty = true; NotifyResetState(nameof(CanResetMemory), nameof(IsMemoryInherited)); ScheduleSettingsSave(); }
+    private void MarkWindowDirty() { _windowDirty = true; NotifyResetState(nameof(CanResetWindow), nameof(IsWindowInherited)); ScheduleSettingsSave(); }
 
     private void NotifyResetState(params string[] names)
     {
@@ -52,6 +57,7 @@ public partial class EditInstanceViewModel
         _javaDirty = false;
         UpdateJavaDisplay();
         NotifyResetState(nameof(CanResetJava), nameof(IsJavaInherited));
+        ScheduleSettingsSave();
     }
 
     [RelayCommand]
@@ -61,6 +67,7 @@ public partial class EditInstanceViewModel
         JvmArgs = _globalConfig.JvmArgs ?? "";
         ValidateJvmArgs();
         NotifyResetState(nameof(CanResetJvmArgs), nameof(IsJvmArgsInherited));
+        ScheduleSettingsSave();
     }
 
     [RelayCommand]
@@ -69,6 +76,7 @@ public partial class EditInstanceViewModel
         _memoryDirty = false;
         RamMb = EffectiveGlobalRamMb(_globalConfig);
         NotifyResetState(nameof(CanResetMemory), nameof(IsMemoryInherited));
+        ScheduleSettingsSave();
     }
 
     [RelayCommand]
@@ -79,6 +87,7 @@ public partial class EditInstanceViewModel
         GameHeight = _globalConfig.GameHeight > 0 ? _globalConfig.GameHeight : 720;
         IsFullscreen = _globalConfig.IsFullscreen;
         NotifyResetState(nameof(CanResetWindow), nameof(IsWindowInherited));
+        ScheduleSettingsSave();
     }
 
     [ObservableProperty]
@@ -292,43 +301,123 @@ public partial class EditInstanceViewModel
         }
     }
 
-    private async void SaveSettings()
+    private void ScheduleSettingsSave()
+    {
+        if (_isInitializing || _disposed) return;
+
+        CancellationToken token;
+        lock (_settingsSaveGate)
+        {
+            _hasPendingSettingsSave = true;
+            if (_settingsSaveCts != null)
+            {
+                try { _settingsSaveCts.Cancel(); _settingsSaveCts.Dispose(); } catch { }
+            }
+            _settingsSaveCts = new CancellationTokenSource();
+            token = _settingsSaveCts.Token;
+        }
+
+        _ = DebouncedSaveSettingsAsync(token);
+    }
+
+    private async Task DebouncedSaveSettingsAsync(CancellationToken token)
     {
         try
         {
-            // Only store an override if the user explicitly enabled it for that block;
-            // otherwise keep null so the launcher inherits the global setting.
-            if (_javaDirty)
+            await Task.Delay(250, token);
+            if (token.IsCancellationRequested || _disposed) return;
+            await SaveSettingsAsync();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            LauncherLog.Error("Failed during debounced instance settings save", ex);
+        }
+    }
+
+    public void FlushSettings(bool syncToDisk = true)
+    {
+        bool hadPending;
+        lock (_settingsSaveGate)
+        {
+            hadPending = _hasPendingSettingsSave;
+            _hasPendingSettingsSave = false;
+            if (_settingsSaveCts != null)
             {
-                if (string.Equals(SelectedJavaMode, "Custom", StringComparison.Ordinal))
-                {
-                    Instance.CustomJavaPath = !string.IsNullOrWhiteSpace(CustomJavaPath)
-                        ? CustomJavaPath.Trim()
-                        : null;
-                    Instance.JavaMode = "Custom";
-                }
-                else
-                {
-                    Instance.CustomJavaPath = null;
-                    Instance.JavaMode = SelectedJavaMode;
-                }
+                try { _settingsSaveCts.Cancel(); _settingsSaveCts.Dispose(); } catch { }
+                _settingsSaveCts = null;
+            }
+        }
+
+        if (!hadPending) return;
+
+        ApplySettingsToInstance();
+        if (syncToDisk)
+        {
+            try { _instanceService.SaveInstance(Instance); }
+            catch (Exception ex) { LauncherLog.Error("Failed to save instance settings", ex); }
+        }
+        else
+        {
+            _ = SaveSettingsAsync();
+        }
+    }
+
+    private void ApplySettingsToInstance()
+    {
+        // Only store an override if the user explicitly enabled it for that block;
+        // otherwise keep null so the launcher inherits the global setting.
+        if (_javaDirty)
+        {
+            if (string.Equals(SelectedJavaMode, "Custom", StringComparison.Ordinal))
+            {
+                Instance.CustomJavaPath = !string.IsNullOrWhiteSpace(CustomJavaPath)
+                    ? CustomJavaPath.Trim()
+                    : null;
+                Instance.JavaMode = "Custom";
             }
             else
             {
                 Instance.CustomJavaPath = null;
-                Instance.JavaMode = null;
+                Instance.JavaMode = SelectedJavaMode;
             }
-            Instance.JvmArgs = _jvmArgsDirty ? (string.IsNullOrWhiteSpace(JvmArgs) ? null : JvmArgs) : null;
-            Instance.RamMb = _memoryDirty ? RamMb : null;
-            Instance.GameWidth = _windowDirty ? GameWidth : null;
-            Instance.GameHeight = _windowDirty ? GameHeight : null;
-            Instance.IsFullscreen = _windowDirty ? IsFullscreen : null;
+        }
+        else
+        {
+            Instance.CustomJavaPath = null;
+            Instance.JavaMode = null;
+        }
 
-            Instance.LogsFollowOutput = LogsFollowOutput;
-            Instance.LogsWrapLines = LogsWrapLines;
-            Instance.LogsShowSystemMessages = LogsShowSystemMessages;
-            Instance.LogsFullJava = LogsFullJava;
+        Instance.JvmArgs = _jvmArgsDirty ? (string.IsNullOrWhiteSpace(JvmArgs) ? null : JvmArgs) : null;
+        Instance.RamMb = _memoryDirty ? RamMb : null;
+        Instance.GameWidth = _windowDirty ? GameWidth : null;
+        Instance.GameHeight = _windowDirty ? GameHeight : null;
+        Instance.IsFullscreen = _windowDirty ? IsFullscreen : null;
 
+        Instance.LogsFollowOutput = LogsFollowOutput;
+        Instance.LogsWrapLines = LogsWrapLines;
+        Instance.LogsShowSystemMessages = LogsShowSystemMessages;
+        Instance.LogsFullJava = LogsFullJava;
+    }
+
+    private void SaveSettings()
+    {
+        lock (_settingsSaveGate)
+        {
+            _hasPendingSettingsSave = true;
+        }
+        FlushSettings(syncToDisk: true);
+    }
+
+    private async Task SaveSettingsAsync()
+    {
+        try
+        {
+            lock (_settingsSaveGate)
+            {
+                _hasPendingSettingsSave = false;
+            }
+            ApplySettingsToInstance();
             await _instanceService.SaveInstanceAsync(Instance);
         }
         catch (Exception ex)

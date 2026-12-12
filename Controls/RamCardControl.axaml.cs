@@ -83,6 +83,7 @@ public partial class RamCardControl : UserControl
         BadgeContainer.DoubleTapped += OnBadgeDoubleTapped;
         EditTextBox.KeyDown += OnEditTextBoxKeyDown;
         EditTextBox.LostFocus += OnEditTextBoxLostFocus;
+        DetachedFromVisualTree += OnControlDetachedFromVisualTree;
 
         RamSlider.PropertyChanged += (s, e) =>
         {
@@ -187,6 +188,15 @@ public partial class RamCardControl : UserControl
     }
 
     private void OnEditTextBoxLostFocus(object? sender, RoutedEventArgs e)
+    {
+        if (_isEditing)
+        {
+            CommitEdit();
+            EndEdit();
+        }
+    }
+
+    private void OnControlDetachedFromVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
     {
         if (_isEditing)
         {

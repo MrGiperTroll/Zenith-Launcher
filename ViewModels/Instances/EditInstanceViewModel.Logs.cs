@@ -39,10 +39,10 @@ public partial class EditInstanceViewModel
     [ObservableProperty]
     private bool _logsFullJava;
 
-    partial void OnLogsFollowOutputChanged(bool value) => RefreshLogs();
-    partial void OnLogsWrapLinesChanged(bool value) => OnPropertyChanged(nameof(LogTextWrapping));
-    partial void OnLogsShowSystemMessagesChanged(bool value) => RefreshLogs();
-    partial void OnLogsFullJavaChanged(bool value) => RefreshLogs();
+    partial void OnLogsFollowOutputChanged(bool value) { RefreshLogs(); ScheduleSettingsSave(); }
+    partial void OnLogsWrapLinesChanged(bool value) { OnPropertyChanged(nameof(LogTextWrapping)); ScheduleSettingsSave(); }
+    partial void OnLogsShowSystemMessagesChanged(bool value) { RefreshLogs(); ScheduleSettingsSave(); }
+    partial void OnLogsFullJavaChanged(bool value) { RefreshLogs(); ScheduleSettingsSave(); }
 
     [ObservableProperty]
     private string _logSearchQuery = "";

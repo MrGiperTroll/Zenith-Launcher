@@ -63,6 +63,7 @@ public partial class MainWindowViewModel
     public bool IsEffectiveJavaPathInvalid { get => Launch.IsEffectiveJavaPathInvalid; set => Launch.IsEffectiveJavaPathInvalid = value; }
     public string EffectiveJavaPath { get => Launch.EffectiveJavaPath; set => Launch.EffectiveJavaPath = value; }
     public bool IsDownloading => Launch.IsDownloading;
+    public bool IsLaunchProgressIndeterminate => Launch.IsLaunchProgressIndeterminate;
     public IRelayCommand StepMinRamDownCommand => Launch.StepMinRamDownCommand;
     public IRelayCommand StepMinRamUpCommand => Launch.StepMinRamUpCommand;
     public IRelayCommand StepRamDownCommand => Launch.StepRamDownCommand;

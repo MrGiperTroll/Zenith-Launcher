@@ -39,31 +39,39 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
         _instanceService = instanceService;
         _globalConfig = host.GetLauncherConfigSnapshot() ?? new LauncherConfigData();
 
-        MaxRamMb = _host.MaxRamMb > 0 ? _host.MaxRamMb : 16384;
+        _isInitializing = true;
+        try
+        {
+            MaxRamMb = _host.MaxRamMb > 0 ? _host.MaxRamMb : 16384;
 
-        SelectedJavaMode = instance.JavaMode ?? _globalConfig.JavaMode ?? "Recommended";
-        CustomJavaPath = instance.CustomJavaPath ?? "";
-        JvmArgs = instance.JvmArgs ?? _globalConfig.JvmArgs ?? "";
-        RamMb = instance.RamMb ?? EffectiveGlobalRamMb(_globalConfig);
-        GameWidth = instance.GameWidth ?? (_globalConfig.GameWidth > 0 ? _globalConfig.GameWidth : 1280);
-        GameHeight = instance.GameHeight ?? (_globalConfig.GameHeight > 0 ? _globalConfig.GameHeight : 720);
-        IsFullscreen = instance.IsFullscreen ?? _globalConfig.IsFullscreen;
+            SelectedJavaMode = instance.JavaMode ?? _globalConfig.JavaMode ?? "Recommended";
+            CustomJavaPath = instance.CustomJavaPath ?? "";
+            JvmArgs = instance.JvmArgs ?? _globalConfig.JvmArgs ?? "";
+            RamMb = instance.RamMb ?? EffectiveGlobalRamMb(_globalConfig);
+            GameWidth = instance.GameWidth ?? (_globalConfig.GameWidth > 0 ? _globalConfig.GameWidth : 1280);
+            GameHeight = instance.GameHeight ?? (_globalConfig.GameHeight > 0 ? _globalConfig.GameHeight : 720);
+            IsFullscreen = instance.IsFullscreen ?? _globalConfig.IsFullscreen;
 
-        LogsFollowOutput = instance.LogsFollowOutput;
-        LogsWrapLines = instance.LogsWrapLines;
-        LogsShowSystemMessages = instance.LogsShowSystemMessages;
-        LogsFullJava = instance.LogsFullJava;
+            LogsFollowOutput = instance.LogsFollowOutput;
+            LogsWrapLines = instance.LogsWrapLines;
+            LogsShowSystemMessages = instance.LogsShowSystemMessages;
+            LogsFullJava = instance.LogsFullJava;
 
-        UpdateJavaDisplay();
-        ValidateJvmArgs();
+            UpdateJavaDisplay();
+            ValidateJvmArgs();
 
-        // Per-instance override tracking. Flags are recomputed AFTER the initial value
-        // assignments: assigning an inherited (global) value must not mark the block as
-        // customized, otherwise opening the editor would persist overrides for everything.
-        _javaDirty = !string.IsNullOrEmpty(instance.JavaMode) || !string.IsNullOrEmpty(instance.CustomJavaPath);
-        _jvmArgsDirty = !string.IsNullOrEmpty(instance.JvmArgs);
-        _memoryDirty = instance.RamMb.HasValue;
-        _windowDirty = instance.GameWidth.HasValue || instance.GameHeight.HasValue || instance.IsFullscreen.HasValue;
+            // Per-instance override tracking. Flags are recomputed AFTER the initial value
+            // assignments: assigning an inherited (global) value must not mark the block as
+            // customized, otherwise opening the editor would persist overrides for everything.
+            _javaDirty = !string.IsNullOrEmpty(instance.JavaMode) || !string.IsNullOrEmpty(instance.CustomJavaPath);
+            _jvmArgsDirty = !string.IsNullOrEmpty(instance.JvmArgs);
+            _memoryDirty = instance.RamMb.HasValue;
+            _windowDirty = instance.GameWidth.HasValue || instance.GameHeight.HasValue || instance.IsFullscreen.HasValue;
+        }
+        finally
+        {
+            _isInitializing = false;
+        }
 
         ModList = new FileListViewModel("Mods", Path.Combine(instance.Path, "mods"), true,
             L10n.T("fl_empty_mods"), ReportError, new[] { ".jar" }, kind: InstanceFileKind.Mod, instancePath: instance.Path);
@@ -119,6 +127,7 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
             case nameof(MainWindowViewModel.LaunchProgress):
                 OnPropertyChanged(nameof(LaunchProgress));
                 OnPropertyChanged(nameof(IsDownloading));
+                OnPropertyChanged(nameof(IsLaunchProgressIndeterminate));
                 break;
             case nameof(MainWindowViewModel.CurrentDownloadFile):
                 OnPropertyChanged(nameof(CurrentDownloadFile));
@@ -127,6 +136,7 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
             case nameof(MainWindowViewModel.IsLaunching):
                 OnPropertyChanged(nameof(IsLaunching));
                 OnPropertyChanged(nameof(IsDownloading));
+                OnPropertyChanged(nameof(IsLaunchProgressIndeterminate));
                 break;
         }
     }
@@ -146,6 +156,7 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
     public void Dispose()
     {
         if (_disposed) return;
+        FlushSettings(syncToDisk: true);
         _disposed = true;
         _logTimer.Tick -= OnLogTimerTick;
         _logTimer.Stop();
@@ -177,6 +188,7 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
     public string CurrentDownloadFile => _host.CurrentDownloadFile;
     public bool IsLaunching => _host.IsLaunching;
     public bool IsDownloading => _host.IsDownloading;
+    public bool IsLaunchProgressIndeterminate => _host.IsLaunchProgressIndeterminate;
     public string DownloadStatus =>
         string.IsNullOrEmpty(CurrentDownloadFile) ? "Launching..." : $"Downloading: {CurrentDownloadFile}";
 
@@ -224,14 +236,22 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
     internal void SyncExternalInstanceChanges()
     {
         var globalCfg = _host.GetLauncherConfigSnapshot() ?? _globalConfig;
-        SelectedJavaMode = Instance.JavaMode ?? globalCfg.JavaMode ?? "Recommended";
-        CustomJavaPath = Instance.CustomJavaPath ?? string.Empty;
-        JvmArgs = Instance.JvmArgs ?? globalCfg.JvmArgs ?? string.Empty;
-        RamMb = Instance.RamMb ?? EffectiveGlobalRamMb(globalCfg);
+        _isInitializing = true;
+        try
+        {
+            SelectedJavaMode = Instance.JavaMode ?? globalCfg.JavaMode ?? "Recommended";
+            CustomJavaPath = Instance.CustomJavaPath ?? string.Empty;
+            JvmArgs = Instance.JvmArgs ?? globalCfg.JvmArgs ?? string.Empty;
+            RamMb = Instance.RamMb ?? EffectiveGlobalRamMb(globalCfg);
 
-        _javaDirty = !string.IsNullOrEmpty(Instance.JavaMode) || !string.IsNullOrEmpty(Instance.CustomJavaPath);
-        _jvmArgsDirty = !string.IsNullOrEmpty(Instance.JvmArgs);
-        _memoryDirty = Instance.RamMb.HasValue;
+            _javaDirty = !string.IsNullOrEmpty(Instance.JavaMode) || !string.IsNullOrEmpty(Instance.CustomJavaPath);
+            _jvmArgsDirty = !string.IsNullOrEmpty(Instance.JvmArgs);
+            _memoryDirty = Instance.RamMb.HasValue;
+        }
+        finally
+        {
+            _isInitializing = false;
+        }
 
         NotifyResetState(
             nameof(CanResetJava), nameof(IsJavaInherited),

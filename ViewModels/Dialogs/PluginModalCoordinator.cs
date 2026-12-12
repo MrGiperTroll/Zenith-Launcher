@@ -95,7 +95,10 @@ public sealed partial class PluginModalCoordinator : ObservableObject
                     return;
 
                 if (title != null)
+                {
                     _owner.Title = title;
+                    _owner.HasTitle = !string.IsNullOrWhiteSpace(title);
+                }
 
                 if (subtitle != null)
                 {
@@ -138,8 +141,15 @@ public sealed partial class PluginModalCoordinator : ObservableObject
 
     [ObservableProperty] private bool _isOpen;
     [ObservableProperty] private string _title = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasHeaderText))]
+    private bool _hasTitle;
     [ObservableProperty] private string? _subtitle;
-    [ObservableProperty] private bool _hasSubtitle;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasHeaderText))]
+    private bool _hasSubtitle;
+
+    public bool HasHeaderText => HasTitle || HasSubtitle;
     [ObservableProperty] private double _modalWidth = 540;
     [ObservableProperty] private double _modalMaxHeight = 640;
     [ObservableProperty] private bool _showCloseButton = true;
@@ -310,6 +320,7 @@ public sealed partial class PluginModalCoordinator : ObservableObject
 
         _current = entry;
         Title = entry.Request.Title ?? string.Empty;
+        HasTitle = !string.IsNullOrWhiteSpace(Title);
         Subtitle = entry.Request.Subtitle;
         HasSubtitle = !string.IsNullOrWhiteSpace(Subtitle);
         ModalWidth = Math.Clamp(entry.Request.Width > 0 ? entry.Request.Width : 540, 320, 960);
@@ -362,6 +373,7 @@ public sealed partial class PluginModalCoordinator : ObservableObject
         Actions.Clear();
         HasActions = false;
         Title = string.Empty;
+        HasTitle = false;
         Subtitle = null;
         HasSubtitle = false;
     }

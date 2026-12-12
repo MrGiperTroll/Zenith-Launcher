@@ -5,16 +5,39 @@
              xmlns:vm="using:ZenithLauncher.ViewModels"
              xmlns:controls="using:ZenithLauncher.Controls"
              xmlns:l10n="using:ZenithLauncher.Extensions"
+             xmlns:zenith="using:ZenithLauncher.UI.Animations"
              x:Class="ZenithLauncher.Views.Components.BottomLaunchBarControl"
              x:DataType="vm:MainWindowViewModel"
              mc:Ignorable="d">
-                <Border Grid.Row="1" Height="76" IsVisible="{Binding IsLaunchBarVisible}" Background="{DynamicResource SidebarBgBrush}"
+                <Border Grid.Row="1" Height="76"
+                        zenith:ZenithMotion.ExpandOpen="{Binding IsLaunchBarVisible}"
+                        zenith:ZenithMotion.Category="Sidebars"
+                        Background="{DynamicResource SidebarBgBrush}"
                         controls:SnowCollider.PageKey="LaunchBar" controls:SnowCollider.IsPageScope="True">
                     <Grid ColumnDefinitions="*,280" VerticalAlignment="Center">
                         <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="24,0,16,0">
                             <TextBlock Text="{Binding SelectedInstanceName}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                             <TextBlock Text="{Binding SelectedInstanceDetails}" FontSize="12" Foreground="{DynamicResource TextSubtleBrush}" Margin="0,2,0,0"/>
-                            <ProgressBar IsVisible="{Binding IsLaunching}" Value="{Binding LaunchProgress}" Height="4" Foreground="{DynamicResource AccentBrush}" Margin="0,6,24,0"/>
+                            <Border Padding="0,6,24,0"
+                                    ClipToBounds="True"
+                                    zenith:ZenithMotion.ExpandOpen="{Binding IsLaunching}"
+                                    zenith:ZenithMotion.Category="InternalTabs">
+                                <ProgressBar Value="{Binding LaunchProgress}"
+                                             Minimum="0"
+                                             Maximum="100"
+                                             Height="4"
+                                             MinHeight="4"
+                                             CornerRadius="2"
+                                             Background="{DynamicResource FieldBrush}"
+                                             Foreground="{DynamicResource AccentBrush}"
+                                             IsIndeterminate="{Binding IsLaunchProgressIndeterminate}">
+                                    <ProgressBar.Transitions>
+                                        <Transitions>
+                                            <DoubleTransition Property="Value" Duration="0:0:0.24" Easing="CubicEaseOut"/>
+                                        </Transitions>
+                                    </ProgressBar.Transitions>
+                                </ProgressBar>
+                            </Border>
                             <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" Margin="0,4,24,0" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
 

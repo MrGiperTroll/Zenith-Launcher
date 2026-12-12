@@ -14,6 +14,7 @@ public interface IInstanceService
     void SetSelectedInstance(string instanceId);
     string? SelectedInstanceId { get; }
     Task SaveInstanceAsync(InstanceModel instance);
+    void SaveInstance(InstanceModel instance);
     Task<InstanceModel?> CreateInstanceAsync(string name, string version, string loaderType = "Vanilla", string loaderBuild = "");
     void DeleteInstance(string instanceId);
     Task DeleteInstanceAsync(string instanceId);

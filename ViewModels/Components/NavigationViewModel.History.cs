@@ -249,7 +249,6 @@ public partial class NavigationViewModel
             else if (prevPage == LauncherNavPage.EditInstance)
             {
                 leavingEditVm = CurrentEditInstanceVm;
-                CurrentEditInstanceVm = null;
             }
             else if (prevPage == LauncherNavPage.CreateServer)
             {
@@ -270,7 +269,6 @@ public partial class NavigationViewModel
         else if (prevPage == LauncherNavPage.EditInstance && !ReferenceEquals(CurrentEditInstanceVm, entry.EditInstanceVm))
         {
             leavingEditVm = CurrentEditInstanceVm;
-            CurrentEditInstanceVm = null;
         }
 
         if (entry.Page == LauncherNavPage.EditInstance)
@@ -376,6 +374,8 @@ public partial class NavigationViewModel
 
         CurrentPage = entry.Page;
         ActivePluginPageId = entry.Page == LauncherNavPage.PluginPage ? entry.PluginPageId : null;
+        if (leavingEditVm is EditInstanceViewModel leavingEdit)
+            leavingEdit.FlushSettings(syncToDisk: true);
         CurrentEditInstanceVm = entry.EditInstanceVm;
         CurrentContentBrowserVm = entry.ContentBrowserVm;
         CurrentServerManagerVm = entry.ServerManagerVm;

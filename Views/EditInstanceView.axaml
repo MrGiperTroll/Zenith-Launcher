@@ -293,8 +293,16 @@
         <Border Grid.Row="1" Background="{DynamicResource SidebarBgBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="0,1,0,0" Padding="16,10">
             <StackPanel Spacing="8">
                 <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding IsDownloading}">
-                    <ProgressBar Value="{Binding LaunchProgress}" Height="4" Foreground="{DynamicResource AccentBrush}"
-                                 VerticalAlignment="Center" Width="160"/>
+                    <ProgressBar Value="{Binding LaunchProgress}" Minimum="0" Maximum="100" Height="4" MinHeight="4" CornerRadius="2"
+                                 Background="{DynamicResource FieldBrush}" Foreground="{DynamicResource AccentBrush}"
+                                 IsIndeterminate="{Binding IsLaunchProgressIndeterminate}"
+                                 VerticalAlignment="Center" Width="160">
+                        <ProgressBar.Transitions>
+                            <Transitions>
+                                <DoubleTransition Property="Value" Duration="0:0:0.24" Easing="CubicEaseOut"/>
+                            </Transitions>
+                        </ProgressBar.Transitions>
+                    </ProgressBar>
                     <TextBlock Text="{Binding DownloadStatus}" FontSize="11" Foreground="{DynamicResource AccentBrush}"
                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="520"/>
                 </StackPanel>

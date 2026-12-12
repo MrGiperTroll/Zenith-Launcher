@@ -4,25 +4,33 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Logs;
 
 namespace ZenithLauncher.ViewModels;
 
 /// <summary>
-/// Live and file-based log tailing, filtering, line wrapping, and clipboard export
-/// for the Edit Instance Logs tab.
+/// Incremental file-based log tailing, ring-buffered pre-parsed lines, filtering,
+/// line wrapping, and clipboard export for the Edit Instance Logs tab.
 /// </summary>
 public partial class EditInstanceViewModel
 {
-    // ----- Logs -----
-    [ObservableProperty]
-    private string _logText = L10n.T("logs_empty_hint");
+    public const int MaxLogBufferLines = IncrementalLogReader.DefaultMaxBufferLines;
+
+    private readonly List<LogLineItem> _allLogLines = new();
+    private long _lastReadByteOffset;
+    private string? _lastReadLogPath;
+    private bool _lastLogsFullJava;
+    private Task? _inFlightRefreshTask;
+
+    public ObservableCollection<LogLineItem> FilteredLogLines { get; } = new();
+
+    public event Action? LogLinesAppended;
 
     [ObservableProperty]
     private bool _logHasContent;
@@ -39,22 +47,43 @@ public partial class EditInstanceViewModel
     [ObservableProperty]
     private bool _logsFullJava;
 
-    partial void OnLogsFollowOutputChanged(bool value) { RefreshLogs(); ScheduleSettingsSave(); }
-    partial void OnLogsWrapLinesChanged(bool value) { OnPropertyChanged(nameof(LogTextWrapping)); ScheduleSettingsSave(); }
-    partial void OnLogsShowSystemMessagesChanged(bool value) { RefreshLogs(); ScheduleSettingsSave(); }
-    partial void OnLogsFullJavaChanged(bool value) { RefreshLogs(); ScheduleSettingsSave(); }
+    partial void OnLogsFollowOutputChanged(bool value)
+    {
+        if (value)
+            LogLinesAppended?.Invoke();
+        ScheduleSettingsSave();
+    }
+
+    partial void OnLogsWrapLinesChanged(bool value)
+    {
+        OnPropertyChanged(nameof(LogTextWrapping));
+        ScheduleSettingsSave();
+    }
+
+    partial void OnLogsShowSystemMessagesChanged(bool value)
+    {
+        RebuildFilteredLogLines();
+        ScheduleSettingsSave();
+    }
+
+    partial void OnLogsFullJavaChanged(bool value)
+    {
+        ResetLogReadOffset();
+        RefreshLogs();
+        ScheduleSettingsSave();
+    }
 
     [ObservableProperty]
     private string _logSearchQuery = "";
 
-    partial void OnLogSearchQueryChanged(string value) => UpdateFilteredLogText();
+    partial void OnLogSearchQueryChanged(string value) => RebuildFilteredLogLines();
 
     [ObservableProperty]
     private string _logFilterLevel = "All";
 
     partial void OnLogFilterLevelChanged(string value)
     {
-        UpdateFilteredLogText();
+        RebuildFilteredLogLines();
         OnPropertyChanged(nameof(IsFilterAll));
         OnPropertyChanged(nameof(IsFilterError));
         OnPropertyChanged(nameof(IsFilterWarn));
@@ -77,7 +106,11 @@ public partial class EditInstanceViewModel
     [ObservableProperty]
     private string _selectedLogSource = "Live Log";
 
-    partial void OnSelectedLogSourceChanged(string value) => RefreshLogs();
+    partial void OnSelectedLogSourceChanged(string value)
+    {
+        ResetLogState();
+        RefreshLogs();
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(LogExpandText))]
@@ -91,157 +124,216 @@ public partial class EditInstanceViewModel
         IsLogExpanded = !IsLogExpanded;
     }
 
-    private string _cachedFilteredLogText = "";
-    public string FilteredLogText => _cachedFilteredLogText;
-
-    private void OnLogTimerTick(object? sender, EventArgs e) => RefreshLogs();
-
-    private void UpdateFilteredLogText()
-    {
-        if (string.IsNullOrEmpty(LogText))
-        {
-            _cachedFilteredLogText = "";
-        }
-        else if (LogFilterLevel == "All" && string.IsNullOrWhiteSpace(LogSearchQuery))
-        {
-            _cachedFilteredLogText = LogText;
-        }
-        else
-        {
-            var lines = LogText.Split('\n');
-            var query = LogSearchQuery?.Trim();
-            var filtered = lines.Where(line =>
-            {
-                if (!string.IsNullOrEmpty(query) && !line.Contains(query, StringComparison.OrdinalIgnoreCase))
-                    return false;
-
-                if (LogFilterLevel == "Error")
-                    return line.Contains("[ERROR]", StringComparison.OrdinalIgnoreCase) ||
-                           line.Contains("FATAL", StringComparison.OrdinalIgnoreCase) ||
-                           line.Contains("Exception", StringComparison.OrdinalIgnoreCase);
-
-                if (LogFilterLevel == "Warn")
-                    return line.Contains("[WARN", StringComparison.OrdinalIgnoreCase) ||
-                           line.Contains("Warning", StringComparison.OrdinalIgnoreCase);
-
-                if (LogFilterLevel == "Info")
-                    return line.Contains("[INFO", StringComparison.OrdinalIgnoreCase);
-
-                return true;
-            });
-
-            _cachedFilteredLogText = string.Join('\n', filtered);
-        }
-        OnPropertyChanged(nameof(FilteredLogText));
-    }
-
     public Avalonia.Media.TextWrapping LogTextWrapping =>
         LogsWrapLines ? Avalonia.Media.TextWrapping.Wrap : Avalonia.Media.TextWrapping.NoWrap;
 
-    private string LogFilePath =>
+    internal string LogFilePath =>
         Path.Combine(ZenithPaths.AppDataDir, "logs", $"instance_{Instance.Id}.log");
 
-    private DateTime _lastLogModifiedUtc;
-    private long _lastLogLength;
-    private bool _isRefreshingLogs;
+    private void OnLogTimerTick(object? sender, EventArgs e) => RefreshLogs();
 
-    private async void RefreshLogs()
+    private void RefreshLogs() => _ = RefreshLogsAsync();
+
+    private void ResetLogReadOffset()
     {
-        if (SelectedTab != "Logs" || _isRefreshingLogs) return;
+        _lastReadByteOffset = 0;
+        _lastReadLogPath = null;
+    }
 
+    private void ResetLogState()
+    {
+        _allLogLines.Clear();
+        FilteredLogLines.Clear();
+        _lastReadByteOffset = 0;
+        _lastReadLogPath = null;
+        LogHasContent = false;
+    }
+
+    internal Task RefreshLogsAsync(bool ignoreTabCheck = false)
+    {
+        if (!ignoreTabCheck && SelectedTab != "Logs")
+            return Task.CompletedTask;
+
+        if (_inFlightRefreshTask is { IsCompleted: false } existing)
+            return existing;
+
+        var task = RefreshLogsCoreAsync();
+        _inFlightRefreshTask = task;
+        return task;
+    }
+
+    private async Task RefreshLogsCoreAsync()
+    {
         var isLive = SelectedLogSource == "Live Log";
-        if (isLive && !Instance.HasLaunchedInCurrentSession && !Instance.IsRunning)
-        {
-            LogText = string.Empty;
-            LogHasContent = false;
-            _lastLogLength = 0;
-            _lastLogModifiedUtc = default;
-            UpdateFilteredLogText();
-            return;
-        }
-
         var path = isLive
             ? LogFilePath
             : Path.Combine(Instance.Path, "logs", "latest.log");
 
-        if (!File.Exists(path))
+        bool fullJava = LogsFullJava && isLive;
+        bool sourceChanged = !string.Equals(_lastReadLogPath, path, StringComparison.OrdinalIgnoreCase) ||
+                             _lastLogsFullJava != fullJava;
+        if (sourceChanged)
         {
-            LogText = string.Empty;
-            LogHasContent = false;
-            _lastLogLength = 0;
-            _lastLogModifiedUtc = default;
-            UpdateFilteredLogText();
-            return;
+            _allLogLines.Clear();
+            FilteredLogLines.Clear();
+            _lastReadByteOffset = 0;
+            _lastReadLogPath = path;
+            _lastLogsFullJava = fullJava;
         }
 
         try
         {
-            var info = new FileInfo(path);
-            var modUtc = info.LastWriteTimeUtc;
-            var len = info.Length;
-            if (modUtc == _lastLogModifiedUtc && len == _lastLogLength && LogHasContent)
+            long offsetSnapshot = _lastReadByteOffset;
+            string instPath = Instance.Path;
+
+            var (readResult, javaTail) = await Task.Run(() =>
             {
+                var incremental = IncrementalLogReader.ReadIncremental(path, offsetSnapshot);
+                List<LogLineItem>? extraJava = null;
+                if (fullJava && (incremental.WasReset || offsetSnapshot == 0 || incremental.AddedLines.Count > 0))
+                {
+                    extraJava = IncrementalLogReader.ReadGameJavaLogTail(instPath);
+                }
+                return (incremental, extraJava);
+            });
+
+            // Abort applying stale results if user switched source while reading
+            if (!string.Equals(_lastReadLogPath, path, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            if (!readResult.FileExists)
+            {
+                if (_allLogLines.Count > 0 || LogHasContent)
+                    ResetLogState();
                 return;
             }
 
-            _isRefreshingLogs = true;
-            _lastLogModifiedUtc = modUtc;
-            _lastLogLength = len;
+            _lastReadByteOffset = readResult.NewByteOffset;
 
-            bool showSys = LogsShowSystemMessages;
-            bool fullJava = LogsFullJava && isLive;
-            string instPath = Instance.Path;
-
-            var (text, hasContent) = await Task.Run(() =>
+            if (readResult.WasReset)
             {
-                var sb = new StringBuilder();
-                try
-                {
-                    using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                    if (fs.Length > 96 * 1024)
-                    {
-                        fs.Seek(fs.Length - 96 * 1024, SeekOrigin.Begin);
-                    }
-                    using var reader = new StreamReader(fs, Encoding.UTF8);
-                    if (fs.Position > 0)
-                    {
-                        reader.ReadLine(); // discard partial line
-                    }
-                    var lines = new List<string>();
-                    string? l;
-                    while ((l = reader.ReadLine()) != null)
-                    {
-                        if (!showSys && IsSystemMessage(l)) continue;
-                        lines.Add(l);
-                    }
+                _allLogLines.Clear();
+                FilteredLogLines.Clear();
+            }
 
-                    if (lines.Count > 0)
-                    {
-                        const int maxDisplayLines = 300;
-                        var tail = lines.Skip(Math.Max(0, lines.Count - maxDisplayLines));
-                        foreach (var line in tail) sb.AppendLine(line);
-                    }
-                }
-                catch { }
+            bool hasNewLines = readResult.AddedLines.Count > 0 || (javaTail != null && javaTail.Count > 0);
+            if (!hasNewLines && !readResult.WasReset)
+            {
+                LogHasContent = _allLogLines.Count > 0;
+                return;
+            }
 
-                if (fullJava)
-                {
-                    AppendGameJavaLogs(sb, instPath);
-                }
+            if (fullJava && javaTail != null && javaTail.Count > 0)
+            {
+                // Full Java mode appends a snapshot tail; merge cleanly and enforce buffer limit
+                AppendLinesToBuffer(readResult.AddedLines, rebuildFiltered: true);
+                AppendLinesToBuffer(javaTail, rebuildFiltered: true);
+                RebuildFilteredLogLines();
+            }
+            else if (readResult.AddedLines.Count > 0)
+            {
+                AppendLinesToBuffer(readResult.AddedLines, rebuildFiltered: false);
+            }
 
-                var res = sb.ToString().TrimEnd('\r', '\n');
-                return (res, res.Length > 0);
-            });
-
-            LogText = text;
-            LogHasContent = hasContent;
-            UpdateFilteredLogText();
+            LogHasContent = _allLogLines.Count > 0;
+            if (hasNewLines)
+                LogLinesAppended?.Invoke();
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"[Logs] Refresh failed for '{Instance.Name}': {ex.Message}");
+        }
         finally
         {
-            _isRefreshingLogs = false;
+            _inFlightRefreshTask = null;
         }
+    }
+
+    private void AppendLinesToBuffer(IReadOnlyList<LogLineItem> newLines, bool rebuildFiltered)
+    {
+        if (newLines.Count == 0)
+            return;
+
+        int overflow = (_allLogLines.Count + newLines.Count) - MaxLogBufferLines;
+        bool trimmed = false;
+
+        if (overflow > 0)
+        {
+            if (overflow >= _allLogLines.Count)
+            {
+                _allLogLines.Clear();
+                int startIdx = Math.Max(0, newLines.Count - MaxLogBufferLines);
+                for (int i = startIdx; i < newLines.Count; i++)
+                    _allLogLines.Add(newLines[i]);
+            }
+            else
+            {
+                _allLogLines.RemoveRange(0, overflow);
+                _allLogLines.AddRange(newLines);
+            }
+            trimmed = true;
+        }
+        else
+        {
+            _allLogLines.AddRange(newLines);
+        }
+
+        if (rebuildFiltered)
+            return;
+
+        if (trimmed)
+        {
+            RebuildFilteredLogLines();
+            return;
+        }
+
+        var query = LogSearchQuery?.Trim();
+        var level = LogFilterLevel;
+        bool showSys = LogsShowSystemMessages;
+
+        for (int i = 0; i < newLines.Count; i++)
+        {
+            var item = newLines[i];
+            if (item.MatchesFilter(level, query, showSys))
+                FilteredLogLines.Add(item);
+        }
+
+        while (FilteredLogLines.Count > MaxLogBufferLines)
+            FilteredLogLines.RemoveAt(0);
+    }
+
+    private void RebuildFilteredLogLines()
+    {
+        FilteredLogLines.Clear();
+        if (_allLogLines.Count == 0)
+            return;
+
+        var query = LogSearchQuery?.Trim();
+        var level = LogFilterLevel;
+        bool showSys = LogsShowSystemMessages;
+
+        for (int i = 0; i < _allLogLines.Count; i++)
+        {
+            var item = _allLogLines[i];
+            if (item.MatchesFilter(level, query, showSys))
+                FilteredLogLines.Add(item);
+        }
+    }
+
+    public string GetFilteredLogTextSnapshot()
+    {
+        if (FilteredLogLines.Count == 0)
+            return string.Empty;
+
+        return string.Join(Environment.NewLine, FilteredLogLines.Select(l => l.Text));
+    }
+
+    [RelayCommand]
+    public void ClearLogs()
+    {
+        _allLogLines.Clear();
+        FilteredLogLines.Clear();
+        LogHasContent = false;
     }
 
     [RelayCommand]
@@ -251,7 +343,10 @@ public partial class EditInstanceViewModel
         {
             var latestLog = Path.Combine(Instance.Path, "logs", "latest.log");
             var liveLog = LogFilePath;
-            var target = File.Exists(latestLog) ? latestLog : (File.Exists(liveLog) ? liveLog : null);
+            var target = SelectedLogSource == "Live Log"
+                ? (File.Exists(liveLog) ? liveLog : (File.Exists(latestLog) ? latestLog : null))
+                : (File.Exists(latestLog) ? latestLog : (File.Exists(liveLog) ? liveLog : null));
+
             if (target != null)
             {
                 Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
@@ -263,53 +358,9 @@ public partial class EditInstanceViewModel
                     FolderOpener.EnsureAndOpen(Path.Combine(baseDir, "logs"));
             }
         }
-        catch { }
-    }
-
-    private static bool IsSystemMessage(string line)
-    {
-        if (string.IsNullOrEmpty(line)) return false;
-        return line.StartsWith("--- ", StringComparison.Ordinal) ||
-               line.StartsWith("[DEBUG]", StringComparison.Ordinal) ||
-               line.StartsWith("[ERROR]", StringComparison.Ordinal) ||
-               line.StartsWith("[FATAL]", StringComparison.Ordinal) ||
-               line.StartsWith("[CRITICAL", StringComparison.Ordinal);
-    }
-
-    private static void AppendGameJavaLogs(StringBuilder sb, string instancePath)
-    {
-        var logFiles = new[] { Path.Combine(instancePath, "logs", "latest.log"), Path.Combine(instancePath, "logs", "debug.log") };
-        foreach (var path in logFiles)
+        catch (Exception ex)
         {
-            if (!File.Exists(path)) continue;
-            try
-            {
-                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                if (fs.Length > 64 * 1024)
-                {
-                    fs.Seek(fs.Length - 64 * 1024, SeekOrigin.Begin);
-                }
-                using var reader = new StreamReader(fs, Encoding.UTF8);
-                if (fs.Position > 0)
-                {
-                    reader.ReadLine(); // discard partial line
-                }
-                var allLines = new List<string>();
-                string? line;
-                while ((line = reader.ReadLine()) != null)
-                    allLines.Add(line);
-
-                if (allLines.Count == 0) continue;
-
-                var fileName = Path.GetFileName(path);
-                sb.AppendLine();
-                sb.AppendLine($"----- {fileName} (latest {Math.Min(150, allLines.Count)} lines) -----");
-                var tail = allLines.Skip(Math.Max(0, allLines.Count - 150));
-                foreach (var l in tail)
-                    sb.AppendLine(l);
-                break;
-            }
-            catch { }
+            LauncherLog.Warn($"[Logs] Failed to open log file: {ex.Message}");
         }
     }
 
@@ -322,7 +373,7 @@ public partial class EditInstanceViewModel
             if (clipboard != null)
             {
                 var transfer = new DataTransfer();
-                transfer.Add(DataTransferItem.CreateText(LogText));
+                transfer.Add(DataTransferItem.CreateText(GetFilteredLogTextSnapshot()));
                 await clipboard.SetDataAsync(transfer);
             }
         }

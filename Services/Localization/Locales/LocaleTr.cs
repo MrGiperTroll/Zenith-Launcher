@@ -516,6 +516,7 @@ internal static class LocaleTr
         ["fl_more_actions"] = "Diğer işlemler",
         ["logs_expand"] = "Genişlet",
         ["logs_collapse"] = "Daralt",
+        ["logs_clear"] = "Temizle",
         ["crash_mods_names"] = "Çökmede rol oynayan modlar: {0}",
         ["java_installer_title"] = "Java Çalışma Zamanı Kurulumu",
         ["java_installer_hint"] = "Adoptium'dan başlatıcının çalışma zamanı klasörüne indirin veya mevcut bir javaw.exe seçin.",

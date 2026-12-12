@@ -516,6 +516,7 @@ internal static class LocaleFr
         ["fl_more_actions"] = "Plus d'actions",
         ["logs_expand"] = "Développer",
         ["logs_collapse"] = "Réduire",
+        ["logs_clear"] = "Effacer",
         ["crash_mods_names"] = "Mods impliqués dans le crash : {0}",
         ["java_installer_title"] = "Installation de l'environnement Java",
         ["java_installer_hint"] = "Téléchargez depuis Adoptium dans le dossier d'exécution du lanceur, ou choisissez un javaw.exe existant.",

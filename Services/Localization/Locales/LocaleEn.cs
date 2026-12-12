@@ -583,6 +583,7 @@ internal static class LocaleEn
         ["fl_more_actions"] = "More actions",
         ["logs_expand"] = "Expand",
         ["logs_collapse"] = "Collapse",
+        ["logs_clear"] = "Clear",
         ["crash_mods_names"] = "Mods involved in the crash: {0}",
         ["java_installer_title"] = "Java Runtime Installer",
         ["java_installer_hint"] = "Download from Adoptium into the launcher's runtime folder, or pick an existing javaw.exe.",

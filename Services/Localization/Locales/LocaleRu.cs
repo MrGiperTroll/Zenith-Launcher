@@ -579,6 +579,7 @@ internal static class LocaleRu
         ["fl_more_actions"] = "Ещё действия",
         ["logs_expand"] = "Развернуть",
         ["logs_collapse"] = "Свернуть",
+        ["logs_clear"] = "Очистить",
         ["crash_mods_names"] = "Моды, замешанные в сбое: {0}",
         ["java_installer_title"] = "Установка Java-среды",
         ["java_installer_hint"] = "Скачивание с Adoptium в папку рантаймов лаунчера или выбор существующего javaw.exe.",

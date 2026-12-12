@@ -407,7 +407,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
         var liveStates = Instances.ToDictionary(
             i => i.Id,
-            i => (i.IsRunning, i.IsLaunching),
+            i => (i.IsRunning, i.IsLaunching, i.HasLaunchedInCurrentSession),
             StringComparer.OrdinalIgnoreCase);
 
         Instances.Clear();
@@ -420,6 +420,8 @@ public partial class MainWindowViewModel : ViewModelBase
                     inst.IsRunning = true;
                 if (prev.IsLaunching)
                     inst.IsLaunching = true;
+                if (prev.HasLaunchedInCurrentSession)
+                    inst.HasLaunchedInCurrentSession = true;
             }
             Instances.Add(inst);
         }

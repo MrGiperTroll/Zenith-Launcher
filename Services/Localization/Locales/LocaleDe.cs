@@ -516,6 +516,7 @@ internal static class LocaleDe
         ["fl_more_actions"] = "Weitere Aktionen",
         ["logs_expand"] = "Erweitern",
         ["logs_collapse"] = "Einklappen",
+        ["logs_clear"] = "Leeren",
         ["crash_mods_names"] = "Am Absturz beteiligte Mods: {0}",
         ["java_installer_title"] = "Java-Laufzeit installieren",
         ["java_installer_hint"] = "Von Adoptium in den Laufzeitordner des Launchers herunterladen oder ein vorhandenes javaw.exe wählen.",

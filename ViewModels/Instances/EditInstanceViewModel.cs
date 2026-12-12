@@ -171,9 +171,7 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
         try { WorldList?.Dispose(); } catch { }
         try { ScreenshotList?.Dispose(); } catch { }
 
-        LogText = string.Empty;
-        _cachedFilteredLogText = string.Empty;
-        LogHasContent = false;
+        ResetLogState();
         GC.SuppressFinalize(this);
     }
 
@@ -219,12 +217,6 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
         else
         {
             if (_logTimer.IsEnabled) _logTimer.Stop();
-            // Free log string buffers and layout objects immediately when leaving the tab
-            LogText = string.Empty;
-            _cachedFilteredLogText = string.Empty;
-            LogHasContent = false;
-            _lastLogModifiedUtc = default;
-            _lastLogLength = 0;
         }
 
         // Only refresh what the newly visible tab shows — rescanning every folder

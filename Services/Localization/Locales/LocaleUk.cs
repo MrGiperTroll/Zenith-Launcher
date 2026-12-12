@@ -539,6 +539,7 @@ internal static class LocaleUk
         ["fl_more_actions"] = "Ще дії",
         ["logs_expand"] = "Розгорнути",
         ["logs_collapse"] = "Згорнути",
+        ["logs_clear"] = "Очистити",
         ["crash_mods_names"] = "Моди, замішані у збої: {0}",
         ["java_installer_title"] = "Встановлення Java-середовища",
         ["java_installer_hint"] = "Завантаження з Adoptium у папку рантаймів лаунчера або вибір наявного javaw.exe.",

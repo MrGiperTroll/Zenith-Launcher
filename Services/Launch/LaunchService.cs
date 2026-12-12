@@ -424,7 +424,11 @@ public partial class LaunchService : ILaunchService
         }
 
         _runningProcesses[instance.Id] = process;
-        Dispatcher.UIThread.Post(() => instance.IsRunning = true);
+        Dispatcher.UIThread.Post(() =>
+        {
+            instance.HasLaunchedInCurrentSession = true;
+            instance.IsRunning = true;
+        });
 
         GameLaunched?.Invoke(instance, account.Type.ToString());
 

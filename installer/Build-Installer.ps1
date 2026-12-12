@@ -66,7 +66,7 @@ $bundledDest = Join-Path $publishDir 'BundledPlugins'
 if (-not (Test-Path -LiteralPath $bundledSrc)) { throw "Missing BundledPlugins directory at $bundledSrc" }
 if (Test-Path -LiteralPath $bundledDest) { Remove-Item -LiteralPath $bundledDest -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $bundledDest | Out-Null
-Copy-Item -LiteralPath (Join-Path $bundledSrc '*') -Destination $bundledDest -Recurse -Force
+Copy-Item -Path (Join-Path $bundledSrc '*') -Destination $bundledDest -Recurse -Force
 
 foreach ($requiredBundled in @('crash-doctor.js')) {
     $checkPath = Join-Path $bundledDest $requiredBundled

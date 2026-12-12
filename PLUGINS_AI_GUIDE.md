@@ -306,7 +306,7 @@ export function register(api) {
 |---|---|
 | `onBeforeGameLaunch(cb)` | `cb(ctx)` (выполняется последовательно перед запуском). Поля `ctx`: <br>- `ctx.instance` (`InstanceObject`) <br>- `ctx.extraJvmArgs` (`string[]`) и `ctx.addJvmArg(arg)` <br>- `ctx.envVars` (`{ [key]: string }`) и `ctx.setEnv(key, value)` <br>- `ctx.gameArgs` (`string[]`) и `ctx.addGameArg(arg)` <br>- `ctx.cancel` (`boolean`), `ctx.cancelReason` (`string`) — установите `ctx.cancel = true; ctx.cancelReason = "...";`, чтобы отменить запуск. |
 | `onGameLaunched(cb)` | `cb(instance)` |
-| `onGameExited(cb)` | `cb(instance, exitCode, details)` <br>Объект `details`: <br>- `details.tailLogs`: `string[]` — до **120 последних строк** из лога инстанса (`logs\instance_<id>.log`, при наличии) <br>- `details.crashReportPath`: `string \| null` — полный путь к свежему файлу в `<instance.path>\crash-reports\`, если `exitCode !== 0` и краш-репорт появился после запуска <br>- `details.latestLogPath`: `string \| null` — путь к `<instance.path>\logs\latest.log`, если файл существует <br>- `details.jvmErrorLogPath`: `string \| null` — путь к свежему `hs_err_pid*.log` в `<instance.path>` при нативном сбое JVM. |
+| `onGameExited(cb)` | `cb(instance, exitCode, details)` <br>Объект `details`: <br>- `details.tailLogs`: `string[]` — до **120 последних строк** из лога инстанса (`logs\instance_<id>.log`, при наличии) <br>- `details.crashReportPath`: `string \| null` — полный путь к свежему файлу в `<instance.path>\crash-reports\`, появившемуся после старта сессии (включая отчёты `crash-*-fml.txt`, при которых экран ошибки загрузчика закрыли с кодом `0`) <br>- `details.latestLogPath`: `string \| null` — путь к `<instance.path>\logs\latest.log`, если файл существует (`api.fs.readText` открывает файлы с `FileShare.ReadWrite \| FileShare.Delete` для чтения логов на лету) <br>- `details.jvmErrorLogPath`: `string \| null` — путь к свежему `hs_err_pid*.log` в `<instance.path>` текущей сессии. |
 | `onLogReceived(cb)` | `cb(line)` — строка лога запущенной игры в реальном времени. |
 | `onInstanceCreated(cb)` | `cb(instance)` |
 | `onInstanceDeleted(cb)` | `cb(instanceId)` |
@@ -1400,13 +1400,13 @@ public sealed class SampleAddon : IZenithPlugin, ICustomSettingsViewPlugin
 ```
 
 ### 4.4. Практический паттерн v2 для `.js`-плагина (реактивная модалка, аудит, каталог)
-Ниже приведён рабочий шаблон по мотивам реактивного `crash-doctor.js` v2.0.1 (без фоновых вкладок сайдбара; карточки на базе нативной палитры темы и `AccentBrush`):
+Ниже приведён рабочий шаблон по мотивам реактивного `crash-doctor.js` v2.0.2 (без фоновых вкладок сайдбара; детектирует ошибки и на лету по `onLogReceived`, и при выходе с кодом `0`/ненулевым; карточки на базе нативной палитры темы и `AccentBrush`):
 
 ```js
 export const manifest = {
   id: "pack-assistant-v2",
   name: "Pack Assistant",
-  version: "2.0.1",
+  version: "2.0.2",
   permissions: ["fs.instances", "network"]
 };
 

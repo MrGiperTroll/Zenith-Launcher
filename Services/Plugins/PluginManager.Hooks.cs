@@ -192,6 +192,7 @@ public sealed partial class PluginManager
     {
         var hadLaunchTimestamp = _launchTimestamps.TryRemove(instance.Id, out var sessionStartUtc);
         var effectiveStartUtc = hadLaunchTimestamp ? sessionStartUtc : DateTime.UtcNow.AddMinutes(-5);
+        var scanSessionArtifacts = exitCode != 0 || hadLaunchTimestamp;
 
         if (SnapshotActiveInstances().Count == 0)
             return Task.CompletedTask;
@@ -202,9 +203,9 @@ public sealed partial class PluginManager
             Instance = info,
             ExitCode = exitCode,
             TailLogs = ReadInstanceTailLogs(instance.Id, 120),
-            CrashReportPath = exitCode != 0 ? FindRecentCrashReportPath(instance.Path, effectiveStartUtc) : null,
+            CrashReportPath = scanSessionArtifacts ? FindRecentCrashReportPath(instance.Path, effectiveStartUtc) : null,
             LatestLogPath = ResolveLatestLogPath(instance.Path),
-            JvmErrorLogPath = exitCode != 0 ? FindRecentJvmErrorLogPath(instance.Path, effectiveStartUtc) : null
+            JvmErrorLogPath = scanSessionArtifacts ? FindRecentJvmErrorLogPath(instance.Path, effectiveStartUtc) : null
         };
 
         return DispatchToActiveAsync(plugin => plugin.InvokeGameExitedAsync(exitInfo));

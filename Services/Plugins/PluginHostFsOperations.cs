@@ -25,7 +25,9 @@ internal static class PluginHostFsOperations
     {
         if (string.IsNullOrWhiteSpace(path))
             throw new ArgumentException("File path cannot be empty.", nameof(path));
-        return File.ReadAllText(path, Encoding.UTF8);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
     }
 
     public static void WriteFileText(string path, string content)

@@ -70,7 +70,9 @@ internal static class JsCatalogAndJavaApi
                     Source = JsPluginInstance.ReadJsString(reqObj.Get("source")),
                     GameVersion = JsPluginInstance.ReadJsString(reqObj.Get("gameVersion")),
                     Loader = JsPluginInstance.ReadJsString(reqObj.Get("loader")),
-                    FileNameHint = JsPluginInstance.ReadJsString(reqObj.Get("fileNameHint"))
+                    FileNameHint = JsPluginInstance.ReadJsString(reqObj.Get("fileNameHint")),
+                    RequesterFilePath = JsPluginInstance.ReadJsString(reqObj.Get("requesterFilePath")),
+                    VersionRange = JsPluginInstance.ReadJsString(reqObj.Get("versionRange"))
                 };
 
             var catalog = ctx.Host.GetRequiredService<IPluginCatalogService>();

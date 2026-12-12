@@ -183,7 +183,10 @@ internal static class PluginDeclarativeReconciler
             return false;
 
         var btn = tag.ActionButton;
-        btn.Content = block.Text;
+        if (tag.PrimaryText != null)
+            tag.PrimaryText.Text = block.Text;
+        else
+            btn.Content = block.Text;
         btn.IsEnabled = block.IsEnabled;
         tag.OnClick = block.OnClick;
 

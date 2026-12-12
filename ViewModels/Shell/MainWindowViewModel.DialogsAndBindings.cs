@@ -454,23 +454,32 @@ public partial class MainWindowViewModel
 
     [ObservableProperty] private bool _isToastVisible;
     [ObservableProperty] private string _toastMessage = string.Empty;
+    [ObservableProperty] private bool _isSuccessToast = true;
+    [ObservableProperty] private bool _isErrorToast;
+    [ObservableProperty] private bool _isWarningToast;
     private CancellationTokenSource? _toastCts;
 
-    public void ShowToast(string message)
+    public void ShowToast(string message, string? kind = null)
     {
         _toastCts?.Cancel();
         _toastCts?.Dispose();
         _toastCts = new CancellationTokenSource();
         var token = _toastCts.Token;
 
+        var normalizedKind = (kind ?? "success").Trim().ToLowerInvariant();
+        IsErrorToast = normalizedKind is "error" or "danger" or "fail" or "failed";
+        IsWarningToast = normalizedKind is "warning" or "warn";
+        IsSuccessToast = !IsErrorToast && !IsWarningToast;
+
         ToastMessage = message;
         IsToastVisible = true;
+        int durationMs = IsErrorToast ? 3500 : 2500;
 
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(2500, token);
+                await Task.Delay(durationMs, token);
                 if (!token.IsCancellationRequested)
                 {
                     Dispatcher.UIThread.Post(() =>

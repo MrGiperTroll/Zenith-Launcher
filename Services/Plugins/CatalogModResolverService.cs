@@ -16,7 +16,7 @@ namespace ZenithLauncher.Services.Plugins;
 /// Resolves installed mod jars to Modrinth/CurseForge projects, finds loader/game-version
 /// compatible updates, and performs verified atomic replacement with off-tree backups.
 /// </summary>
-public sealed class CatalogModResolverService
+public sealed partial class CatalogModResolverService
 {
     private static readonly Regex FileNameVersionSuffixRegex = new(
         @"[-_](?:v?\d+\.\d+.*|mc\d+\.\d+.*|fabric.*|forge.*|neoforge.*|quilt.*)$",
@@ -106,67 +106,6 @@ public sealed class CatalogModResolverService
         }
 
         return output;
-    }
-
-    public async Task<PluginCatalogVersionInfo?> FindCompatibleVersionAsync(
-        PluginCatalogFindRequest request,
-        CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-
-        var normalizedSource = (request.Source ?? "auto").Trim().ToLowerInvariant();
-        var rawLoader = ModVersionConstraintEvaluator.NormalizeLoaderName(request.Loader);
-        var loader = string.IsNullOrEmpty(rawLoader) ? null : rawLoader.ToLowerInvariant();
-        var gameVersion = string.IsNullOrWhiteSpace(request.GameVersion) ? null : request.GameVersion.Trim();
-        var projectId = request.ProjectId?.Trim() ?? string.Empty;
-        var projectTitle = string.Empty;
-
-        if (normalizedSource is "auto" or "modrinth")
-        {
-            if (string.IsNullOrEmpty(projectId) || !IsNumericProjectId(projectId))
-            {
-                if (string.IsNullOrEmpty(projectId))
-                {
-                    var query = BuildSearchCandidate(request.ModId, request.Query, request.FileNameHint);
-                    if (!string.IsNullOrEmpty(query))
-                    {
-                        var searched = await _queries.SearchModrinthProjectAsync(query, request.ModId, ct).ConfigureAwait(false);
-                        if (searched != null)
-                        {
-                            projectId = searched.ProjectId;
-                            projectTitle = searched.Title;
-                        }
-                    }
-                }
-
-                if (!string.IsNullOrEmpty(projectId) && !IsNumericProjectId(projectId))
-                {
-                    var match = await _queries.QueryModrinthCompatibleVersionAsync(projectId, projectTitle, gameVersion, loader, ct).ConfigureAwait(false);
-                    if (match != null)
-                        return match;
-                }
-            }
-        }
-
-        if (normalizedSource is "auto" or "curseforge")
-        {
-            var cfId = IsNumericProjectId(request.ProjectId) ? request.ProjectId!.Trim() : null;
-            if (string.IsNullOrEmpty(cfId))
-            {
-                var query = BuildSearchCandidate(request.ModId, request.Query, request.FileNameHint);
-                if (!string.IsNullOrEmpty(query))
-                    cfId = await _queries.SearchCurseForgeProjectIdAsync(query, request.ModId, ct).ConfigureAwait(false);
-            }
-
-            if (!string.IsNullOrEmpty(cfId))
-            {
-                var cfMatch = await _queries.QueryCurseForgeCompatibleVersionAsync(cfId, gameVersion, loader, ct).ConfigureAwait(false);
-                if (cfMatch != null)
-                    return cfMatch;
-            }
-        }
-
-        return null;
     }
 
     public async Task<PluginCatalogInstallResult> InstallResolvedModAsync(
@@ -319,10 +258,10 @@ public sealed class CatalogModResolverService
             }
         }
 
-        var query = BuildSearchCandidate(entry.Meta?.ModId, entry.Meta?.Name, entry.FileName);
-        if (!string.IsNullOrEmpty(query))
+        foreach (var query in BuildSearchQueries(entry.Meta?.ModId, entry.Meta?.Name, entry.FileName))
         {
-            var searched = await _queries.SearchModrinthProjectAsync(query, entry.Meta?.ModId, ct).ConfigureAwait(false);
+            var hits = await _queries.SearchModrinthProjectsAsync(query, entry.Meta?.ModId, null, ct).ConfigureAwait(false);
+            var searched = hits.FirstOrDefault();
             if (searched != null)
             {
                 return new PluginCatalogIdentifyResult
@@ -401,21 +340,6 @@ public sealed class CatalogModResolverService
             VersionNumber = hit.VersionNumber,
             ModId = entry.Meta?.ModId
         };
-    }
-
-    private static string BuildSearchCandidate(string? modId, string? query, string? fileName)
-    {
-        if (!string.IsNullOrWhiteSpace(modId))
-            return modId.Trim();
-        if (!string.IsNullOrWhiteSpace(query))
-            return query.Trim();
-        if (string.IsNullOrWhiteSpace(fileName))
-            return string.Empty;
-
-        var clean = StripDisabledSuffix(Path.GetFileName(fileName));
-        if (clean.EndsWith(".jar", StringComparison.OrdinalIgnoreCase))
-            clean = clean[..^4];
-        return FileNameVersionSuffixRegex.Replace(clean, string.Empty).Replace('-', ' ').Replace('_', ' ').Trim();
     }
 
     private static string? SanitizeJarFileName(string? rawName)

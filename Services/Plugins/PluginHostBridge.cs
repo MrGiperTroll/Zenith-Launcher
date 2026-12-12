@@ -25,6 +25,7 @@ public sealed class PluginHostBridge : IPluginHost
     private readonly IAccountService _accountService;
     private readonly PluginHostInstanceOperations _instanceOps;
     private readonly Action<string>? _showToast;
+    private readonly Action<string, string?>? _showToastWithTone;
     private readonly Action<string, string>? _showDialog;
     private readonly Action<string>? _copyToClipboard;
     private readonly Action<string, string, JsonElement>? _onConfigUpdated;
@@ -61,11 +62,13 @@ public sealed class PluginHostBridge : IPluginHost
         Action<string>? onInstanceMutated = null,
         Func<string, bool>? openFile = null,
         ICatalogHttpClient? catalogHttpClient = null,
-        JavaInventoryService? javaInventory = null)
+        JavaInventoryService? javaInventory = null,
+        Action<string, string?>? showToastWithTone = null)
     {
         _instanceService = instanceService ?? throw new ArgumentNullException(nameof(instanceService));
         _accountService = accountService ?? throw new ArgumentNullException(nameof(accountService));
         _showToast = showToast;
+        _showToastWithTone = showToastWithTone;
         _showDialog = showDialog;
         _copyToClipboard = copyToClipboard;
         _onConfigUpdated = onConfigUpdated;
@@ -265,10 +268,20 @@ public sealed class PluginHostBridge : IPluginHost
             ?? all.FirstOrDefault(a => string.Equals(a.Username, query, StringComparison.OrdinalIgnoreCase));
     }
 
-    public void ShowToast(string message)
+    public void ShowToast(string message) => ShowToast(message, null);
+
+    public void ShowToast(string message, string? tone)
     {
-        if (!string.IsNullOrWhiteSpace(message))
-            PluginUiDispatch.Run(() => _showToast?.Invoke(message));
+        if (string.IsNullOrWhiteSpace(message))
+            return;
+
+        PluginUiDispatch.Run(() =>
+        {
+            if (_showToastWithTone != null)
+                _showToastWithTone.Invoke(message, tone);
+            else
+                _showToast?.Invoke(message);
+        });
     }
 
     public void ShowDialog(string title, string message)

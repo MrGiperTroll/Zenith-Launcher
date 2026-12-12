@@ -30,6 +30,8 @@ public sealed class PluginCatalogFindRequest
     public string? GameVersion { get; init; }
     public string? Loader { get; init; }
     public string? FileNameHint { get; init; }
+    public string? RequesterFilePath { get; init; }
+    public string? VersionRange { get; init; }
 }
 
 public sealed class PluginCatalogVersionInfo

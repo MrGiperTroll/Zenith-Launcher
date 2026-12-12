@@ -119,6 +119,7 @@ internal sealed class PluginScopedHost : IPluginHost
     }
 
     public void ShowToast(string message) => _inner.ShowToast(message);
+    public void ShowToast(string message, string? tone) => _inner.ShowToast(message, tone);
     public void ShowDialog(string title, string message) => _inner.ShowDialog(title, message);
     public void CopyTextToClipboard(string text) => _inner.CopyTextToClipboard(text);
     public void LogInfo(string pluginId, string message) => _inner.LogInfo(_pluginId, message);

@@ -128,8 +128,25 @@ internal static class JsUiAndEventsApi
         uiObj.Set("showToast", new ClrFunction(engine, "showToast", (_, args) =>
         {
             var arg0 = JsPluginInstance.ArgAt(args, 0);
-            var msg = JsPluginInstance.IsNullOrUndef(arg0) ? string.Empty : arg0.ToString();
-            ctx.Host.ShowToast(msg);
+            var arg1 = JsPluginInstance.ArgAt(args, 1);
+            if (arg0 is ObjectInstance obj)
+            {
+                var msg = JsPluginInstance.ReadJsString(obj.Get("message"))
+                    ?? JsPluginInstance.ReadJsString(obj.Get("text"))
+                    ?? string.Empty;
+                var tone = JsPluginInstance.ReadJsString(obj.Get("tone"))
+                    ?? JsPluginInstance.ReadJsString(obj.Get("kind"))
+                    ?? JsPluginInstance.ReadJsString(obj.Get("type"));
+                if (string.IsNullOrWhiteSpace(tone) && obj.Get("isError").IsBoolean() && obj.Get("isError").AsBoolean())
+                    tone = "error";
+                ctx.Host.ShowToast(msg, tone);
+            }
+            else
+            {
+                var msg = JsPluginInstance.IsNullOrUndef(arg0) ? string.Empty : arg0.ToString();
+                var tone = JsPluginInstance.ReadJsString(arg1);
+                ctx.Host.ShowToast(msg, tone);
+            }
             return JsValue.Undefined;
         }));
         uiObj.Set("showDialog", new ClrFunction(engine, "showDialog", (_, args) =>

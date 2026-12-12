@@ -1,9 +1,9 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.0.2",
+  version: "2.1.0",
   author: "Zenith Team",
-  description: "Diagnoses Minecraft crashes in an interactive modal with modpack compatibility audits and guided auto-fixes.",
+  description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network"]
 };
 
@@ -66,15 +66,15 @@ const I18N = {
     status_mod_loading_open: "Mod loading error in open game",
     status_mod_loading_error: "Mod loading error",
     badge_no_errors: "No fatal pattern matched",
-    card_causes: "Detected Causes & Fixes",
-    card_applied: "Applied Changes",
-    card_evidence: "Key Log Lines",
-    no_causes_desc: "No specific crash pattern was found in recent logs.",
+    card_causes: "Detected causes & fixes",
+    card_applied: "Changes made",
+    card_evidence: "Log details",
+    no_causes_desc: "No known failure signatures appeared in recent logs. Review the details below or open the full report.",
     kv_profile: "Profile",
-    kv_mods: "Mods Audit",
+    kv_mods: "Mods",
     kv_mods_summary: "{0} compatible, {1} incompatible of {2}",
-    kv_target_detected: "Detected Modpack Target",
-    label_java_picker: "Installed Java Runtimes",
+    kv_target_detected: "Detected target",
+    label_java_picker: "Installed Java runtimes",
     fix_apply_java: "Apply selected Java",
     fix_download_java: "Download Java {0} (Adoptium)",
     fix_ram: "Increase RAM to {0} MB",
@@ -90,11 +90,14 @@ const I18N = {
     fix_remove_jvm_flag: "Remove {0}",
     fix_clear_jvm_args: "Clear profile JVM arguments",
     fix_backup_config: "Reset broken config ({0})",
+    err_no_compatible_title: "Could not find a compatible build for {0}",
+    err_no_compatible_body: "Modrinth and CurseForge do not have a matching archive for {1} {2}. Disable the dependent mod here or place the library manually in the mods folder.",
+    err_action_failed_title: "Could not complete fix",
     preview_title: "Update Plan for {0} {1}",
-    preview_summary: "{0} mod(s) have compatible versions ready; {1} without a compatible build will be safely disabled.",
+    preview_summary: "{0} mod(s) have compatible builds ready; {1} without an update will be safely disabled.",
     preview_none: "No compatible updates or changes remain.",
-    step_identifying: "Identifying {0}...",
-    step_searching: "Searching compatible version for {0}...",
+    step_identifying: "Checking {0}...",
+    step_searching: "Searching Modrinth & CurseForge for {0}...",
     step_installing: "Installing {0}...",
     step_checking_item: "Checking {0} ({1}/{2})...",
     step_updating_item: "Updating {0} ({1}/{2})...",
@@ -107,11 +110,11 @@ const I18N = {
     toast_applied_java: "Set custom Java for {0} ({1}).",
     toast_downloaded_java: "Downloaded Java {0} ({1}). Click Apply selected Java to use it.",
     toast_fix_jvm: "Updated JVM arguments for {0}.",
-    toast_fix_mod_off: "Disabled mod {0}.",
-    toast_fix_mod_on: "Re-enabled mod {0}.",
+    toast_fix_mod_off: "Disabled {0}.",
+    toast_fix_mod_on: "Re-enabled {0}.",
     toast_reinstalled_mod: "Installed {0} (previous file backed up).",
-    toast_no_compatible_mod: "No compatible release found for {0} ({1} {2}). You can disable it instead.",
-    toast_installed_dep: "Installed required dependency {0}.",
+    toast_no_compatible_mod: "No compatible release found for {0} ({1} {2}).",
+    toast_installed_dep: "Installed {0}.",
     toast_switched_profile: "Switched {0} to {1} {2}.",
     toast_bulk_done: "Updated {0} mod(s) and disabled {1} incompatible mod(s).",
     toast_fix_config: "Moved broken config to {0}.",
@@ -119,32 +122,32 @@ const I18N = {
     toast_copied: "Diagnostic summary copied.",
     toast_no_crash_file: "No crash report or log file found inside this profile.",
     no_profile: "Select a profile first.",
-    applied_note: "Applied",
+    applied_note: "Done",
 
     r_modpack_mismatch_t: "Modpack built for {3} ({1} of {2} mods incompatible with {0})",
-    r_modpack_mismatch_d: "Your profile targets {0}, while most enabled mods require {3}. Switch the profile version or update the mods to match.",
+    r_modpack_mismatch_d: "Your profile is set to {0}, while most enabled mods target {3}. Switch the profile settings or update the mods to match.",
     r_mod_loader_t: "Wrong loader in {0} (targets {1}, profile uses {2})",
-    r_mod_loader_d: "Mod '{0}' is built for {1} and cannot run under {2}.",
+    r_mod_loader_d: "'{0}' is built for {1} and cannot load on {2}. Install a {2} version or disable the mod.",
     r_mod_version_t: "Incompatible Minecraft version in {0} (requires {1}, profile has {2})",
-    r_mod_version_d: "Mod '{0}' does not support Minecraft {2}. Reinstall a matching build or disable the mod.",
+    r_mod_version_d: "'{0}' does not support Minecraft {2}. Install a compatible build or disable the mod.",
     r_java_old_t: "Java version is too old (requires Java {0})",
-    r_java_old_d: "A mod or Minecraft build requires Java {0} (class file version {1}), which is newer than the active runtime.",
-    r_java_high_t: "Java version is too new for legacy Forge/mods",
-    r_java_high_d: "Legacy Forge or older mods require Java 8 and fail on modern JDK modules.",
+    r_java_old_d: "Minecraft or a mod requires Java {0} (class file version {1}), which is newer than the active runtime.",
+    r_java_high_t: "Java version is too new for legacy Forge",
+    r_java_high_d: "Legacy Forge builds require Java 8 and fail on newer JDK modules.",
     r_java_openj9_t: "Unsupported OpenJ9 JVM detected",
-    r_java_openj9_d: "Eclipse OpenJ9 is incompatible with Forge/Fabric mixin transformers. Switch to HotSpot / Adoptium Java.",
+    r_java_openj9_d: "Eclipse OpenJ9 breaks Forge and Fabric Mixin transformers. Switch to HotSpot / Adoptium Java.",
     r_java_32bit_t: "32-bit JVM or reserved heap overflow",
-    r_java_32bit_d: "The JVM could not reserve enough heap memory (32-bit Java or excessive -Xmx).",
+    r_java_32bit_d: "Java could not reserve enough heap memory (32-bit JVM or excessive -Xmx limit).",
     r_jvm_flag_t: "Unrecognized JVM flag: {0}",
-    r_jvm_flag_d: "Java rejected custom launch option '{0}' on startup.",
+    r_jvm_flag_d: "Java rejected launch option '{0}' on startup.",
     r_oom_heap_t: "Out of memory (Java Heap Space / GC limit)",
-    r_oom_heap_d: "Allocated RAM ({0} MB) was exhausted during loading or gameplay (system RAM: {1} MB).",
+    r_oom_heap_d: "Allocated RAM ({0} MB) ran out during loading or play (system RAM: {1} MB).",
     r_oom_direct_t: "Direct buffer / native memory exhausted",
-    r_oom_direct_d: "Rendering or chunk mods ran out of native off-heap memory.",
+    r_oom_direct_d: "Rendering or world-gen mods exhausted native off-heap memory.",
     r_mod_conflict_t: "Conflicting mods detected ({0} vs {1})",
-    r_mod_conflict_d: "Installed mods declare an explicit incompatibility or clash with each other.",
+    r_mod_conflict_d: "Installed mods declare an explicit incompatibility with each other.",
     r_mod_missing_t: "Missing or incompatible mod dependency ({0} -> {1})",
-    r_mod_missing_d: "Mod loader cannot satisfy required dependency constraints for installed mods.",
+    r_mod_missing_d: "'{0}' cannot start without required library '{1}'. Install it automatically or disable the mod.",
     r_mod_dup_t: "Duplicate mod installed ({0})",
     r_mod_dup_d: "Multiple files provide the same mod ID in the mods folder.",
     r_mod_config_t: "Corrupted mod config file ({0})",
@@ -159,122 +162,125 @@ const I18N = {
     r_unknown_d: "Game closed with an error without a known signature. Review key log lines below."
   },
   ru: {
-    nav_title: "Доктор крашей",
+    nav_title: "Диагностика сбоя",
     tab_title: "Диагностика",
-    heading_sub: "Разбор причин крашей и автоматическое исправление в один клик.",
-    empty_title: "Крашей пока не зафиксировано",
-    empty_desc: "При аварийном завершении игры плагин проверит краш-репорт, логи, Java и совместимость модов.",
+    heading_sub: "Разбор ошибок запуска и готовые исправления.",
+    empty_title: "Сбоев пока не было",
+    empty_desc: "Если игра остановится с ошибкой, окно покажет причину и поможет всё починить.",
     btn_scan_selected: "Проверить выбранный профиль",
-    btn_scan_this: "Проверить логи снова",
-    btn_open_modal: "Открыть окно диагностики",
-    btn_launch_again: "Перезапустить сборку",
-    btn_copy_summary: "Копировать сводку",
+    btn_scan_this: "Проверить заново",
+    btn_open_modal: "Открыть диагностику",
+    btn_launch_again: "Запустить снова",
+    btn_copy_summary: "Скопировать отчёт",
     btn_open_crash_file: "Открыть краш-репорт",
-    btn_open_crash: "Открыть crash-reports",
-    btn_open_mods: "Открыть моды",
+    btn_open_crash: "Папка crash-reports",
+    btn_open_mods: "Папка mods",
     btn_open_settings: "Настройки профиля",
-    btn_open_logs: "Открыть логи",
-    btn_open_config: "Открыть config",
+    btn_open_logs: "Логи",
+    btn_open_config: "Папка config",
     btn_close: "Закрыть",
     btn_cancel: "Отмена",
     badge_exit: "Код выхода: {0}",
-    status_mod_loading_open: "Ошибка загрузки модов в запущенной игре",
+    status_mod_loading_open: "Игра остановилась на экране ошибки модов",
     status_mod_loading_error: "Ошибка загрузки модов",
-    badge_no_errors: "Критических сигнатур не найдено",
-    card_causes: "Причины и варианты исправления",
-    card_applied: "Выполненные действия",
-    card_evidence: "Ключевые строки из лога",
-    no_causes_desc: "В последних логах не обнаружено известных ошибок запуска.",
-    kv_profile: "Профиль",
-    kv_mods: "Проверка модов",
-    kv_mods_summary: "совместимо: {0}, не подходят: {1} из {2}",
-    kv_target_detected: "Версия сборки по модам",
-    label_java_picker: "Найденные версии Java",
-    fix_apply_java: "Применить выбранную Java",
-    fix_download_java: "Скачать Java {0} (Adoptium)",
-    fix_ram: "Увеличить RAM до {0} МБ",
-    fix_ram_high: "Задать RAM {0} МБ",
-    fix_reset_java: "Переключить на рекомендованную Java",
+    badge_no_errors: "Явных ошибок не найдено",
+    card_causes: "Что пошло не так",
+    card_applied: "Что уже сделано",
+    card_evidence: "Детали из лога",
+    no_causes_desc: "Знакомые ошибки в последних логах не встретились. Загляните в детали лога или откройте полный отчёт.",
+    kv_profile: "Сборка",
+    kv_mods: "Моды",
+    kv_mods_summary: "{0} работают, с ошибками — {1} из {2}",
+    kv_target_detected: "Версия по модам",
+    label_java_picker: "Установленные Java",
+    fix_apply_java: "Использовать выбранную Java",
+    fix_download_java: "Скачать Java {0}",
+    fix_ram: "Выделить {0} МБ RAM",
+    fix_ram_high: "Задать {0} МБ RAM",
+    fix_reset_java: "Включить рекомендованную Java",
     fix_disable_mod: "Отключить {0}",
-    fix_enable_mod: "Включить обратно {0}",
-    fix_reinstall_mod: "Найти и переустановить под {0} {1}",
+    fix_enable_mod: "Включить {0}",
+    fix_reinstall_mod: "Подобрать версию для {0} {1}",
     fix_install_dep: "Установить {0}",
-    fix_switch_profile: "Переключить профиль на {0} {1}",
-    fix_bulk_update: "Массово обновить моды под {0} {1}",
+    fix_switch_profile: "Переключить сборку на {0} {1}",
+    fix_bulk_update: "Обновить моды под {0} {1}",
     fix_bulk_confirm: "Обновить {0} мод(ов) и отключить {1}",
-    fix_remove_jvm_flag: "Удалить флаг {0}",
-    fix_clear_jvm_args: "Очистить JVM-аргументы профиля",
-    fix_backup_config: "Сбросить битый конфиг ({0})",
+    fix_remove_jvm_flag: "Убрать {0}",
+    fix_clear_jvm_args: "Сбросить JVM-аргументы",
+    fix_backup_config: "Сбросить конфиг {0}",
+    err_no_compatible_title: "Не удалось найти подходящую версию «{0}»",
+    err_no_compatible_body: "На Modrinth и CurseForge нет совместимого файла под {1} {2}. Отключите зависимый мод кнопкой выше или добавьте нужный архив вручную в папку mods.",
+    err_action_failed_title: "Не получилось применить исправление",
     preview_title: "План обновления под {0} {1}",
-    preview_summary: "Найдены совместимые версии для {0} мод(ов); {1} без обновления будут безопасно отключены.",
-    preview_none: "Обновлять или отключать больше нечего.",
-    step_identifying: "Определяем {0}...",
-    step_searching: "Ищем совместимую версию для {0}...",
+    preview_summary: "Для {0} мод(ов) нашлись совместимые версии; {1} без обновления будут отключены.",
+    preview_none: "Все совместимые обновления уже установлены.",
+    step_identifying: "Проверяем файл {0}...",
+    step_searching: "Ищем {0} на Modrinth и CurseForge...",
     step_installing: "Устанавливаем {0}...",
-    step_checking_item: "Проверяем {0} ({1}/{2})...",
-    step_updating_item: "Обновляем {0} ({1}/{2})...",
-    step_disabling_item: "Отключаем {0} ({1}/{2})...",
-    step_downloading_java: "Скачиваем Java {0} (Adoptium)...",
+    step_checking_item: "Проверяем {0} ({1} из {2})...",
+    step_updating_item: "Обновляем {0} ({1} из {2})...",
+    step_disabling_item: "Отключаем {0} ({1} из {2})...",
+    step_downloading_java: "Скачиваем Java {0}...",
     toast_crash_found: "{0}: {1}",
-    toast_scanned_clean: "Проверено ({0}): ошибок запуска не найдено.",
-    toast_fix_ram: "Лимит RAM для {1} обновлён до {0} МБ.",
-    toast_fix_java: "Для {0} выбрана рекомендованная Java.",
-    toast_applied_java: "Выбранная Java применена для {0} ({1}).",
-    toast_downloaded_java: "Java {0} скачана ({1}). Нажмите «Применить выбранную Java», чтобы использовать её.",
-    toast_fix_jvm: "JVM-аргументы профиля {0} обновлены.",
+    toast_scanned_clean: "{0}: ошибок запуска не найдено.",
+    toast_fix_ram: "Память для {1} увеличена до {0} МБ.",
+    toast_fix_java: "Включена рекомендованная Java.",
+    toast_applied_java: "Для {0} назначена выбранная Java.",
+    toast_downloaded_java: "Java {0} скачана. Нажмите «Использовать выбранную Java».",
+    toast_fix_jvm: "Параметры запуска обновлены.",
     toast_fix_mod_off: "Мод {0} отключён.",
     toast_fix_mod_on: "Мод {0} снова включён.",
-    toast_reinstalled_mod: "Установлен {0} (старый файл сохранён в бэкап).",
-    toast_no_compatible_mod: "Подходящая версия для {0} ({1} {2}) не найдена. Мод можно отключить.",
-    toast_installed_dep: "Установлена обязательная зависимость {0}.",
-    toast_switched_profile: "Профиль {0} переключён на {1} {2}.",
-    toast_bulk_done: "Обновлено модов: {0}, отключено несовместимых: {1}.",
-    toast_fix_config: "Повреждённый конфиг перенесён в {0}.",
-    toast_fix_failed: "Не удалось применить исправление: {0}",
-    toast_copied: "Диагностическая сводка скопирована.",
-    toast_no_crash_file: "Краш-репорт или лог внутри профиля не найден.",
-    no_profile: "Сначала выберите профиль.",
+    toast_reinstalled_mod: "Мод {0} обновлён (прежний файл сохранён в резерв).",
+    toast_no_compatible_mod: "Файл {0} для {1} {2} не найден на Modrinth и CurseForge.",
+    toast_installed_dep: "Библиотека {0} установлена.",
+    toast_switched_profile: "Профиль переключён на {1} {2}.",
+    toast_bulk_done: "Обновлено модов: {0}, отключено: {1}.",
+    toast_fix_config: "Сломанный конфиг перенесён в {0}.",
+    toast_fix_failed: "Не получилось: {0}",
+    toast_copied: "Отчёт скопирован.",
+    toast_no_crash_file: "Файл краш-репорта не найден.",
+    no_profile: "Сначала выберите сборку.",
     applied_note: "Готово",
 
-    r_modpack_mismatch_t: "Профиль настроен на {0}, но {1} из {2} модов собраны под {3}",
-    r_modpack_mismatch_d: "Большинство модов рассчитаны на {3}, поэтому сборка не может запуститься на {0}. Переключите версию профиля или обновите моды.",
-    r_mod_loader_t: "Другой загрузчик у {0} (мод для {1}, в профиле {2})",
-    r_mod_loader_d: "Мод «{0}» предназначен для {1} и не работает на {2}.",
-    r_mod_version_t: "Неподходящая версия Minecraft у {0} (нужна {1}, в профиле {2})",
-    r_mod_version_d: "Мод «{0}» не поддерживает Minecraft {2}. Переустановите подходящую версию или отключите мод.",
-    r_java_old_t: "Устаревшая версия Java (требуется Java {0})",
-    r_java_old_d: "Игра или мод скомпилированы под Java {0} (class version {1}) и не могут запуститься на текущей Java.",
-    r_java_high_t: "Слишком новая версия Java для старого Forge",
-    r_java_high_d: "Старые версии Forge/модов требуют Java 8 и падают на современных модулях JDK.",
-    r_java_openj9_t: "Обнаружена неподдерживаемая JVM OpenJ9",
-    r_java_openj9_d: "OpenJ9 несовместим с Mixin/Forge. Используйте стандартную HotSpot / Adoptium Java.",
-    r_java_32bit_t: "32-битная Java или превышен резерв памяти",
-    r_java_32bit_d: "JVM не смогла выделить запрошенную кучу (используется 32-битная Java или слишком большой -Xmx).",
-    r_jvm_flag_t: "Неизвестный JVM-аргумент: {0}",
-    r_jvm_flag_d: "Java отклонила пользовательский флаг запуска '{0}'.",
-    r_oom_heap_t: "Нехватка памяти (OutOfMemoryError / GC)",
-    r_oom_heap_d: "Выделенной памяти ({0} МБ) не хватило при загрузке или игре (всего в системе: {1} МБ).",
-    r_oom_direct_t: "Исчерпана нативная Direct-память",
-    r_oom_direct_d: "Моды рендеринга или чанков исчерпали внекучевую память буферов.",
-    r_mod_conflict_t: "Конфликт модов ({0} и {1})",
-    r_mod_conflict_d: "Установленные моды несовместимы друг с другом.",
-    r_mod_missing_t: "Отсутствует или не подходит зависимость ({0} -> {1})",
-    r_mod_missing_d: "Загрузчик модов не смог разрешить обязательные зависимости.",
-    r_mod_dup_t: "Обнаружен дубликат мода ({0})",
-    r_mod_dup_d: "В папке mods найдено несколько файлов с одним и тем же Mod ID.",
-    r_mod_config_t: "Повреждён файл конфигурации ({0})",
-    r_mod_config_d: "Ошибка разбора конфига '{0}' парсером NightConfig или загрузчиком.",
-    r_mod_mixin_t: "Сбой мода или инъекции Mixin ({0})",
-    r_mod_mixin_d: "Во время инициализации или трансформации байткода произошёл сбой внутри мода.",
-    r_optifine_t: "OptiFine несовместим со сборкой",
-    r_optifine_d: "OptiFine конфликтует с NeoForge, рядом версий Forge или с модами Sodium / Iris.",
-    r_gl_driver_t: "Сбой OpenGL, драйвера GPU или оверлея",
-    r_gl_driver_d: "Не удалось создать контекст OpenGL или произошёл нативный сбой драйвера / оверлея.",
-    r_unknown_t: "Нештатное завершение игры (код {0})",
-    r_unknown_d: "Игра завершилась с ошибкой без известной сигнатуры. Проверьте ключевые строки лога ниже."
+    r_modpack_mismatch_t: "Моды собраны под {3}, а профиль — {0}",
+    r_modpack_mismatch_d: "{1} из {2} модов не рассчитаны на {0}. Переключите параметры профиля на {3} или обновите моды.",
+    r_mod_loader_t: "«{0}» сделан для {1}, а профиль на {2}",
+    r_mod_loader_d: "Этот мод написан для {1} и на {2} не запустится. Подберите версию под {2} или отключите его.",
+    r_mod_version_t: "«{0}» рассчитан на Minecraft {1}, а не {2}",
+    r_mod_version_d: "Версия мода «{0}» не подходит для Minecraft {2}. Скачайте подходящую сборку или отключите мод.",
+    r_java_old_t: "Нужна более новая Java (версия {0})",
+    r_java_old_d: "Игра или один из модов требуют Java {0} (class {1}). Переключите версию Java в списке ниже.",
+    r_java_high_t: "Нужна Java 8 для старого Forge",
+    r_java_high_d: "Эта версия Forge и старые моды работают только на Java 8.",
+    r_java_openj9_t: "Выбрана неподходящая JVM OpenJ9",
+    r_java_openj9_d: "OpenJ9 ломает загрузчик модов. Переключите профиль на стандартную HotSpot / Adoptium Java.",
+    r_java_32bit_t: "Не удалось зарезервировать память Java",
+    r_java_32bit_d: "Используется 32-битная Java или выставлен слишком высокий лимит -Xmx.",
+    r_jvm_flag_t: "Java не понимает флаг {0}",
+    r_jvm_flag_d: "Параметр запуска «{0}» мешает старту игры и был отклонён.",
+    r_oom_heap_t: "Не хватило оперативной памяти",
+    r_oom_heap_d: "Выделенные {0} МБ RAM закончились (всего в ПК: {1} МБ). Увеличьте лимит памяти.",
+    r_oom_direct_t: "Закончилась видеопамять / Direct-буферы",
+    r_oom_direct_d: "Шейдерам или модам прорисовки не хватило нативной памяти. Увеличьте лимит RAM или отключите тяжёлый рендер-мод.",
+    r_mod_conflict_t: "«{0}» несовместим с «{1}»",
+    r_mod_conflict_d: "Эти два мода конфликтуют между собой — один нужно отключить.",
+    r_mod_missing_t: "Для «{0}» нужна библиотека {1}",
+    r_mod_missing_d: "Без мода «{1}» «{0}» не сможет загрузиться. Установите его сейчас или временно отключите «{0}».",
+    r_mod_dup_t: "Установлено две копии мода {0}",
+    r_mod_dup_d: "В папке mods лежат два файла с одним идентификатором. Оставьте только одну версию.",
+    r_mod_config_t: "Повреждён файл настроек {0}",
+    r_mod_config_d: "Игре не удалось прочитать «{0}». Сбросьте файл настроек (старая копия сохранится).",
+    r_mod_mixin_t: "Ошибка внутри мода «{0}»",
+    r_mod_mixin_d: "Произошёл сбой при загрузке кода или инъекции Mixin.",
+    r_optifine_t: "OptiFine конфликтует со сборкой",
+    r_optifine_d: "OptiFine не работает вместе с текущим загрузчиком или модами Sodium / Iris.",
+    r_gl_driver_t: "Ошибка OpenGL или видеодрайвера",
+    r_gl_driver_d: "Не удалось создать окно OpenGL или сработал конфликт оверлея (RivaTuner, драйвер GPU).",
+    r_unknown_t: "Неизвестный сбой при запуске (код {0})",
+    r_unknown_d: "Конкретная причина автоматически не определилась. Проверьте детали лога ниже или откройте полный отчёт."
   },
   uk: {
-    nav_title: "Доктор крашів",
+    nav_title: "Діагностика збою",
     tab_title: "Діагностика",
     heading_sub: "Розбір причин крашів і автовиправлення в один клік.",
     empty_title: "Крашів ще не зафіксовано",
@@ -293,16 +299,16 @@ const I18N = {
     btn_close: "Закрити",
     btn_cancel: "Скасувати",
     badge_exit: "Код виходу: {0}",
-    status_mod_loading_open: "Помилка завантаження модів у запущеній грі",
+    status_mod_loading_open: "Гра зупинилася на екрані помилки модів",
     status_mod_loading_error: "Помилка завантаження модів",
-    badge_no_errors: "Критичних сигнатур не знайдено",
-    card_causes: "Причини та варіанти виправлення",
-    card_applied: "Виконані дії",
-    card_evidence: "Ключові рядки журналу",
-    no_causes_desc: "В останніх журналах не знайдено відомих помилок запуску.",
-    kv_profile: "Профіль",
-    kv_mods: "Перевірка модів",
-    kv_mods_summary: "сумісних: {0}, несумісних: {1} з {2}",
+    badge_no_errors: "Явних помилок не знайдено",
+    card_causes: "Що пішло не так",
+    card_applied: "Що вже змінено",
+    card_evidence: "Деталі журналу",
+    no_causes_desc: "Знайомих помилок в останніх журналах не виявлено.",
+    kv_profile: "Збірка",
+    kv_mods: "Моди",
+    kv_mods_summary: "{0} сумісних, з помилками — {1} з {2}",
     kv_target_detected: "Виявлена версія збірки",
     label_java_picker: "Знайдені версії Java",
     fix_apply_java: "Застосувати вибрану Java",
@@ -319,7 +325,10 @@ const I18N = {
     fix_bulk_confirm: "Оновити {0} мод(ів) і вимкнути {1}",
     fix_remove_jvm_flag: "Видалити прапорець {0}",
     fix_clear_jvm_args: "Очистити JVM-аргументи профілю",
-    fix_backup_config: "Скинути пошкоджений конфіг ({0})",
+    fix_backup_config: "Скинути конфіг {0}",
+    err_no_compatible_title: "Не вдалося знайти сумісну версію «{0}»",
+    err_no_compatible_body: "На Modrinth і CurseForge немає файлу для {1} {2}. Вимкніть залежний мод кнопкою вище або додайте архів вручну в теку mods.",
+    err_action_failed_title: "Не вдалося застосувати виправлення",
     preview_title: "План оновлення для {0} {1}",
     preview_summary: "Для {0} мод(ів) знайдено сумісні версії; {1} без оновлення буде безпечно вимкнено.",
     preview_none: "Оновлювати чи вимикати більше нічого.",
@@ -373,8 +382,8 @@ const I18N = {
     r_oom_direct_d: "Моди рендерингу або чанків вичерпали позакучову пам'ять.",
     r_mod_conflict_t: "Конфлікт модів ({0} і {1})",
     r_mod_conflict_d: "Встановлені моди несумісні один з одним.",
-    r_mod_missing_t: "Відсутня або несумісна залежність ({0} -> {1})",
-    r_mod_missing_d: "Завантажувач модів не зміг розв'язати обов'язкові залежності.",
+    r_mod_missing_t: "Для «{0}» потрібна бібліотека {1}",
+    r_mod_missing_d: "Без «{1}» мод «{0}» не запуститься. Встановіть її зараз або тимчасово вимкніть «{0}».",
     r_mod_dup_t: "Виявлено дублікат мода ({0})",
     r_mod_dup_d: "У папці mods знайдено кілька файлів із тим самим Mod ID.",
     r_mod_config_t: "Пошкоджено файл конфігурації ({0})",
@@ -435,6 +444,9 @@ const I18N = {
     fix_remove_jvm_flag: "Flag {0} entfernen",
     fix_clear_jvm_args: "Profil-JVM-Argumente leeren",
     fix_backup_config: "Defekte Config zurücksetzen ({0})",
+    err_no_compatible_title: "Keine passende Version für {0} gefunden",
+    err_no_compatible_body: "Weder Modrinth noch CurseForge bietet eine Datei für {1} {2}. Deaktiviere die abhängige Mod oder lege die Datei manuell in den mods-Ordner.",
+    err_action_failed_title: "Reparatur fehlgeschlagen",
     preview_title: "Update-Vorschau für {0} {1}",
     preview_summary: "{0} Mod(s) haben passende Versionen; {1} ohne Update werden sicher deaktiviert.",
     preview_none: "Keine passenden Updates verfügbar.",
@@ -488,8 +500,8 @@ const I18N = {
     r_oom_direct_d: "Rendering-Mods haben den nativen Off-Heap-Speicher erschöpft.",
     r_mod_conflict_t: "Mod-Konflikt erkannt ({0} vs. {1})",
     r_mod_conflict_d: "Zwei installierte Mods sind miteinander inkompatibel.",
-    r_mod_missing_t: "Fehlende oder falsche Abhängigkeit ({0} -> {1})",
-    r_mod_missing_d: "Der Mod-Loader konnte erforderliche Abhängigkeiten nicht auflösen.",
+    r_mod_missing_t: "'{0}' benötigt {1}",
+    r_mod_missing_d: "'{0}' kann ohne '{1}' nicht starten. Jetzt automatisch installieren oder Mod vorübergehend deaktivieren.",
     r_mod_dup_t: "Doppelter Mod installiert ({0})",
     r_mod_dup_d: "Mehrere Dateien stellen dieselbe Mod-ID im mods-Ordner bereit.",
     r_mod_config_t: "Beschädigte Konfigurationsdatei ({0})",
@@ -550,6 +562,9 @@ const I18N = {
     fix_remove_jvm_flag: "Supprimer {0}",
     fix_clear_jvm_args: "Effacer les arguments JVM",
     fix_backup_config: "Réinitialiser la config ({0})",
+    err_no_compatible_title: "Version compatible introuvable pour {0}",
+    err_no_compatible_body: "Aucune archive compatible sur Modrinth ou CurseForge pour {1} {2}. Désactivez le mod dépendant ci-dessus ou ajoutez le fichier manuellement.",
+    err_action_failed_title: "Le correctif a échoué",
     preview_title: "Plan de mise à jour pour {0} {1}",
     preview_summary: "{0} mod(s) ont une version compatible ; {1} sans version compatible seront désactivés.",
     preview_none: "Aucune mise à jour restante.",
@@ -603,8 +618,8 @@ const I18N = {
     r_oom_direct_d: "Les mods graphiques ont saturé la mémoire native.",
     r_mod_conflict_t: "Conflit de mods ({0} vs {1})",
     r_mod_conflict_d: "Des mods installés sont incompatibles entre eux.",
-    r_mod_missing_t: "Dépendance manquante ou incompatible ({0} -> {1})",
-    r_mod_missing_d: "Le chargeur de mods n'a pas pu résoudre les dépendances.",
+    r_mod_missing_t: "'{0}' requiert {1}",
+    r_mod_missing_d: "'{0}' ne peut pas démarrer sans '{1}'. Installez-le maintenant ou désactivez temporairement ce mod.",
     r_mod_dup_t: "Mod en double détecté ({0})",
     r_mod_dup_d: "Plusieurs fichiers déclarent le même ID de mod.",
     r_mod_config_t: "Fichier de configuration corrompu ({0})",
@@ -665,6 +680,9 @@ const I18N = {
     fix_remove_jvm_flag: "{0} bayrağını kaldır",
     fix_clear_jvm_args: "Profil JVM argümanlarını temizle",
     fix_backup_config: "Bozuk yapılandırmayı sıfırla ({0})",
+    err_no_compatible_title: "{0} için uyumlu sürüm bulunamadı",
+    err_no_compatible_body: "Modrinth ve CurseForge üzerinde {1} {2} için uyumlu dosya yok. Bağlı modu kapatın veya dosyayı mods klasörüne ekleyin.",
+    err_action_failed_title: "Düzeltme uygulanamadı",
     preview_title: "{0} {1} için Güncelleme Planı",
     preview_summary: "{0} mod için uyumlu sürüm bulundu; uyumlu sürümü olmayan {1} mod devre dışı bırakılacak.",
     preview_none: "Uygulanacak güncelleme bulunamadı.",
@@ -718,8 +736,8 @@ const I18N = {
     r_oom_direct_d: "Görselleştirme modları yerel bellek sınırına ulaştı.",
     r_mod_conflict_t: "Çakışan modlar ({0} ve {1})",
     r_mod_conflict_d: "Yüklü modlar birbirleriyle uyumsuzdur.",
-    r_mod_missing_t: "Eksik veya uyumsuz bağımlılık ({0} -> {1})",
-    r_mod_missing_d: "Mod yükleyici zorunlu bağımlılıkları çözümleyemedi.",
+    r_mod_missing_t: "'{0}' için {1} gerekli",
+    r_mod_missing_d: "'{0}' modu '{1}' olmadan başlayamaz. Şimdi otomatik kurun veya modu geçici olarak kapatın.",
     r_mod_dup_t: "Yinelenen mod algılandı ({0})",
     r_mod_dup_d: "mods klasöründe aynı Mod ID'ye sahip birden fazla dosya var.",
     r_mod_config_t: "Bozuk yapılandırma dosyası ({0})",
@@ -887,12 +905,16 @@ export function register(api) {
     return found;
   }
 
-  function isNoisyWarningLine(line) {
+  function isNoisyWarningLine(line, rawLine) {
+    if (/^\[DEBUG\]/i.test(line)) return true;
     if (/RealmsAvailability|RealmsDataFetcher|realmsclient|com\.mojang\.realms/i.test(line)) return true;
     if (/Win32_PerfRawData_PerfOS_PagingFile|oshi\.util\.platform\.windows|Failed to access Pdh/i.test(line)) return true;
     if (/patreon:\s*Read timed out|SocketTimeoutException|UpdateChecker|version check/i.test(line)) return true;
     if (/Cowardly refusing to send event\s+.+\s+to a broken mod state/i.test(line)) return true;
     if (/is missing mods\.toml file/i.test(line)) return true;
+    if (/(?:\[[^\]]*\/INFO\]|level="INFO")/i.test(rawLine || line)) {
+      return !/Crash report saved|Saved crash report|Incompatible mods found|Stopping!|Minecraft has crashed|FATAL/i.test(line);
+    }
     if (/\[[^\]]*\/WARN\]/i.test(line)) {
       return !/FATAL|OutOfMemoryError|UnsupportedClassVersionError|ModLoadingException|ModResolutionException|MixinApplyError|Incompatible mods found/i.test(line);
     }
@@ -924,7 +946,7 @@ export function register(api) {
         suppressStack = false;
       }
 
-      if (isNoisyWarningLine(line)) {
+      if (isNoisyWarningLine(line, rawLine)) {
         suppressStack = true;
         continue;
       }
@@ -934,12 +956,13 @@ export function register(api) {
       }
 
       suppressStack = false;
-      if (/FATAL|CRITICAL|\[[^\]]*\/ERROR\]|level="FATAL"|Error:|Exception|Caused by:|Missing or unsupported mandatory dependencies:|Missing|Incompatible|Mixin|OutOfMemoryError|UnsupportedClassVersionError|ModResolutionException|ModLoadingException|Failure message:|Mod ID:\s*'|Crash report saved to|Saved crash report to|Unrecognized(?: VM)? option|Suspected Mod|GLFW error/i.test(line)) {
+      if (/FATAL|CRITICAL|\[[^\]]*\/ERROR\]|level="FATAL"|Error:|Exception|Caused by:|Missing or unsupported mandatory dependencies:|Missing|Incompatible|MixinApplyError|MixinTransformerError|Critical injection failure|@Mixin|OutOfMemoryError|UnsupportedClassVersionError|ModResolutionException|ModLoadingException|Failure message:|Mod ID:\s*'|Crash report saved to|Saved crash report to|Unrecognized(?: VM)? option|Suspected Mod|GLFW error/i.test(line)) {
         const clipped = line.length > 220 ? line.slice(0, 217) + "..." : line;
-        if (!seen[clipped]) {
-          seen[clipped] = true;
+        const dedupKey = clipped.replace(/^(?:\[[^\]]+\]\s*)+(?::\s*)?/, "").toLowerCase();
+        if (!seen[dedupKey]) {
+          seen[dedupKey] = true;
           hits.push(clipped);
-          if (hits.length >= 12) break;
+          if (hits.length >= 8) break;
         }
       }
     }
@@ -1076,8 +1099,9 @@ export function register(api) {
             : ((issue.expectedMinecraftRanges && issue.expectedMinecraftRanges.length > 0) ? issue.expectedMinecraftRanges.join(" | ") : "Other");
           const expected = isLoader ? inst.loaderType : inst.version;
 
+          const ruleId = (isLoader ? "single_mod_loader:" : "single_mod_ver:") + issue.fileName;
           pushCause({
-            ruleId: (isLoader ? "single_mod_loader:" : "single_mod_ver:") + issue.fileName,
+            ruleId: ruleId,
             titleKey: isLoader ? "r_mod_loader_t" : "r_mod_version_t",
             titleArgs: [modLabel, detected, expected],
             descKey: isLoader ? "r_mod_loader_d" : "r_mod_version_d",
@@ -1085,6 +1109,7 @@ export function register(api) {
             fixes: [
               {
                 id: "reinstall:" + issue.fileName,
+                causeRuleId: ruleId,
                 kind: "reinstall_mod",
                 modFileName: issue.fileName,
                 modId: issue.modId || "",
@@ -1095,6 +1120,7 @@ export function register(api) {
               },
               {
                 id: "disable:" + issue.fileName,
+                causeRuleId: ruleId,
                 kind: "disable_mod",
                 modFileName: issue.fileName,
                 modName: modLabel,
@@ -1111,23 +1137,28 @@ export function register(api) {
           !incompatibleModIds[cleanId(issue.modId)]) {
           const depId = cleanId(issue.requiredModId);
           const modLabel = issue.modName || issue.fileName;
+          const ruleId = "mod_missing_dep:" + issue.fileName + ":" + depId;
           pushCause({
-            ruleId: "mod_missing_dep:" + issue.fileName + ":" + depId,
+            ruleId: ruleId,
             titleKey: "r_mod_missing_t",
             titleArgs: [modLabel, depId],
             descKey: "r_mod_missing_d",
-            descArgs: [],
+            descArgs: [modLabel, depId],
             fixes: [
               {
                 id: "install_dep:" + depId,
+                causeRuleId: ruleId,
                 kind: "install_dependency",
                 depModId: depId,
+                requesterFileName: issue.fileName,
+                versionRange: issue.requiredVersionRange || "",
                 style: "primary",
                 labelKey: "fix_install_dep",
                 labelArgs: [depId]
               },
               {
                 id: "disable:" + issue.fileName,
+                causeRuleId: ruleId,
                 kind: "disable_mod",
                 modFileName: issue.fileName,
                 modName: modLabel,
@@ -1367,20 +1398,32 @@ export function register(api) {
 
         const alreadyAdded = causes.some(c => c.ruleId.indexOf("mod_missing_dep:") === 0 && c.ruleId.endsWith(":" + depId));
         if (!alreadyAdded) {
+          const logRuleId = "mod_missing_dep_log:" + depId;
+          const srcLabel = srcMod ? srcMod.name : (srcId || "mod");
           const fixes = [
-            { id: "install_dep:" + depId, kind: "install_dependency", depModId: depId, style: "primary", labelKey: "fix_install_dep", labelArgs: [depId] }
+            {
+              id: "install_dep:" + depId,
+              causeRuleId: logRuleId,
+              kind: "install_dependency",
+              depModId: depId,
+              requesterFileName: srcMod ? srcMod.fileName : "",
+              versionRange: "",
+              style: "primary",
+              labelKey: "fix_install_dep",
+              labelArgs: [depId]
+            }
           ];
           if (srcMod) {
-            fixes.push({ id: "disable:" + srcMod.fileName, kind: "disable_mod", modFileName: srcMod.fileName, modName: srcMod.name, style: "sub", labelKey: "fix_disable_mod", labelArgs: [srcMod.name] });
+            fixes.push({ id: "disable:" + srcMod.fileName, causeRuleId: logRuleId, kind: "disable_mod", modFileName: srcMod.fileName, modName: srcMod.name, style: "sub", labelKey: "fix_disable_mod", labelArgs: [srcMod.name] });
           } else {
-            fixes.push({ id: "open_mods:dep", kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
+            fixes.push({ id: "open_mods:dep", causeRuleId: logRuleId, kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
           }
           pushCause({
-            ruleId: "mod_missing_dep_log:" + depId,
+            ruleId: logRuleId,
             titleKey: "r_mod_missing_t",
-            titleArgs: [srcMod ? srcMod.name : (srcId || "mod"), depId],
+            titleArgs: [srcLabel, depId],
             descKey: "r_mod_missing_d",
-            descArgs: [],
+            descArgs: [srcLabel, depId],
             fixes: fixes.slice(0, 2)
           });
         }
@@ -1522,7 +1565,8 @@ export function register(api) {
       selectedJavaLabel: "",
       preferredJavaMajor: api.java.getRecommendedMajor(inst.version),
       bulkPreview: null,
-      busy: null
+      busy: null,
+      inlineFeedback: null
     };
 
     report.causes = buildCausesFromInputs(report, blob, enabledMods, instSettings);
@@ -1564,11 +1608,30 @@ export function register(api) {
     syncAllViews(report);
   }
 
+  function clearInlineError(report) {
+    if (report && report.inlineFeedback) {
+      report.inlineFeedback = null;
+    }
+  }
+
+  function setInlineError(report, causeRuleId, title, text, toastMsg) {
+    if (report) {
+      report.busy = null;
+      report.inlineFeedback = {
+        causeRuleId: causeRuleId || "",
+        title: String(title || t("err_action_failed_title")),
+        text: String(text || "")
+      };
+      syncAllViews(report);
+    }
+    api.ui.showToast(toastMsg || text || title, "error");
+  }
+
   function openPreferredCrashFile(report) {
     const inst = api.instances.getById(report.instanceId);
     const rootPath = (inst && inst.path) || report.instancePath;
     if (!rootPath) {
-      api.ui.showToast(t("toast_no_crash_file"));
+      setInlineError(report, "", t("err_action_failed_title"), t("toast_no_crash_file"), t("toast_no_crash_file"));
       return;
     }
 
@@ -1581,11 +1644,12 @@ export function register(api) {
         if (api.instances.openFile(report.instanceId, rel)) return;
       } catch (_) {}
     }
-    api.ui.showToast(t("toast_no_crash_file"));
+    setInlineError(report, "", t("err_action_failed_title"), t("toast_no_crash_file"), t("toast_no_crash_file"));
   }
 
   async function runReinstallModFix(report, inst, fix) {
     const modName = fix.modName || fix.modFileName;
+    clearInlineError(report);
     try {
       setBusy(report, t("step_identifying", modName), 10, false);
       const jarPath = api.fs.join(inst.path, "mods", fix.modFileName);
@@ -1602,8 +1666,13 @@ export function register(api) {
       });
 
       if (!compatible) {
-        clearBusy(report);
-        api.ui.showToast(t("toast_no_compatible_mod", modName, inst.version, inst.loaderType));
+        setInlineError(
+          report,
+          fix.causeRuleId,
+          t("err_no_compatible_title", modName),
+          t("err_no_compatible_body", modName, inst.version, inst.loaderType),
+          t("toast_no_compatible_mod", modName, inst.version, inst.loaderType)
+        );
         return;
       }
 
@@ -1624,34 +1693,45 @@ export function register(api) {
 
       clearBusy(report);
       if (!res || !res.success) {
-        api.ui.showToast(t("toast_fix_failed", (res && res.error) || "install failed"));
+        const errText = t("toast_fix_failed", (res && res.error) || "install failed");
+        setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), errText, errText);
         return;
       }
 
       report.fixedMods[fix.modFileName] = res.installedFileName || compatible.fileName;
+      clearInlineError(report);
       reauditReport(report);
       recordApplied(report, fix.id, t("toast_reinstalled_mod", res.installedFileName || modName));
       api.ui.showToast(t("toast_reinstalled_mod", res.installedFileName || modName));
     } catch (err) {
-      clearBusy(report);
-      api.ui.showToast(t("toast_fix_failed", err));
+      const errText = t("toast_fix_failed", err);
+      setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), errText, errText);
     }
   }
 
   async function runInstallDependencyFix(report, inst, fix) {
     const depId = fix.depModId;
+    clearInlineError(report);
     try {
       setBusy(report, t("step_searching", depId), 20, false);
+      const requesterFilePath = fix.requesterFileName ? api.fs.join(inst.path, "mods", fix.requesterFileName) : undefined;
       const compatible = await api.catalog.findCompatibleVersion({
         modId: depId,
         query: depId,
+        requesterFilePath: requesterFilePath,
+        versionRange: fix.versionRange || undefined,
         gameVersion: inst.version,
         loader: inst.loaderType
       });
 
       if (!compatible) {
-        clearBusy(report);
-        api.ui.showToast(t("toast_no_compatible_mod", depId, inst.version, inst.loaderType));
+        setInlineError(
+          report,
+          fix.causeRuleId,
+          t("err_no_compatible_title", depId),
+          t("err_no_compatible_body", depId, inst.version, inst.loaderType),
+          t("toast_no_compatible_mod", depId, inst.version, inst.loaderType)
+        );
         return;
       }
 
@@ -1671,16 +1751,19 @@ export function register(api) {
 
       clearBusy(report);
       if (!res || !res.success) {
-        api.ui.showToast(t("toast_fix_failed", (res && res.error) || "install failed"));
+        const errText = t("toast_fix_failed", (res && res.error) || "install failed");
+        setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), errText, errText);
         return;
       }
 
+      clearInlineError(report);
       reauditReport(report);
-      recordApplied(report, fix.id, t("toast_installed_dep", res.installedFileName || depId));
-      api.ui.showToast(t("toast_installed_dep", res.installedFileName || depId));
+      const installedName = res.installedFileName || depId;
+      recordApplied(report, fix.id, t("toast_installed_dep", installedName));
+      api.ui.showToast(t("toast_installed_dep", installedName));
     } catch (err) {
-      clearBusy(report);
-      api.ui.showToast(t("toast_fix_failed", err));
+      const errText = t("toast_fix_failed", err);
+      setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), errText, errText);
     }
   }
 
@@ -1702,9 +1785,11 @@ export function register(api) {
       }
 
       if (items.length === 0) {
-        api.ui.showToast(t("preview_none"));
+        api.ui.showToast(t("preview_none"), "warning");
         return;
       }
+
+      clearInlineError(report);
 
       setBusy(report, t("step_identifying", inst.name), 5, false);
       const paths = items.map(it => api.fs.join(inst.path, "mods", it.fileName));
@@ -1743,8 +1828,8 @@ export function register(api) {
       };
       clearBusy(report);
     } catch (err) {
-      clearBusy(report);
-      api.ui.showToast(t("toast_fix_failed", err));
+      const errText = t("toast_fix_failed", err);
+      setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), errText, errText);
     }
   }
 
@@ -1760,6 +1845,7 @@ export function register(api) {
       return;
     }
 
+    clearInlineError(report);
     let updatedCount = 0;
     let disabledCount = 0;
     let step = 0;
@@ -1788,17 +1874,19 @@ export function register(api) {
 
       report.bulkPreview = null;
       clearBusy(report);
+      clearInlineError(report);
       reauditReport(report);
       const summaryMsg = t("toast_bulk_done", updatedCount, disabledCount);
       recordApplied(report, "bulk_update:" + preview.targetMc + ":" + preview.targetLoader, summaryMsg);
       api.ui.showToast(summaryMsg);
     } catch (err) {
-      clearBusy(report);
-      api.ui.showToast(t("toast_fix_failed", err));
+      const errText = t("toast_fix_failed", err);
+      setInlineError(report, "", t("err_action_failed_title"), errText, errText);
     }
   }
 
   async function runDownloadJavaFix(report, majorVersion) {
+    clearInlineError(report);
     try {
       let lastPct = 0;
       setBusy(report, t("step_downloading_java", majorVersion), 5, false);
@@ -1813,26 +1901,30 @@ export function register(api) {
 
       clearBusy(report);
       if (!res || !res.success) {
-        api.ui.showToast(t("toast_fix_failed", (res && res.error) || "Java download failed"));
+        const errText = t("toast_fix_failed", (res && res.error) || "Java download failed");
+        setInlineError(report, "", t("err_action_failed_title"), errText, errText);
         return;
       }
 
+      clearInlineError(report);
       refreshJavaCandidatesAsync(report);
       const msg = t("toast_downloaded_java", majorVersion, res.javaPath || "");
       recordApplied(report, "download_java:" + majorVersion, msg);
       api.ui.showToast(msg);
     } catch (err) {
-      clearBusy(report);
-      api.ui.showToast(t("toast_fix_failed", err));
+      const errText = t("toast_fix_failed", err);
+      setInlineError(report, "", t("err_action_failed_title"), errText, errText);
     }
   }
 
   function applyFix(report, fix) {
     const inst = api.instances.getById(report.instanceId);
     if (!inst) {
-      api.ui.showToast(t("no_profile"));
+      setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("no_profile"), t("no_profile"));
       return;
     }
+
+    clearInlineError(report);
 
     if (fix.kind === "switch_profile_target") {
       api.instances.updateSettings(inst.id, {
@@ -1845,8 +1937,10 @@ export function register(api) {
           const msg = t("toast_switched_profile", inst.name, fix.targetMc, fix.targetLoader);
           recordApplied(report, fix.id, msg);
           api.ui.showToast(msg);
+        } else {
+          setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", "settings rejected"));
         }
-      }).catch(err => api.ui.showToast(t("toast_fix_failed", err)));
+      }).catch(err => setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err)));
       return;
     }
 
@@ -1883,7 +1977,7 @@ export function register(api) {
           recordApplied(report, "apply_java:" + selected.path, msg);
           api.ui.showToast(msg);
         }
-      }).catch(err => api.ui.showToast(t("toast_fix_failed", err)));
+      }).catch(err => setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err)));
       return;
     }
     if (fix.kind === "download_java") {
@@ -1896,7 +1990,7 @@ export function register(api) {
           recordApplied(report, fix.id, t("toast_fix_ram", fix.ramMb, inst.name));
           api.ui.showToast(t("toast_fix_ram", fix.ramMb, inst.name));
         }
-      }).catch(err => api.ui.showToast(t("toast_fix_failed", err)));
+      }).catch(err => setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err)));
       return;
     }
     if (fix.kind === "reset_java") {
@@ -1905,7 +1999,7 @@ export function register(api) {
           recordApplied(report, fix.id, t("toast_fix_java", inst.name));
           api.ui.showToast(t("toast_fix_java", inst.name));
         }
-      }).catch(err => api.ui.showToast(t("toast_fix_failed", err)));
+      }).catch(err => setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err)));
       return;
     }
     if (fix.kind === "remove_jvm_flag") {
@@ -1914,7 +2008,7 @@ export function register(api) {
           recordApplied(report, fix.id, t("toast_fix_jvm", inst.name));
           api.ui.showToast(t("toast_fix_jvm", inst.name));
         }
-      }).catch(err => api.ui.showToast(t("toast_fix_failed", err)));
+      }).catch(err => setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err)));
       return;
     }
     if (fix.kind === "clear_jvm_args") {
@@ -1923,7 +2017,7 @@ export function register(api) {
           recordApplied(report, fix.id, t("toast_fix_jvm", inst.name));
           api.ui.showToast(t("toast_fix_jvm", inst.name));
         }
-      }).catch(err => api.ui.showToast(t("toast_fix_failed", err)));
+      }).catch(err => setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err)));
       return;
     }
     if (fix.kind === "disable_mod") {
@@ -1937,8 +2031,10 @@ export function register(api) {
             : t("toast_fix_mod_off", fix.modName || fix.modFileName);
           recordApplied(report, fix.id, msg);
           api.ui.showToast(msg);
+        } else {
+          setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", "toggle failed"));
         }
-      }).catch(err => api.ui.showToast(t("toast_fix_failed", err)));
+      }).catch(err => setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err)));
       return;
     }
     if (fix.kind === "backup_config") {
@@ -1970,7 +2066,7 @@ export function register(api) {
         recordApplied(report, fix.id, t("toast_fix_config", bakName));
         api.ui.showToast(t("toast_fix_config", bakName));
       } catch (err) {
-        api.ui.showToast(t("toast_fix_failed", err));
+        setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err));
       }
       return;
     }
@@ -2070,6 +2166,9 @@ export function register(api) {
       });
     }
 
+    let inlineRenderedInCard = false;
+    const fb = report.inlineFeedback;
+
     if (report.causes.length === 0) {
       blocks.push({
         type: "card",
@@ -2085,6 +2184,16 @@ export function register(api) {
             muted: true
           }
         ];
+
+        if (fb && fb.causeRuleId && fb.causeRuleId === c.ruleId) {
+          inlineRenderedInCard = true;
+          cardChildren.push({
+            type: "callout",
+            tone: "accent",
+            title: fb.title,
+            text: fb.text
+          });
+        }
 
         const hasJavaPicker = Boolean(c.isJavaCause && report.javaLabels && report.javaLabels.length > 0);
         if (hasJavaPicker) {
@@ -2167,6 +2276,15 @@ export function register(api) {
       });
     }
 
+    if (fb && !inlineRenderedInCard) {
+      blocks.splice(report.busy ? 2 : 1, 0, {
+        type: "callout",
+        tone: "accent",
+        title: fb.title,
+        text: fb.text
+      });
+    }
+
     if (report.appliedFixes.length > 0) {
       blocks.push({
         type: "card",
@@ -2183,7 +2301,7 @@ export function register(api) {
         type: "code",
         title: t("card_evidence"),
         text: report.keyLines.join("\n"),
-        maxHeight: 160
+        maxHeight: 150
       });
     }
 
@@ -2312,18 +2430,19 @@ export function register(api) {
     if (!api.config.get("saveHistory", true) || !report) return;
     try {
       const p = api.fs.join(api.fs.dataDir(), "report-" + report.instanceId + ".json");
-      const snapshot = Object.assign({}, report, { rawBlob: undefined, javaMap: undefined, busy: null });
+      const snapshot = Object.assign({}, report, { rawBlob: undefined, javaMap: undefined, busy: null, inlineFeedback: null });
       api.fs.writeText(p, JSON.stringify(snapshot, null, 2));
     } catch (e) {
       api.log.warn("Crash Doctor save skipped: " + e);
     }
   }
 
-  function createSession(instance) {
+  function createSession(instance, autoCreatedFromLog) {
     return {
       instanceId: instance.id,
       instance: instance,
       startedAt: Date.now(),
+      autoCreatedFromLog: Boolean(autoCreatedFromLog),
       lines: [],
       fatalDetected: false,
       modalShownLive: false,
@@ -2407,11 +2526,18 @@ export function register(api) {
     delete suppressRelaunchUntil[instance.id];
 
     const previous = activeSessions[instance.id];
+    if (previous && previous.autoCreatedFromLog && (Date.now() - previous.startedAt) < 5000) {
+      previous.instance = instance;
+      previous.autoCreatedFromLog = false;
+      lastLaunchedInstanceId = instance.id;
+      return;
+    }
+
     if (previous && previous.liveTimerId && api.timers && api.timers.clearTimeout) {
       try { api.timers.clearTimeout(previous.liveTimerId); } catch (_) {}
     }
 
-    const session = createSession(instance);
+    const session = createSession(instance, false);
     if (preLaunchBuffer.length > 0) {
       session.lines = preLaunchBuffer.slice(-120);
       preLaunchBuffer = [];
@@ -2450,7 +2576,7 @@ export function register(api) {
       if (LIVE_CRASH_LOG_REGEX.test(line)) {
         const runningInst = findRunningInstanceFallback();
         if (runningInst && runningInst.id) {
-          session = createSession(runningInst);
+          session = createSession(runningInst, true);
           session.lines = preLaunchBuffer.slice();
           preLaunchBuffer = [];
           activeSessions[runningInst.id] = session;

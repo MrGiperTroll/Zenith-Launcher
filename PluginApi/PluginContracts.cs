@@ -268,6 +268,7 @@ public interface IPluginHost
     bool RemoveOfflineAccount(string idOrUsername);
 
     void ShowToast(string message);
+    void ShowToast(string message, string? tone) => ShowToast(message);
     void ShowDialog(string title, string message);
     void CopyTextToClipboard(string text);
 

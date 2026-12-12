@@ -123,6 +123,7 @@ public partial class MainWindowViewModel
             _instanceService,
             _accountService,
             showToast: msg => ShowToast(msg),
+            showToastWithTone: (msg, tone) => ShowToast(msg, tone),
             showDialog: (title, msg) => ShowInfoDialog(title, msg),
             copyToClipboard: CopyPluginTextToClipboard,
             onConfigUpdated: (id, key, val) => PluginsManager.SyncExternalConfigUpdate(id, key, val),

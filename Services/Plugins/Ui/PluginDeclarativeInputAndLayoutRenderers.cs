@@ -365,9 +365,16 @@ internal static partial class PluginDeclarativeBlockRenderers
 
     private static Control RenderButton(PluginUiBlock block)
     {
+        var label = new TextBlock
+        {
+            Text = block.Text,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        ApplyDynamicFont(label);
+
         var btn = new Button
         {
-            Content = block.Text,
+            Content = label,
             Height = 32,
             Padding = new Thickness(12, 0),
             HorizontalAlignment = HorizontalAlignment.Left,
@@ -379,6 +386,7 @@ internal static partial class PluginDeclarativeBlockRenderers
         var tag = new RenderedBlockTag
         {
             BlockType = "button",
+            PrimaryText = label,
             ActionButton = btn,
             OnClick = block.OnClick
         };

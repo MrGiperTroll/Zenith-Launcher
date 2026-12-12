@@ -341,7 +341,7 @@ api.ui.removeSlot(slotId);
    - `api.ui.addInstanceAction({ id, title, placement?: "overview" | "mods" | "modsToolbar", order?, isVisible?: (instance) => boolean, run: (instance) => void })` -> `slotId: string`
    - `placement`: `"overview"` (по умолчанию) или `"mods"` / `"modsToolbar"`.
 6. **Диалоги, тосты, буфер обмена**:
-   - `api.ui.showToast(message)`
+   - `api.ui.showToast(message, tone?)` или `api.ui.showToast({ message, tone? })` (`tone`: `"success"` | `"error"` | `"warning"` — галочка `✓`, красный крестик `×` или треугольник `!`)
    - `api.ui.showDialog(title, message)`
    - `api.ui.copyText(text)` (алиас `copyToClipboard`)
 7. **Центрированные интерактивные модальные окна v2 (`api.ui.showModal`)**:
@@ -418,7 +418,7 @@ api.theme.resetAll();
 ### 3.16. Каталог модов и безопасная замена (`api.catalog`)
 - `api.catalog.identifyMod(filePath)` *(требует `network` и `fs.instances`)* -> `Promise<IdentifyResult>`: определяет проект по SHA-512 / SHA-1 через batch API Modrinth с fallback на локальный `ContentInstalledRegistry` и поиск по `modId`/имени файла.
 - `api.catalog.identifyMods(filePaths: string[])` *(требует `network` и `fs.instances`)* -> `Promise<{ [filePath]: IdentifyResult }>`.
-- `api.catalog.findCompatibleVersion(request)` *(требует `network`)* -> `Promise<CatalogVersionInfo | null>`: принимает `{ projectId?, modId?, query?, source?: "auto" | "modrinth" | "curseforge", gameVersion?, loader?, fileNameHint? }` и подбирает совместимую версию мода (Modrinth с fallback на CurseForge).
+- `api.catalog.findCompatibleVersion(request)` *(требует `network`)* -> `Promise<CatalogVersionInfo | null>`: принимает `{ projectId?, modId?, query?, source?: "auto" | "modrinth" | "curseforge", gameVersion?, loader?, fileNameHint?, requesterFilePath?, versionRange? }` и подбирает совместимую версию мода (граф зависимостей запрашивающего `.jar` -> прямой slug Modrinth -> нормализованный мультипоиск Modrinth -> ранжированный CurseForge).
 - `api.catalog.installMod(request, onProgress?)` *(требует `network` и `fs.instances`)* -> `Promise<{ success, instanceId, installedFileName, installedPath, backupFilePath, error }>`:
   - Скачивает файл во временный `.part`, проверяет `expectedSha512` / `expectedSha1`.
   - При `replaceFileName` перемещает старый `.jar` строго **вне** `mods/` в `<instance.path>\.zenith_backups\mods\<timestamp>_<fileName>` (чтобы не вызывать ложные конфликты дубликатов).
@@ -710,6 +710,7 @@ public interface IPluginHost
     bool RemoveOfflineAccount(string idOrUsername);
 
     void ShowToast(string message);
+    void ShowToast(string message, string? tone);
     void ShowDialog(string title, string message);
     void CopyTextToClipboard(string text);
 
@@ -1400,13 +1401,13 @@ public sealed class SampleAddon : IZenithPlugin, ICustomSettingsViewPlugin
 ```
 
 ### 4.4. Практический паттерн v2 для `.js`-плагина (реактивная модалка, аудит, каталог)
-Ниже приведён рабочий шаблон по мотивам реактивного `crash-doctor.js` v2.0.2 (без фоновых вкладок сайдбара; детектирует ошибки и на лету по `onLogReceived`, и при выходе с кодом `0`/ненулевым; карточки на базе нативной палитры темы и `AccentBrush`):
+Ниже приведён рабочий шаблон по мотивам реактивного `crash-doctor.js` v2.1.0 (без фоновых вкладок сайдбара; детектирует ошибки и на лету по `onLogReceived`, и при выходе с кодом `0`/ненулевым; ошибки автофиксов выводятся прямо в карточке модалки + тостом `tone: "error"`):
 
 ```js
 export const manifest = {
   id: "pack-assistant-v2",
   name: "Pack Assistant",
-  version: "2.0.2",
+  version: "2.1.0",
   permissions: ["fs.instances", "network"]
 };
 

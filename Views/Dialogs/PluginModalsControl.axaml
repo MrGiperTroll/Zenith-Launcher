@@ -30,69 +30,90 @@
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     PointerPressed="OnPluginModalCardPointerPressed">
-                <Grid RowDefinitions="Auto,*,Auto" RowSpacing="12">
-                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
-                        <StackPanel Grid.Column="0" Spacing="3" IsVisible="{Binding PluginModals.HasHeaderText}">
-                            <TextBlock IsVisible="{Binding PluginModals.HasTitle}"
-                                       Text="{Binding PluginModals.Title}"
-                                       FontSize="16"
-                                       FontWeight="Bold"
-                                       TextWrapping="Wrap"
-                                       Foreground="{DynamicResource TextPrimaryBrush}"
-                                       FontFamily="{DynamicResource AppFontFamily}"/>
-                            <TextBlock IsVisible="{Binding PluginModals.HasSubtitle}"
-                                       Text="{Binding PluginModals.Subtitle}"
-                                       FontSize="12"
-                                       TextWrapping="Wrap"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       FontFamily="{DynamicResource AppFontFamily}"/>
-                        </StackPanel>
-                        <Button Grid.Column="1"
-                                Classes="rowActionBtn"
-                                Background="Transparent"
-                                Width="28"
-                                Height="28"
-                                VerticalAlignment="Top"
-                                IsVisible="{Binding PluginModals.ShowCloseButton}"
-                                Command="{Binding PluginModals.RequestCloseButtonCommand}"
-                                ToolTip.Tip="{l10n:Tr Key=close}">
-                            <PathIcon Data="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" Width="12" Height="12"/>
-                        </Button>
+                <Panel>
+                    <Grid RowDefinitions="Auto,*,Auto">
+                        <Grid Grid.Row="0"
+                              ColumnDefinitions="*,Auto"
+                              ColumnSpacing="10"
+                              Margin="0,0,0,12"
+                              VerticalAlignment="Center"
+                              IsVisible="{Binding PluginModals.HasHeaderText}">
+                            <StackPanel Grid.Column="0" Spacing="3">
+                                <TextBlock IsVisible="{Binding PluginModals.HasTitle}"
+                                           Text="{Binding PluginModals.Title}"
+                                           FontSize="16"
+                                           FontWeight="Bold"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                           FontFamily="{DynamicResource AppFontFamily}"/>
+                                <TextBlock IsVisible="{Binding PluginModals.HasSubtitle}"
+                                           Text="{Binding PluginModals.Subtitle}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           FontFamily="{DynamicResource AppFontFamily}"/>
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Classes="rowActionBtn"
+                                    Background="Transparent"
+                                    Width="28"
+                                    Height="28"
+                                    VerticalAlignment="Top"
+                                    IsVisible="{Binding PluginModals.ShowCloseButton}"
+                                    Command="{Binding PluginModals.RequestCloseButtonCommand}"
+                                    ToolTip.Tip="{l10n:Tr Key=close}">
+                                <PathIcon Data="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" Width="12" Height="12"/>
+                            </Button>
+                        </Grid>
+
+                        <ScrollViewer Grid.Row="1"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      Loaded="OnSmoothScrollLoaded">
+                            <ContentControl Content="{Binding PluginModals.ActiveContent}" Margin="0,0,2,0"/>
+                        </ScrollViewer>
+
+                        <ItemsControl Grid.Row="2"
+                                      Margin="0,12,0,0"
+                                      IsVisible="{Binding PluginModals.HasActions}"
+                                      ItemsSource="{Binding PluginModals.Actions}"
+                                      HorizontalAlignment="Right">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" Spacing="8"/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="dialogs:PluginModalFooterButton">
+                                    <Button IsEnabled="{Binding IsEnabled}"
+                                            Classes.primaryBtn="{Binding IsPrimary}"
+                                            Classes.dangerBtn="{Binding IsDanger}"
+                                            Classes.subBtn="{Binding IsSub}"
+                                            Height="34"
+                                            Padding="16,0"
+                                            FontFamily="{DynamicResource AppFontFamily}"
+                                            Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).PluginModals.ExecuteActionCommand}"
+                                            CommandParameter="{Binding}">
+                                        <TextBlock Text="{Binding Text}" VerticalAlignment="Center"/>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                     </Grid>
 
-                    <ScrollViewer Grid.Row="1"
-                                  VerticalScrollBarVisibility="Auto"
-                                  HorizontalScrollBarVisibility="Disabled"
-                                  Loaded="OnSmoothScrollLoaded">
-                        <ContentControl Content="{Binding PluginModals.ActiveContent}" Margin="0,0,2,0"/>
-                    </ScrollViewer>
-
-                    <ItemsControl Grid.Row="2"
-                                  IsVisible="{Binding PluginModals.HasActions}"
-                                  ItemsSource="{Binding PluginModals.Actions}"
-                                  HorizontalAlignment="Right">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <StackPanel Orientation="Horizontal" Spacing="8"/>
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="dialogs:PluginModalFooterButton">
-                                <Button IsEnabled="{Binding IsEnabled}"
-                                        Classes.primaryBtn="{Binding IsPrimary}"
-                                        Classes.dangerBtn="{Binding IsDanger}"
-                                        Classes.subBtn="{Binding IsSub}"
-                                        Height="34"
-                                        Padding="16,0"
-                                        FontFamily="{DynamicResource AppFontFamily}"
-                                        Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).PluginModals.ExecuteActionCommand}"
-                                        CommandParameter="{Binding}">
-                                    <TextBlock Text="{Binding Text}" VerticalAlignment="Center"/>
-                                </Button>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </Grid>
+                    <Button Classes="rowActionBtn"
+                            Background="Transparent"
+                            Width="28"
+                            Height="28"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            ZIndex="10"
+                            IsVisible="{Binding PluginModals.ShowFloatingCloseButton}"
+                            Command="{Binding PluginModals.RequestCloseButtonCommand}"
+                            ToolTip.Tip="{l10n:Tr Key=close}">
+                        <PathIcon Data="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" Width="12" Height="12"/>
+                    </Button>
+                </Panel>
             </Border>
         </Border>
 

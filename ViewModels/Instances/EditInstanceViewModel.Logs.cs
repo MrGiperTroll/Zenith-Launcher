@@ -83,7 +83,7 @@ public partial class EditInstanceViewModel
     [NotifyPropertyChangedFor(nameof(LogExpandText))]
     private bool _isLogExpanded;
 
-    public string LogExpandText => IsLogExpanded ? "Collapse" : "Expand";
+    public string LogExpandText => IsLogExpanded ? L10n.T("logs_collapse") : L10n.T("logs_expand");
 
     [RelayCommand]
     public void ToggleLogExpand()

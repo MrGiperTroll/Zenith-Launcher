@@ -118,4 +118,9 @@ public partial class FileListView : UserControl
             SortDropdownBtn.Flyout?.Hide();
         }
     }
+
+    private void OnMoreActionClicked(object? sender, RoutedEventArgs e)
+    {
+        MoreActionsBtn.Flyout?.Hide();
+    }
 }

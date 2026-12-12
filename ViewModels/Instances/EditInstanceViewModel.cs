@@ -96,9 +96,9 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
         ShaderList.PrimaryActionCommand = OpenContentBrowserCommand;
         ShaderList.PrimaryActionCommandParameter = "Shader Packs";
 
-        ModList.OpenProjectDetails = null;
-        ResourcePackList.OpenProjectDetails = null;
-        ShaderList.OpenProjectDetails = null;
+        ModList.OpenProjectDetails = OnOpenProjectDetails;
+        ResourcePackList.OpenProjectDetails = OnOpenProjectDetails;
+        ShaderList.OpenProjectDetails = OnOpenProjectDetails;
 
         _logTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2000) };
         _logTimer.Tick += OnLogTimerTick;

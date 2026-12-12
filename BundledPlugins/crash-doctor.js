@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.2.0",
+  version: "2.2.1",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network"]
@@ -2415,7 +2415,7 @@ export function register(api) {
       subtitle: formatModalSubtitle(report),
       width: 660,
       maxHeight: 680,
-      showCloseButton: true,
+      showCloseButton: false,
       closeOnBackdrop: true,
       closeOnEscape: true,
       blocks: buildReportBodyBlocks(report),

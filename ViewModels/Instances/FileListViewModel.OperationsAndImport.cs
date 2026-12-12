@@ -28,6 +28,7 @@ public partial class FileListViewModel
     private InstanceFileEntry? _pendingDeleteEntry;
 
     public string PendingDeleteName => PendingDeleteEntry?.DisplayName ?? PendingDeleteEntry?.Name ?? "";
+    public string PendingDeletePrompt => string.Format(L10n.T("fl_delete_prompt"), PendingDeleteName);
 
     [ObservableProperty] private bool _isLightboxOpen;
     [ObservableProperty] private InstanceFileEntry? _currentLightboxEntry;
@@ -91,6 +92,7 @@ public partial class FileListViewModel
         if (entry == null) return;
         PendingDeleteEntry = entry;
         OnPropertyChanged(nameof(PendingDeleteName));
+        OnPropertyChanged(nameof(PendingDeletePrompt));
         IsDeleteConfirmOpen = true;
     }
 

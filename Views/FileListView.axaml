@@ -10,7 +10,8 @@
              x:DataType="vm:FileListViewModel"
              DragDrop.AllowDrop="True"
              KeyDown="OnKeyDown"
-             Focusable="True">
+             Focusable="True"
+             UseLayoutRounding="True">
 
     <UserControl.Styles>
         <Style Selector="Border.fileRowCard">
@@ -44,6 +45,9 @@
         <Style Selector="Button.rowDelBtn:pointerover PathIcon">
             <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
         </Style>
+        <Style Selector="Button.rowDelBtn:pressed">
+            <Setter Property="RenderTransform" Value="none"/>
+        </Style>
     </UserControl.Styles>
 
     <Grid RowDefinitions="Auto,*">
@@ -51,7 +55,7 @@
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                 <!-- Search box (Catalog style with icon and clear button) -->
                 <TextBox Grid.Column="0" x:Name="SearchBox" Classes="darkInput" Text="{Binding SearchQuery}"
-                         PlaceholderText="{l10n:Tr Key=ph_search}" FontSize="12" Height="36"
+                         PlaceholderText="{l10n:Tr Key=ph_search}" FontSize="12" Height="36" MinWidth="190"
                          HorizontalAlignment="Stretch" VerticalAlignment="Center">
                     <TextBox.InnerLeftContent>
                         <PathIcon Data="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"
@@ -112,33 +116,66 @@
                             </Flyout>
                         </Button.Flyout>
                     </Button>
-                    <Button Classes="subBtn" Command="{Binding EnableAllCommand}"
-                            Content="{l10n:Tr Key=fl_enable_all}" FontSize="12" FontWeight="SemiBold" Height="32" Padding="12,0" VerticalAlignment="Center"
-                            IsVisible="{Binding SupportsDisable}"/>
-                    <Button Classes="subBtn" Command="{Binding DisableAllCommand}"
-                            Content="{l10n:Tr Key=fl_disable_all}" FontSize="12" FontWeight="SemiBold" Height="32" Padding="12,0" VerticalAlignment="Center"
-                            IsVisible="{Binding SupportsDisable}"/>
-                    <Button Classes="subBtn" Command="{Binding RefreshListCommand}"
-                            Content="{l10n:Tr Key=fl_refresh}" FontSize="12" FontWeight="SemiBold" Height="32" Padding="12,0" VerticalAlignment="Center"/>
-                    <Button Classes="subBtn" Command="{Binding OpenFolderCommand}"
-                            Content="{l10n:Tr Key=btn_open_folder}" FontSize="12" FontWeight="SemiBold" Height="32" Padding="12,0" VerticalAlignment="Center"
-                            ToolTip.Tip="{l10n:Tr Key=btn_open_folder}"/>
+                    <Button Classes="rowActionBtn" Command="{Binding RefreshListCommand}"
+                            ToolTip.Tip="{l10n:Tr Key=fl_refresh}" VerticalAlignment="Center">
+                        <PathIcon Data="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"
+                                  Width="14" Height="14"/>
+                    </Button>
+                    <Button Classes="rowActionBtn" Command="{Binding OpenFolderCommand}"
+                            ToolTip.Tip="{l10n:Tr Key=btn_open_folder}" VerticalAlignment="Center">
+                        <PathIcon Data="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"
+                                  Width="14" Height="14"/>
+                    </Button>
+                    <Button x:Name="MoreActionsBtn" Classes="rowActionBtn"
+                            IsVisible="{Binding HasMoreActions}"
+                            ToolTip.Tip="{l10n:Tr Key=fl_more_actions}" VerticalAlignment="Center">
+                        <PathIcon Data="M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"
+                                  Width="14" Height="14"/>
+                        <Button.Flyout>
+                            <Flyout Placement="BottomEdgeAlignedRight" ShowMode="Standard">
+                                <Flyout.FlyoutPresenterTheme>
+                                    <ControlTheme TargetType="FlyoutPresenter" BasedOn="{StaticResource {x:Type FlyoutPresenter}}">
+                                        <Setter Property="Padding" Value="0"/>
+                                        <Setter Property="Background" Value="{DynamicResource CardBrush}"/>
+                                        <Setter Property="BorderBrush" Value="{DynamicResource BorderDarkBrush}"/>
+                                        <Setter Property="BorderThickness" Value="1"/>
+                                        <Setter Property="CornerRadius" Value="8"/>
+                                        <Setter Property="ClipToBounds" Value="True"/>
+                                    </ControlTheme>
+                                </Flyout.FlyoutPresenterTheme>
+                                <Border MinWidth="172" Background="{DynamicResource CardBrush}" Padding="2">
+                                    <StackPanel Spacing="0">
+                                        <Button Classes="flyoutOptionBtn" Command="{Binding EnableAllCommand}"
+                                                Click="OnMoreActionClicked"
+                                                IsVisible="{Binding SupportsDisable}"
+                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
+                                            <TextBlock Text="{l10n:Tr Key=fl_enable_all}" FontWeight="SemiBold" FontSize="12" FontFamily="{DynamicResource AppFontFamily}"/>
+                                        </Button>
+                                        <Button Classes="flyoutOptionBtn" Command="{Binding DisableAllCommand}"
+                                                Click="OnMoreActionClicked"
+                                                IsVisible="{Binding SupportsDisable}"
+                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
+                                            <TextBlock Text="{l10n:Tr Key=fl_disable_all}" FontWeight="SemiBold" FontSize="12" FontFamily="{DynamicResource AppFontFamily}"/>
+                                        </Button>
+                                        <ItemsControl ItemsSource="{Binding PluginToolbarActions}" IsVisible="{Binding HasPluginToolbarActions}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="plugins:PluginInstanceActionItem">
+                                                    <Button Classes="flyoutOptionBtn" Command="{Binding ExecuteCommand}"
+                                                            Click="OnMoreActionClicked"
+                                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
+                                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="12" FontFamily="{DynamicResource AppFontFamily}"/>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
                     <Button Classes="primaryBtn" Command="{Binding PrimaryActionCommand}" CommandParameter="{Binding PrimaryActionCommandParameter}"
                             Content="{Binding PrimaryActionText}" FontSize="12" FontWeight="Bold" Height="32" Padding="14,0" VerticalAlignment="Center"
                             IsVisible="{Binding HasPrimaryAction}"/>
-                    <ItemsControl ItemsSource="{Binding PluginToolbarActions}" IsVisible="{Binding HasPluginToolbarActions}" VerticalAlignment="Center">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <StackPanel Orientation="Horizontal" Spacing="8"/>
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="plugins:PluginInstanceActionItem">
-                                <Button Classes="subBtn" Content="{Binding Title}" Command="{Binding ExecuteCommand}"
-                                        Height="32" Padding="12,0" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
                 </StackPanel>
             </Grid>
         </Border>
@@ -161,7 +198,7 @@
                     </ListBox.ItemContainerTheme>
                     <ListBox.ItemTemplate>
                         <DataTemplate x:DataType="models:InstanceFileEntry">
-                            <Border Classes="fileRowCard" Cursor="Hand">
+                            <Border Classes="fileRowCard" Cursor="Hand" DoubleTapped="OnEntryDoubleTapped">
                                 <Grid ColumnDefinitions="56,*,Auto,Auto" ColumnSpacing="8">
                                     <Border Width="48" Height="48" Background="{DynamicResource IconChipBrush}" CornerRadius="8"
                                             ClipToBounds="True" HorizontalAlignment="Left" VerticalAlignment="Center">
@@ -325,7 +362,7 @@
                     <StackPanel Spacing="6">
                         <TextBlock Text="{l10n:Tr Key=fl_delete}" FontSize="15" FontWeight="Bold"
                                    Foreground="{DynamicResource DangerBrush}"/>
-                        <TextBlock Text="{Binding PendingDeleteName, StringFormat='Are you sure you want to delete \'{0}\'? This cannot be undone.'}"
+                        <TextBlock Text="{Binding PendingDeletePrompt}"
                                    TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
                     </StackPanel>
                     <Grid ColumnDefinitions="*,10,*" HorizontalAlignment="Right" Width="200">

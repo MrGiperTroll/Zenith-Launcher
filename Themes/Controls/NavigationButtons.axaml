@@ -180,7 +180,6 @@
     </Style>
     <Style Selector="Button.breadcrumbBtn.active">
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-        <Setter Property="FontWeight" Value="Bold"/>
     </Style>
 
     <!-- Header Account Button -->

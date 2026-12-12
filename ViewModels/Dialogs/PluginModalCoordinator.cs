@@ -143,16 +143,21 @@ public sealed partial class PluginModalCoordinator : ObservableObject
     [ObservableProperty] private string _title = string.Empty;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasHeaderText))]
+    [NotifyPropertyChangedFor(nameof(ShowFloatingCloseButton))]
     private bool _hasTitle;
     [ObservableProperty] private string? _subtitle;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasHeaderText))]
+    [NotifyPropertyChangedFor(nameof(ShowFloatingCloseButton))]
     private bool _hasSubtitle;
 
     public bool HasHeaderText => HasTitle || HasSubtitle;
+    public bool ShowFloatingCloseButton => !HasHeaderText && ShowCloseButton;
     [ObservableProperty] private double _modalWidth = 540;
     [ObservableProperty] private double _modalMaxHeight = 640;
-    [ObservableProperty] private bool _showCloseButton = true;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowFloatingCloseButton))]
+    private bool _showCloseButton = true;
     [ObservableProperty] private bool _closeOnBackdrop = true;
     [ObservableProperty] private bool _closeOnEscape = true;
     [ObservableProperty] private Control? _activeContent;

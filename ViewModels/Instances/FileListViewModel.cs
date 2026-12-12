@@ -48,6 +48,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<PluginInstanceActionItem> PluginToolbarActions { get; } = new();
     public bool HasPluginToolbarActions => PluginToolbarActions.Count > 0;
+    public bool HasMoreActions => SupportsDisable || HasPluginToolbarActions;
 
     public void RefreshPluginToolbarActions(IEnumerable<PluginInstanceActionItem> items)
     {
@@ -55,6 +56,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         foreach (var item in items)
             PluginToolbarActions.Add(item);
         OnPropertyChanged(nameof(HasPluginToolbarActions));
+        OnPropertyChanged(nameof(HasMoreActions));
     }
 
     /// <summary>True when dropping a folder is meaningful for this section (worlds, resource packs, shader packs).</summary>

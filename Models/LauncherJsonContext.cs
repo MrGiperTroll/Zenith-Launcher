@@ -54,6 +54,7 @@ public sealed class AccountsStore
 [JsonSerializable(typeof(ZenithLauncher.Services.Plugins.PluginStateEntry))]
 [JsonSerializable(typeof(Dictionary<string, ZenithLauncher.Services.Plugins.PluginStateEntry>))]
 [JsonSerializable(typeof(ZenithLauncher.Services.Plugins.PluginsStateStore))]
+[JsonSerializable(typeof(ZenithLauncher.Services.Logs.McloGsApiResponse))]
 internal partial class LauncherJsonContext : JsonSerializerContext
 {
     private static readonly LauncherJsonContext CompactContext = new(new JsonSerializerOptions

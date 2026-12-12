@@ -23,6 +23,7 @@ public partial class EditInstanceViewModel
     public const int MaxLogBufferLines = IncrementalLogReader.DefaultMaxBufferLines;
 
     private readonly List<LogLineItem> _allLogLines = new();
+    private readonly McloGsUploadService _mcloGsUploadService = new();
     private long _lastReadByteOffset;
     private string? _lastReadLogPath;
     private bool _lastLogsFullJava;
@@ -33,7 +34,12 @@ public partial class EditInstanceViewModel
     public event Action? LogLinesAppended;
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(UploadLogsToMcloGsCommand))]
     private bool _logHasContent;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(UploadLogsToMcloGsCommand))]
+    private bool _isUploadingLog;
 
     [ObservableProperty]
     private bool _logsFollowOutput = true;
@@ -364,8 +370,7 @@ public partial class EditInstanceViewModel
         }
     }
 
-    [RelayCommand]
-    private async Task CopyLogsAsync()
+    private static async Task CopyTextToClipboardAsync(string text)
     {
         if (Avalonia.Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } window })
         {
@@ -373,9 +378,53 @@ public partial class EditInstanceViewModel
             if (clipboard != null)
             {
                 var transfer = new DataTransfer();
-                transfer.Add(DataTransferItem.CreateText(GetFilteredLogTextSnapshot()));
+                transfer.Add(DataTransferItem.CreateText(text));
                 await clipboard.SetDataAsync(transfer);
             }
+        }
+    }
+
+    [RelayCommand]
+    private async Task CopyLogsAsync()
+    {
+        await CopyTextToClipboardAsync(GetFilteredLogTextSnapshot());
+    }
+
+    private bool CanUploadLogsToMcloGs() => LogHasContent && !IsUploadingLog;
+
+    [RelayCommand(CanExecute = nameof(CanUploadLogsToMcloGs))]
+    private async Task UploadLogsToMcloGsAsync()
+    {
+        if (IsUploadingLog)
+            return;
+
+        var snapshot = GetFilteredLogTextSnapshot();
+        if (string.IsNullOrWhiteSpace(snapshot))
+            return;
+
+        IsUploadingLog = true;
+        try
+        {
+            var result = await _mcloGsUploadService.UploadAsync(snapshot);
+            if (result.Success && !string.IsNullOrWhiteSpace(result.Url))
+            {
+                await CopyTextToClipboardAsync(result.Url);
+                _host.ShowToast(L10n.T("logs_share_copied"), "success");
+            }
+            else
+            {
+                LauncherLog.Error($"[Logs] Failed to upload log to mclo.gs: {result.Error}");
+                _host.ShowToast(L10n.T("logs_share_failed"), "error");
+            }
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Error("[Logs] Unexpected error uploading log to mclo.gs", ex);
+            _host.ShowToast(L10n.T("logs_share_failed"), "error");
+        }
+        finally
+        {
+            IsUploadingLog = false;
         }
     }
 

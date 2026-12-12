@@ -33,7 +33,7 @@ launchSettings.json
 # ===== Logs / runtime artifacts =====
 *.log
 *.log.*
-logs/
+/logs/
 crash.log
 versions_cache.json
 launch_instance_*.log

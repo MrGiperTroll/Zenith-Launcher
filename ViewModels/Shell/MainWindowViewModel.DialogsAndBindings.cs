@@ -136,7 +136,6 @@ public partial class MainWindowViewModel
     public bool IsProfilesView => Navigation.IsProfilesView;
     public bool IsModpacksView => Navigation.IsModpacksView;
     public bool IsEditInstanceView => Navigation.IsEditInstanceView;
-    public bool IsContentBrowserView => Navigation.IsContentBrowserView;
     public bool IsSettingsView => Navigation.IsSettingsView;
     public bool IsServerManagerView => Navigation.IsServerManagerView;
     public bool IsAccountsView => Navigation.IsAccountsView;
@@ -154,7 +153,6 @@ public partial class MainWindowViewModel
     public bool CanGoForward => Navigation.CanGoForward;
     public ObservableCollection<BreadcrumbItem> Breadcrumbs => Navigation.Breadcrumbs;
     public EditInstanceViewModel? CurrentEditInstanceVm { get => Navigation.CurrentEditInstanceVm; set => Navigation.CurrentEditInstanceVm = value; }
-    public ContentBrowserViewModel? CurrentContentBrowserVm { get => Navigation.CurrentContentBrowserVm; set => Navigation.CurrentContentBrowserVm = value; }
     public ServerManagerViewModel? CurrentServerManagerVm { get => Navigation.CurrentServerManagerVm; set => Navigation.CurrentServerManagerVm = value; }
     public CreateProfileViewModel? CreateProfileVm { get => Navigation.CreateProfileVm; set => Navigation.CreateProfileVm = value; }
     public CreateServerViewModel? CreateServerVm { get => Navigation.CreateServerVm; set => Navigation.CreateServerVm = value; }
@@ -185,7 +183,6 @@ public partial class MainWindowViewModel
     public void NavigateToCreateProfile() => Navigation.NavigateToCreateProfile();
     public void NavigateToCreateServer() => Navigation.NavigateToCreateServer();
     public void NavigateToEditInstance(InstanceModel i, string? tab = "Overview") => Navigation.NavigateToEditInstance(i, tab);
-    public void NavigateToContentBrowser(ContentBrowserViewModel vm, InstanceModel? instance, string parentTitle, string sectionTitle, EditInstanceViewModel? editVm) => Navigation.NavigateToContentBrowser(vm, instance, parentTitle, sectionTitle, editVm);
     public void NavigateToServerManager(ServerManagerViewModel vm, InstanceModel? instance, EditInstanceViewModel? editVm) => Navigation.NavigateToServerManager(vm, instance, editVm);
     public void UpdateActiveInstanceTab(string n, string t) => Navigation.UpdateActiveInstanceTab(n, t);
     public void GoBack() => Navigation.GoBack();
@@ -204,7 +201,6 @@ public partial class MainWindowViewModel
                 OnPropertyChanged(nameof(IsProfilesView));
                 OnPropertyChanged(nameof(IsModpacksView));
                 OnPropertyChanged(nameof(IsEditInstanceView));
-                OnPropertyChanged(nameof(IsContentBrowserView));
                 OnPropertyChanged(nameof(IsSettingsView));
                 OnPropertyChanged(nameof(IsServerManagerView));
                 OnPropertyChanged(nameof(IsAccountsView));
@@ -230,11 +226,6 @@ public partial class MainWindowViewModel
             {
                 OnPropertyChanged(nameof(CurrentEditInstanceVm));
                 HookActiveEditInstanceContext();
-                OnPropertyChanged(nameof(CurrentWeatherContextKey));
-            }
-            else if (e.PropertyName == nameof(Navigation.CurrentContentBrowserVm))
-            {
-                OnPropertyChanged(nameof(CurrentContentBrowserVm));
                 OnPropertyChanged(nameof(CurrentWeatherContextKey));
             }
             else if (e.PropertyName == nameof(Navigation.CurrentServerManagerVm))

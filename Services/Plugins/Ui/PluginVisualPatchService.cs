@@ -109,10 +109,18 @@ public sealed partial class PluginVisualPatchService
     /// Mounts a screen base control inside a dedicated host Panel while applying active screen interceptors
     /// and visual patches. Re-calling on updates cleanly detaches the base control from prior wrappers.
     /// </summary>
+    private static LauncherScreenId NormalizeScreenId(LauncherScreenId screenId)
+    {
+#pragma warning disable CS0618
+        return screenId == LauncherScreenId.ContentBrowser ? LauncherScreenId.Modpacks : screenId;
+#pragma warning restore CS0618
+    }
+
     public void MountScreen(Panel hostPanel, LauncherScreenId screenId, Control baseControl, object? dataContext)
     {
         ArgumentNullException.ThrowIfNull(hostPanel);
         ArgumentNullException.ThrowIfNull(baseControl);
+        screenId = NormalizeScreenId(screenId);
 
         lock (_lock)
         {
@@ -130,12 +138,14 @@ public sealed partial class PluginVisualPatchService
 
     public void UnmountScreen(LauncherScreenId screenId)
     {
+        screenId = NormalizeScreenId(screenId);
         lock (_lock)
             _mountedScreens.Remove(screenId);
     }
 
     public bool UpdateMountedDataContext(LauncherScreenId screenId, object? dataContext)
     {
+        screenId = NormalizeScreenId(screenId);
         MountedScreenSlot? slot;
         lock (_lock)
             _mountedScreens.TryGetValue(screenId, out slot);
@@ -163,11 +173,12 @@ public sealed partial class PluginVisualPatchService
     public void ApplyVisualPatchesOnly(LauncherScreenId screenId, Control root)
     {
         ArgumentNullException.ThrowIfNull(root);
+        screenId = NormalizeScreenId(screenId);
         List<RegisteredVisualPatch> visualPatches;
         lock (_lock)
         {
             visualPatches = _visualPatches
-                .Where(p => p.Descriptor.TargetScreen == null || p.Descriptor.TargetScreen == screenId)
+                .Where(p => p.Descriptor.TargetScreen == null || NormalizeScreenId(p.Descriptor.TargetScreen.Value) == screenId)
                 .OrderBy(p => p.Sequence)
                 .ToList();
         }
@@ -189,6 +200,7 @@ public sealed partial class PluginVisualPatchService
     public Control BuildScreenRoot(LauncherScreenId screenId, Control originalControl, object? dataContext)
     {
         ArgumentNullException.ThrowIfNull(originalControl);
+        screenId = NormalizeScreenId(screenId);
 
         DetachFromParent(originalControl);
         RevertAppliedPatchesOnSubtree(originalControl, pluginIdFilter: null);
@@ -198,13 +210,13 @@ public sealed partial class PluginVisualPatchService
         lock (_lock)
         {
             interceptors = _interceptors
-                .Where(i => i.Interceptor.TargetScreen == screenId)
+                .Where(i => NormalizeScreenId(i.Interceptor.TargetScreen) == screenId)
                 .OrderBy(i => i.Interceptor.Order)
                 .ThenBy(i => i.Sequence)
                 .ToList();
 
             visualPatches = _visualPatches
-                .Where(p => p.Descriptor.TargetScreen == null || p.Descriptor.TargetScreen == screenId)
+                .Where(p => p.Descriptor.TargetScreen == null || NormalizeScreenId(p.Descriptor.TargetScreen.Value) == screenId)
                 .OrderBy(p => p.Sequence)
                 .ToList();
         }

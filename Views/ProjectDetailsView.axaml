@@ -1,10 +1,11 @@
 ﻿<UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ZenithLauncher.ViewModels"
              xmlns:catalog="using:ZenithLauncher.Views.Catalog"
              xmlns:l10n="using:ZenithLauncher.Extensions"
              xmlns:anim="using:ZenithLauncher.UI.Animations"
              x:Class="ZenithLauncher.Views.ProjectDetailsView"
-             x:CompileBindings="False">
+             x:DataType="vm:ModpacksBrowserViewModel">
 
     <UserControl.Styles>
         <Style Selector="ScrollViewer">

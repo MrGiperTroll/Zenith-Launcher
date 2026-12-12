@@ -48,7 +48,6 @@ public partial class MainWindowViewModel : ViewModelBase
         LauncherNavPage.Settings => $"Settings:{NormalizeSettingsWeatherTab(LauncherSettingsVm?.CurrentSettingsTab)}",
         LauncherNavPage.Modpacks => ModpacksBrowser?.WeatherContextKey ?? "Catalog:Modpacks",
         LauncherNavPage.EditInstance => $"EditInstance:{CurrentEditInstanceVm?.SelectedTab ?? "Overview"}",
-        LauncherNavPage.ContentBrowser => $"ContentBrowser:{CurrentContentBrowserVm?.SelectedContentType.ToString() ?? "Mod"}",
         _ => Navigation.CurrentPage.ToString()
     };
 

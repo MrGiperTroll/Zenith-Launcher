@@ -111,64 +111,6 @@ public partial class NavigationViewModel
                 });
                 break;
 
-            case LauncherNavPage.ContentBrowser:
-                var parentName = entry.Title;
-                Breadcrumbs.Add(new BreadcrumbItem
-                {
-                    Title = parentName,
-                    IsLast = false,
-                    OnClick = () => NavigateBackToInstance(entry, "Overview")
-                });
-
-                if (!string.IsNullOrWhiteSpace(entry.SubTitle) && entry.SubTitle != "Overview")
-                {
-                    Breadcrumbs.Add(new BreadcrumbItem
-                    {
-                        Title = GetLocalizedTabTitle(entry.SubTitle),
-                        IsLast = false,
-                        OnClick = () => NavigateBackToInstance(entry, entry.SubTitle)
-                    });
-                }
-
-                var hasSelectedProj = CurrentContentBrowserVm?.SelectedProject != null;
-                bool isAuthorContent = hasSelectedProj && CurrentContentBrowserVm!.IsAuthorProfileOpen && CurrentContentBrowserVm.CurrentAuthorProfileVm != null;
-                Breadcrumbs.Add(new BreadcrumbItem
-                {
-                    Title = L10n.T("cb_title"),
-                    IsLast = !hasSelectedProj,
-                    OnClick = () =>
-                    {
-                        if (CurrentContentBrowserVm != null)
-                        {
-                            CurrentContentBrowserVm.CloseAuthorProfile();
-                            CurrentContentBrowserVm.SelectedProject = null;
-                        }
-                    }
-                });
-
-                if (hasSelectedProj && CurrentContentBrowserVm?.SelectedProject != null)
-                {
-                    Breadcrumbs.Add(new BreadcrumbItem
-                    {
-                        Title = CurrentContentBrowserVm.SelectedProject.Title,
-                        IsLast = !isAuthorContent,
-                        OnClick = () => CurrentContentBrowserVm?.CloseAuthorProfile()
-                    });
-
-                    if (isAuthorContent)
-                    {
-                        var authorName = !string.IsNullOrWhiteSpace(CurrentContentBrowserVm.CurrentAuthorProfileVm!.Username)
-                            ? CurrentContentBrowserVm.CurrentAuthorProfileVm.Username
-                            : CurrentContentBrowserVm.SelectedProject.Author;
-                        Breadcrumbs.Add(new BreadcrumbItem
-                        {
-                            Title = authorName,
-                            IsLast = true
-                        });
-                    }
-                }
-                break;
-
             case LauncherNavPage.Settings:
                 Breadcrumbs.Add(new BreadcrumbItem
                 {

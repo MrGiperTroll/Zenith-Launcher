@@ -72,9 +72,6 @@ public partial class NavigationViewModel : ViewModelBase
     private EditInstanceViewModel? _currentEditInstanceVm;
 
     [ObservableProperty]
-    private ContentBrowserViewModel? _currentContentBrowserVm;
-
-    [ObservableProperty]
     private ServerManagerViewModel? _currentServerManagerVm;
 
     [ObservableProperty]
@@ -111,7 +108,6 @@ public partial class NavigationViewModel : ViewModelBase
     public bool IsProfilesView => CurrentPage == LauncherNavPage.Profiles;
     public bool IsModpacksView => CurrentPage == LauncherNavPage.Modpacks;
     public bool IsEditInstanceView => CurrentPage == LauncherNavPage.EditInstance;
-    public bool IsContentBrowserView => CurrentPage == LauncherNavPage.ContentBrowser;
     public bool IsSettingsView => CurrentPage == LauncherNavPage.Settings;
     public bool IsServerManagerView => CurrentPage == LauncherNavPage.ServerManager;
     public bool IsAccountsView => CurrentPage == LauncherNavPage.Accounts;
@@ -348,38 +344,6 @@ public partial class NavigationViewModel : ViewModelBase
             SubTitle = vm.SelectedTab,
             Instance = instance,
             EditInstanceVm = vm
-        });
-    }
-
-    public void NavigateToContentBrowser(ContentBrowserViewModel vm, InstanceModel? instance, string parentTitle, string sectionTitle, EditInstanceViewModel? editVm)
-    {
-        vm.OnProjectSelectedChanged = _ =>
-        {
-            if (_historyIndex >= 0 && _historyIndex < _navHistory.Count)
-            {
-                var cur = _navHistory[_historyIndex];
-                if (cur.Page == LauncherNavPage.ContentBrowser)
-                    RebuildBreadcrumbs(cur);
-            }
-        };
-        vm.OnAuthorProfileChanged = _ =>
-        {
-            if (_historyIndex >= 0 && _historyIndex < _navHistory.Count)
-            {
-                var cur = _navHistory[_historyIndex];
-                if (cur.Page == LauncherNavPage.ContentBrowser)
-                    RebuildBreadcrumbs(cur);
-            }
-        };
-
-        PushHistory(new HistoryEntry
-        {
-            Page = LauncherNavPage.ContentBrowser,
-            Title = parentTitle,
-            SubTitle = sectionTitle,
-            Instance = instance,
-            EditInstanceVm = editVm,
-            ContentBrowserVm = vm
         });
     }
 

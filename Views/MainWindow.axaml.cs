@@ -65,7 +65,6 @@ public partial class MainWindow : Window
         ProfilesPane,
         ModpacksPane,
         EditInstancePane,
-        ContentBrowserPane,
         SettingsPane,
         ServerManagerPane,
         AccountsPane,
@@ -173,7 +172,6 @@ public partial class MainWindow : Window
         if (sender is not MainWindowViewModel vm) return;
         if (e.PropertyName is nameof(MainWindowViewModel.CurrentPage)
             or nameof(MainWindowViewModel.CurrentEditInstanceVm)
-            or nameof(MainWindowViewModel.CurrentContentBrowserVm)
             or nameof(MainWindowViewModel.CurrentServerManagerVm)
             or nameof(MainWindowViewModel.CreateProfileVm)
             or nameof(MainWindowViewModel.CreateServerVm))
@@ -190,7 +188,6 @@ public partial class MainWindow : Window
         var patches = vm.VisualPatchService;
         anyUnloaded |= SyncPane<Pages.ModpacksView>(ModpacksPane, LauncherScreenId.Modpacks, page == LauncherNavPage.Modpacks, explicitDataContext: null, hasExplicitDc: false, patches);
         anyUnloaded |= SyncPane<EditInstanceView>(EditInstancePane, LauncherScreenId.EditInstance, page == LauncherNavPage.EditInstance, vm.CurrentEditInstanceVm, hasExplicitDc: true, patches);
-        anyUnloaded |= SyncPane<ContentBrowserView>(ContentBrowserPane, LauncherScreenId.ContentBrowser, page == LauncherNavPage.ContentBrowser, vm.CurrentContentBrowserVm, hasExplicitDc: true, patches);
         anyUnloaded |= SyncPane<LauncherSettingsView>(SettingsPane, LauncherScreenId.Settings, page == LauncherNavPage.Settings, vm.LauncherSettingsVm, hasExplicitDc: true, patches);
         anyUnloaded |= SyncPane<ServerManagerView>(ServerManagerPane, LauncherScreenId.ServerManager, page == LauncherNavPage.ServerManager, vm.CurrentServerManagerVm, hasExplicitDc: true, patches);
         anyUnloaded |= SyncPane<AccountsView>(AccountsPane, LauncherScreenId.Accounts, page == LauncherNavPage.Accounts, vm.AccountsVm, hasExplicitDc: true, patches);
@@ -239,7 +236,6 @@ public partial class MainWindow : Window
     private static object? GetPageSubVm(MainWindowViewModel vm, LauncherNavPage page) => page switch
     {
         LauncherNavPage.EditInstance => vm.CurrentEditInstanceVm,
-        LauncherNavPage.ContentBrowser => vm.CurrentContentBrowserVm,
         LauncherNavPage.ServerManager => vm.CurrentServerManagerVm,
         LauncherNavPage.CreateProfile => vm.CreateProfileVm,
         LauncherNavPage.CreateServer => vm.CreateServerVm,
@@ -251,7 +247,6 @@ public partial class MainWindow : Window
         LauncherNavPage.Profiles => ProfilesPane,
         LauncherNavPage.Modpacks => ModpacksPane,
         LauncherNavPage.EditInstance => EditInstancePane,
-        LauncherNavPage.ContentBrowser => ContentBrowserPane,
         LauncherNavPage.Settings => SettingsPane,
         LauncherNavPage.ServerManager => ServerManagerPane,
         LauncherNavPage.Accounts => AccountsPane,

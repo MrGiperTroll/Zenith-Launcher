@@ -840,7 +840,10 @@ public interface IPluginThemeService
 public enum LauncherScreenId
 {
     MainWindow, Sidebar, BottomLaunchBar, Profiles, Modpacks,
-    EditInstance, ContentBrowser, Settings, ServerManager, Accounts,
+    EditInstance,
+    [Obsolete("Unified into LauncherScreenId.Modpacks")]
+    ContentBrowser, // Routed to ModpacksPane (LauncherScreenId.Modpacks) for backwards compatibility
+    Settings, ServerManager, Accounts,
     CreateProfile, CreateServer, PluginPage
 }
 

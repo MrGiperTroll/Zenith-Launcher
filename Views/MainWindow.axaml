@@ -161,8 +161,6 @@
 
                     <Panel x:Name="EditInstancePane" Classes="viewPane" IsVisible="{Binding IsEditInstanceView}" Margin="0" UseLayoutRounding="True"/>
 
-                    <Panel x:Name="ContentBrowserPane" Classes="viewPane" IsVisible="{Binding IsContentBrowserView}" Margin="24,16,16,0" UseLayoutRounding="True"/>
-
                     <Panel x:Name="SettingsPane" Classes="viewPane" IsVisible="{Binding IsSettingsView}" Margin="0" UseLayoutRounding="True"/>
 
                     <Panel x:Name="ServerManagerPane" Classes="viewPane" IsVisible="{Binding IsServerManagerView}" Margin="24,14,16,0"/>

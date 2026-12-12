@@ -10,7 +10,6 @@ public enum LauncherNavPage
     Profiles,
     Modpacks,
     EditInstance,
-    ContentBrowser,
     Settings,
     ServerManager,
     Accounts,
@@ -48,7 +47,6 @@ public class HistoryEntry
     public string? SourceInstanceTab { get; set; }
     public Action? OnInstanceContentChanged { get; set; }
     public EditInstanceViewModel? EditInstanceVm { get; set; }
-    public ContentBrowserViewModel? ContentBrowserVm { get; set; }
     public ServerManagerViewModel? ServerManagerVm { get; set; }
     public CreateProfileViewModel? CreateProfileVm { get; set; }
     public CreateServerViewModel? CreateServerVm { get; set; }

@@ -19,17 +19,6 @@ public partial class NavigationViewModel
             return;
         }
 
-        if (CurrentPage == LauncherNavPage.ContentBrowser && CurrentContentBrowserVm?.SelectedProject != null)
-        {
-            if (CurrentContentBrowserVm.IsAuthorProfileOpen)
-            {
-                CurrentContentBrowserVm.CloseAuthorProfile();
-                return;
-            }
-            CurrentContentBrowserVm.SelectedProject = null;
-            return;
-        }
-
         var modpacks = GetModpacksBrowser?.Invoke();
         if (CurrentPage == LauncherNavPage.Modpacks && modpacks?.SelectedProject != null)
         {
@@ -146,8 +135,6 @@ public partial class NavigationViewModel
     {
         try { (entry.EditInstanceVm as IDisposable)?.Dispose(); } catch { }
         entry.EditInstanceVm = null;
-        try { (entry.ContentBrowserVm as IDisposable)?.Dispose(); } catch { }
-        entry.ContentBrowserVm = null;
         try { (entry.CreateServerVm as IDisposable)?.Dispose(); } catch { }
         entry.CreateServerVm = null;
         try { (entry.CreateProfileVm as IDisposable)?.Dispose(); } catch { }
@@ -220,14 +207,14 @@ public partial class NavigationViewModel
 
         if (toInstanceCatalog
             || to is LauncherNavPage.EditInstance or LauncherNavPage.CreateProfile or LauncherNavPage.CreateServer
-                or LauncherNavPage.ContentBrowser or LauncherNavPage.ServerManager)
+                or LauncherNavPage.ServerManager)
         {
             LastNavigationKind = NavTransitionKind.DrillIn;
             LastNavigationOrderDelta = 1;
         }
         else if (fromInstanceCatalog
             || from is LauncherNavPage.EditInstance or LauncherNavPage.CreateProfile or LauncherNavPage.CreateServer
-                or LauncherNavPage.ContentBrowser or LauncherNavPage.ServerManager)
+                or LauncherNavPage.ServerManager)
         {
             LastNavigationKind = NavTransitionKind.DrillOut;
             LastNavigationOrderDelta = -1;
@@ -254,7 +241,6 @@ public partial class NavigationViewModel
         var prevPage = CurrentPage;
         IDisposable? leavingServerVm = null;
         ModpacksBrowserViewModel? leavingModpacks = null;
-        IDisposable? leavingContentVm = null;
         IDisposable? leavingEditVm = null;
         IDisposable? leavingCreateServerVm = null;
         IDisposable? leavingCreateProfileVm = null;
@@ -279,11 +265,6 @@ public partial class NavigationViewModel
             {
                 leavingModpacks = GetModpacksBrowser?.Invoke();
             }
-            else if (prevPage == LauncherNavPage.ContentBrowser)
-            {
-                leavingContentVm = CurrentContentBrowserVm;
-                CurrentContentBrowserVm = null;
-            }
             else if (prevPage == LauncherNavPage.EditInstance)
             {
                 leavingEditVm = CurrentEditInstanceVm;
@@ -298,11 +279,6 @@ public partial class NavigationViewModel
                 leavingCreateProfileVm = CreateProfileVm;
                 CreateProfileVm = null;
             }
-        }
-        else if (prevPage == LauncherNavPage.ContentBrowser && !ReferenceEquals(CurrentContentBrowserVm, entry.ContentBrowserVm))
-        {
-            leavingContentVm = CurrentContentBrowserVm;
-            CurrentContentBrowserVm = null;
         }
         else if (prevPage == LauncherNavPage.EditInstance && !ReferenceEquals(CurrentEditInstanceVm, entry.EditInstanceVm))
         {
@@ -355,31 +331,6 @@ public partial class NavigationViewModel
                 {
                     _ = modpacks.ReloadAsync();
                 }
-            }
-        }
-        else if (entry.Page == LauncherNavPage.ContentBrowser)
-        {
-            if (entry.ContentBrowserVm == null && entry.Instance != null)
-            {
-                var editVm = entry.EditInstanceVm ?? CurrentEditInstanceVm;
-                var contentType = entry.SubTitle switch
-                {
-                    "Resource Packs" => ContentType.ResourcePack,
-                    "Shader Packs" => ContentType.Shader,
-                    "Data Packs" => ContentType.DataPack,
-                    _ => ContentType.Mod
-                };
-                entry.ContentBrowserVm = new ContentBrowserViewModel(
-                    entry.Instance.Version,
-                    entry.Instance.LoaderType,
-                    entry.Instance.Path,
-                    msg => StatusMessageRequested?.Invoke(msg),
-                    () => editVm?.RefreshFileLists(),
-                    () => editVm?.HasModsSupport ?? true,
-                    contentType)
-                {
-                    GetCurseForgeApiKey = () => GetCurseForgeApiKey?.Invoke() ?? string.Empty
-                };
             }
         }
         else if (entry.Page == LauncherNavPage.ServerManager)
@@ -442,37 +393,13 @@ public partial class NavigationViewModel
         if (leavingEditVm is EditInstanceViewModel leavingEdit)
             leavingEdit.FlushSettings(syncToDisk: true);
         CurrentEditInstanceVm = entry.EditInstanceVm;
-        CurrentContentBrowserVm = entry.ContentBrowserVm;
         CurrentServerManagerVm = entry.ServerManagerVm;
         CreateProfileVm = entry.CreateProfileVm;
         CreateServerVm = entry.CreateServerVm;
 
-        if (CurrentContentBrowserVm != null)
-        {
-            CurrentContentBrowserVm.OnProjectSelectedChanged = _ =>
-            {
-                if (_historyIndex >= 0 && _historyIndex < _navHistory.Count)
-                {
-                    var cur = _navHistory[_historyIndex];
-                    if (cur.Page == LauncherNavPage.ContentBrowser)
-                        RebuildBreadcrumbs(cur);
-                }
-            };
-            CurrentContentBrowserVm.OnAuthorProfileChanged = _ =>
-            {
-                if (_historyIndex >= 0 && _historyIndex < _navHistory.Count)
-                {
-                    var cur = _navHistory[_historyIndex];
-                    if (cur.Page == LauncherNavPage.ContentBrowser)
-                        RebuildBreadcrumbs(cur);
-                }
-            };
-        }
-
         OnPropertyChanged(nameof(IsProfilesView));
         OnPropertyChanged(nameof(IsModpacksView));
         OnPropertyChanged(nameof(IsEditInstanceView));
-        OnPropertyChanged(nameof(IsContentBrowserView));
         OnPropertyChanged(nameof(IsSettingsView));
         OnPropertyChanged(nameof(IsServerManagerView));
         OnPropertyChanged(nameof(IsAccountsView));
@@ -498,9 +425,6 @@ public partial class NavigationViewModel
                 if (entry.EditInstanceVm != null)
                     DiscordPresenceService.SetEditingInstance(entry.EditInstanceVm.Instance.Name);
                 break;
-            case LauncherNavPage.ContentBrowser:
-                DiscordPresenceService.SetBrowsingMods();
-                break;
             case LauncherNavPage.Settings:
                 DiscordPresenceService.SetInSettings();
                 break;
@@ -519,7 +443,7 @@ public partial class NavigationViewModel
                 break;
         }
 
-        if (leavingServerVm != null || leavingModpacks != null || leavingContentVm != null ||
+        if (leavingServerVm != null || leavingModpacks != null ||
             leavingEditVm != null || leavingCreateServerVm != null || leavingCreateProfileVm != null)
         {
             Dispatcher.UIThread.Post(() =>
@@ -530,7 +454,6 @@ public partial class NavigationViewModel
                     try { leavingModpacks.Dispose(); }
                     catch (Exception ex) { LauncherLog.Error($"Failed to dispose ModpacksBrowser: {ex.Message}"); }
                 }
-                try { leavingContentVm?.Dispose(); } catch { }
                 try { leavingEditVm?.Dispose(); } catch { }
                 try { leavingCreateServerVm?.Dispose(); } catch { }
                 try { leavingCreateProfileVm?.Dispose(); } catch { }

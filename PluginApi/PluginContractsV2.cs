@@ -112,6 +112,7 @@ public enum LauncherScreenId
     Profiles,
     Modpacks,
     EditInstance,
+    [Obsolete("Unified into LauncherScreenId.Modpacks")]
     ContentBrowser,
     Settings,
     ServerManager,

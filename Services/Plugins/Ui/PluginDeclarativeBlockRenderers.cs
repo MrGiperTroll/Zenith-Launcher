@@ -77,16 +77,12 @@ internal static partial class PluginDeclarativeBlockRenderers
     {
         return (tone ?? "neutral").Trim().ToLowerInvariant() switch
         {
-            "accent" => ("AccentDimBrush", "AccentBorderBrush", "AccentBrush"),
-            "success" => ("SuccessBgBrush", "SuccessBrush", "SuccessBrush"),
-            "warning" => ("WarningBgBrush", "WarningBorderBrush", "WarningBrightBrush"),
-            "danger" => ("DangerBgDeepBrush", "DangerBorderBrush", "DangerLightBrush"),
-            "info" => isBadge
-                ? ("AccentDimBrush", "AccentBorderBrush", "AccentBrush")
-                : ("PanelBrush", "BorderStrongBrush", "TextPrimaryBrush"),
+            "accent" or "info" or "success" => isBadge
+                ? ("ChipBrush", "AccentBorderBrush", "AccentBrush")
+                : ("PanelBrush", "BorderDarkBrush", "AccentBrush"),
             _ => isBadge
                 ? ("ChipBrush", "BorderDarkBrush", "TextSecondaryBrush")
-                : ("PanelBrush", "BorderDarkBrush", "TextPrimaryBrush")
+                : ("SurfaceBrush", "BorderDarkBrush", "TextPrimaryBrush")
         };
     }
 
@@ -109,7 +105,7 @@ internal static partial class PluginDeclarativeBlockRenderers
         var title = new TextBlock
         {
             Text = block.Text,
-            FontSize = 15,
+            FontSize = 14,
             FontWeight = FontWeight.SemiBold,
             TextWrapping = TextWrapping.Wrap
         };
@@ -214,13 +210,13 @@ internal static partial class PluginDeclarativeBlockRenderers
             IsVisible = !string.IsNullOrWhiteSpace(block.Text)
         };
         ApplyDynamicFont(body);
-        body[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("TextSoftBrush");
+        body[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("TextSecondaryBrush");
 
         var border = new Border
         {
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 10),
+            Padding = new Thickness(14, 12),
             Child = new StackPanel
             {
                 Spacing = 4,
@@ -249,7 +245,7 @@ internal static partial class PluginDeclarativeBlockRenderers
             IsVisible = !string.IsNullOrWhiteSpace(block.Title)
         };
         ApplyDynamicFont(title);
-        title[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("TextMutedBrush");
+        title[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("TextSecondaryBrush");
 
         var codeText = new SelectableTextBlock
         {
@@ -271,15 +267,15 @@ internal static partial class PluginDeclarativeBlockRenderers
         var border = new Border
         {
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10, 8),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(14, 12),
             Child = new StackPanel
             {
-                Spacing = 6,
+                Spacing = 8,
                 Children = { title, scroll }
             }
         };
-        border[!Border.BackgroundProperty] = new DynamicResourceExtension("PanelBrush");
+        border[!Border.BackgroundProperty] = new DynamicResourceExtension("SurfaceBrush");
         border[!Border.BorderBrushProperty] = new DynamicResourceExtension("BorderDarkBrush");
         border.Tag = new RenderedBlockTag
         {
@@ -300,8 +296,8 @@ internal static partial class PluginDeclarativeBlockRenderers
         var border = new Border
         {
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12, 10),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(14, 12),
             Child = stack,
             Tag = new RenderedBlockTag
             {
@@ -309,7 +305,7 @@ internal static partial class PluginDeclarativeBlockRenderers
                 InnerStack = stack
             }
         };
-        border[!Border.BackgroundProperty] = new DynamicResourceExtension("PanelBrush");
+        border[!Border.BackgroundProperty] = new DynamicResourceExtension("FieldBrush");
         border[!Border.BorderBrushProperty] = new DynamicResourceExtension("BorderDarkBrush");
         return border;
     }

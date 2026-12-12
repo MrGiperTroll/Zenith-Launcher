@@ -37,7 +37,7 @@ internal static partial class PluginDeclarativeBlockRenderers
         {
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(14, 12),
+            Padding = new Thickness(16, 14),
             Child = inner,
             Tag = new RenderedBlockTag
             {
@@ -46,7 +46,7 @@ internal static partial class PluginDeclarativeBlockRenderers
                 InnerStack = inner
             }
         };
-        card[!Border.BackgroundProperty] = new DynamicResourceExtension("CardBrush");
+        card[!Border.BackgroundProperty] = new DynamicResourceExtension("FieldBrush");
         card[!Border.BorderBrushProperty] = new DynamicResourceExtension("BorderDarkBrush");
         return card;
     }
@@ -181,11 +181,11 @@ internal static partial class PluginDeclarativeBlockRenderers
             {
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(11, 8),
+                Padding = new Thickness(12, 9),
                 Child = grid
             };
-            rowBorder[!Border.BackgroundProperty] = new DynamicResourceExtension("CardAltBrush");
-            rowBorder[!Border.BorderBrushProperty] = new DynamicResourceExtension("BorderCardSoftBrush");
+            rowBorder[!Border.BackgroundProperty] = new DynamicResourceExtension("SurfaceBrush");
+            rowBorder[!Border.BorderBrushProperty] = new DynamicResourceExtension("BorderDarkBrush");
 
             if (item.OnClick != null)
             {

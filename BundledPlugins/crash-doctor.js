@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.0.0",
+  version: "2.0.1",
   author: "Zenith Team",
   description: "Diagnoses Minecraft crashes in an interactive modal with modpack compatibility audits and guided auto-fixes.",
   permissions: ["fs.instances", "network"]
@@ -725,12 +725,9 @@ const I18N = {
 
 export function register(api) {
   let currentLang = normalizeLang(api.launcher.getLanguage ? api.launcher.getLanguage() : "en");
-  let sidebarHandle = null;
-  let lastGlobalReport = null;
   let activeModal = null;
   let activeModalInstanceId = null;
   const reportsByInstance = {};
-  const tabHandlesByInstance = {};
 
   function normalizeLang(code) {
     const clean = String(code || "en").trim().toLowerCase().split(/[-_]/)[0];
@@ -871,13 +868,43 @@ export function register(api) {
     return found;
   }
 
+  function isNoisyWarningLine(line) {
+    if (/RealmsAvailability|RealmsDataFetcher|realmsclient|com\.mojang\.realms/i.test(line)) return true;
+    if (/Win32_PerfRawData_PerfOS_PagingFile|oshi\.util\.platform\.windows|Failed to access Pdh/i.test(line)) return true;
+    if (/patreon:\s*Read timed out|SocketTimeoutException|UpdateChecker|version check/i.test(line)) return true;
+    if (/\[[^\]]*\/WARN\]/i.test(line)) {
+      return !/FATAL|OutOfMemoryError|UnsupportedClassVersionError|ModLoadingException|ModResolutionException|MixinApplyError|Incompatible mods found/i.test(line);
+    }
+    return false;
+  }
+
   function extractKeyLines(blob) {
-    const lines = String(blob || "").split(/\r?\n/);
+    const rawLines = String(blob || "").split(/\r?\n/);
     const hits = [];
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (!line) continue;
-      if (/Exception|Error:|Caused by:|FATAL|CRITICAL|MixinApplyError|ModResolutionException|ModLoadingException|GLFW|OutOfMemoryError|UnsupportedClassVersionError|Unrecognized option|Suspected Mod|Incompatible mods found/i.test(line)) {
+    let suppressStack = false;
+    for (let i = 0; i < rawLines.length; i++) {
+      const rawLine = rawLines[i];
+      const line = rawLine.trim();
+      if (!line) {
+        suppressStack = false;
+        continue;
+      }
+
+      if (/^\[[^\]]+\]|^----\s/.test(line)) {
+        suppressStack = false;
+      }
+
+      if (isNoisyWarningLine(line)) {
+        suppressStack = true;
+        continue;
+      }
+
+      if (suppressStack && (/^\s+at\s+/.test(rawLine) || /^(?:at |java\.lang\.NullPointerException|java\.net\.SocketTimeoutException|Caused by:|Suppressed:|\.\.\. \d+ more)/.test(line))) {
+        continue;
+      }
+
+      suppressStack = false;
+      if (/FATAL|CRITICAL|\[[^\]]*\/ERROR\]|Error:|Exception|Caused by:|Missing|Incompatible|Mixin|OutOfMemoryError|UnsupportedClassVersionError|ModResolutionException|ModLoadingException|Unrecognized(?: VM)? option|Suspected Mod|GLFW error/i.test(line)) {
         hits.push(line.length > 220 ? line.slice(0, 217) + "..." : line);
         if (hits.length >= 12) break;
       }
@@ -985,8 +1012,7 @@ export function register(api) {
             style: "sub",
             labelKey: "fix_bulk_update",
             labelArgs: [inst.version, inst.loaderType]
-          },
-          { id: "open_mods:mismatch", kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] }
+          }
         ]
       });
     } else if (audit && Array.isArray(audit.issues)) {
@@ -1098,8 +1124,7 @@ export function register(api) {
         descArgs: [requiredJava, major],
         fixes: [
           { id: "reset_java:" + requiredJava, kind: "reset_java", style: "primary", labelKey: "fix_reset_java", labelArgs: [] },
-          { id: "download_java:" + requiredJava, kind: "download_java", majorVersion: requiredJava, style: "sub", labelKey: "fix_download_java", labelArgs: [requiredJava] },
-          { id: "open_settings:java", kind: "open_settings", tab: "Settings", style: "sub", labelKey: "btn_open_settings", labelArgs: [] }
+          { id: "download_java:" + requiredJava, kind: "download_java", majorVersion: requiredJava, style: "sub", labelKey: "fix_download_java", labelArgs: [requiredJava] }
         ]
       });
     }
@@ -1120,8 +1145,7 @@ export function register(api) {
         descArgs: [],
         fixes: [
           { id: "reset_java:8", kind: "reset_java", style: "primary", labelKey: "fix_reset_java", labelArgs: [] },
-          { id: "download_java:8", kind: "download_java", majorVersion: 8, style: "sub", labelKey: "fix_download_java", labelArgs: [8] },
-          { id: "open_settings:java_high", kind: "open_settings", tab: "Settings", style: "sub", labelKey: "btn_open_settings", labelArgs: [] }
+          { id: "download_java:8", kind: "download_java", majorVersion: 8, style: "sub", labelKey: "fix_download_java", labelArgs: [8] }
         ]
       });
     }
@@ -1140,8 +1164,7 @@ export function register(api) {
         descArgs: [],
         fixes: [
           { id: "reset_java:openj9", kind: "reset_java", style: "primary", labelKey: "fix_reset_java", labelArgs: [] },
-          { id: "download_java:" + recMajor, kind: "download_java", majorVersion: recMajor, style: "sub", labelKey: "fix_download_java", labelArgs: [recMajor] },
-          { id: "open_settings:openj9", kind: "open_settings", tab: "Settings", style: "sub", labelKey: "btn_open_settings", labelArgs: [] }
+          { id: "download_java:" + recMajor, kind: "download_java", majorVersion: recMajor, style: "sub", labelKey: "fix_download_java", labelArgs: [recMajor] }
         ]
       });
     }
@@ -1157,7 +1180,7 @@ export function register(api) {
         descArgs: [badFlag],
         fixes: [
           { id: "remove_flag:" + badFlag, kind: "remove_jvm_flag", flag: badFlag, style: "primary", labelKey: "fix_remove_jvm_flag", labelArgs: [badFlag] },
-          { id: "clear_jvm", kind: "clear_jvm_args", style: "danger", labelKey: "fix_clear_jvm_args", labelArgs: [] }
+          { id: "clear_jvm", kind: "clear_jvm_args", style: "sub", labelKey: "fix_clear_jvm_args", labelArgs: [] }
         ]
       });
     }
@@ -1176,8 +1199,7 @@ export function register(api) {
         descArgs: [],
         fixes: [
           { id: "reset_java:32bit", kind: "reset_java", style: "primary", labelKey: "fix_reset_java", labelArgs: [] },
-          { id: "download_java:" + recMajor, kind: "download_java", majorVersion: recMajor, style: "sub", labelKey: "fix_download_java", labelArgs: [recMajor] },
-          { id: "open_settings:mem32", kind: "open_settings", tab: "Settings", style: "sub", labelKey: "btn_open_settings", labelArgs: [] }
+          { id: "download_java:" + recMajor, kind: "download_java", majorVersion: recMajor, style: "sub", labelKey: "fix_download_java", labelArgs: [recMajor] }
         ]
       });
     }
@@ -1196,29 +1218,27 @@ export function register(api) {
       }
       if (heavyRenderMod) {
         fixes.push({ id: "disable:" + heavyRenderMod.fileName, kind: "disable_mod", modFileName: heavyRenderMod.fileName, modName: heavyRenderMod.name, style: "sub", labelKey: "fix_disable_mod", labelArgs: [heavyRenderMod.name] });
+      } else {
+        fixes.push({ id: "open_mods:direct", kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
       }
-      fixes.push({ id: "open_mods:direct", kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
-      pushCause({ ruleId: "oom_direct", titleKey: "r_oom_direct_t", titleArgs: [], descKey: "r_oom_direct_d", descArgs: [], fixes: fixes });
+      pushCause({ ruleId: "oom_direct", titleKey: "r_oom_direct_t", titleArgs: [], descKey: "r_oom_direct_d", descArgs: [], fixes: fixes.slice(0, 2) });
     }
     if (isHeapOom) {
       const curRam = instSettings.effectiveRamMb || 2048;
       const sysMb = instSettings.systemMemoryMb || 8192;
       const maxSafe = Math.max(4096, sysMb - 1024);
       const step1 = Math.min(maxSafe, curRam < 3072 ? 4096 : curRam + 1024);
-      const step2 = Math.min(maxSafe, curRam + 2048);
       const fixes = [];
       if (step1 > curRam) {
         fixes.push({ id: "ram:" + step1, kind: "set_ram", ramMb: step1, style: "primary", labelKey: "fix_ram", labelArgs: [step1] });
       }
-      if (step2 > step1) {
-        fixes.push({ id: "ram:" + step2, kind: "set_ram", ramMb: step2, style: "sub", labelKey: "fix_ram_high", labelArgs: [step2] });
-      }
       const heavyMod = enabledMods.find(m => /distant.?horizons|alexs|physics|create|iris|oculus/i.test(m.id + " " + m.fileName));
       if (heavyMod) {
         fixes.push({ id: "disable:" + heavyMod.fileName, kind: "disable_mod", modFileName: heavyMod.fileName, modName: heavyMod.name, style: "sub", labelKey: "fix_disable_mod", labelArgs: [heavyMod.name] });
+      } else {
+        fixes.push({ id: "open_settings:oom", kind: "open_settings", tab: "Settings", style: "sub", labelKey: "btn_open_settings", labelArgs: [] });
       }
-      fixes.push({ id: "open_settings:oom", kind: "open_settings", tab: "Settings", style: "sub", labelKey: "btn_open_settings", labelArgs: [] });
-      pushCause({ ruleId: "oom_heap", titleKey: "r_oom_heap_t", titleArgs: [], descKey: "r_oom_heap_d", descArgs: [curRam, sysMb], fixes: fixes });
+      pushCause({ ruleId: "oom_heap", titleKey: "r_oom_heap_t", titleArgs: [], descKey: "r_oom_heap_d", descArgs: [curRam, sysMb], fixes: fixes.slice(0, 2) });
     }
 
     // 4. OptiFine incompatibility
@@ -1229,8 +1249,8 @@ export function register(api) {
       const fixes = [];
       if (optiMod) fixes.push({ id: "disable:" + optiMod.fileName, kind: "disable_mod", modFileName: optiMod.fileName, modName: optiMod.name, style: "primary", labelKey: "fix_disable_mod", labelArgs: [optiMod.name] });
       if (partnerMod) fixes.push({ id: "disable:" + partnerMod.fileName, kind: "disable_mod", modFileName: partnerMod.fileName, modName: partnerMod.name, style: "sub", labelKey: "fix_disable_mod", labelArgs: [partnerMod.name] });
-      fixes.push({ id: "open_mods:optifine", kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
-      pushCause({ ruleId: "optifine_conflict", titleKey: "r_optifine_t", titleArgs: [], descKey: "r_optifine_d", descArgs: [], fixes: fixes });
+      if (fixes.length < 2) fixes.push({ id: "open_mods:optifine", kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
+      pushCause({ ruleId: "optifine_conflict", titleKey: "r_optifine_t", titleArgs: [], descKey: "r_optifine_d", descArgs: [], fixes: fixes.slice(0, 2) });
     }
 
     // 5. Explicit Mod Conflicts from logs (suppressed during whole-modpack mismatch or system IDs)
@@ -1249,8 +1269,8 @@ export function register(api) {
           if (m2 && (!m1 || m2.fileName !== m1.fileName)) {
             fixes.push({ id: "disable:" + m2.fileName, kind: "disable_mod", modFileName: m2.fileName, modName: m2.name, style: "sub", labelKey: "fix_disable_mod", labelArgs: [m2.name] });
           }
-          fixes.push({ id: "open_mods:conflict", kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
-          pushCause({ ruleId: "mod_conflict", titleKey: "r_mod_conflict_t", titleArgs: [name1, name2], descKey: "r_mod_conflict_d", descArgs: [], fixes: fixes });
+          if (fixes.length < 2) fixes.push({ id: "open_mods:conflict", kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
+          pushCause({ ruleId: "mod_conflict", titleKey: "r_mod_conflict_t", titleArgs: [name1, name2], descKey: "r_mod_conflict_d", descArgs: [], fixes: fixes.slice(0, 2) });
         }
       }
     }
@@ -1284,15 +1304,16 @@ export function register(api) {
           ];
           if (srcMod) {
             fixes.push({ id: "disable:" + srcMod.fileName, kind: "disable_mod", modFileName: srcMod.fileName, modName: srcMod.name, style: "sub", labelKey: "fix_disable_mod", labelArgs: [srcMod.name] });
+          } else {
+            fixes.push({ id: "open_mods:dep", kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
           }
-          fixes.push({ id: "open_mods:dep", kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
           pushCause({
             ruleId: "mod_missing_dep_log:" + depId,
             titleKey: "r_mod_missing_t",
             titleArgs: [srcMod ? srcMod.name : (srcId || "mod"), depId],
             descKey: "r_mod_missing_d",
             descArgs: [],
-            fixes: fixes
+            fixes: fixes.slice(0, 2)
           });
         }
       }
@@ -1315,10 +1336,10 @@ export function register(api) {
       const dupLabel = dupList.length > 0 ? dupList[0].id : "mod";
       const fixes = [];
       for (let d = 1; d < dupList.length && d < 3; d++) {
-        fixes.push({ id: "disable:" + dupList[d].fileName, kind: "disable_mod", modFileName: dupList[d].fileName, modName: dupList[d].fileName, style: "primary", labelKey: "fix_disable_mod", labelArgs: [dupList[d].fileName] });
+        fixes.push({ id: "disable:" + dupList[d].fileName, kind: "disable_mod", modFileName: dupList[d].fileName, modName: dupList[d].fileName, style: d === 1 ? "primary" : "sub", labelKey: "fix_disable_mod", labelArgs: [dupList[d].fileName] });
       }
-      fixes.push({ id: "open_mods:dup", kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
-      pushCause({ ruleId: "duplicate_mod", titleKey: "r_mod_dup_t", titleArgs: [dupLabel], descKey: "r_mod_dup_d", descArgs: [], fixes: fixes });
+      if (fixes.length < 2) fixes.push({ id: "open_mods:dup", kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
+      pushCause({ ruleId: "duplicate_mod", titleKey: "r_mod_dup_t", titleArgs: [dupLabel], descKey: "r_mod_dup_d", descArgs: [], fixes: fixes.slice(0, 2) });
     }
 
     // 8. Corrupted Config (NightConfig / TOML)
@@ -1335,8 +1356,8 @@ export function register(api) {
       if (mod) {
         fixes.push({ id: "disable:" + mod.fileName, kind: "disable_mod", modFileName: mod.fileName, modName: mod.name, style: "sub", labelKey: "fix_disable_mod", labelArgs: [mod.name] });
       }
-      fixes.push({ id: "open_cfg", kind: "open_config", style: "sub", labelKey: "btn_open_config", labelArgs: [] });
-      pushCause({ ruleId: "mod_config_corrupt", titleKey: "r_mod_config_t", titleArgs: [rawCfg.replace(/^.*[\\\/]/, "")], descKey: "r_mod_config_d", descArgs: [rawCfg], fixes: fixes });
+      if (fixes.length < 2) fixes.push({ id: "open_cfg", kind: "open_config", style: "sub", labelKey: "btn_open_config", labelArgs: [] });
+      pushCause({ ruleId: "mod_config_corrupt", titleKey: "r_mod_config_t", titleArgs: [rawCfg.replace(/^.*[\\\/]/, "")], descKey: "r_mod_config_d", descArgs: [rawCfg], fixes: fixes.slice(0, 2) });
     }
 
     // 9. Mixin / Mod Entrypoint / Stacktrace Suspects
@@ -1349,9 +1370,8 @@ export function register(api) {
         const sMod = stackSuspects[i];
         fixes.push({ id: "disable:" + sMod.fileName, kind: "disable_mod", modFileName: sMod.fileName, modName: sMod.name, style: i === 0 ? "primary" : "sub", labelKey: "fix_disable_mod", labelArgs: [sMod.name] });
       }
-      fixes.push({ id: "open_mods:mixin", kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
-      if (crashPath) fixes.push({ id: "open_crash:mixin", kind: "open_crash", style: "sub", labelKey: "btn_open_crash", labelArgs: [] });
-      pushCause({ ruleId: "mixin_mod_crash", titleKey: "r_mod_mixin_t", titleArgs: [suspectText], descKey: "r_mod_mixin_d", descArgs: [], fixes: fixes });
+      if (fixes.length < 2) fixes.push({ id: "open_mods:mixin", kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
+      pushCause({ ruleId: "mixin_mod_crash", titleKey: "r_mod_mixin_t", titleArgs: [suspectText], descKey: "r_mod_mixin_d", descArgs: [], fixes: fixes.slice(0, 2) });
     }
 
     // 10. OpenGL / GLFW / Native GPU / Overlay crash
@@ -1362,8 +1382,8 @@ export function register(api) {
       if (shaderMod) {
         fixes.push({ id: "disable:" + shaderMod.fileName, kind: "disable_mod", modFileName: shaderMod.fileName, modName: shaderMod.name, style: "primary", labelKey: "fix_disable_mod", labelArgs: [shaderMod.name] });
       }
-      fixes.push({ id: "open_logs:gl", kind: "open_logs", style: "sub", labelKey: "btn_open_logs", labelArgs: [] });
-      pushCause({ ruleId: "gl_driver", titleKey: "r_gl_driver_t", titleArgs: [], descKey: "r_gl_driver_d", descArgs: [], fixes: fixes });
+      fixes.push({ id: "open_logs:gl", kind: "open_logs", style: fixes.length === 0 ? "primary" : "sub", labelKey: "btn_open_logs", labelArgs: [] });
+      pushCause({ ruleId: "gl_driver", titleKey: "r_gl_driver_t", titleArgs: [], descKey: "r_gl_driver_d", descArgs: [], fixes: fixes.slice(0, 2) });
     }
 
     // 11. Generic fallback
@@ -1371,8 +1391,8 @@ export function register(api) {
       const fallbackFixes = [];
       if (crashPath) fallbackFixes.push({ id: "open_crash:fb", kind: "open_crash", style: "sub", labelKey: "btn_open_crash", labelArgs: [] });
       fallbackFixes.push({ id: "open_logs:fb", kind: "open_logs", style: "sub", labelKey: "btn_open_logs", labelArgs: [] });
-      fallbackFixes.push({ id: "open_mods:fb", kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
-      pushCause({ ruleId: "unknown_crash", titleKey: "r_unknown_t", titleArgs: [exitCode], descKey: "r_unknown_d", descArgs: [], fixes: fallbackFixes });
+      if (fallbackFixes.length < 2) fallbackFixes.push({ id: "open_mods:fb", kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
+      pushCause({ ruleId: "unknown_crash", titleKey: "r_unknown_t", titleArgs: [exitCode], descKey: "r_unknown_d", descArgs: [], fixes: fallbackFixes.slice(0, 2) });
     }
 
     if (hasJavaIssue) {
@@ -1898,7 +1918,7 @@ export function register(api) {
     return lines.join("\n");
   }
 
-  function buildReportBodyBlocks(report, isModal) {
+  function buildReportBodyBlocks(report) {
     const blocks = [];
 
     const kvEntries = [
@@ -1908,13 +1928,13 @@ export function register(api) {
       kvEntries.push({
         key: t("kv_mods"),
         value: t("kv_mods_summary", report.audit.compatibleModsCount, report.audit.incompatibleModsCount, report.audit.totalEnabledMods),
-        tone: report.audit.incompatibleModsCount > 0 ? (report.audit.isWholeModpackMismatch ? "danger" : "warning") : "success"
+        tone: "neutral"
       });
       if (report.audit.isWholeModpackMismatch && (report.audit.dominantMinecraftVersion || report.audit.dominantLoader)) {
         kvEntries.push({
           key: t("kv_target_detected"),
           value: [report.audit.dominantMinecraftVersion, report.audit.dominantLoader].filter(Boolean).join(" "),
-          tone: "warning"
+          tone: "accent"
         });
       }
     }
@@ -1936,12 +1956,7 @@ export function register(api) {
         type: "card",
         title: t("preview_title", pv.targetMc, pv.targetLoader),
         children: [
-          {
-            type: "callout",
-            tone: pv.willUpdate.length > 0 ? "info" : "warning",
-            title: t("preview_title", pv.targetMc, pv.targetLoader),
-            text: t("preview_summary", pv.willUpdate.length, pv.willDisable.length)
-          },
+          { type: "text", text: t("preview_summary", pv.willUpdate.length, pv.willDisable.length), muted: true },
           {
             type: "row",
             spacing: 8,
@@ -1968,25 +1983,22 @@ export function register(api) {
 
     if (report.causes.length === 0) {
       blocks.push({
-        type: "callout",
-        tone: "success",
+        type: "card",
         title: t("badge_no_errors"),
-        text: t("no_causes_desc")
+        children: [{ type: "text", text: t("no_causes_desc"), muted: true }]
       });
     } else {
-      if (!isModal) blocks.push({ type: "heading", text: t("card_causes") });
-
       report.causes.forEach(c => {
         const cardChildren = [
           {
-            type: "callout",
-            tone: c.ruleId === "modpack_mismatch" ? "danger" : "warning",
-            title: formatCauseText(c.titleKey, c.titleArgs),
-            text: formatCauseText(c.descKey, c.descArgs)
+            type: "text",
+            text: formatCauseText(c.descKey, c.descArgs),
+            muted: true
           }
         ];
 
-        if (c.isJavaCause && report.javaLabels && report.javaLabels.length > 0) {
+        const hasJavaPicker = Boolean(c.isJavaCause && report.javaLabels && report.javaLabels.length > 0);
+        if (hasJavaPicker) {
           cardChildren.push({
             type: "select",
             label: t("label_java_picker"),
@@ -1997,7 +2009,53 @@ export function register(api) {
           });
         }
 
-        const fixButtons = (c.fixes || []).map(fix => {
+        let candidateFixes = (c.fixes || []).slice(0, 2);
+        if (c.isJavaCause && hasJavaPicker) {
+          const preferredMajor = c.requiredJava || report.preferredJavaMajor || 21;
+          const hasMatchingJdk = Object.keys(report.javaMap || {}).some(k =>
+            report.javaMap[k] && report.javaMap[k].majorVersion === preferredMajor);
+          const resetFix = candidateFixes.find(f => f.kind === "reset_java");
+          const downloadFix = candidateFixes.find(f => f.kind === "download_java");
+          const applySelectedBtn = {
+            type: "button",
+            text: t("fix_apply_java"),
+            style: "sub",
+            disabled: Boolean(report.busy),
+            onClick: () => applyFix(report, { kind: "apply_selected_java" })
+          };
+
+          const javaButtons = [];
+          if (hasMatchingJdk && resetFix) {
+            javaButtons.push({
+              type: "button",
+              text: formatCauseText(resetFix.labelKey, resetFix.labelArgs),
+              style: "primary",
+              disabled: Boolean(report.busy),
+              onClick: () => applyFix(report, resetFix)
+            });
+            javaButtons.push(applySelectedBtn);
+          } else if (downloadFix) {
+            javaButtons.push({
+              type: "button",
+              text: formatCauseText(downloadFix.labelKey, downloadFix.labelArgs),
+              style: "primary",
+              disabled: Boolean(report.busy),
+              onClick: () => applyFix(report, downloadFix)
+            });
+            javaButtons.push(applySelectedBtn);
+          }
+          if (javaButtons.length > 0) {
+            cardChildren.push({ type: "row", spacing: 8, children: javaButtons.slice(0, 2) });
+            blocks.push({
+              type: "card",
+              title: formatCauseText(c.titleKey, c.titleArgs),
+              children: cardChildren
+            });
+            return;
+          }
+        }
+
+        const fixButtons = candidateFixes.map((fix, idx) => {
           let label = formatCauseText(fix.labelKey, fix.labelArgs);
           if (fix.kind === "disable_mod" && report.toggledMods[fix.modFileName]) {
             label = t("fix_enable_mod", fix.modName || fix.modFileName);
@@ -2005,24 +2063,18 @@ export function register(api) {
           return {
             type: "button",
             text: label,
-            style: fix.style || "sub",
+            style: idx === 0 ? "primary" : "sub",
             disabled: Boolean(report.busy),
             onClick: () => applyFix(report, fix)
           };
         });
 
-        if (c.isJavaCause && report.javaLabels && report.javaLabels.length > 0) {
-          fixButtons.push({
-            type: "button",
-            text: t("fix_apply_java"),
-            style: "sub",
-            disabled: Boolean(report.busy),
-            onClick: () => applyFix(report, { kind: "apply_selected_java" })
-          });
-        }
-
         cardChildren.push({ type: "row", spacing: 8, children: fixButtons });
-        blocks.push({ type: "card", children: cardChildren });
+        blocks.push({
+          type: "card",
+          title: formatCauseText(c.titleKey, c.titleArgs),
+          children: cardChildren
+        });
       });
     }
 
@@ -2042,80 +2094,11 @@ export function register(api) {
         type: "code",
         title: t("card_evidence"),
         text: report.keyLines.join("\n"),
-        maxHeight: isModal ? 170 : 240
+        maxHeight: 160
       });
     }
 
     return blocks;
-  }
-
-  function renderPanelBlocks(report, scopedInstance) {
-    if (!report) {
-      return [
-        { type: "heading", text: t("nav_title"), subtitle: t("heading_sub") },
-        {
-          type: "card",
-          title: t("empty_title"),
-          children: [
-            { type: "text", text: t("empty_desc"), muted: true },
-            {
-              type: "row",
-              spacing: 8,
-              children: [{
-                type: "button",
-                text: scopedInstance ? t("btn_scan_this") : t("btn_scan_selected"),
-                style: "primary",
-                onClick: () => runManualScan(scopedInstance ? scopedInstance.id : null, true)
-              }]
-            }
-          ]
-        }
-      ];
-    }
-
-    const headerRow = [
-      {
-        type: "badge",
-        text: report.causes.length > 0 ? t("badge_exit", report.exitCode) : t("badge_no_errors"),
-        tone: report.causes.length > 0 ? "danger" : "accent"
-      },
-      {
-        type: "button",
-        text: t("btn_open_modal"),
-        style: "primary",
-        onClick: () => openCrashModal(report)
-      },
-      {
-        type: "button",
-        text: t("btn_scan_this"),
-        style: "sub",
-        onClick: () => runManualScan(report.instanceId, false)
-      },
-      {
-        type: "button",
-        text: t("btn_launch_again"),
-        style: "sub",
-        onClick: () => api.launch.start(report.instanceId)
-      },
-      {
-        type: "button",
-        text: t("btn_copy_summary"),
-        style: "sub",
-        onClick: () => {
-          api.ui.copyText(buildSummaryText(report));
-          api.ui.showToast(t("toast_copied"));
-        }
-      }
-    ];
-
-    return [
-      {
-        type: "heading",
-        text: scopedInstance ? t("tab_title") : (t("nav_title") + " - " + report.instanceName),
-        subtitle: report.instanceName + " (" + report.instanceVersion + " " + report.loaderType + ") - " + report.analyzedAt
-      },
-      { type: "row", spacing: 8, children: headerRow }
-    ].concat(buildReportBodyBlocks(report, false));
   }
 
   function buildModalActions(report) {
@@ -2123,45 +2106,49 @@ export function register(api) {
     const rootPath = (inst && inst.path) || report.instancePath;
     const hasCrashFile = Boolean(
       (report.crashReportPath && toInstanceRelativePath(rootPath, report.crashReportPath)) ||
+      (report.jvmErrorLogPath && toInstanceRelativePath(rootPath, report.jvmErrorLogPath)) ||
       (report.latestLogPath && toInstanceRelativePath(rootPath, report.latestLogPath)) ||
       (rootPath && api.fs.exists(api.fs.join(rootPath, "logs", "latest.log")))
     );
     const busy = Boolean(report.busy);
+    const actions = [];
 
-    return [
-      {
+    if (hasCrashFile) {
+      actions.push({
         id: "open_report",
         text: t("btn_open_crash_file"),
         style: "sub",
-        disabled: !hasCrashFile,
+        disabled: false,
         closesModal: false,
         onClick: () => openPreferredCrashFile(report)
-      },
-      {
-        id: "copy_summary",
-        text: t("btn_copy_summary"),
-        style: "sub",
-        closesModal: false,
-        onClick: () => {
-          api.ui.copyText(buildSummaryText(report));
-          api.ui.showToast(t("toast_copied"));
-        }
-      },
-      {
-        id: "relaunch",
-        text: t("btn_launch_again"),
-        style: "primary",
-        disabled: busy,
-        closesModal: true,
-        onClick: () => { api.launch.start(report.instanceId); }
-      },
-      {
-        id: "close",
-        text: t("btn_close"),
-        style: "sub",
-        closesModal: true
-      }
-    ];
+      });
+    }
+
+    actions.push({
+      id: "relaunch",
+      text: t("btn_launch_again"),
+      style: "primary",
+      disabled: busy,
+      closesModal: true,
+      onClick: () => { api.launch.start(report.instanceId); }
+    });
+
+    actions.push({
+      id: "close",
+      text: t("btn_close"),
+      style: "sub",
+      closesModal: true
+    });
+
+    return actions;
+  }
+
+  function formatModalTitle(report) {
+    return t("nav_title") + " — " + report.instanceName;
+  }
+
+  function formatModalSubtitle(report) {
+    return report.instanceVersion + " " + report.loaderType + " · " + t("badge_exit", report.exitCode);
   }
 
   function openCrashModal(report) {
@@ -2172,16 +2159,15 @@ export function register(api) {
       activeModalInstanceId = null;
     }
 
-    const subtitle = report.instanceName + " (" + report.instanceVersion + " " + report.loaderType + ") | " + t("badge_exit", report.exitCode);
     const modal = api.ui.showModal({
-      title: t("nav_title") + " - " + report.instanceName,
-      subtitle: subtitle,
+      title: formatModalTitle(report),
+      subtitle: formatModalSubtitle(report),
       width: 660,
-      maxHeight: 720,
+      maxHeight: 680,
       showCloseButton: true,
       closeOnBackdrop: true,
       closeOnEscape: true,
-      blocks: buildReportBodyBlocks(report, true),
+      blocks: buildReportBodyBlocks(report),
       actions: buildModalActions(report)
     });
 
@@ -2204,14 +2190,13 @@ export function register(api) {
     if (report && activeModal && activeModalInstanceId === report.instanceId) {
       try {
         activeModal.update({
-          title: t("nav_title") + " - " + report.instanceName,
-          subtitle: report.instanceName + " (" + report.instanceVersion + " " + report.loaderType + ") | " + t("badge_exit", report.exitCode),
-          blocks: buildReportBodyBlocks(report, true),
+          title: formatModalTitle(report),
+          subtitle: formatModalSubtitle(report),
+          blocks: buildReportBodyBlocks(report),
           actions: buildModalActions(report)
         });
       } catch (_) {}
     }
-    redrawAll();
   }
 
   function persistReport(report) {
@@ -2224,97 +2209,6 @@ export function register(api) {
       api.log.warn("Crash Doctor save skipped: " + e);
     }
   }
-
-  function loadStoredReport(instanceId) {
-    if (reportsByInstance[instanceId]) return reportsByInstance[instanceId];
-    try {
-      const p = api.fs.join(api.fs.dataDir(), "report-" + instanceId + ".json");
-      if (api.fs.exists(p)) {
-        const parsed = JSON.parse(api.fs.readText(p));
-        if (parsed && parsed.instanceId) {
-          parsed.appliedFixes = parsed.appliedFixes || [];
-          parsed.toggledMods = parsed.toggledMods || {};
-          parsed.fixedMods = parsed.fixedMods || {};
-          parsed.javaLabels = parsed.javaLabels || [];
-          parsed.javaMap = parsed.javaMap || {};
-          reportsByInstance[instanceId] = parsed;
-          return parsed;
-        }
-      }
-    } catch (_) {}
-    return null;
-  }
-
-  function runManualScan(instanceId, showModalIfFound) {
-    const inst = instanceId ? api.instances.getById(instanceId) : api.instances.getSelected();
-    if (!inst) {
-      api.ui.showToast(t("no_profile"));
-      return;
-    }
-
-    const report = analyzeCrash({
-      instance: inst,
-      exitCode: 1,
-      crashReportPath: findLatestCrashFile(inst.path),
-      latestLogPath: api.fs.join(inst.path, "logs", "latest.log"),
-      tailLogs: []
-    });
-
-    if (report.causes.length === 0 && !report.crashReportPath && report.keyLines.length === 0) {
-      api.ui.showToast(t("toast_scanned_clean", inst.name));
-      return;
-    }
-
-    reportsByInstance[inst.id] = report;
-    lastGlobalReport = report;
-    persistReport(report);
-    redrawAll();
-
-    if (showModalIfFound && report.causes.length > 0) {
-      openCrashModal(report);
-    }
-  }
-
-  function redrawAll() {
-    if (sidebarHandle) {
-      sidebarHandle.setTitle(t("nav_title"));
-      const sel = api.instances.getSelected();
-      const rep = lastGlobalReport || (sel ? loadStoredReport(sel.id) : null);
-      sidebarHandle.update(renderPanelBlocks(rep, null));
-    }
-    Object.keys(tabHandlesByInstance).forEach(instId => {
-      const h = tabHandlesByInstance[instId];
-      if (!h) return;
-      h.setTitle(t("tab_title"));
-      const inst = api.instances.getById(instId);
-      h.update(renderPanelBlocks(loadStoredReport(instId), inst));
-    });
-  }
-
-  const iconSvg = "M19 8h-1.81c-.45-.78-1.07-1.45-1.82-1.96l.93-.93c.39-.39.39-1.02 0-1.41-.39-.39-1.02-.39-1.41 0l-1.47 1.47C12.96 5.06 12.49 5 12 5s-.96.06-1.41.17L9.11 3.7c-.39-.39-1.02-.39-1.41 0-.39.39-.39 1.02 0 1.41l.92.93C7.88 6.55 7.26 7.22 6.81 8H5c-.55 0-1 .45-1 1s.45 1 1 1h1.09c-.05.33-.09.66-.09 1v1H5c-.55 0-1 .45-1 1s.45 1 1 1h1v1c0 .34.04.67.09 1H5c-.55 0-1 .45-1 1s.45 1 1 1h1.81c1.04 1.79 2.97 3 5.19 3s4.15-1.21 5.19-3H19c.55 0 1-.45 1-1s-.45-1-1-1h-1.09c.05-.33.09-.66.09-1v-1h1c.55 0 1-.45 1-1s-.45-1-1-1h-1v-1c0-.34-.04-.67-.09-1H19c.55 0 1-.45 1-1s-.45-1-1-1z";
-
-  sidebarHandle = api.ui.addSidebarPage({
-    id: "crash-doctor-sidebar",
-    title: t("nav_title"),
-    iconSvg: iconSvg,
-    order: 210,
-    render: () => {
-      const sel = api.instances.getSelected();
-      const rep = lastGlobalReport || (sel ? loadStoredReport(sel.id) : null);
-      return renderPanelBlocks(rep, null);
-    }
-  });
-
-  api.ui.addInstanceTab({
-    id: "crash-doctor-tab",
-    title: t("tab_title"),
-    iconSvg: iconSvg,
-    order: 210,
-    render: (instance, ctx) => {
-      tabHandlesByInstance[instance.id] = ctx;
-      return renderPanelBlocks(loadStoredReport(instance.id), instance);
-    }
-  });
 
   api.onGameExited((instance, exitCode, details) => {
     const d = details || {};
@@ -2331,32 +2225,17 @@ export function register(api) {
     });
 
     reportsByInstance[instance.id] = report;
-    lastGlobalReport = report;
     persistReport(report);
-    redrawAll();
 
-    if (api.config.get("autoModalOnCrash", true) && (report.causes.length > 0 || hasCrashSignals)) {
+    if (api.config.get("autoModalOnCrash", true)) {
       openCrashModal(report);
-    }
-  });
-
-  api.onInstanceSelected((inst) => {
-    if (inst && !lastGlobalReport) {
-      redrawAll();
     }
   });
 
   api.onLanguageChanged((lang) => {
     currentLang = normalizeLang(lang);
-    redrawAll();
     if (activeModal && activeModalInstanceId && reportsByInstance[activeModalInstanceId]) {
       syncAllViews(reportsByInstance[activeModalInstanceId]);
     }
-  });
-
-  api.registerProfileAction({
-    id: "crash-doctor-scan",
-    title: t("btn_scan_this"),
-    run: (inst) => runManualScan(inst ? inst.id : null, true)
   });
 }

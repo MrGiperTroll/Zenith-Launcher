@@ -388,10 +388,10 @@ api.ui.removeSlot(slotId);
 |---|---|
 | `"heading"` | `text: string`, `subtitle?: string` (или `description`) |
 | `"text"` | `text: string`, `muted?: boolean` |
-| `"badge"` | `text: string`, `tone?: "neutral" \| "accent" \| "warning" \| "danger" \| "success" \| "info"` |
-| `"callout"` | `tone?: "info" \| "accent" \| "warning" \| "danger" \| "success"`, `title?: string`, `text?: string` |
+| `"badge"` | `text: string`, `tone?: "neutral" \| "accent" \| "info"` (другие тона мягко нормализуются в нейтральную палитру темы без жёлтых/красных плашек) |
+| `"callout"` | `tone?: "neutral" \| "accent" \| "info"`, `title?: string`, `text?: string` (рендерится на базе `SurfaceBrush`/`PanelBrush`/`BorderDarkBrush`/`AccentBrush`) |
 | `"code"` | `title?: string`, `text: string`, `maxHeight?: number` (по умолчанию `260`, прокручиваемый моноширинный `SelectableTextBlock`) |
-| `"kv"` | `entries: [{ key: string, value: string, tone?: "neutral" \| "accent" \| "warning" \| "danger" \| "success" \| "info" }]` |
+| `"kv"` | `entries: [{ key: string, value: string, tone?: "neutral" \| "accent" \| "info" }]` |
 | `"divider"` | визуальный разделитель `1px` (`BorderSoftBrush`) |
 | `"card"` | `title?: string`, `children: Block[]` |
 | `"row"` | `spacing?: number` (по умолчанию `8`), `wrap?: boolean` (по умолчанию `true`), `children: Block[]` |
@@ -1399,36 +1399,35 @@ public sealed class SampleAddon : IZenithPlugin, ICustomSettingsViewPlugin
 }
 ```
 
-### 4.4. Практический паттерн v2 для `.js`-плагина (аудит, модальное окно с прогрессом и каталог)
-Ниже приведён рабочий шаблон по мотивам `crash-doctor.js` v2.0.0:
+### 4.4. Практический паттерн v2 для `.js`-плагина (реактивная модалка, аудит, каталог)
+Ниже приведён рабочий шаблон по мотивам реактивного `crash-doctor.js` v2.0.1 (без фоновых вкладок сайдбара; карточки на базе нативной палитры темы и `AccentBrush`):
 
 ```js
 export const manifest = {
   id: "pack-assistant-v2",
   name: "Pack Assistant",
-  version: "2.0.0",
+  version: "2.0.1",
   permissions: ["fs.instances", "network"]
 };
 
 export function register(api) {
   api.onGameExited((instance, exitCode, details) => {
-    if (exitCode === 0 && !details.crashReportPath) return;
+    if (exitCode === 0 && !details.crashReportPath && !details.jvmErrorLogPath) return;
 
     const report = api.instances.auditMods(instance.id);
     if (!report || report.incompatibleModsCount === 0) return;
 
-    const modal = api.ui.showModal({
-      title: "Проверка совместимости: " + instance.name,
+    api.ui.showModal({
+      title: "Проверка совместимости — " + instance.name,
       subtitle: instance.version + " " + instance.loaderType,
-      width: 600,
+      width: 660,
       blocks: [
+        { type: "kv", entries: [{ key: "Доминантная цель", value: (report.dominantMinecraftVersion || "-") + " " + (report.dominantLoader || ""), tone: "accent" }] },
         {
-          type: "callout",
-          tone: report.isWholeModpackMismatch ? "danger" : "warning",
-          title: report.isWholeModpackMismatch ? "Версия сборки не совпадает с профилем" : "Несовместимые моды",
-          text: "Не подходят: " + report.incompatibleModsCount + " из " + report.totalEnabledMods
-        },
-        { type: "kv", entries: [{ key: "Доминантная цель", value: (report.dominantMinecraftVersion || "-") + " " + (report.dominantLoader || "") }] }
+          type: "card",
+          title: report.isWholeModpackMismatch ? "Версия сборки не совпадает с профилем" : "Найдены несовместимые моды",
+          children: [{ type: "text", text: "Не подходят: " + report.incompatibleModsCount + " из " + report.totalEnabledMods, muted: true }]
+        }
       ],
       actions: [
         {
@@ -1445,7 +1444,7 @@ export function register(api) {
             await api.catalog.installMod({ instanceId: instance.id, version: ver, replaceFileName: first.fileName }, (p) => {
               m.update({ blocks: [{ type: "progress", label: "Установка " + ver.fileName, value: Math.round(p * 100), max: 100 }] });
             });
-            m.update({ blocks: [{ type: "callout", tone: "success", title: "Готово", text: "Установлен " + ver.fileName }] });
+            m.update({ blocks: [{ type: "card", title: "Готово", children: [{ type: "text", text: "Установлен " + ver.fileName, muted: true }] }] });
           }
         },
         { id: "close", text: "Закрыть", style: "sub", closesModal: true }

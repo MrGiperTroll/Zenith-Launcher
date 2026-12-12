@@ -9,6 +9,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Catalog;
 using ZenithLauncher.ViewModels.Common;
 
 namespace ZenithLauncher.ViewModels;
@@ -99,6 +100,11 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
         ModList.OpenProjectDetails = OnOpenProjectDetails;
         ResourcePackList.OpenProjectDetails = OnOpenProjectDetails;
         ShaderList.OpenProjectDetails = OnOpenProjectDetails;
+
+        var contentUpdateService = new ContentUpdateService();
+        ModList.ConfigureContentUpdates(instance, "mod", contentUpdateService, _host.ShowToast);
+        ResourcePackList.ConfigureContentUpdates(instance, "resourcepack", contentUpdateService, _host.ShowToast);
+        ShaderList.ConfigureContentUpdates(instance, "shader", contentUpdateService, _host.ShowToast);
 
         _logTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2000) };
         _logTimer.Tick += OnLogTimerTick;

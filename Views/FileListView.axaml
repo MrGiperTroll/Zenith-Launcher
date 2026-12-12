@@ -48,6 +48,50 @@
         <Style Selector="Button.rowDelBtn:pressed">
             <Setter Property="RenderTransform" Value="none"/>
         </Style>
+        <Style Selector="Button.updateAllBtn">
+            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Padding" Value="12,0"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Button.updateAllBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="TextElement.Foreground" Value="{DynamicResource OnAccentBrush}"/>
+        </Style>
+        <Style Selector="Button.updateAllBtn:pressed">
+            <Setter Property="RenderTransform" Value="none"/>
+        </Style>
+        <Style Selector="Button.rowUpdateBtn">
+            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Width" Value="32"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Button.rowUpdateBtn PathIcon">
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+        </Style>
+        <Style Selector="Button.rowUpdateBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+        </Style>
+        <Style Selector="Button.rowUpdateBtn:pointerover PathIcon">
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+        </Style>
+        <Style Selector="Button.rowUpdateBtn:pressed">
+            <Setter Property="RenderTransform" Value="none"/>
+        </Style>
     </UserControl.Styles>
 
     <Grid RowDefinitions="Auto,*">
@@ -145,6 +189,12 @@
                                 </Flyout.FlyoutPresenterTheme>
                                 <Border MinWidth="172" Background="{DynamicResource CardBrush}" Padding="2">
                                     <StackPanel Spacing="0">
+                                        <Button Classes="flyoutOptionBtn" Command="{Binding CheckUpdatesCommand}"
+                                                Click="OnMoreActionClicked"
+                                                IsVisible="{Binding SupportsContentUpdates}"
+                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
+                                            <TextBlock Text="{l10n:Tr Key=fl_check_updates}" FontWeight="SemiBold" FontSize="12" FontFamily="{DynamicResource AppFontFamily}"/>
+                                        </Button>
                                         <Button Classes="flyoutOptionBtn" Command="{Binding EnableAllCommand}"
                                                 Click="OnMoreActionClicked"
                                                 IsVisible="{Binding SupportsDisable}"
@@ -173,6 +223,10 @@
                             </Flyout>
                         </Button.Flyout>
                     </Button>
+                    <Button Classes="updateAllBtn" Command="{Binding UpdateAllCommand}"
+                            Content="{Binding UpdateAllButtonText}"
+                            IsVisible="{Binding HasAvailableUpdates}"
+                            VerticalAlignment="Center"/>
                     <Button Classes="primaryBtn" Command="{Binding PrimaryActionCommand}" CommandParameter="{Binding PrimaryActionCommandParameter}"
                             Content="{Binding PrimaryActionText}" FontSize="12" FontWeight="Bold" Height="32" Padding="14,0" VerticalAlignment="Center"
                             IsVisible="{Binding HasPrimaryAction}"/>
@@ -217,6 +271,9 @@
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Foreground="{DynamicResource AccentBrush}"
                                                        IsVisible="{Binding Subtitle, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}"/>
+                                            <TextBlock Text="{Binding LatestVersionText, StringFormat='→ {0}'}" FontSize="10.5" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource AccentBrush}"
+                                                       IsVisible="{Binding HasUpdate}"/>
                                             <TextBlock Text="{Binding Meta}" FontSize="10.5" Foreground="{DynamicResource TextCaptionBrush}"
                                                        IsVisible="{Binding Meta, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}"/>
                                         </StackPanel>
@@ -237,6 +294,14 @@
                                         <Button Classes="subBtn" Content="{l10n:Tr Key=fl_backup}" FontSize="11.5" FontWeight="SemiBold" Height="32" Padding="12,0" ToolTip.Tip="{l10n:Tr Key=fl_backup_tip}"
                                                 IsVisible="{Binding $parent[UserControl].((vm:FileListViewModel)DataContext).SupportsBackup}"
                                                 Command="{Binding $parent[UserControl].((vm:FileListViewModel)DataContext).BackupFileCommand}" CommandParameter="{Binding}"/>
+                                        <Button Classes="rowUpdateBtn"
+                                                IsVisible="{Binding HasUpdate}"
+                                                IsEnabled="{Binding !IsUpdating}"
+                                                Command="{Binding $parent[UserControl].((vm:FileListViewModel)DataContext).UpdateSingleEntryCommand}" CommandParameter="{Binding}"
+                                                ToolTip.Tip="{Binding UpdateTooltip}" VerticalAlignment="Center">
+                                            <PathIcon Data="M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z"
+                                                      Width="14" Height="14"/>
+                                        </Button>
                                         <Button Classes="rowActionBtn"
                                                 Command="{Binding $parent[UserControl].((vm:FileListViewModel)DataContext).OpenFileCommand}" CommandParameter="{Binding}"
                                                 ToolTip.Tip="{l10n:Tr Key=fl_reveal_tip}" VerticalAlignment="Center">

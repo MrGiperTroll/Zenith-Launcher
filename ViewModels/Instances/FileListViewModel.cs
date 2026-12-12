@@ -48,7 +48,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<PluginInstanceActionItem> PluginToolbarActions { get; } = new();
     public bool HasPluginToolbarActions => PluginToolbarActions.Count > 0;
-    public bool HasMoreActions => SupportsDisable || HasPluginToolbarActions;
+    public bool HasMoreActions => SupportsDisable || SupportsContentUpdates || HasPluginToolbarActions;
 
     public void RefreshPluginToolbarActions(IEnumerable<PluginInstanceActionItem> items)
     {
@@ -186,6 +186,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             return;
         }
         _all = entries;
+        ReapplyPendingUpdates();
         ApplyFilter();
     }
 
@@ -341,6 +342,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         DisposeWatcher();
+        DisposeUpdates();
         try { _filterCts?.Cancel(); _filterCts?.Dispose(); }
         catch (ObjectDisposedException) { }
         _filterCts = null;

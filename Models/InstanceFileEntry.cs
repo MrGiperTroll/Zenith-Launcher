@@ -2,6 +2,8 @@
 using System.IO;
 using System.Text.Json.Serialization;
 using CommunityToolkit.Mvvm.ComponentModel;
+using ZenithLauncher.Models.Catalog;
+using ZenithLauncher.Services;
 
 namespace ZenithLauncher.Models;
 
@@ -55,6 +57,28 @@ public partial class InstanceFileEntry : ObservableObject, IDisposable
 
     [JsonIgnore]
     public bool HasPreview => PreviewBytes != null && PreviewBytes.Length > 0;
+
+    [JsonIgnore]
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUpdate))]
+    [NotifyPropertyChangedFor(nameof(LatestVersionText))]
+    [NotifyPropertyChangedFor(nameof(UpdateTooltip))]
+    private ContentUpdateCandidate? _availableUpdate;
+
+    [JsonIgnore]
+    public bool HasUpdate => AvailableUpdate != null;
+
+    [JsonIgnore]
+    public string? LatestVersionText => AvailableUpdate?.LatestVersionNumber;
+
+    [JsonIgnore]
+    public string UpdateTooltip => AvailableUpdate == null
+        ? string.Empty
+        : string.Format(L10n.T("fl_update_single_tip"), AvailableUpdate.LatestVersionNumber);
+
+    [JsonIgnore]
+    [ObservableProperty]
+    private bool _isUpdating;
 
     public string DisplayName =>
         IsEnabled ? (IsDirectory ? Name.TrimEnd(Path.DirectorySeparatorChar) : Name)

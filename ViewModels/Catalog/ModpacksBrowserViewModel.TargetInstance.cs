@@ -28,6 +28,9 @@ public partial class ModpacksBrowserViewModel
     public bool HasTargetInstance => TargetInstance != null;
     public bool TargetHasModsSupport => TargetInstance == null || IsLoaderWithModsSupport(TargetInstance.LoaderType);
     public bool TargetHasShaderSupport => TargetInstance == null || IsLoaderWithShaderSupport(TargetInstance.LoaderType);
+    public bool IsModpacksTabVisible => !HasTargetInstance;
+    public bool IsModsTabVisible => !HasTargetInstance || TargetHasModsSupport;
+    public bool IsShadersTabVisible => !HasTargetInstance || TargetHasShaderSupport;
     public bool IsTargetDataPackMode => HasTargetInstance && IsDataPacksTab;
 
     partial void OnTargetInstanceChanged(InstanceModel? value)
@@ -35,6 +38,9 @@ public partial class ModpacksBrowserViewModel
         OnPropertyChanged(nameof(HasTargetInstance));
         OnPropertyChanged(nameof(TargetHasModsSupport));
         OnPropertyChanged(nameof(TargetHasShaderSupport));
+        OnPropertyChanged(nameof(IsModpacksTabVisible));
+        OnPropertyChanged(nameof(IsModsTabVisible));
+        OnPropertyChanged(nameof(IsShadersTabVisible));
         OnPropertyChanged(nameof(IsTargetDataPackMode));
         OnPropertyChanged(nameof(ReinstallText));
     }
@@ -147,6 +153,10 @@ public partial class ModpacksBrowserViewModel
     public void ClearInstanceContext(bool reload = true)
     {
         _searchCts?.Cancel();
+        CloseAuthorProfile();
+        SelectedProject = null;
+        PendingDelete = null;
+        IsAddToInstanceOpen = false;
         TargetInstance = null;
         _onInstanceContentChanged = null;
         SelectedTargetWorld = "";

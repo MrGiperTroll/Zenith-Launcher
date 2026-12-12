@@ -40,6 +40,18 @@ public partial class NavigationViewModel
         {
             case LauncherNavPage.Modpacks:
                 var modpacks = GetModpacksBrowser?.Invoke();
+                bool hasInstanceContext = entry.Instance != null;
+                if (hasInstanceContext)
+                {
+                    var targetTab = entry.SourceInstanceTab ?? entry.SubTitle ?? "Overview";
+                    Breadcrumbs.Add(new BreadcrumbItem
+                    {
+                        Title = entry.Instance!.Name,
+                        IsLast = false,
+                        OnClick = () => NavigateBackToInstance(entry, targetTab)
+                    });
+                }
+
                 if (modpacks?.SelectedProject != null)
                 {
                     bool isAuthor = modpacks.IsAuthorProfileOpen && modpacks.CurrentAuthorProfileVm != null;
@@ -77,7 +89,7 @@ public partial class NavigationViewModel
                     {
                         Title = L10n.T("nav_catalog"),
                         IsLast = true,
-                        OnClick = () => NavigateToModpacks()
+                        OnClick = hasInstanceContext ? null : () => NavigateToModpacks()
                     });
                 }
                 break;

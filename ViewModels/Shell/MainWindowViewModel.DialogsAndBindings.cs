@@ -178,6 +178,8 @@ public partial class MainWindowViewModel
     public IRelayCommand NavigateToBreadcrumbCommand => Navigation.NavigateToBreadcrumbCommand;
     public void NavigateToProfiles() => Navigation.NavigateToProfiles();
     public void NavigateToModpacks() => Navigation.NavigateToModpacks();
+    public void NavigateToInstanceCatalog(InstanceModel instance, string contentType = "mod", string? selectedWorld = null, string? sourceInstanceTab = null, Action? onInstanceContentChanged = null)
+        => Navigation.NavigateToInstanceCatalog(instance, contentType, selectedWorld, sourceInstanceTab, onInstanceContentChanged);
     public void NavigateToSettings() => Navigation.NavigateToSettings();
     public void NavigateToAccounts() => Navigation.NavigateToAccounts();
     public void NavigateToCreateProfile() => Navigation.NavigateToCreateProfile();
@@ -212,6 +214,8 @@ public partial class MainWindowViewModel
                 OnPropertyChanged(nameof(IsLaunchBarVisible));
                 SyncActivePluginSidebarPage();
             }
+            else if (e.PropertyName == nameof(Navigation.IsLaunchBarVisible))
+                OnPropertyChanged(nameof(IsLaunchBarVisible));
             else if (e.PropertyName == nameof(Navigation.ActivePluginPageId))
                 SyncActivePluginSidebarPage();
             else if (e.PropertyName == nameof(Navigation.SidebarWidth))

@@ -355,6 +355,8 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             if (e.PropertyName == nameof(ModpacksBrowserViewModel.WeatherContextKey))
                 OnPropertyChanged(nameof(CurrentWeatherContextKey));
+            else if (e.PropertyName == nameof(ModpacksBrowserViewModel.HasTargetInstance))
+                Navigation.NotifyLaunchBarVisibilityChanged();
         };
         ModpacksBrowser.OnProjectSelectedChanged = _ =>
         {

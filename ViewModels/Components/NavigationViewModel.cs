@@ -24,6 +24,7 @@ public partial class NavigationViewModel : ViewModelBase
     public Action? RefreshStateRequested { get; set; }
     public Action<string>? StatusMessageRequested { get; set; }
     public Func<ModpacksBrowserViewModel?>? GetModpacksBrowser { get; set; }
+    internal bool AutoReloadCatalog { get; set; } = true;
     public Func<string>? GetCurseForgeApiKey { get; set; }
     public Func<bool>? GetUseFlatVersionList { get; set; }
     public Func<bool>? GetShowReleases { get; set; }
@@ -138,7 +139,10 @@ public partial class NavigationViewModel : ViewModelBase
         IsSidebarExpanded = !IsSidebarExpanded;
     }
 
-    public bool IsLaunchBarVisible => IsProfilesView || IsModpacksView;
+    public bool IsLaunchBarVisible =>
+        IsProfilesView || (IsModpacksView && !(GetModpacksBrowser?.Invoke()?.HasTargetInstance ?? false));
+
+    public void NotifyLaunchBarVisibilityChanged() => OnPropertyChanged(nameof(IsLaunchBarVisible));
 
     public ObservableCollection<BreadcrumbItem> Breadcrumbs { get; } = new();
 
@@ -196,12 +200,40 @@ public partial class NavigationViewModel : ViewModelBase
             Page = LauncherNavPage.Modpacks,
             Title = L10n.T("nav_catalog")
         });
+    }
 
-        var modpacks = GetModpacksBrowser?.Invoke();
-        if (modpacks != null && modpacks.Results.Count == 0 && !modpacks.IsBusy)
+    public void NavigateToInstanceCatalog(
+        InstanceModel instance,
+        string contentType = "mod",
+        string? selectedWorld = null,
+        string? sourceInstanceTab = null,
+        Action? onInstanceContentChanged = null)
+    {
+        ArgumentNullException.ThrowIfNull(instance);
+
+        var normalizedType = ModpacksBrowserViewModel.NormalizeProjectTypeKey(contentType);
+        var resolvedSourceTab = !string.IsNullOrWhiteSpace(sourceInstanceTab)
+            ? sourceInstanceTab
+            : normalizedType switch
+            {
+                "resourcepack" => "Resource Packs",
+                "shader" => "Shader Packs",
+                "datapack" => "Data Packs",
+                "world" => "Worlds",
+                _ => "Mods"
+            };
+
+        PushHistory(new HistoryEntry
         {
-            _ = modpacks.ReloadAsync();
-        }
+            Page = LauncherNavPage.Modpacks,
+            Title = instance.Name,
+            SubTitle = resolvedSourceTab,
+            Instance = instance,
+            TargetContentType = normalizedType,
+            TargetWorld = selectedWorld,
+            SourceInstanceTab = resolvedSourceTab,
+            OnInstanceContentChanged = onInstanceContentChanged
+        });
     }
 
     public void NavigateToSettings()

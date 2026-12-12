@@ -43,6 +43,10 @@ public class HistoryEntry
     public string Title { get; set; } = string.Empty;
     public string? SubTitle { get; set; }
     public InstanceModel? Instance { get; set; }
+    public string? TargetContentType { get; set; }
+    public string? TargetWorld { get; set; }
+    public string? SourceInstanceTab { get; set; }
+    public Action? OnInstanceContentChanged { get; set; }
     public EditInstanceViewModel? EditInstanceVm { get; set; }
     public ContentBrowserViewModel? ContentBrowserVm { get; set; }
     public ServerManagerViewModel? ServerManagerVm { get; set; }

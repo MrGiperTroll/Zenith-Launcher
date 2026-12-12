@@ -45,7 +45,10 @@ public partial class NavigationViewModel
         if (_historyIndex > 0)
         {
             if (_historyIndex >= 0 && _historyIndex < _navHistory.Count)
+            {
+                SyncActiveCatalogEntryState(_navHistory[_historyIndex]);
                 DisposeHistoryEntry(_navHistory[_historyIndex]);
+            }
             _historyIndex--;
 
             LastNavigationKind = NavTransitionKind.HistoryBack;
@@ -67,7 +70,10 @@ public partial class NavigationViewModel
         if (_historyIndex >= 0 && _historyIndex < _navHistory.Count - 1)
         {
             if (_historyIndex >= 0 && _historyIndex < _navHistory.Count)
+            {
+                SyncActiveCatalogEntryState(_navHistory[_historyIndex]);
                 DisposeHistoryEntry(_navHistory[_historyIndex]);
+            }
             _historyIndex++;
 
             LastNavigationKind = NavTransitionKind.HistoryForward;
@@ -97,11 +103,14 @@ public partial class NavigationViewModel
 
         if (foundIndex >= 0)
         {
+            if (_historyIndex >= 0 && _historyIndex < _navHistory.Count)
+                SyncActiveCatalogEntryState(_navHistory[_historyIndex]);
             _historyIndex = foundIndex;
             var hist = _navHistory[_historyIndex];
+            if (!string.IsNullOrEmpty(tab))
+                hist.SubTitle = tab;
             if (!string.IsNullOrEmpty(tab) && hist.EditInstanceVm != null)
             {
-                hist.SubTitle = tab;
                 hist.EditInstanceVm.SelectTab(tab);
             }
             LastNavigationKind = NavTransitionKind.DrillOut;
@@ -121,6 +130,11 @@ public partial class NavigationViewModel
                 EditInstanceVm = entry.EditInstanceVm
             });
             entry.EditInstanceVm.SelectTab(targetTab);
+            entry.EditInstanceVm.RefreshFileLists();
+        }
+        else if (entry.Instance != null)
+        {
+            NavigateToEditInstance(entry.Instance, tab ?? entry.SourceInstanceTab ?? "Overview");
         }
         else
         {
@@ -170,8 +184,11 @@ public partial class NavigationViewModel
             DisposeHistoryEntry(evicted);
         }
 
+        if (prevActiveEntry != null)
+            SyncActiveCatalogEntryState(prevActiveEntry);
+
         _historyIndex = _navHistory.Count - 1;
-        UpdateTransitionKind(prevActiveEntry?.Page ?? CurrentPage, entry.Page);
+        UpdateTransitionKind(prevActiveEntry, entry);
         ApplyHistoryEntry(entry);
         if (prevActiveEntry != null)
         {
@@ -180,16 +197,37 @@ public partial class NavigationViewModel
         UpdateHistoryButtons();
     }
 
-    private void UpdateTransitionKind(LauncherNavPage from, LauncherNavPage to)
+    private void SyncActiveCatalogEntryState(HistoryEntry entry)
     {
-        if (to is LauncherNavPage.EditInstance or LauncherNavPage.CreateProfile or LauncherNavPage.CreateServer
-            or LauncherNavPage.ContentBrowser or LauncherNavPage.ServerManager)
+        if (entry.Page != LauncherNavPage.Modpacks || entry.Instance == null)
+            return;
+
+        var modpacks = GetModpacksBrowser?.Invoke();
+        if (modpacks == null || !ReferenceEquals(modpacks.TargetInstance, entry.Instance))
+            return;
+
+        entry.TargetContentType = modpacks.SelectedProjectType;
+        if (!string.IsNullOrWhiteSpace(modpacks.SelectedTargetWorld))
+            entry.TargetWorld = modpacks.SelectedTargetWorld;
+    }
+
+    private void UpdateTransitionKind(HistoryEntry? fromEntry, HistoryEntry toEntry)
+    {
+        var from = fromEntry?.Page ?? CurrentPage;
+        var to = toEntry.Page;
+        bool toInstanceCatalog = to == LauncherNavPage.Modpacks && toEntry.Instance != null;
+        bool fromInstanceCatalog = from == LauncherNavPage.Modpacks && fromEntry?.Instance != null;
+
+        if (toInstanceCatalog
+            || to is LauncherNavPage.EditInstance or LauncherNavPage.CreateProfile or LauncherNavPage.CreateServer
+                or LauncherNavPage.ContentBrowser or LauncherNavPage.ServerManager)
         {
             LastNavigationKind = NavTransitionKind.DrillIn;
             LastNavigationOrderDelta = 1;
         }
-        else if (from is LauncherNavPage.EditInstance or LauncherNavPage.CreateProfile or LauncherNavPage.CreateServer
-            or LauncherNavPage.ContentBrowser or LauncherNavPage.ServerManager)
+        else if (fromInstanceCatalog
+            || from is LauncherNavPage.EditInstance or LauncherNavPage.CreateProfile or LauncherNavPage.CreateServer
+                or LauncherNavPage.ContentBrowser or LauncherNavPage.ServerManager)
         {
             LastNavigationKind = NavTransitionKind.DrillOut;
             LastNavigationOrderDelta = -1;
@@ -279,14 +317,41 @@ public partial class NavigationViewModel
                 if (!string.IsNullOrEmpty(entry.SubTitle))
                     entry.EditInstanceVm.SelectTab(entry.SubTitle);
             }
+            else if (entry.EditInstanceVm != null && prevPage == LauncherNavPage.Modpacks)
+            {
+                entry.EditInstanceVm.RefreshFileLists();
+            }
         }
         else if (entry.Page == LauncherNavPage.Modpacks)
         {
             var modpacks = GetModpacksBrowser?.Invoke();
             if (modpacks != null)
             {
-                _ = modpacks.EnsureVersionsLoadedAsync();
-                if (modpacks.Results.Count == 0)
+                if (AutoReloadCatalog)
+                    _ = modpacks.EnsureVersionsLoadedAsync();
+                if (entry.Instance != null)
+                {
+                    var targetType = entry.TargetContentType ?? "mod";
+                    var onChanged = entry.OnInstanceContentChanged ?? (() => CurrentEditInstanceVm?.RefreshFileLists());
+                    bool sameContext = ReferenceEquals(modpacks.TargetInstance, entry.Instance)
+                        && string.Equals(modpacks.SelectedProjectType, ModpacksBrowserViewModel.NormalizeProjectTypeKey(targetType), StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(modpacks.SelectedTargetWorld, entry.TargetWorld ?? "", StringComparison.OrdinalIgnoreCase);
+
+                    if (!sameContext || (AutoReloadCatalog && modpacks.Results.Count == 0))
+                    {
+                        modpacks.EnterInstanceContext(
+                            entry.Instance,
+                            targetType,
+                            entry.TargetWorld,
+                            onChanged,
+                            reload: AutoReloadCatalog);
+                    }
+                }
+                else if (modpacks.HasTargetInstance)
+                {
+                    modpacks.ClearInstanceContext(reload: AutoReloadCatalog);
+                }
+                else if (AutoReloadCatalog && modpacks.Results.Count == 0 && !modpacks.IsBusy)
                 {
                     _ = modpacks.ReloadAsync();
                 }
@@ -424,7 +489,10 @@ public partial class NavigationViewModel
                 DiscordPresenceService.SetBrowsingProfiles();
                 break;
             case LauncherNavPage.Modpacks:
-                DiscordPresenceService.SetBrowsingModpacks();
+                if (entry.Instance != null)
+                    DiscordPresenceService.SetBrowsingMods();
+                else
+                    DiscordPresenceService.SetBrowsingModpacks();
                 break;
             case LauncherNavPage.EditInstance:
                 if (entry.EditInstanceVm != null)
@@ -457,7 +525,11 @@ public partial class NavigationViewModel
             Dispatcher.UIThread.Post(() =>
             {
                 try { leavingServerVm?.Dispose(); } catch { }
-                try { leavingModpacks?.Dispose(); } catch { }
+                if (leavingModpacks != null && CurrentPage != LauncherNavPage.Modpacks)
+                {
+                    try { leavingModpacks.Dispose(); }
+                    catch (Exception ex) { LauncherLog.Error($"Failed to dispose ModpacksBrowser: {ex.Message}"); }
+                }
                 try { leavingContentVm?.Dispose(); } catch { }
                 try { leavingEditVm?.Dispose(); } catch { }
                 try { leavingCreateServerVm?.Dispose(); } catch { }

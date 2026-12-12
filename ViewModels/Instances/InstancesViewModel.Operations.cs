@@ -248,24 +248,11 @@ public partial class InstancesViewModel
         if (inst == null) return;
         SelectInstance(inst);
 
-        var editVm = new EditInstanceViewModel(inst, _getHost(), _instanceService);
-        var type = ContentType.Mod;
-        if (!editVm.HasModsSupport)
-            type = ContentType.ResourcePack;
-
-        var vm = new ContentBrowserViewModel(
-            inst.Version,
-            inst.LoaderType,
-            inst.Path,
-            msg => OnStatusChanged?.Invoke(msg),
-            () => editVm.RefreshFileLists(),
-            () => editVm.HasModsSupport,
-            type)
-        {
-            GetCurseForgeApiKey = () => GetCurseForgeApiKey?.Invoke() ?? ""
-        };
-
-        _getNavigation().NavigateToContentBrowser(vm, inst, inst.Name, "Mods", editVm);
+        var contentType = ModpacksBrowserViewModel.IsLoaderWithModsSupport(inst.LoaderType)
+            ? "mod"
+            : "resourcepack";
+        var sourceTab = contentType == "mod" ? "Mods" : "Resource Packs";
+        _getNavigation().NavigateToInstanceCatalog(inst, contentType, selectedWorld: null, sourceInstanceTab: sourceTab);
     }
 
     [RelayCommand]

@@ -401,34 +401,26 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
     {
         try
         {
-            var type = contentType switch
+            var projectType = contentType switch
             {
-                "Mods" => ContentType.Mod,
-                "Resource Packs" => ContentType.ResourcePack,
-                "Shader Packs" => ContentType.Shader,
-                "Data Packs" => ContentType.DataPack,
-                _ => ContentType.Mod
+                "Mods" => "mod",
+                "Resource Packs" => "resourcepack",
+                "Shader Packs" => "shader",
+                "Data Packs" => "datapack",
+                _ => "mod"
             };
-            if (type == ContentType.Mod && !HasModsSupport)
-                type = ContentType.ResourcePack;
+            if (projectType == "mod" && !HasModsSupport)
+                projectType = "resourcepack";
 
-            var vm = new ContentBrowserViewModel(
-                Instance.Version,
-                Instance.LoaderType,
-                Instance.Path,
-                msg => ReportError(msg),
-                () => RefreshFileLists(),
-                () => HasModsSupport,
-                type)
-            {
-                GetCurseForgeApiKey = () => _host?.LauncherSettingsVm?.CurseForgeApiKey ?? ""
-            };
+            var sourceTab = string.IsNullOrWhiteSpace(contentType) ? SelectedTab : contentType;
+            var world = string.IsNullOrWhiteSpace(SelectedWorld) ? null : SelectedWorld;
 
-            // Pass selected world for datapacks
-            if (!string.IsNullOrWhiteSpace(SelectedWorld))
-                vm.SelectedWorld = SelectedWorld;
-
-            _host.NavigateToContentBrowser(vm, Instance, Instance.Name, contentType ?? "Mods", this);
+            _host.NavigateToInstanceCatalog(
+                Instance,
+                projectType,
+                world,
+                sourceTab,
+                () => RefreshFileLists());
         }
         catch (Exception ex)
         {
@@ -440,39 +432,34 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
     {
         try
         {
-            var type = kind switch
+            var (projectType, sourceTab) = kind switch
             {
-                InstanceFileKind.Mod => ContentType.Mod,
-                InstanceFileKind.ResourcePack => ContentType.ResourcePack,
-                InstanceFileKind.ShaderPack => ContentType.Shader,
-                InstanceFileKind.DataPack => ContentType.DataPack,
-                _ => ContentType.Mod
+                InstanceFileKind.Mod => ("mod", "Mods"),
+                InstanceFileKind.ResourcePack => ("resourcepack", "Resource Packs"),
+                InstanceFileKind.ShaderPack => ("shader", "Shader Packs"),
+                InstanceFileKind.DataPack => ("datapack", "Data Packs"),
+                _ => ("mod", "Mods")
             };
-            if (type == ContentType.Mod && !HasModsSupport)
-                type = ContentType.ResourcePack;
+            if (projectType == "mod" && !HasModsSupport)
+                projectType = "resourcepack";
 
-            var vm = new ContentBrowserViewModel(
-                Instance.Version,
-                Instance.LoaderType,
-                Instance.Path,
-                msg => ReportError(msg),
-                () => RefreshFileLists(),
-                () => HasModsSupport,
-                type)
-            {
-                GetCurseForgeApiKey = () => _host?.LauncherSettingsVm?.CurseForgeApiKey ?? ""
-            };
+            var world = string.IsNullOrWhiteSpace(SelectedWorld) ? null : SelectedWorld;
+            _host.NavigateToInstanceCatalog(
+                Instance,
+                projectType,
+                world,
+                sourceTab,
+                () => RefreshFileLists());
 
+            var browser = _host.ModpacksBrowser;
             if (!string.IsNullOrWhiteSpace(entry.ModrinthProjectId))
             {
-                _ = vm.OpenProjectByIdAsync(entry.ModrinthProjectId);
+                _ = browser.OpenProjectByIdAsync(entry.ModrinthProjectId);
             }
             else if (!string.IsNullOrWhiteSpace(entry.Title))
             {
-                _ = SearchProjectAndOpenAsync(vm, entry.Title);
+                _ = SearchProjectAndOpenAsync(browser, entry.Title);
             }
-
-            _host.NavigateToContentBrowser(vm, Instance, Instance.Name, entry.Title, this);
         }
         catch (Exception ex)
         {
@@ -480,7 +467,7 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private async Task SearchProjectAndOpenAsync(ContentBrowserViewModel vm, string query)
+    private async Task SearchProjectAndOpenAsync(ModpacksBrowserViewModel browser, string query)
     {
         try
         {
@@ -488,7 +475,7 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
             if (searchResult?.Hits.Count > 0)
             {
                 var hit = searchResult.Hits[0];
-                await vm.OpenProjectByIdAsync(hit.ProjectId);
+                await browser.OpenProjectByIdAsync(hit.ProjectId);
             }
         }
         catch (Exception ex)

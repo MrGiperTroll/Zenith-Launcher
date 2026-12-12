@@ -3,6 +3,7 @@ using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using ZenithLauncher.UI.Animations;
 using ZenithLauncher.ViewModels;
@@ -183,6 +184,15 @@ public partial class ModpacksView : UserControl
     private void OnModpackButtonTapped(object? sender, TappedEventArgs e)
     {
         e.Handled = true;
+    }
+
+    private void OnWorldOptionClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: string world } && DataContext is MainWindowViewModel vm)
+        {
+            vm.ModpacksBrowser.SelectTargetWorldCommand.Execute(world);
+            WorldDropdownBtn.Flyout?.Hide();
+        }
     }
 
     private void OnModpacksListAttached(object? sender, VisualTreeAttachmentEventArgs e)

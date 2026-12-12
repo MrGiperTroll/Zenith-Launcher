@@ -1,0 +1,265 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Threading.Tasks;
+
+namespace ZenithLauncher.Services.Plugins;
+
+public sealed partial class PluginManager
+{
+    public int SeedBundledPlugins(string? bundledDirOverride = null)
+    {
+        var sourceRoot = !string.IsNullOrWhiteSpace(bundledDirOverride)
+            ? bundledDirOverride
+            : Path.Combine(AppContext.BaseDirectory, "BundledPlugins");
+
+        if (!Directory.Exists(sourceRoot))
+            return 0;
+
+        var fullSourceRoot = Path.GetFullPath(sourceRoot)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var discovered = DiscoverPluginFiles(fullSourceRoot);
+        if (discovered.Count == 0)
+            return 0;
+
+        int seededCount = 0;
+        BeginSuppressWatcher();
+        try
+        {
+            Directory.CreateDirectory(ZenithPaths.PluginsDir);
+            var installedById = ProbeInstalledPluginsById();
+
+            lock (_stateLock)
+            {
+                _stateStore = LoadStateStore();
+                _pendingBundledUpgradeIds.Clear();
+                var seededSet = new HashSet<string>(_stateStore.SeededBundledPluginIds, StringComparer.OrdinalIgnoreCase);
+                bool stateDirty = false;
+
+                foreach (var (sourceFile, runtime) in discovered)
+                {
+                    PluginMetadataProbeResult probe;
+                    try
+                    {
+                        probe = runtime.ProbeMetadata(sourceFile);
+                    }
+                    catch (Exception ex)
+                    {
+                        LauncherLog.Warn($"[PluginManager] Failed probing bundled plugin '{sourceFile}': {ex.Message}");
+                        continue;
+                    }
+
+                    var manifest = probe.Manifest;
+                    if (string.IsNullOrWhiteSpace(manifest.Id))
+                        continue;
+
+                    bool alreadySeeded = seededSet.Contains(manifest.Id);
+                    bool isInstalledOnDisk = installedById.TryGetValue(manifest.Id, out var installedInfo);
+
+                    // Previously seeded plugin removed by the user must never be resurrected.
+                    if (alreadySeeded && !isInstalledOnDisk)
+                        continue;
+
+                    bool isUpgrade = false;
+                    if (alreadySeeded && isInstalledOnDisk)
+                    {
+                        if (ComparePluginVersions(installedInfo.Version, manifest.Version) >= 0)
+                            continue;
+                        isUpgrade = true;
+                    }
+
+                    var destFile = CopyBundledFiles(sourceFile, fullSourceRoot, manifest.RuntimeKind, overwrite: isUpgrade);
+                    var installedHash = File.Exists(destFile)
+                        ? JsPluginRuntime.ComputeFileSha256(destFile)
+                        : manifest.FileHash;
+                    var requestedPerms = PluginPermissions.Normalize(manifest.Permissions);
+
+                    if (!alreadySeeded)
+                    {
+                        seededSet.Add(manifest.Id);
+                        _stateStore.SeededBundledPluginIds.Add(manifest.Id);
+                        if (!_stateStore.Plugins.ContainsKey(manifest.Id))
+                        {
+                            _stateStore.Plugins[manifest.Id] = new PluginStateEntry
+                            {
+                                Id = manifest.Id,
+                                FileName = Path.GetFileName(destFile),
+                                Enabled = false,
+                                TrustAccepted = string.Equals(installedHash, manifest.FileHash, StringComparison.OrdinalIgnoreCase),
+                                AcceptedHash = installedHash,
+                                GrantedPermissions = new List<string>(requestedPerms),
+                                RequestedPermissions = new List<string>(requestedPerms)
+                            };
+                        }
+                        stateDirty = true;
+                        seededCount++;
+                        continue;
+                    }
+
+                    if (_stateStore.Plugins.TryGetValue(manifest.Id, out var existingState) && existingState.Enabled)
+                    {
+                        if (!_pendingBundledUpgradeIds.Contains(manifest.Id, StringComparer.OrdinalIgnoreCase))
+                            _pendingBundledUpgradeIds.Add(manifest.Id);
+                    }
+
+                    LauncherLog.Info($"[PluginManager] Upgraded bundled plugin '{manifest.Id}' from {installedInfo.Version} to {manifest.Version}.");
+                    seededCount++;
+                }
+
+                if (stateDirty)
+                    SaveStateStore(_stateStore);
+            }
+        }
+        finally
+        {
+            EndSuppressWatcher();
+        }
+
+        return seededCount;
+    }
+
+    /// <summary>
+    /// Prompts user trust confirmation for previously enabled bundled plugins upgraded on startup,
+    /// enforcing explicit consent when hashes change or new permissions are requested.
+    /// </summary>
+    public async Task PromptUpgradedBundledPluginsAsync()
+    {
+        if (TrustConfirmationHandler == null)
+            return;
+
+        List<string> pendingIds;
+        lock (_stateLock)
+        {
+            if (_pendingBundledUpgradeIds.Count == 0)
+                return;
+            pendingIds = _pendingBundledUpgradeIds.ToList();
+            _pendingBundledUpgradeIds.Clear();
+        }
+
+        foreach (var id in pendingIds)
+            await SetPluginEnabledAsync(id, true);
+    }
+
+    public static bool SyncPluginsGuideFile(string? sourceGuideOverride = null)
+    {
+        try
+        {
+            var sourcePath = !string.IsNullOrWhiteSpace(sourceGuideOverride)
+                ? sourceGuideOverride
+                : Path.Combine(AppContext.BaseDirectory, "PLUGINS_AI_GUIDE.md");
+
+            if (!File.Exists(sourcePath))
+                return false;
+
+            Directory.CreateDirectory(ZenithPaths.PluginsDir);
+            var destPath = Path.Combine(ZenithPaths.PluginsDir, "PLUGINS_AI_GUIDE.md");
+
+            var sourceHash = ComputeStreamSha256(sourcePath);
+            if (File.Exists(destPath))
+            {
+                var existingHash = ComputeStreamSha256(destPath);
+                if (string.Equals(sourceHash, existingHash, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+
+            var tempPath = $"{destPath}.{Guid.NewGuid():N}.tmp";
+            File.Copy(sourcePath, tempPath, overwrite: true);
+            FileRetry.MoveFile(tempPath, destPath, overwrite: true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"[PluginManager] Failed to sync PLUGINS_AI_GUIDE.md: {ex.Message}");
+            return false;
+        }
+    }
+
+    private Dictionary<string, (string FilePath, string Version)> ProbeInstalledPluginsById()
+    {
+        var map = new Dictionary<string, (string FilePath, string Version)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (filePath, runtime) in DiscoverPluginFiles(ZenithPaths.PluginsDir))
+        {
+            try
+            {
+                var probe = runtime.ProbeMetadata(filePath);
+                if (!string.IsNullOrWhiteSpace(probe.Manifest.Id))
+                    map.TryAdd(probe.Manifest.Id, (filePath, probe.Manifest.Version));
+            }
+            catch (Exception ex)
+            {
+                LauncherLog.Warn($"[PluginManager] Failed probing installed plugin '{filePath}': {ex.Message}");
+            }
+        }
+        return map;
+    }
+
+    private static string CopyBundledFiles(string sourceFile, string fullSourceRoot, PluginRuntimeKind kind, bool overwrite)
+    {
+        var fullSource = Path.GetFullPath(sourceFile);
+        var srcDir = Path.GetDirectoryName(fullSource)!
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        bool inSubfolder = !string.Equals(srcDir, fullSourceRoot, StringComparison.OrdinalIgnoreCase);
+
+        if (inSubfolder)
+        {
+            var relFolder = Path.GetRelativePath(fullSourceRoot, srcDir);
+            var destSubDir = Path.Combine(ZenithPaths.PluginsDir, relFolder);
+            Directory.CreateDirectory(destSubDir);
+            foreach (var entryFile in Directory.EnumerateFiles(srcDir, "*", SearchOption.TopDirectoryOnly))
+            {
+                var targetEntry = Path.Combine(destSubDir, Path.GetFileName(entryFile));
+                if (overwrite || !File.Exists(targetEntry))
+                    File.Copy(entryFile, targetEntry, overwrite);
+            }
+            return Path.Combine(destSubDir, Path.GetFileName(fullSource));
+        }
+
+        var destFile = Path.Combine(ZenithPaths.PluginsDir, Path.GetFileName(fullSource));
+        if (overwrite || !File.Exists(destFile))
+        {
+            File.Copy(fullSource, destFile, overwrite);
+            CopySidecarFilesIfManaged(fullSource, destFile, kind);
+        }
+        return destFile;
+    }
+
+    internal static int ComparePluginVersions(string? left, string? right)
+    {
+        static (int[] Nums, string Pre) Parse(string? raw)
+        {
+            var text = (raw ?? string.Empty).Trim();
+            var plusIdx = text.IndexOf('+');
+            if (plusIdx >= 0) text = text[..plusIdx];
+            var dashIdx = text.IndexOf('-');
+            var pre = dashIdx >= 0 ? text[(dashIdx + 1)..] : string.Empty;
+            var core = dashIdx >= 0 ? text[..dashIdx] : text;
+            var parts = core.Split('.', StringSplitOptions.RemoveEmptyEntries)
+                .Select(p => int.TryParse(p, out var n) ? n : 0)
+                .ToArray();
+            return (parts.Length == 0 ? [0] : parts, pre);
+        }
+
+        var a = Parse(left);
+        var b = Parse(right);
+        int len = Math.Max(a.Nums.Length, b.Nums.Length);
+        for (int i = 0; i < len; i++)
+        {
+            int va = i < a.Nums.Length ? a.Nums[i] : 0;
+            int vb = i < b.Nums.Length ? b.Nums[i] : 0;
+            if (va != vb) return va.CompareTo(vb);
+        }
+
+        if (a.Pre.Length == 0 && b.Pre.Length == 0) return 0;
+        if (a.Pre.Length == 0) return 1;
+        if (b.Pre.Length == 0) return -1;
+        return string.Compare(a.Pre, b.Pre, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string ComputeStreamSha256(string path)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return Convert.ToHexString(SHA256.HashData(fs));
+    }
+}

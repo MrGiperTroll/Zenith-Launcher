@@ -1,6 +1,9 @@
 ﻿using System;
+using System.Collections.Generic;
 using Avalonia;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
+using Avalonia.Threading;
 using ZenithLauncher.Services;
 
 namespace ZenithLauncher.UI.Theming;
@@ -17,6 +20,11 @@ public static class ZenithTheme
     public static void ApplyFont(string? fontStyle, string? customFontPath = null)
     {
         if (Application.Current is not { } app) return;
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => ApplyFont(fontStyle, customFontPath));
+            return;
+        }
         FontFamily family;
         if (!string.IsNullOrWhiteSpace(customFontPath) && System.IO.File.Exists(customFontPath))
         {
@@ -89,6 +97,11 @@ public static class ZenithTheme
         AccentHex = TryParse(cfg.AccentColor) ? cfg.AccentColor! : DefaultAccent;
 
         if (Application.Current is not { } app) return;
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => Apply(cfg));
+            return;
+        }
         var r = app.Resources;
 
         ApplyFont(cfg.FontStyle, cfg.CustomFontPath);
@@ -270,23 +283,22 @@ public static class ZenithTheme
         r["AccentGradientEnd"] = pressed;
 
         // Subtle logo dynamic gradient - replace resource entry so DynamicResource bindings refresh immediately
-        r["SubtleEmeraldBrush"] = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-            GradientStops = new GradientStops
+        r["SubtleEmeraldBrush"] = new ImmutableLinearGradientBrush(
+            new[]
             {
-                new GradientStop(hover, 0),
-                new GradientStop(pressed, 1)
-            }
-        };
+                new ImmutableGradientStop(0, hover),
+                new ImmutableGradientStop(1, pressed)
+            },
+            opacity: 1,
+            startPoint: new RelativePoint(0, 0, RelativeUnit.Relative),
+            endPoint: new RelativePoint(1, 1, RelativeUnit.Relative));
 
         try { ThemeApplied?.Invoke(AccentHex); } catch { /* isolate listeners */ }
     }
 
     private static void SetBrushColor(Avalonia.Controls.IResourceDictionary r, string key, Color color)
     {
-        r[key] = new SolidColorBrush(color);
+        r[key] = new ImmutableSolidColorBrush(color);
     }
 
     private static bool TryParse(string? hex)
@@ -368,6 +380,6 @@ public class ThemePreset
         NameRu = nameRu;
         HexColor = hexColor;
         IsCustomPicker = isCustomPicker;
-        ColorBrush = isCustomPicker ? Brushes.Transparent : new SolidColorBrush(Color.Parse(hexColor));
+        ColorBrush = isCustomPicker ? Brushes.Transparent : new ImmutableSolidColorBrush(Color.Parse(hexColor));
     }
 }

@@ -28,6 +28,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
     private readonly Dictionary<string, PluginLifecycleScope> _scopes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<PluginAuditEntry>> _auditLogs = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTime> _launchTimestamps = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<string> _pendingBundledUpgradeIds = new();
 
     private IPluginHost? _host;
     private PluginsStateStore _stateStore = new();

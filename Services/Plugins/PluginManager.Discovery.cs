@@ -108,7 +108,7 @@ public sealed partial class PluginManager
                 TrustAccepted = false,
                 AcceptedHash = string.Empty,
                 GrantedPermissions = new List<string>(),
-                RequestedPermissions = new List<string>(requestedPerms)
+                RequestedPermissions = new List<string>()
             };
             _stateStore.Plugins[manifest.Id] = state;
         }
@@ -132,7 +132,6 @@ public sealed partial class PluginManager
             state.Enabled = false;
             if (!hashMatches)
                 state.GrantedPermissions.Clear();
-            state.RequestedPermissions = new List<string>(requestedPerms);
 
             vm.SetEnabledSilent(false);
             vm.NeedsTrust = true;
@@ -334,156 +333,6 @@ public sealed partial class PluginManager
         }
 
         return result;
-    }
-
-    public int SeedBundledPlugins(string? bundledDirOverride = null)
-    {
-        var sourceRoot = !string.IsNullOrWhiteSpace(bundledDirOverride)
-            ? bundledDirOverride
-            : Path.Combine(AppContext.BaseDirectory, "BundledPlugins");
-
-        if (!Directory.Exists(sourceRoot))
-            return 0;
-
-        var fullSourceRoot = Path.GetFullPath(sourceRoot)
-            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var discovered = DiscoverPluginFiles(fullSourceRoot);
-        if (discovered.Count == 0)
-            return 0;
-
-        int seededCount = 0;
-        BeginSuppressWatcher();
-        try
-        {
-            Directory.CreateDirectory(ZenithPaths.PluginsDir);
-
-            lock (_stateLock)
-            {
-                _stateStore = LoadStateStore();
-                var seededSet = new HashSet<string>(_stateStore.SeededBundledPluginIds, StringComparer.OrdinalIgnoreCase);
-                bool stateDirty = false;
-
-                foreach (var (sourceFile, runtime) in discovered)
-                {
-                    PluginMetadataProbeResult probe;
-                    try
-                    {
-                        probe = runtime.ProbeMetadata(sourceFile);
-                    }
-                    catch (Exception ex)
-                    {
-                        LauncherLog.Warn($"[PluginManager] Failed probing bundled plugin '{sourceFile}': {ex.Message}");
-                        continue;
-                    }
-
-                    var manifest = probe.Manifest;
-                    if (string.IsNullOrWhiteSpace(manifest.Id) || seededSet.Contains(manifest.Id))
-                        continue;
-
-                    var fullSource = Path.GetFullPath(sourceFile);
-                    var srcDir = Path.GetDirectoryName(fullSource)!
-                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                    bool inSubfolder = !string.Equals(srcDir, fullSourceRoot, StringComparison.OrdinalIgnoreCase);
-
-                    string destFile;
-                    if (inSubfolder)
-                    {
-                        var relFolder = Path.GetRelativePath(fullSourceRoot, srcDir);
-                        var destSubDir = Path.Combine(ZenithPaths.PluginsDir, relFolder);
-                        Directory.CreateDirectory(destSubDir);
-                        foreach (var entryFile in Directory.EnumerateFiles(srcDir, "*", SearchOption.TopDirectoryOnly))
-                        {
-                            var targetEntry = Path.Combine(destSubDir, Path.GetFileName(entryFile));
-                            if (!File.Exists(targetEntry))
-                                File.Copy(entryFile, targetEntry, overwrite: false);
-                        }
-                        destFile = Path.Combine(destSubDir, Path.GetFileName(fullSource));
-                    }
-                    else
-                    {
-                        destFile = Path.Combine(ZenithPaths.PluginsDir, Path.GetFileName(fullSource));
-                        if (!File.Exists(destFile))
-                        {
-                            File.Copy(fullSource, destFile, overwrite: false);
-                            CopySidecarFilesIfManaged(fullSource, destFile, manifest.RuntimeKind);
-                        }
-                    }
-
-                    var installedHash = File.Exists(destFile)
-                        ? JsPluginRuntime.ComputeFileSha256(destFile)
-                        : manifest.FileHash;
-                    var requestedPerms = PluginPermissions.Normalize(manifest.Permissions);
-
-                    seededSet.Add(manifest.Id);
-                    _stateStore.SeededBundledPluginIds.Add(manifest.Id);
-                    if (!_stateStore.Plugins.ContainsKey(manifest.Id))
-                    {
-                        _stateStore.Plugins[manifest.Id] = new PluginStateEntry
-                        {
-                            Id = manifest.Id,
-                            FileName = Path.GetFileName(destFile),
-                            Enabled = false,
-                            TrustAccepted = string.Equals(installedHash, manifest.FileHash, StringComparison.OrdinalIgnoreCase),
-                            AcceptedHash = installedHash,
-                            GrantedPermissions = new List<string>(requestedPerms),
-                            RequestedPermissions = new List<string>(requestedPerms)
-                        };
-                    }
-
-                    stateDirty = true;
-                    seededCount++;
-                }
-
-                if (stateDirty)
-                    SaveStateStore(_stateStore);
-            }
-        }
-        finally
-        {
-            EndSuppressWatcher();
-        }
-
-        return seededCount;
-    }
-
-    public static bool SyncPluginsGuideFile(string? sourceGuideOverride = null)
-    {
-        try
-        {
-            var sourcePath = !string.IsNullOrWhiteSpace(sourceGuideOverride)
-                ? sourceGuideOverride
-                : Path.Combine(AppContext.BaseDirectory, "PLUGINS_AI_GUIDE.md");
-
-            if (!File.Exists(sourcePath))
-                return false;
-
-            Directory.CreateDirectory(ZenithPaths.PluginsDir);
-            var destPath = Path.Combine(ZenithPaths.PluginsDir, "PLUGINS_AI_GUIDE.md");
-
-            var sourceHash = ComputeStreamSha256(sourcePath);
-            if (File.Exists(destPath))
-            {
-                var existingHash = ComputeStreamSha256(destPath);
-                if (string.Equals(sourceHash, existingHash, StringComparison.OrdinalIgnoreCase))
-                    return false;
-            }
-
-            var tempPath = $"{destPath}.{Guid.NewGuid():N}.tmp";
-            File.Copy(sourcePath, tempPath, overwrite: true);
-            FileRetry.MoveFile(tempPath, destPath, overwrite: true);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            LauncherLog.Warn($"[PluginManager] Failed to sync PLUGINS_AI_GUIDE.md: {ex.Message}");
-            return false;
-        }
-    }
-
-    private static string ComputeStreamSha256(string path)
-    {
-        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        return Convert.ToHexString(SHA256.HashData(fs));
     }
 
     private static PluginsStateStore LoadStateStore()

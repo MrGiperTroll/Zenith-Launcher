@@ -14,10 +14,9 @@
 - Данные конкретного плагина: **`%AppData%\.zenith\plugins_data\<pluginId>\`** (`host.GetPluginDataDir(id)` / `api.fs.dataDir()`).
 - Порядок сканирования (`PluginManager.DiscoverPluginFiles`):
   1. **Корень `plugins\`**: все файлы `*.js` и `*.dll`.
-  2. **Подпапки первого уровня `plugins\<subdir>\`**:
-     - любые `*.js` внутри подпапки (например, многомодульный JS-бандл с `plugins\<id>\index.js`);
-     - главная точка входа `.NET` плагина `*.dll`.
-  3. **Вспомогательные файлы игнорируются автоматически**:
+  2. **Подпапки первого уровня `plugins\<subdir>\`**: главная точка входа `.NET`-плагина `*.dll` (для многофайловых `.NET`-плагинов со своими библиотеками). Самодостаточные `.js`-плагины размещаются в корне `plugins\`.
+  3. **Обновление встроенных плагинов (`SeedBundledPlugins`)**: при обновлении лаунчера встроенные плагины автоматически обновляются поверх старой версии на диске (если их новая `version` строго больше текущей), требуя повторного подтверждения доверия при смене хэша или появлении новых прав; удалённые пользователем встроенные плагины повторно не создаются.
+  4. **Вспомогательные файлы игнорируются автоматически**:
      - `PLUGINS_AI_GUIDE.md` и любые `.md` файлы **никогда** не загружаются как плагины;
      - побочные зависимости `.dll` в `plugins\` и в подпапках `plugins\<subdir>\` (например, `Newtonsoft.Json.dll`) **автоматически пропускаются** пассивным чтением PE-метаданных (проверяется ссылка на `ZenithLauncher.PluginApi`, наличие `[ZenithPlugin]` / реализации `IZenithPlugin` или парный манифест `<AssemblyName>.plugin.json`) и не создают «сломанных» карточек в UI.
 
@@ -1397,5 +1396,61 @@ public sealed class SampleAddon : IZenithPlugin, ICustomSettingsViewPlugin
         _host.UnregisterUiSlot("ping-mods-count");
         _host.ClearDiscordOverride();
     }
+}
+```
+
+### 4.4. Практический паттерн v2 для `.js`-плагина (аудит, модальное окно с прогрессом и каталог)
+Ниже приведён рабочий шаблон по мотивам `crash-doctor.js` v2.0.0:
+
+```js
+export const manifest = {
+  id: "pack-assistant-v2",
+  name: "Pack Assistant",
+  version: "2.0.0",
+  permissions: ["fs.instances", "network"]
+};
+
+export function register(api) {
+  api.onGameExited((instance, exitCode, details) => {
+    if (exitCode === 0 && !details.crashReportPath) return;
+
+    const report = api.instances.auditMods(instance.id);
+    if (!report || report.incompatibleModsCount === 0) return;
+
+    const modal = api.ui.showModal({
+      title: "Проверка совместимости: " + instance.name,
+      subtitle: instance.version + " " + instance.loaderType,
+      width: 600,
+      blocks: [
+        {
+          type: "callout",
+          tone: report.isWholeModpackMismatch ? "danger" : "warning",
+          title: report.isWholeModpackMismatch ? "Версия сборки не совпадает с профилем" : "Несовместимые моды",
+          text: "Не подходят: " + report.incompatibleModsCount + " из " + report.totalEnabledMods
+        },
+        { type: "kv", entries: [{ key: "Доминантная цель", value: (report.dominantMinecraftVersion || "-") + " " + (report.dominantLoader || "") }] }
+      ],
+      actions: [
+        {
+          id: "fix-first",
+          text: "Переустановить первый несовместимый",
+          style: "primary",
+          closesModal: false,
+          onClick: async (m) => {
+            const first = report.issues[0];
+            if (!first) return;
+            m.update({ blocks: [{ type: "progress", label: "Поиск версии " + first.modName, value: 35, max: 100 }] });
+            const ver = await api.catalog.findCompatibleVersion({ modId: first.modId, query: first.modName, gameVersion: instance.version, loader: instance.loaderType });
+            if (!ver) return;
+            await api.catalog.installMod({ instanceId: instance.id, version: ver, replaceFileName: first.fileName }, (p) => {
+              m.update({ blocks: [{ type: "progress", label: "Установка " + ver.fileName, value: Math.round(p * 100), max: 100 }] });
+            });
+            m.update({ blocks: [{ type: "callout", tone: "success", title: "Готово", text: "Установлен " + ver.fileName }] });
+          }
+        },
+        { id: "close", text: "Закрыть", style: "sub", closesModal: true }
+      ]
+    });
+  });
 }
 ```

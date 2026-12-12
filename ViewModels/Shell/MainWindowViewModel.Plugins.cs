@@ -164,6 +164,8 @@ public partial class MainWindowViewModel
         PluginServices.Register<Window>(window);
         if (window is Views.MainWindow mw)
             PluginServices.Register(mw);
+
+        Dispatcher.UIThread.Post(() => _ = PluginsManager.PromptUpgradedBundledPluginsAsync());
     }
 
     [RelayCommand]

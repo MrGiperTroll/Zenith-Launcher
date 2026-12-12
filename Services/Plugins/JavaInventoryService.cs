@@ -225,6 +225,7 @@ public sealed class JavaInventoryService : IPluginJavaService
         return seen.Values
             .OrderByDescending(j => j.MajorVersion)
             .ThenByDescending(j => j.IsValid)
+            .ThenByDescending(j => string.Equals(j.Source, "ZenithRuntime", StringComparison.Ordinal))
             .ThenBy(j => j.Path, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }

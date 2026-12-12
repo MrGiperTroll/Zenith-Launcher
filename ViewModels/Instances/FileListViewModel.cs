@@ -179,7 +179,9 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (token != _refreshToken) return;
         if (_all.Count == entries.Count && _all.Count > 0 &&
             _all.Select(x => x.FullPath).SequenceEqual(entries.Select(x => x.FullPath)) &&
-            _all.Select(x => x.IsEnabled).SequenceEqual(entries.Select(x => x.IsEnabled)))
+            _all.Select(x => x.IsEnabled).SequenceEqual(entries.Select(x => x.IsEnabled)) &&
+            _all.Select(x => x.ModifiedAt).SequenceEqual(entries.Select(x => x.ModifiedAt)) &&
+            _all.Select(x => x.FileSize).SequenceEqual(entries.Select(x => x.FileSize)))
         {
             return;
         }
@@ -210,7 +212,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                     FullPath = f,
                     IsDirectory = false,
                     IsEnabled = !isDisabled,
-                    ModifiedAt = SafeModified(f)
+                    ModifiedAt = SafeModified(f),
+                    FileSize = SafeFileSize(f)
                 };
                 Enrich(entry, installedMap);
                 entries.Add(entry);
@@ -301,7 +304,13 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     private static DateTime SafeModified(string path)
     {
         try { return File.GetLastWriteTime(path); }
-        catch { return DateTime.MinValue; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return DateTime.MinValue; }
+    }
+
+    private static long SafeFileSize(string path)
+    {
+        try { return new FileInfo(path).Length; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return -1; }
     }
 
     private void ApplyFilter()
@@ -331,7 +340,9 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
-        try { _filterCts?.Cancel(); _filterCts?.Dispose(); } catch { }
+        DisposeWatcher();
+        try { _filterCts?.Cancel(); _filterCts?.Dispose(); }
+        catch (ObjectDisposedException) { }
         _filterCts = null;
         OpenProjectDetails = null;
 
@@ -348,7 +359,9 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         Entries.Clear();
         SelectedEntry = null;
         CurrentLightboxEntry = null;
-        try { LightboxImage?.Dispose(); } catch { }
+        try { LightboxImage?.Dispose(); }
+        catch (ObjectDisposedException) { }
         LightboxImage = null;
+        GC.SuppressFinalize(this);
     }
 }

@@ -52,6 +52,7 @@ public partial class EditInstanceViewModel
             SelectedWorldEntry = matching;
         RefreshDataPacks();
         NotifyDataPackStates();
+        UpdateActiveContentWatchers();
     }
 
     partial void OnSelectedWorldEntryChanged(InstanceFileEntry? value)

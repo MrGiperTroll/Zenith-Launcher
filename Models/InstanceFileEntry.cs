@@ -26,6 +26,7 @@ public partial class InstanceFileEntry : ObservableObject, IDisposable
     public string FullPath { get; set; } = "";
     public bool IsDirectory { get; init; }
     public DateTime ModifiedAt { get; init; } = DateTime.MinValue;
+    public long FileSize { get; init; } = -1;
     public InstanceFileKind Kind { get; set; } = InstanceFileKind.Generic;
 
     [ObservableProperty]

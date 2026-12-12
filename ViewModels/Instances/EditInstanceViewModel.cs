@@ -165,11 +165,12 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
         if (_host.PluginsManager != null)
             _host.PluginsManager.UiSlotsChanged -= OnPluginUiSlotsChanged;
 
-        try { ModList?.Dispose(); } catch { }
-        try { ResourcePackList?.Dispose(); } catch { }
-        try { ShaderList?.Dispose(); } catch { }
-        try { WorldList?.Dispose(); } catch { }
-        try { ScreenshotList?.Dispose(); } catch { }
+        DisposeContentWatchers();
+        try { ModList?.Dispose(); } catch (Exception ex) { LauncherLog.Warn($"ModList dispose warning: {ex.Message}"); }
+        try { ResourcePackList?.Dispose(); } catch (Exception ex) { LauncherLog.Warn($"ResourcePackList dispose warning: {ex.Message}"); }
+        try { ShaderList?.Dispose(); } catch (Exception ex) { LauncherLog.Warn($"ShaderList dispose warning: {ex.Message}"); }
+        try { WorldList?.Dispose(); } catch (Exception ex) { LauncherLog.Warn($"WorldList dispose warning: {ex.Message}"); }
+        try { ScreenshotList?.Dispose(); } catch (Exception ex) { LauncherLog.Warn($"ScreenshotList dispose warning: {ex.Message}"); }
 
         ResetLogState();
         GC.SuppressFinalize(this);
@@ -222,6 +223,7 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
         // Only refresh what the newly visible tab shows — rescanning every folder
         // on each switch was the source of the noticeable tab-switch lag.
         RefreshTabContent(value);
+        UpdateActiveContentWatchers();
         _host?.UpdateActiveInstanceTab(Instance.Name, value);
     }
 

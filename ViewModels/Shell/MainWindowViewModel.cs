@@ -431,6 +431,22 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         if (System.Threading.Interlocked.CompareExchange(ref _lastDiskSyncTicks, now, prev) != prev)
             return;
 
+        if (Navigation.CurrentPage == LauncherNavPage.EditInstance && CurrentEditInstanceVm != null)
+        {
+            if (Dispatcher.UIThread.CheckAccess())
+            {
+                CurrentEditInstanceVm.RefreshActiveContentTabIfNeeded();
+            }
+            else
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (!_isDisposed && Navigation.CurrentPage == LauncherNavPage.EditInstance)
+                        CurrentEditInstanceVm?.RefreshActiveContentTabIfNeeded();
+                });
+            }
+        }
+
         _ = Task.Run(() =>
         {
             if (_isDisposed)

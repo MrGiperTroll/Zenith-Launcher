@@ -38,6 +38,7 @@ public partial class FileListViewModel
     private void ToggleFile(InstanceFileEntry entry)
     {
         if (entry == null) return;
+        BeginSuppressWatcher();
         try
         {
             string currentPath = entry.FullPath;
@@ -83,6 +84,10 @@ public partial class FileListViewModel
             bool onDiskEnabled = !entry.FullPath.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase);
             entry.IsEnabled = onDiskEnabled;
         }
+        finally
+        {
+            EndSuppressWatcher();
+        }
         ApplyFilter();
     }
 
@@ -111,18 +116,26 @@ public partial class FileListViewModel
         PendingDeleteEntry = null;
         if (entry == null) return;
 
-        await Task.Run(() =>
+        BeginSuppressWatcher();
+        try
         {
-            try
+            await Task.Run(() =>
             {
-                if (Directory.Exists(entry.FullPath)) Directory.Delete(entry.FullPath, true);
-                else if (File.Exists(entry.FullPath)) File.Delete(entry.FullPath);
-            }
-            catch (Exception ex)
-            {
-                _reportError($"Failed to delete {entry.Name}: {ex.Message}");
-            }
-        });
+                try
+                {
+                    if (Directory.Exists(entry.FullPath)) Directory.Delete(entry.FullPath, true);
+                    else if (File.Exists(entry.FullPath)) File.Delete(entry.FullPath);
+                }
+                catch (Exception ex)
+                {
+                    _reportError($"Failed to delete {entry.Name}: {ex.Message}");
+                }
+            });
+        }
+        finally
+        {
+            EndSuppressWatcher();
+        }
 
         Refresh();
     }
@@ -371,6 +384,7 @@ public partial class FileListViewModel
         var imported = 0;
         var ignored = 0;
         var invalid = 0;
+        BeginSuppressWatcher();
         try
         {
             Directory.CreateDirectory(_folder);
@@ -446,6 +460,10 @@ public partial class FileListViewModel
         catch (Exception ex)
         {
             _reportError(string.Format(L10n.T("fl_import_failed"), ex.Message));
+        }
+        finally
+        {
+            EndSuppressWatcher();
         }
         Refresh();
 

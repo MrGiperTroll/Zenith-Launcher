@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading.Tasks;
@@ -11,6 +10,7 @@ using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
 using ZenithLauncher.PluginApi;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Shell;
 using ZenithLauncher.Services.Plugins;
 using ZenithLauncher.Services.Plugins.Ui;
 using ZenithLauncher.ViewModels.Components;
@@ -20,48 +20,10 @@ namespace ZenithLauncher.ViewModels;
 
 public partial class MainWindowViewModel
 {
-    private void WireGameEvents()
+    private readonly ShellRuntime _runtime;
+
+    private void OnGameStopped()
     {
-        _launchService.GameLaunched += OnGameStarted;
-        _launchService.GameExited += OnGameStopped;
-        if (_launchService is IGameOutputSource source)
-        {
-            source.SessionStarted += OnSessionStarted;
-            source.GameLog += PluginsManager.InvokeGameLog;
-            source.SessionEnded += OnSessionEnded;
-        }
-        else _launchService.LogReceived += PluginsManager.InvokeLogReceived;
-    }
-
-    private void UnwireGameEvents()
-    {
-        _launchService.GameLaunched -= OnGameStarted;
-        _launchService.GameExited -= OnGameStopped;
-        if (_launchService is IGameOutputSource source)
-        {
-            source.SessionStarted -= OnSessionStarted;
-            source.GameLog -= PluginsManager.InvokeGameLog;
-            source.SessionEnded -= OnSessionEnded;
-        }
-        else _launchService.LogReceived -= PluginsManager.InvokeLogReceived;
-    }
-
-    private void OnSessionStarted(InstanceModel instance, string sessionId) =>
-        _ = PluginsManager.InvokeGameLaunchedAsync(instance, sessionId);
-
-    private void OnSessionEnded(InstanceModel instance, string sessionId, int code, string[] tail) =>
-        _ = PluginsManager.InvokeGameExitedAsync(instance, code, sessionId, tail);
-
-    private void OnGameStarted(InstanceModel instance, string accountType)
-    {
-        DiscordPresenceService.SetPlaying(instance.Name, instance.Version, accountType, DateTime.UtcNow);
-        if (_launchService is not IGameOutputSource) _ = PluginsManager.InvokeGameLaunchedAsync(instance);
-    }
-
-    private void OnGameStopped(InstanceModel instance, int code)
-    {
-        DiscordPresenceService.SetBrowsingProfiles();
-        if (_launchService is not IGameOutputSource) _ = PluginsManager.InvokeGameExitedAsync(instance, code);
         Dispatcher.UIThread.Post(() =>
         {
             if (!_isDisposed && !IsConsoleDialogOpen) Console.ClearLogs();
@@ -314,29 +276,11 @@ public partial class MainWindowViewModel
 
     private Task<bool> LaunchPluginInstanceAsync(string instanceId, PluginLaunchOptions? options)
     {
-        var inst = _instanceService.GetInstances()
-            .FirstOrDefault(i => string.Equals(i.Id, instanceId, StringComparison.OrdinalIgnoreCase));
+        var inst = _profiles.Find(instanceId);
         if (inst == null)
             return Task.FromResult(false);
 
-        var argParts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(options?.QuickPlayServer))
-        {
-            var qp = LaunchViewModel.BuildQuickPlayMultiplayerArg(inst.Version, options.QuickPlayServer);
-            if (!string.IsNullOrWhiteSpace(qp))
-                argParts.Add(qp);
-        }
-
-        if (options?.ExtraGameArgs is { Count: > 0 })
-        {
-            foreach (var arg in options.ExtraGameArgs)
-            {
-                if (!string.IsNullOrWhiteSpace(arg))
-                    argParts.Add(arg.Trim());
-            }
-        }
-
-        var extraArgs = argParts.Count > 0 ? string.Join(' ', argParts) : null;
+        var extraArgs = ShellRuntime.PluginArguments(inst.Version, options, LaunchViewModel.BuildQuickPlayMultiplayerArg);
         if (Application.Current == null || Dispatcher.UIThread.CheckAccess())
             return Launch.LaunchSpecificInstanceWithResultAsync(inst, extraArgs);
 
@@ -345,8 +289,7 @@ public partial class MainWindowViewModel
 
     private bool KillPluginInstance(string instanceId)
     {
-        var inst = _instanceService.GetInstances()
-            .FirstOrDefault(i => string.Equals(i.Id, instanceId, StringComparison.OrdinalIgnoreCase));
+        var inst = _profiles.Find(instanceId);
         if (inst == null || (!inst.IsRunning && !Launch.IsInstanceLaunching(inst.Id)))
             return false;
 
@@ -361,8 +304,7 @@ public partial class MainWindowViewModel
 
     private void OpenPluginInstanceSettings(string instanceId, string? tab)
     {
-        var inst = _instanceService.GetInstances()
-            .FirstOrDefault(i => string.Equals(i.Id, instanceId, StringComparison.OrdinalIgnoreCase));
+        var inst = _profiles.Find(instanceId);
         if (inst == null)
             return;
 

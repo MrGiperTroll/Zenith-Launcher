@@ -1,12 +1,14 @@
 using System;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Shell;
 using ZenithLauncher.UI.Theming;
 using ZenithLauncher.ViewModels.Common;
 using ZenithLauncher.ViewModels.Components;
@@ -31,12 +33,56 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     private readonly ILaunchService _launchService;
     private readonly ModLoaderService _modLoaderService;
     internal ModLoaderService ModLoaderService => _modLoaderService;
-    private long _lastDiskSyncTicks;
+    private readonly ProfileSyncCoordinator _profiles;
     private volatile bool _isDisposed;
 
     private EditInstanceViewModel? _observedEditInstanceForContext;
 
     [ObservableProperty] private string _statusText = string.Empty;
+
+    [ObservableProperty] private bool _isToastVisible;
+    [ObservableProperty] private string _toastMessage = string.Empty;
+    [ObservableProperty] private bool _isSuccessToast = true;
+    [ObservableProperty] private bool _isErrorToast;
+    [ObservableProperty] private bool _isWarningToast;
+    private CancellationTokenSource? _toastCts;
+
+    public void ShowToast(string message, string? kind = null)
+    {
+        _toastCts?.Cancel();
+        _toastCts?.Dispose();
+        _toastCts = new CancellationTokenSource();
+        var token = _toastCts.Token;
+
+        var normalizedKind = (kind ?? "success").Trim().ToLowerInvariant();
+        IsErrorToast = normalizedKind is "error" or "danger" or "fail" or "failed";
+        IsWarningToast = normalizedKind is "warning" or "warn";
+        IsSuccessToast = !IsErrorToast && !IsWarningToast;
+
+        ToastMessage = message;
+        IsToastVisible = true;
+        int durationMs = IsErrorToast ? 3500 : 2500;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(durationMs, token);
+                if (!token.IsCancellationRequested)
+                {
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (!token.IsCancellationRequested)
+                            IsToastVisible = false;
+                    });
+                }
+            }
+            catch (TaskCanceledException)
+            {
+                // Ignored - superseded by subsequent toast
+            }
+        });
+    }
 
     public string VersionLabel { get; } =
         Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
@@ -75,13 +121,18 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         bool initializeDiscordRpc = false,
         bool seedBundledPlugins = false)
     {
+        _configQueue = new LauncherConfigQueue(() => CaptureConfig(syncRam: true), () => !_isLoadingConfig,
+            action => Dispatcher.UIThread.Post(action), () => Dispatcher.UIThread.CheckAccess(), ReportConfigFailure);
         _accountService = accountService ?? new AccountService();
         AccountsVm = CreateAccountsViewModel();
 
         _ownsInstanceService = instanceService == null;
         _instanceService = instanceService ?? new InstanceService();
+        _profiles = new ProfileSyncCoordinator(_instanceService, () => _isDisposed);
         _launchService = launchService ?? new LaunchService(_instanceService);
 
+        _runtime = new ShellRuntime(_launchService, PluginsManager, OnGameStopped,
+            _instanceService, OnInstanceServiceChanged);
         WirePluginManagerEvents();
 
         Launch = CreateLaunchViewModel();
@@ -281,43 +332,16 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         // Discord Rich Presence lifecycle - initialize in background to avoid UI thread pipe blocking
         if (initializeDiscordRpc)
         {
-            Task.Run(() =>
-            {
-                try
-                {
-                    DiscordPresenceService.Initialize(DiscordRpcEnabled);
-                    DiscordPresenceService.SetBrowsingProfiles();
-                }
-                catch (Exception ex)
-                {
-                    LauncherLog.Error("Discord RPC background init failed", ex);
-                }
-            });
+            ShellRuntime.InitializePresence(() => DiscordRpcEnabled);
         }
 
-        WireGameEvents();
-        _instanceService.InstancesChanged += OnInstanceServiceChanged;
-        _instanceService.InstanceCreated += OnInstanceCreated;
-        _instanceService.InstanceDeleted += OnInstanceDeleted;
+        _runtime.Attach();
 
         RefreshState();
 
         // Silent startup session maintenance: renew expired tokens in the
         // background so returning users never see a re-login prompt.
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await Task.Delay(3000).ConfigureAwait(false);
-                var renewed = await _accountService.RefreshAllSessionsAsync().ConfigureAwait(false);
-                if (renewed > 0)
-                    Dispatcher.UIThread.Post(RefreshState);
-            }
-            catch (Exception ex)
-            {
-                LauncherLog.Error("Startup session refresh crashed.", ex);
-            }
-        });
+        ShellRuntime.RefreshSessions(_accountService, () => Dispatcher.UIThread.Post(RefreshState));
 
         _ = LoadMojangVersionsAsync();
         UpdateJavaDisplay();
@@ -351,7 +375,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         };
 
         NavigateToProfiles();
-        _ = CheckForUpdatesBackgroundAsync();
+        _ = ShellUpdates.CheckInBackgroundAsync(release => Dispatcher.UIThread.Post(() => OpenUpdate(release)));
 
         // Final guarantee: re-apply the saved theme after all startup loading,
         // so no intermediate default state can stick.
@@ -391,14 +415,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         if (_isDisposed)
             return;
 
-        long now = Environment.TickCount64;
-        long prev = System.Threading.Interlocked.Read(ref _lastDiskSyncTicks);
-        if (prev != 0 && now - prev < cooldownMs)
-            return;
+        _profiles.RequestDiskSync(cooldownMs, RefreshActiveEditor);
+    }
 
-        if (System.Threading.Interlocked.CompareExchange(ref _lastDiskSyncTicks, now, prev) != prev)
-            return;
-
+    private void RefreshActiveEditor()
+    {
         if (Navigation.CurrentPage == LauncherNavPage.EditInstance && CurrentEditInstanceVm != null)
         {
             if (Dispatcher.UIThread.CheckAccess())
@@ -414,20 +435,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 });
             }
         }
-
-        _ = Task.Run(() =>
-        {
-            if (_isDisposed)
-                return;
-            try
-            {
-                _instanceService.SyncFromDiskIfChanged();
-            }
-            catch (Exception ex)
-            {
-                LauncherLog.Warn($"Background instance disk sync failed: {ex.Message}");
-            }
-        });
     }
 
     public void RefreshState()
@@ -442,52 +449,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     /// </summary>
     public void SyncInstancesFromService()
     {
-        var latest = _instanceService.GetInstances();
-        var latestIds = latest.Select(i => i.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        for (int i = Instances.Count - 1; i >= 0; i--)
+        var resolvedSelected = _profiles.Reconcile(Instances, () => SelectedInstanceId, () =>
         {
-            if (!latestIds.Contains(Instances[i].Id))
-                Instances.RemoveAt(i);
-        }
-
-        var existingById = Instances.ToDictionary(i => i.Id, StringComparer.OrdinalIgnoreCase);
-
-        for (int i = 0; i < latest.Count; i++)
-        {
-            var src = latest[i];
-            if (existingById.TryGetValue(src.Id, out var existing))
-            {
-                if (!ReferenceEquals(existing, src))
-                    ApplyPersistedMetadata(existing, src);
-
-                int currentIdx = Instances.IndexOf(existing);
-                if (currentIdx >= 0 && currentIdx != i)
-                    Instances.Move(currentIdx, i);
-            }
-            else
-            {
-                src.IsSelected = string.Equals(src.Id, SelectedInstanceId, StringComparison.OrdinalIgnoreCase);
-                Instances.Insert(i, src);
-                existingById[src.Id] = src;
-            }
-        }
-
-        HasInstances = Instances.Count > 0;
-        InstancesManager.RefreshGroupsAndFilter();
-
-        var targetId = !string.IsNullOrEmpty(SelectedInstanceId) && existingById.ContainsKey(SelectedInstanceId)
-            ? SelectedInstanceId
-            : _instanceService.GetSelectedInstance()?.Id;
-
-        InstanceModel? resolvedSelected = null;
-        if (!string.IsNullOrEmpty(targetId) && existingById.TryGetValue(targetId, out var found))
-            resolvedSelected = found;
-        else if (Instances.Count > 0)
-            resolvedSelected = Instances[0];
-
-        foreach (var inst in Instances)
-            inst.IsSelected = resolvedSelected != null && ReferenceEquals(inst, resolvedSelected);
+            HasInstances = Instances.Count > 0;
+            InstancesManager.RefreshGroupsAndFilter();
+        });
 
         if (resolvedSelected != null)
         {
@@ -506,35 +472,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private static void ApplyPersistedMetadata(InstanceModel target, InstanceModel source)
-    {
-        target.Name = source.Name;
-        target.Version = source.Version;
-        target.LoaderType = source.LoaderType;
-        target.LoaderVersion = source.LoaderVersion;
-        target.Path = source.Path;
-        target.IconPath = source.IconPath;
-        target.Group = source.Group;
-        target.ModpackId = source.ModpackId;
-        target.ModpackSource = source.ModpackSource;
-        target.ModpackVersion = source.ModpackVersion;
-        target.GameWidth = source.GameWidth;
-        target.GameHeight = source.GameHeight;
-        target.IsFullscreen = source.IsFullscreen;
-        target.JavaMode = source.JavaMode;
-        target.CustomJavaPath = source.CustomJavaPath;
-        target.JvmArgs = source.JvmArgs;
-        target.MinRamMb = source.MinRamMb;
-        target.RamMb = source.RamMb;
-        target.LogsFollowOutput = source.LogsFollowOutput;
-        target.LogsWrapLines = source.LogsWrapLines;
-        target.LogsShowSystemMessages = source.LogsShowSystemMessages;
-        target.LogsFullJava = source.LogsFullJava;
-        target.PlaytimeSeconds = source.PlaytimeSeconds;
-        target.LastPlayed = source.LastPlayed;
-        target.CreatedAt = source.CreatedAt;
-    }
-
     private void RefreshLanguage()
     {
         LauncherSettingsVm.RefreshLanguage();
@@ -545,8 +482,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     }
 
     private void OnLoaderDiagnostic(string message) => Console.AppendLog($"[ModLoader] {message}");
-    private void OnInstanceCreated(InstanceModel instance) => _ = PluginsManager.InvokeInstanceCreatedAsync(instance);
-    private void OnInstanceDeleted(string id) => _ = PluginsManager.InvokeInstanceDeletedAsync(id);
 
     public void Dispose()
     {
@@ -555,13 +490,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         _isDisposed = true;
         FlushPendingConfigSave();
-        CancelPendingConfigDebounce();
+        _configQueue.CancelPendingConfigDebounce();
         L10n.LanguageChanged -= RefreshLanguage;
         ModLoaderService.Diagnostic -= OnLoaderDiagnostic;
-        _instanceService.InstanceCreated -= OnInstanceCreated;
-        _instanceService.InstanceDeleted -= OnInstanceDeleted;
-        _instanceService.InstancesChanged -= OnInstanceServiceChanged;
-        UnwireGameEvents();
+        _runtime.Detach();
         Launch.DetachServiceEvents();
         Console.ClearLogs();
         Navigation.ReleasePages();

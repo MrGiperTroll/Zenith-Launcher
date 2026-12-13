@@ -113,20 +113,7 @@ public partial class LauncherSettingsViewModel
         {
             var desired = source.Where(p => p.MatchesFilter(PluginSearchQuery, SelectedPluginFilter)).ToList();
             // Avoid full reset when identical sequence already matches to preserve UI state and transitions.
-            bool same = desired.Count == FilteredPlugins.Count;
-            if (same)
-            {
-                for (int i = 0; i < desired.Count; i++)
-                {
-                    if (!ReferenceEquals(desired[i], FilteredPlugins[i]))
-                    {
-                        same = false;
-                        break;
-                    }
-                }
-            }
-
-            if (!same)
+            if (!desired.SequenceEqual(FilteredPlugins, System.Collections.Generic.ReferenceEqualityComparer.Instance))
             {
                 FilteredPlugins.Clear();
                 foreach (var entry in desired)

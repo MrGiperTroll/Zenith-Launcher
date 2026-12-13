@@ -2,7 +2,6 @@ using System;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Media;
@@ -12,6 +11,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Settings;
 using ZenithLauncher.UI.Animations;
 using ZenithLauncher.UI.Theming;
 
@@ -94,7 +94,7 @@ public partial class LauncherSettingsViewModel
     [ObservableProperty] private string _customFontDisplayName = string.Empty;
 
     private bool _isSyncingCustomColor;
-    private CancellationTokenSource? _customSaveDebounceCts;
+    private readonly ThemePreferences _themePreferences = new();
 
     [ObservableProperty] private string _customAccentHex = string.Empty;
     [ObservableProperty] private HsvColor _customHsvColor = new(1.0, 262.0, 0.0, 1.0);
@@ -264,28 +264,12 @@ public partial class LauncherSettingsViewModel
 
     private void ScheduleAutoSaveCustomTheme()
     {
-        _customSaveDebounceCts?.Cancel();
-        _customSaveDebounceCts?.Dispose();
-        var cts = new CancellationTokenSource();
-        _customSaveDebounceCts = cts;
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await Task.Delay(160, cts.Token);
-                if (!cts.IsCancellationRequested)
-                    Dispatcher.UIThread.Post(() => SaveConfigRequested?.Invoke());
-            }
-            catch (OperationCanceledException) { }
-        });
+        _themePreferences.ScheduleSave(() => Dispatcher.UIThread.Post(() => SaveConfigRequested?.Invoke()));
     }
 
     public void SaveCustomThemeImmediately()
     {
-        _customSaveDebounceCts?.Cancel();
-        _customSaveDebounceCts?.Dispose();
-        _customSaveDebounceCts = null;
+        _themePreferences.CancelSave();
         if (!_isLoadingConfig)
             SaveConfigRequested?.Invoke();
     }
@@ -378,7 +362,7 @@ public partial class LauncherSettingsViewModel
         OnPropertyChanged(nameof(IsCustomFontOption));
         if (value == "Custom...")
         {
-            if (!string.IsNullOrWhiteSpace(CustomFontPath) && File.Exists(CustomFontPath))
+            if (ThemePreferences.HasFont(CustomFontPath))
             {
                 ZenithTheme.ApplyFont(value, CustomFontPath);
             }

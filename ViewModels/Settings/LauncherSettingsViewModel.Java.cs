@@ -1,13 +1,12 @@
 using System;
 using System.Collections.ObjectModel;
-using System.IO;
-using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Platform.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Settings;
 
 namespace ZenithLauncher.ViewModels.Pages;
 
@@ -58,12 +57,12 @@ public partial class LauncherSettingsViewModel
         {
             _isSyncingEffectiveJavaPath = false;
         }
-        IsEffectiveJavaPathInvalid = !string.IsNullOrWhiteSpace(normalized) && normalized != "java" && !File.Exists(normalized);
+        IsEffectiveJavaPathInvalid = JavaSettings.IsInvalid(normalized);
     }
 
     partial void OnEffectiveJavaPathChanged(string value)
     {
-        IsEffectiveJavaPathInvalid = !string.IsNullOrWhiteSpace(value) && value != "java" && !File.Exists(value);
+        IsEffectiveJavaPathInvalid = JavaSettings.IsInvalid(value);
         if (_isLoadingConfig || _isSyncingEffectiveJavaPath) return;
 
         if (!string.Equals(CustomJavaPath, value, StringComparison.Ordinal))
@@ -92,7 +91,7 @@ public partial class LauncherSettingsViewModel
         : (IsJava25Valid ? "Redownload" : "Download");
     partial void OnJava25LocationChanged(string value)
     {
-        IsJava25Valid = !string.IsNullOrWhiteSpace(value) && File.Exists(value);
+        IsJava25Valid = JavaSettings.Exists(value);
         OnPropertyChanged(nameof(Java25DownloadButtonText));
         if (!_isLoadingConfig) SaveConfigRequested?.Invoke();
     }
@@ -105,7 +104,7 @@ public partial class LauncherSettingsViewModel
         : (IsJava21Valid ? "Redownload" : "Download");
     partial void OnJava21LocationChanged(string value)
     {
-        IsJava21Valid = !string.IsNullOrWhiteSpace(value) && File.Exists(value);
+        IsJava21Valid = JavaSettings.Exists(value);
         OnPropertyChanged(nameof(Java21DownloadButtonText));
         if (!_isLoadingConfig) SaveConfigRequested?.Invoke();
     }
@@ -118,7 +117,7 @@ public partial class LauncherSettingsViewModel
         : (IsJava17Valid ? "Redownload" : "Download");
     partial void OnJava17LocationChanged(string value)
     {
-        IsJava17Valid = !string.IsNullOrWhiteSpace(value) && File.Exists(value);
+        IsJava17Valid = JavaSettings.Exists(value);
         OnPropertyChanged(nameof(Java17DownloadButtonText));
         if (!_isLoadingConfig) SaveConfigRequested?.Invoke();
     }
@@ -143,7 +142,7 @@ public partial class LauncherSettingsViewModel
         : (IsJava8Valid ? "Redownload" : "Download");
     partial void OnJava8LocationChanged(string value)
     {
-        IsJava8Valid = !string.IsNullOrWhiteSpace(value) && File.Exists(value);
+        IsJava8Valid = JavaSettings.Exists(value);
         OnPropertyChanged(nameof(Java8DownloadButtonText));
         if (!_isLoadingConfig) SaveConfigRequested?.Invoke();
     }
@@ -168,7 +167,7 @@ public partial class LauncherSettingsViewModel
     {
         if (int.TryParse(versionStr, out int major))
         {
-            var detected = JavaVersionHelper.FindJavaForVersion(major);
+            var detected = JavaSettings.Discover(major);
             if (!string.IsNullOrWhiteSpace(detected))
             {
                 SetJavaLocation(major, detected);
@@ -196,21 +195,7 @@ public partial class LauncherSettingsViewModel
 
         try
         {
-            if (DownloadJavaRequested != null)
-            {
-                await DownloadJavaRequested(major, progress);
-            }
-            else
-            {
-                try
-                {
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(JavaVersionHelper.AdoptiumDownloadUrl(major))
-                    {
-                        UseShellExecute = true
-                    });
-                }
-                catch (Exception ex) { LauncherLog.Error("Failed to open the Java download page", ex); }
-            }
+            await JavaSettings.InstallAsync(major, progress, DownloadJavaRequested);
         }
         finally
         {
@@ -251,16 +236,21 @@ public partial class LauncherSettingsViewModel
 
     public void SetJavaLocation(int major, string path)
     {
+        ApplyJavaSlot(major, path);
+        UpdateJavaDisplay();
+    }
+
+    private void ApplyJavaSlot(int major, string path, bool onlyEmpty = false)
+    {
         switch (major)
         {
-            case 25: Java25Location = path; break;
-            case 21: Java21Location = path; break;
-            case 17: Java17Location = path; break;
-            case 16: Java16Location = path; break;
-            case 11: Java11Location = path; break;
-            case 8: Java8Location = path; break;
+            case 25 when !onlyEmpty || string.IsNullOrWhiteSpace(Java25Location): Java25Location = path; break;
+            case 21 when !onlyEmpty || string.IsNullOrWhiteSpace(Java21Location): Java21Location = path; break;
+            case 17 when !onlyEmpty || string.IsNullOrWhiteSpace(Java17Location): Java17Location = path; break;
+            case 16 when !onlyEmpty || string.IsNullOrWhiteSpace(Java16Location): Java16Location = path; break;
+            case 11 when !onlyEmpty || string.IsNullOrWhiteSpace(Java11Location): Java11Location = path; break;
+            case 8 when !onlyEmpty || string.IsNullOrWhiteSpace(Java8Location): Java8Location = path; break;
         }
-        UpdateJavaDisplay();
     }
 
     public void UpdateJavaDisplay()
@@ -284,11 +274,8 @@ public partial class LauncherSettingsViewModel
             default: // Recommended
                 var display = GetRecommendedJavaDisplay?.Invoke();
                 CurrentJavaDisplay = display ?? L10n.T("java_recommended_auto");
-                var recPath = new[] { Java25Location, Java21Location, Java17Location, Java16Location, Java11Location, Java8Location }
-                    .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p) && File.Exists(p))
-                    ?? JavaVersionHelper.FindJavaForVersion(21)
-                    ?? JavaVersionHelper.FindSystemJavaPath()
-                    ?? "";
+                var recPath = JavaSettings.RecommendedPath(Java25Location, Java21Location,
+                    Java17Location, Java16Location, Java11Location, Java8Location);
                 ResolvedJavaPath = recPath;
                 SyncEffectiveJavaPath(recPath);
                 break;

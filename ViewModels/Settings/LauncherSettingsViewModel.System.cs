@@ -1,11 +1,11 @@
 using System;
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Settings;
 
 namespace ZenithLauncher.ViewModels.Pages;
 
@@ -72,40 +72,7 @@ public partial class LauncherSettingsViewModel
         if (IsClearingCache) return;
         IsClearingCache = true;
         CacheStatusText = string.Empty;
-        long bytesFreed = 0;
-
-        await Task.Run(() =>
-        {
-            var targetDirs = new[]
-            {
-                Path.Combine(ZenithPaths.AppDataDir, "cache"),
-                Path.Combine(ZenithPaths.AppDataDir, "temp"),
-                Path.Combine(ZenithPaths.AppDataDir, "logs")
-            };
-
-            foreach (var dir in targetDirs)
-            {
-                if (!Directory.Exists(dir)) continue;
-                try
-                {
-                    var di = new DirectoryInfo(dir);
-                    foreach (var file in di.GetFiles("*", SearchOption.AllDirectories))
-                    {
-                        try
-                        {
-                            if (file.Name.Equals("launcher.log", StringComparison.OrdinalIgnoreCase)) continue;
-                            bytesFreed += file.Length;
-                            file.Delete();
-                        }
-                        catch { }
-                    }
-                }
-                catch { }
-            }
-        });
-
-        CatalogFirstPageCache.Clear();
-        ModrinthApiService.ClearMemoryCache();
+        var bytesFreed = await SettingsMaintenance.ClearCacheAsync();
 
         IsClearingCache = false;
         var mb = Math.Max(0.1, Math.Round(bytesFreed / (1024.0 * 1024.0), 1));

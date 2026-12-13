@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Settings;
 using ZenithLauncher.UI.Theming;
 using ZenithLauncher.ViewModels.Common;
 
@@ -187,61 +188,9 @@ public partial class LauncherSettingsViewModel : ViewModelBase
                 ScalePercentText = Math.Round(cfg.LauncherScale * 100).ToString("0");
             }
 
-            // Apply persisted Java paths immediately; verify/auto-discover missing slots off UI thread
-            // so cold startup is never blocked by FileVersionInfo/Registry/Program Files scans.
-            bool has25 = !string.IsNullOrWhiteSpace(cfg.Java25Path) && File.Exists(cfg.Java25Path);
-            bool has21 = !string.IsNullOrWhiteSpace(cfg.Java21Path) && File.Exists(cfg.Java21Path);
-            bool has17 = !string.IsNullOrWhiteSpace(cfg.Java17Path) && File.Exists(cfg.Java17Path);
-            bool has16 = !string.IsNullOrWhiteSpace(cfg.Java16Path) && File.Exists(cfg.Java16Path);
-            bool has11 = !string.IsNullOrWhiteSpace(cfg.Java11Path) && File.Exists(cfg.Java11Path);
-            bool has8 = !string.IsNullOrWhiteSpace(cfg.Java8Path) && File.Exists(cfg.Java8Path);
-
-            if (has25) Java25Location = cfg.Java25Path;
-            if (has21) Java21Location = cfg.Java21Path;
-            if (has17) Java17Location = cfg.Java17Path;
-            if (has16) Java16Location = cfg.Java16Path;
-            if (has11) Java11Location = cfg.Java11Path;
-            if (has8) Java8Location = cfg.Java8Path;
-
-            var snap25 = cfg.Java25Path;
-            var snap21 = cfg.Java21Path;
-            var snap17 = cfg.Java17Path;
-            var snap16 = cfg.Java16Path;
-            var snap11 = cfg.Java11Path;
-            var snap8 = cfg.Java8Path;
-            _ = Task.Run(() =>
-            {
-                static string? ResolveValidOrFind(string saved, int major)
-                {
-                    if (!string.IsNullOrWhiteSpace(saved) && File.Exists(saved))
-                    {
-                        var detectedMajor = JavaVersionHelper.GetJavaMajor(saved);
-                        if (detectedMajor == major || detectedMajor == 0)
-                            return null; // persisted path is already valid
-                    }
-                    return JavaVersionHelper.FindJavaForVersion(major);
-                }
-
-                var d25 = ResolveValidOrFind(snap25, 25);
-                var d21 = ResolveValidOrFind(snap21, 21);
-                var d17 = ResolveValidOrFind(snap17, 17);
-                var d16 = ResolveValidOrFind(snap16, 16);
-                var d11 = ResolveValidOrFind(snap11, 11);
-                var d8 = ResolveValidOrFind(snap8, 8);
-
-                if (d25 != null || d21 != null || d17 != null || d16 != null || d11 != null || d8 != null)
-                {
-                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                    {
-                        if (!string.IsNullOrWhiteSpace(d25) && string.IsNullOrWhiteSpace(Java25Location)) Java25Location = d25;
-                        if (!string.IsNullOrWhiteSpace(d21) && string.IsNullOrWhiteSpace(Java21Location)) Java21Location = d21;
-                        if (!string.IsNullOrWhiteSpace(d17) && string.IsNullOrWhiteSpace(Java17Location)) Java17Location = d17;
-                        if (!string.IsNullOrWhiteSpace(d16) && string.IsNullOrWhiteSpace(Java16Location)) Java16Location = d16;
-                        if (!string.IsNullOrWhiteSpace(d11) && string.IsNullOrWhiteSpace(Java11Location)) Java11Location = d11;
-                        if (!string.IsNullOrWhiteSpace(d8) && string.IsNullOrWhiteSpace(Java8Location)) Java8Location = d8;
-                    });
-                }
-            });
+            JavaSettings.RestoreSlots(cfg, (major, path) => ApplyJavaSlot(major, path),
+                action => Avalonia.Threading.Dispatcher.UIThread.Post(action),
+                (major, path) => ApplyJavaSlot(major, path, onlyEmpty: true));
 
             if (!string.IsNullOrWhiteSpace(cfg.Language))
                 SelectedLanguage = cfg.Language;
@@ -253,9 +202,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
             CustomFontPath = cfg.CustomFontPath ?? string.Empty;
             CustomFontDisplayName = !string.IsNullOrWhiteSpace(CustomFontPath) ? Path.GetFileName(CustomFontPath) : string.Empty;
 
-            var savedCustomHex = !string.IsNullOrWhiteSpace(cfg.CustomAccentColor)
-                ? cfg.CustomAccentColor.Trim()
-                : (cfg.SelectedThemeCardId == "custom" && !string.IsNullOrWhiteSpace(cfg.AccentColor) ? cfg.AccentColor.Trim() : string.Empty);
+            var savedCustomHex = ThemePreferences.CustomAccent(cfg);
 
             var customCard = ThemeCards.FirstOrDefault(c => c.IsCustom);
             if (customCard != null)
@@ -297,23 +244,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
             OnPropertyChanged(nameof(CustomColorDisplayHex));
             OnPropertyChanged(nameof(HasCustomColorSaved));
 
-            var currentAccent = !string.IsNullOrWhiteSpace(cfg.AccentColor)
-                ? cfg.AccentColor
-                : (!string.IsNullOrWhiteSpace(cfg.SimpleAccentColor) ? cfg.SimpleAccentColor : "#8B5CF6");
-
-            string matchedId = !string.IsNullOrWhiteSpace(cfg.SelectedThemeCardId)
-                ? cfg.SelectedThemeCardId
-                : (currentAccent.ToUpperInvariant() switch
-                {
-                    "#06B6D4" or "#0891B2" => "mint",
-                    "#EAB308" or "#D97706" => "bee",
-                    "#FB923C" or "#EA580C" or "#F97316" => "parchment",
-                    "#3B82F6" or "#2563EB" => "cobalt",
-                    "#E11D48" or "#EF4444" => "crimson",
-                    "#EC4899" or "#F43F5E" => "rose",
-                    _ => "zenith"
-                });
-
+            var matchedId = ThemePreferences.CardId(cfg);
             if (!ThemeCards.Any(x => x.Id == matchedId))
             {
                 matchedId = "zenith";
@@ -397,24 +328,6 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         cfg.CustomAccentColor = CustomAccentHex;
         cfg.IsCustomTheme = SelectedThemeCardId == "custom";
 
-        cfg.AccentColor = SelectedThemeCardId switch
-        {
-            "mint" => "#06B6D4",
-            "bee" => "#EAB308",
-            "parchment" => "#FB923C",
-            "cobalt" => "#3B82F6",
-            "crimson" => "#E11D48",
-            "rose" => "#EC4899",
-            "custom" => !string.IsNullOrWhiteSpace(CustomAccentHex) ? CustomAccentHex : "#8B5CF6",
-            _ => "#8B5CF6"
-        };
-        cfg.SimpleAccentColor = cfg.AccentColor;
-        var harmonized = ZenithTheme.GenerateHarmonizedPalette(cfg.AccentColor, "Dark");
-        cfg.BgColor = harmonized.BgColor;
-        cfg.SidebarBgColor = harmonized.SidebarBgColor;
-        cfg.SurfaceColor = harmonized.SurfaceColor;
-        cfg.CardColor = harmonized.CardColor;
-        cfg.PanelColor = harmonized.PanelColor;
-        cfg.FieldColor = harmonized.FieldColor;
+        ThemePreferences.ApplyPalette(cfg, SelectedThemeCardId, CustomAccentHex);
     }
 }

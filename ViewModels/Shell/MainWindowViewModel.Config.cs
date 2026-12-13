@@ -1,15 +1,12 @@
 using System;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.IO;
-using System.Text.Json;
-using System.Threading;
-using System.Threading.Tasks;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Shell;
 using ZenithLauncher.UI.Animations;
 using ZenithLauncher.UI.Theming;
 
@@ -48,20 +45,7 @@ public partial class MainWindowViewModel
     [ObservableProperty] private bool _isSearchDiscordVisible = true;
     [ObservableProperty] private bool _discordRpcEnabled = true;
 
-    partial void OnDiscordRpcEnabledChanged(bool value)
-    {
-        if (!value)
-        {
-            DiscordPresenceService.Shutdown();
-            LauncherLog.Info("Discord RPC: disabled via settings toggle.");
-        }
-        else
-        {
-            DiscordPresenceService.Initialize(true);
-            DiscordPresenceService.SetBrowsingProfiles();
-            LauncherLog.Info("Discord RPC: enabled via settings toggle.");
-        }
-    }
+    partial void OnDiscordRpcEnabledChanged(bool value) => ShellRuntime.SetPresenceEnabled(value);
 
     [ObservableProperty] private bool _isSearchAppearanceVisible = true;
 
@@ -113,7 +97,6 @@ public partial class MainWindowViewModel
     }
 
     private bool _isLoadingConfig;
-    private bool _isSavingConfig;
 
     [ObservableProperty] private bool _isHardwareAccelConfirmOpen;
     private bool _pendingHardwareAccelValue;
@@ -171,164 +154,15 @@ public partial class MainWindowViewModel
         InstancesManager.ShowAlphas = LauncherSettingsVm.ShowAlphas;
     }
 
-    private readonly string _configPath = ZenithPaths.ConfigFilePath;
-    private readonly object _configDiskGate = new();
-    private readonly object _configDebounceGate = new();
-    private CancellationTokenSource? _configDebounceCts;
-    private bool _hasPendingDebouncedConfigSave;
-    private sealed record ConfigWrite(string Path, string Json, LauncherConfigData Snapshot);
-    private ConfigWrite? _pendingConfig;
+    private readonly LauncherConfigQueue _configQueue;
 
     public void SaveLauncherConfig(bool flushSync = false)
     {
-        if (_isDisposed || _isLoadingConfig || _isSavingConfig) return;
-
-        if (!flushSync)
-        {
-            CancellationTokenSource cts;
-            CancellationToken token;
-            lock (_configDebounceGate)
-            {
-                try { _configDebounceCts?.Cancel(); _configDebounceCts?.Dispose(); } catch { }
-                cts = new CancellationTokenSource();
-                token = cts.Token;
-                _configDebounceCts = cts;
-                _hasPendingDebouncedConfigSave = true;
-            }
-
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await Task.Delay(280, token).ConfigureAwait(false);
-                    if (token.IsCancellationRequested) return;
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        if (token.IsCancellationRequested) return;
-                        lock (_configDebounceGate)
-                        {
-                            if (!ReferenceEquals(_configDebounceCts, cts) || !_hasPendingDebouncedConfigSave)
-                                return;
-                            _hasPendingDebouncedConfigSave = false;
-                            try { _configDebounceCts.Dispose(); } catch { }
-                            _configDebounceCts = null;
-                        }
-                        if (CaptureAndQueueConfigSnapshot())
-                            _ = Task.Run(FlushConfigWithRetryAsync);
-                    });
-                }
-                catch (OperationCanceledException) { }
-            }, token);
-            return;
-        }
-
-        CancelPendingConfigDebounce();
-        CaptureAndQueueConfigSnapshot();
-        FlushPendingConfigSave(syncToDisk: true);
+        if (!_isDisposed) _configQueue.SaveLauncherConfig(flushSync);
     }
 
-    private void CancelPendingConfigDebounce()
-    {
-        lock (_configDebounceGate)
-        {
-            _hasPendingDebouncedConfigSave = false;
-            if (_configDebounceCts != null)
-            {
-                try { _configDebounceCts.Cancel(); _configDebounceCts.Dispose(); } catch { }
-                _configDebounceCts = null;
-            }
-        }
-    }
-
-    private bool CaptureAndQueueConfigSnapshot()
-    {
-        if (_isLoadingConfig || _isSavingConfig) return false;
-
-        _isSavingConfig = true;
-        try
-        {
-            var configData = new LauncherConfigData
-            {
-                LauncherName = LauncherName,
-                SelectedDirectoryMode = SelectedDirectoryMode,
-                JavaMode = SelectedJavaMode,
-                UseFlatVersionList = UseFlatVersionList,
-                AutoManageJava = AutoManageJava,
-                DiscordRpcEnabled = DiscordRpcEnabled,
-                LauncherScale = LauncherScale,
-                Language = SelectedLanguage,
-                IsSidebarExpanded = IsSidebarExpanded
-            };
-
-            if (Launch != null && LauncherSettingsVm != null)
-            {
-                Launch.RamMb = LauncherSettingsVm.RamMb;
-                Launch.MinRamMb = LauncherSettingsVm.MinRamMb;
-            }
-
-            Launch?.ApplyToConfig(configData);
-            LauncherSettingsVm?.ApplyToConfig(configData);
-            ThemeSettingsVm?.ApplyToConfig(configData);
-
-            var json = JsonSerializer.Serialize(configData, LauncherJsonContext.Default.LauncherConfigData);
-            lock (_configDiskGate)
-                _pendingConfig = new ConfigWrite(_configPath, json, configData);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            ReportConfigFailure(ex);
-            return false;
-        }
-        finally
-        {
-            _isSavingConfig = false;
-        }
-    }
-
-    private async Task FlushConfigWithRetryAsync()
-    {
-        if (TryWriteConfig(syncToDisk: false)) return;
-        // One bounded retry. A persistent failure remains queued for the next explicit flush.
-        await Task.Delay(500).ConfigureAwait(false);
-        TryWriteConfig(syncToDisk: false);
-    }
-
-    public void FlushPendingConfigSave(bool syncToDisk = true)
-    {
-        // Only a synchronous UI flush can consume a debounce that has no snapshot yet.
-        if (syncToDisk && Dispatcher.UIThread.CheckAccess())
-        {
-            bool capture;
-            lock (_configDebounceGate)
-            {
-                capture = _hasPendingDebouncedConfigSave;
-                if (capture) CancelPendingConfigDebounce();
-            }
-            if (capture) CaptureAndQueueConfigSnapshot();
-        }
-        TryWriteConfig(syncToDisk);
-    }
-
-    private bool TryWriteConfig(bool syncToDisk)
-    {
-        lock (_configDiskGate)
-        {
-            if (_pendingConfig is not { } write) return true;
-            try
-            {
-                AtomicFileWriter.WriteAllText(write.Path, write.Json, flushToDisk: syncToDisk);
-                LauncherConfigData.UpdateCache(write.Snapshot, write.Path);
-                _pendingConfig = null;
-                return true;
-            }
-            catch (Exception ex)
-            {
-                ReportConfigFailure(ex);
-                return false;
-            }
-        }
-    }
+    public void FlushPendingConfigSave(bool syncToDisk = true) =>
+        _configQueue.FlushPendingConfigSave(syncToDisk);
 
     private void ReportConfigFailure(Exception error)
     {
@@ -341,6 +175,11 @@ public partial class MainWindowViewModel
     public LauncherConfigData GetLauncherConfigSnapshot()
     {
         SyncSettingsToRuntimeModels();
+        return CaptureConfig();
+    }
+
+    private LauncherConfigData CaptureConfig(bool syncRam = false)
+    {
         var snapshot = new LauncherConfigData
         {
             LauncherName = LauncherName,
@@ -354,6 +193,12 @@ public partial class MainWindowViewModel
             IsSidebarExpanded = IsSidebarExpanded
         };
 
+        if (syncRam && Launch != null && LauncherSettingsVm != null)
+        {
+            Launch.RamMb = LauncherSettingsVm.RamMb;
+            Launch.MinRamMb = LauncherSettingsVm.MinRamMb;
+        }
+
         Launch?.ApplyToConfig(snapshot);
         LauncherSettingsVm?.ApplyToConfig(snapshot);
         ThemeSettingsVm?.ApplyToConfig(snapshot);
@@ -366,54 +211,50 @@ public partial class MainWindowViewModel
         _isLoadingConfig = true;
         try
         {
-            if (File.Exists(_configPath))
+            if (_configQueue.Load() is { } cfg)
             {
-                var cfg = LauncherConfigData.Load();
-                if (cfg != null)
+                if (!string.IsNullOrWhiteSpace(cfg.LauncherName))
+                    LauncherName = cfg.LauncherName;
+
+                if (string.IsNullOrWhiteSpace(cfg.Language))
                 {
-                    if (!string.IsNullOrWhiteSpace(cfg.LauncherName))
-                        LauncherName = cfg.LauncherName;
-
-                    if (string.IsNullOrWhiteSpace(cfg.Language))
-                    {
-                        SelectedLanguage = L10n.CurrentDisplay;
-                        SaveLauncherConfig();
-                        LauncherLog.Info($"First run: system language '{L10n.CurrentDisplay}' stored as default.");
-                    }
-                    else
-                    {
-                        SelectedLanguage = NormalizeStoredLanguage(cfg.Language);
-                    }
-
-                    if (!string.IsNullOrWhiteSpace(cfg.SelectedDirectoryMode))
-                        SelectedDirectoryMode = cfg.SelectedDirectoryMode;
-
-                    if (!string.IsNullOrWhiteSpace(cfg.JavaMode))
-                        SelectedJavaMode = cfg.JavaMode;
-
-                    UseFlatVersionList = cfg.UseFlatVersionList;
-                    InstancesManager.ShowReleases = cfg.ShowReleases;
-                    InstancesManager.ShowSnapshots = cfg.ShowSnapshots;
-                    InstancesManager.ShowBetas = cfg.ShowBetas;
-                    InstancesManager.ShowAlphas = cfg.ShowAlphas;
-                    if (Launch != null) Launch.IsLockAspectRatio = cfg.IsLockAspectRatio;
-                    AutoManageJava = cfg.AutoManageJava;
-                    DiscordRpcEnabled = cfg.DiscordRpcEnabled;
-                    if (cfg.LauncherScale > 0.4 && cfg.LauncherScale < 3.0) LauncherScale = cfg.LauncherScale;
-                    IsSidebarExpanded = cfg.IsSidebarExpanded;
-
-                    Launch?.LoadFromConfig(cfg);
-                    LauncherSettingsVm?.LoadFromConfig(cfg);
-                    ThemeSettingsVm?.LoadFromConfig(cfg);
-                    ZenithMotion.Configure(
-                        cfg.UiAnimationsEnabled,
-                        cfg.UiAnimPageTransitionsEnabled,
-                        cfg.UiAnimTabsEnabled,
-                        cfg.UiAnimModalsEnabled,
-                        cfg.UiAnimSidebarsEnabled,
-                        cfg.UiAnimPopupsEnabled,
-                        cfg.SmoothScrollEnabled);
+                    SelectedLanguage = L10n.CurrentDisplay;
+                    SaveLauncherConfig();
+                    LauncherLog.Info($"First run: system language '{L10n.CurrentDisplay}' stored as default.");
                 }
+                else
+                {
+                    SelectedLanguage = LauncherConfigQueue.NormalizeStoredLanguage(cfg.Language);
+                }
+
+                if (!string.IsNullOrWhiteSpace(cfg.SelectedDirectoryMode))
+                    SelectedDirectoryMode = cfg.SelectedDirectoryMode;
+
+                if (!string.IsNullOrWhiteSpace(cfg.JavaMode))
+                    SelectedJavaMode = cfg.JavaMode;
+
+                UseFlatVersionList = cfg.UseFlatVersionList;
+                InstancesManager.ShowReleases = cfg.ShowReleases;
+                InstancesManager.ShowSnapshots = cfg.ShowSnapshots;
+                InstancesManager.ShowBetas = cfg.ShowBetas;
+                InstancesManager.ShowAlphas = cfg.ShowAlphas;
+                if (Launch != null) Launch.IsLockAspectRatio = cfg.IsLockAspectRatio;
+                AutoManageJava = cfg.AutoManageJava;
+                DiscordRpcEnabled = cfg.DiscordRpcEnabled;
+                if (cfg.LauncherScale > 0.4 && cfg.LauncherScale < 3.0) LauncherScale = cfg.LauncherScale;
+                IsSidebarExpanded = cfg.IsSidebarExpanded;
+
+                Launch?.LoadFromConfig(cfg);
+                LauncherSettingsVm?.LoadFromConfig(cfg);
+                ThemeSettingsVm?.LoadFromConfig(cfg);
+                ZenithMotion.Configure(
+                    cfg.UiAnimationsEnabled,
+                    cfg.UiAnimPageTransitionsEnabled,
+                    cfg.UiAnimTabsEnabled,
+                    cfg.UiAnimModalsEnabled,
+                    cfg.UiAnimSidebarsEnabled,
+                    cfg.UiAnimPopupsEnabled,
+                    cfg.SmoothScrollEnabled);
             }
         }
         catch (Exception ex)
@@ -425,21 +266,4 @@ public partial class MainWindowViewModel
             _isLoadingConfig = false;
         }
     }
-
-    /// <summary>
-    /// Normalizes a stored language value (display name or legacy 2-letter code)
-    /// into a display name that ApplyDisplay and the config file both understand.
-    /// Returns "Auto" for "auto", empty, or completely unknown values.
-    /// </summary>
-    private static string NormalizeStoredLanguage(string stored) => (stored ?? "").Trim() switch
-    {
-        "English" or "en" => "English",
-        "Українська" or "uk" => "Українська",
-        "Русский" or "ru" => "Русский",
-        "Türkçe" or "tr" => "Türkçe",
-        "Deutsch" or "de" => "Deutsch",
-        "Français" or "fr" => "Français",
-        "Auto" or "auto" => "Auto",
-        _ => "Auto"
-    };
 }

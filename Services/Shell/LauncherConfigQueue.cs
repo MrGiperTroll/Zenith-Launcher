@@ -1,0 +1,171 @@
+using System;
+using System.IO;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using ZenithLauncher.Models;
+
+namespace ZenithLauncher.Services.Shell;
+
+internal sealed class LauncherConfigQueue(
+    Func<LauncherConfigData> capture, Func<bool> canCapture, Action<Action> post,
+    Func<bool> checkAccess, Action<Exception> reportFailure)
+{
+    private readonly string _configPath = ZenithPaths.ConfigFilePath;
+    private readonly object _configDiskGate = new();
+    private readonly object _configDebounceGate = new();
+    private CancellationTokenSource? _configDebounceCts;
+    private bool _hasPendingDebouncedConfigSave;
+    private sealed record ConfigWrite(string Path, string Json, LauncherConfigData Snapshot);
+    private ConfigWrite? _pendingConfig;
+
+    private bool _isSavingConfig;
+
+    public LauncherConfigData? Load() => File.Exists(_configPath) ? LauncherConfigData.Load() : null;
+
+    public void SaveLauncherConfig(bool flushSync = false)
+    {
+        if (!canCapture() || _isSavingConfig) return;
+
+        if (!flushSync)
+        {
+            CancellationTokenSource cts;
+            CancellationToken token;
+            lock (_configDebounceGate)
+            {
+                try { _configDebounceCts?.Cancel(); _configDebounceCts?.Dispose(); } catch { }
+                cts = new CancellationTokenSource();
+                token = cts.Token;
+                _configDebounceCts = cts;
+                _hasPendingDebouncedConfigSave = true;
+            }
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(280, token).ConfigureAwait(false);
+                    if (token.IsCancellationRequested) return;
+                    post(() =>
+                    {
+                        if (token.IsCancellationRequested) return;
+                        lock (_configDebounceGate)
+                        {
+                            if (!ReferenceEquals(_configDebounceCts, cts) || !_hasPendingDebouncedConfigSave)
+                                return;
+                            _hasPendingDebouncedConfigSave = false;
+                            try { _configDebounceCts.Dispose(); } catch { }
+                            _configDebounceCts = null;
+                        }
+                        if (CaptureAndQueueConfigSnapshot())
+                            _ = Task.Run(FlushConfigWithRetryAsync);
+                    });
+                }
+                catch (OperationCanceledException) { }
+            }, token);
+            return;
+        }
+
+        CancelPendingConfigDebounce();
+        CaptureAndQueueConfigSnapshot();
+        FlushPendingConfigSave(syncToDisk: true);
+    }
+
+    public void CancelPendingConfigDebounce()
+    {
+        lock (_configDebounceGate)
+        {
+            _hasPendingDebouncedConfigSave = false;
+            if (_configDebounceCts != null)
+            {
+                try { _configDebounceCts.Cancel(); _configDebounceCts.Dispose(); } catch { }
+                _configDebounceCts = null;
+            }
+        }
+    }
+
+    private bool CaptureAndQueueConfigSnapshot()
+    {
+        if (!canCapture() || _isSavingConfig) return false;
+
+        _isSavingConfig = true;
+        try
+        {
+            var configData = capture();
+            var json = JsonSerializer.Serialize(configData, LauncherJsonContext.Default.LauncherConfigData);
+            lock (_configDiskGate)
+                _pendingConfig = new ConfigWrite(_configPath, json, configData);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            reportFailure(ex);
+            return false;
+        }
+        finally
+        {
+            _isSavingConfig = false;
+        }
+    }
+
+    private async Task FlushConfigWithRetryAsync()
+    {
+        if (TryWriteConfig(syncToDisk: false)) return;
+        // One bounded retry. A persistent failure remains queued for the next explicit flush.
+        await Task.Delay(500).ConfigureAwait(false);
+        TryWriteConfig(syncToDisk: false);
+    }
+
+    public void FlushPendingConfigSave(bool syncToDisk = true)
+    {
+        // Only a synchronous UI flush can consume a debounce that has no snapshot yet.
+        if (syncToDisk && checkAccess())
+        {
+            bool shouldCapture;
+            lock (_configDebounceGate)
+            {
+                shouldCapture = _hasPendingDebouncedConfigSave;
+                if (shouldCapture) CancelPendingConfigDebounce();
+            }
+            if (shouldCapture) CaptureAndQueueConfigSnapshot();
+        }
+        TryWriteConfig(syncToDisk);
+    }
+
+    private bool TryWriteConfig(bool syncToDisk)
+    {
+        lock (_configDiskGate)
+        {
+            if (_pendingConfig is not { } write) return true;
+            try
+            {
+                AtomicFileWriter.WriteAllText(write.Path, write.Json, flushToDisk: syncToDisk);
+                LauncherConfigData.UpdateCache(write.Snapshot, write.Path);
+                _pendingConfig = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                reportFailure(ex);
+                return false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Normalizes a stored language value (display name or legacy 2-letter code)
+    /// into a display name that ApplyDisplay and the config file both understand.
+    /// Returns "Auto" for "auto", empty, or completely unknown values.
+    /// </summary>
+    public static string NormalizeStoredLanguage(string stored) => (stored ?? "").Trim() switch
+    {
+        "English" or "en" => "English",
+        "Українська" or "uk" => "Українська",
+        "Русский" or "ru" => "Русский",
+        "Türkçe" or "tr" => "Türkçe",
+        "Deutsch" or "de" => "Deutsch",
+        "Français" or "fr" => "Français",
+        "Auto" or "auto" => "Auto",
+        _ => "Auto"
+    };
+}

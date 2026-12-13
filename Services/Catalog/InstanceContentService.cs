@@ -23,8 +23,14 @@ public static class InstanceContentService
         string MetaSummary,
         bool IsInstalled);
 
-    public static async Task<List<AddVersionOption>> FetchAddVersionOptionsAsync(
+    public static Task<List<AddVersionOption>> FetchAddVersionOptionsAsync(
         ModrinthProjectItemViewModel project,
+        Func<string>? getCurseForgeApiKey,
+        CancellationToken ct) =>
+        FetchAddVersionOptionsAsync(CatalogFirstPageCache.Snapshot(project), getCurseForgeApiKey, ct);
+
+    internal static async Task<List<AddVersionOption>> FetchAddVersionOptionsAsync(
+        CatalogHit project,
         Func<string>? getCurseForgeApiKey,
         CancellationToken ct)
     {
@@ -91,6 +97,13 @@ public static class InstanceContentService
         InstanceModel inst,
         ModrinthProjectItemViewModel project,
         AddVersionOption? selectedAddVersion,
+        string? selectedProjectType) =>
+        IsInstanceCompatible(inst, CatalogFirstPageCache.Snapshot(project), selectedAddVersion, selectedProjectType);
+
+    internal static bool IsInstanceCompatible(
+        InstanceModel inst,
+        CatalogHit project,
+        AddVersionOption? selectedAddVersion,
         string? selectedProjectType)
     {
         var mcVer = (inst.Version ?? "").Trim();
@@ -131,6 +144,15 @@ public static class InstanceContentService
     public static List<ScannedWorldInfo> ScanSavesWorlds(
         InstanceModel instance,
         ModrinthProjectItemViewModel? targetProject,
+        IReadOnlyCollection<string>? modalVersionNames,
+        Func<string, IReadOnlyCollection<string>>? getTrackedFilesForFolder,
+        Func<bool> shouldAbort) =>
+        ScanWorlds(instance, targetProject == null ? null : CatalogFirstPageCache.Snapshot(targetProject),
+            modalVersionNames, getTrackedFilesForFolder, shouldAbort);
+
+    internal static List<ScannedWorldInfo> ScanWorlds(
+        InstanceModel instance,
+        CatalogHit? targetProject,
         IReadOnlyCollection<string>? modalVersionNames,
         Func<string, IReadOnlyCollection<string>>? getTrackedFilesForFolder,
         Func<bool> shouldAbort)
@@ -196,8 +218,19 @@ public static class InstanceContentService
         return scanned;
     }
 
-    public static async Task<(string fileName, string destPath)> DownloadProjectArtifactToFileAsync(
+    public static Task<(string fileName, string destPath)> DownloadProjectArtifactToFileAsync(
         ModrinthProjectItemViewModel project,
+        InstanceModel instance,
+        bool includeLoaderFilter,
+        AddVersionOption? selectedAddVersion,
+        Func<string>? getCurseForgeApiKey,
+        Action<string> setStatus,
+        Func<string, string> resolveDestPath,
+        CancellationToken ct = default) =>
+        DownloadProjectArtifactToFileAsync(CatalogFirstPageCache.Snapshot(project), instance, includeLoaderFilter, selectedAddVersion, getCurseForgeApiKey, setStatus, resolveDestPath, ct);
+
+    internal static async Task<(string fileName, string destPath)> DownloadProjectArtifactToFileAsync(
+        CatalogHit project,
         InstanceModel instance,
         bool includeLoaderFilter,
         AddVersionOption? selectedAddVersion,
@@ -296,7 +329,10 @@ public static class InstanceContentService
     }
 
     // Without a tracked filename accept only the exact artifact, never a prefix or a directory.
-    internal static string? ExactFileName(ModrinthProjectItemViewModel project)
+    internal static string? ExactFileName(ModrinthProjectItemViewModel project) =>
+        ExactFileName(CatalogFirstPageCache.Snapshot(project));
+
+    internal static string? ExactFileName(CatalogHit project)
     {
         if (string.IsNullOrWhiteSpace(project.Slug)) return null;
         return project.ProjectType switch
@@ -310,6 +346,13 @@ public static class InstanceContentService
     public static List<string> FindMatchingProjectFiles(
         string folder,
         ModrinthProjectItemViewModel project,
+        IReadOnlyCollection<string>? sessionTrackedNames,
+        IReadOnlyCollection<string>? modalVersionFileNames = null) =>
+        project == null ? [] : FindMatchingProjectFiles(folder, CatalogFirstPageCache.Snapshot(project), sessionTrackedNames, modalVersionFileNames);
+
+    internal static List<string> FindMatchingProjectFiles(
+        string folder,
+        CatalogHit project,
         IReadOnlyCollection<string>? sessionTrackedNames,
         IReadOnlyCollection<string>? modalVersionFileNames = null)
     {
@@ -336,6 +379,14 @@ public static class InstanceContentService
     public static bool CheckIfProjectInstalledInInstance(
         InstanceModel instance,
         ModrinthProjectItemViewModel project,
+        string? fallbackType,
+        Func<string, IReadOnlyCollection<string>>? getTrackedFilesForFolder,
+        IReadOnlyCollection<string>? modalVersionFileNames = null) =>
+        CheckIfProjectInstalledInInstance(instance, CatalogFirstPageCache.Snapshot(project), fallbackType, getTrackedFilesForFolder, modalVersionFileNames);
+
+    internal static bool CheckIfProjectInstalledInInstance(
+        InstanceModel instance,
+        CatalogHit project,
         string? fallbackType,
         Func<string, IReadOnlyCollection<string>>? getTrackedFilesForFolder,
         IReadOnlyCollection<string>? modalVersionFileNames = null)

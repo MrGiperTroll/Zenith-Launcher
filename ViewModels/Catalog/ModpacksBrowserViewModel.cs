@@ -6,17 +6,18 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Catalog;
 using ZenithLauncher.ViewModels.Items;
 
 namespace ZenithLauncher.ViewModels;
 
 public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
 {
-    private const int PageSize = 20;
+    private readonly CatalogProfileSession _profiles;
+    private CatalogSearchSession? _pages;
     private readonly IInstanceService _instanceService;
     private readonly ModLoaderService _modLoaderService;
     private readonly Action? _onInstalled;
-    private CatalogCursor _mrCursor, _cfCursor;
     private CancellationTokenSource? _pageCts;
     private bool _showInstallFeedback;
 
@@ -49,7 +50,7 @@ public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
 
     public bool IsInitialLoading => IsBusy && Results.Count == 0;
     public bool IsEmpty => Results.Count == 0 && !IsBusy && !IsLoadingMore;
-    public bool HasMore => _mrCursor.HasMore || _cfCursor.HasMore;
+    public bool HasMore => _pages?.HasMore == true;
 
     partial void OnIsBusyChanged(bool value)
     {
@@ -60,6 +61,7 @@ public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
     public ModpacksBrowserViewModel(IInstanceService instanceService, ModLoaderService modLoaderService, Action? onInstalled = null)
     {
         _instanceService = instanceService;
+        _profiles = new(instanceService);
         _modLoaderService = modLoaderService;
         _onInstalled = onInstalled;
         BrowserSourceFilter = new SourceFilterViewModel(SelectedSource, s =>

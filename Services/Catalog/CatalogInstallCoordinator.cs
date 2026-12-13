@@ -1,0 +1,483 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using ZenithLauncher.Models;
+
+namespace ZenithLauncher.Services.Catalog;
+
+internal enum CatalogDestination { Pack, SelectedProfile, TargetFile, TargetWorld, TargetContent }
+internal sealed record CatalogInstallation(CatalogDestination Destination, string? Version = null, string? Message = null);
+
+// A separate operation per command: concurrent downloads never share progress or completion callbacks.
+internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func<string>? getApiKey,
+    Func<string> selectedVersion, Func<string> projectType, Action<string> status,
+    Action started, Action<CatalogInstallation> installed)
+{
+    private Task<bool> StreamDownloadAsync(
+        IReadOnlyList<string> urls,
+        string destPath,
+        string displayName,
+        CancellationToken ct,
+        int maxRounds = 2) =>
+        CatalogDownloadHelper.StreamDownloadAsync(urls, destPath, displayName, sha256Hex: null, status, ct, maxRounds);
+
+    private async Task DownloadAndInstallModpackArchiveAsync(
+        CatalogHit project,
+        string downloadUrl,
+        string fileName,
+        string installedVersion,
+        CancellationToken token)
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"zenith_modpack_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var zipPath = Path.Combine(tempDir, Path.GetFileName(fileName));
+
+        bool zipDownloaded;
+        try
+        {
+            zipDownloaded = await StreamDownloadAsync(new[] { downloadUrl }, zipPath, fileName, token);
+        }
+        catch
+        {
+            try { Directory.Delete(tempDir, true); } catch { }
+            throw;
+        }
+
+        if (token.IsCancellationRequested || !zipDownloaded)
+        {
+            try { Directory.Delete(tempDir, true); } catch { }
+            if (!token.IsCancellationRequested && !zipDownloaded)
+                status(L10n.T("mp_download_failed_plain"));
+            return;
+        }
+
+        var instance = await ModpackInstallerService.InstallModpackFromZipAsync(
+            project,
+            zipPath,
+            tempDir,
+            instances,
+            getApiKey,
+            selectedVersion(),
+            status,
+            installedVersion,
+            token);
+        if (instance != null)
+            installed(new(CatalogDestination.Pack, Message: string.Format(L10n.T("cb_installed_item"), project.Title)));
+    }
+
+    internal async Task InstallAsync(CatalogHit project, ModrinthProjectVersion? selected, CancellationToken token)
+    {
+        if (selected != null)
+        {
+            var file = PrimaryFile(selected);
+            if (file == null) return;
+            await InstallVersionAsync(project, file.Url, file.Filename, selected.VersionNumber, token);
+            return;
+        }
+        if (project.Source == ContentSource.CurseForge)
+        {
+            var apiKey = getApiKey?.Invoke() ?? "";
+            started();
+
+            if (project.ProjectType == "world" || projectType() == "world")
+            {
+                await InstallCurseForgeWorldAsync(project, apiKey, token);
+                return;
+            }
+            if (project.ProjectType == "modpack" || projectType() == "modpack")
+            {
+                status(string.Format(L10n.T("mp_fetching_modpack"), project.Title));
+                var fileInfo = await CurseForgeApiService.GetLatestProjectFileAsync(project.ProjectId, selectedVersion(), null, apiKey, token);
+                if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
+                {
+                    fileInfo = await CurseForgeApiService.GetLatestProjectFileAsync(project.ProjectId, null, null, apiKey, token);
+                }
+                if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
+                {
+                    status(string.Format(L10n.T("cb_no_download_file"), project.Title));
+                    return;
+                }
+
+                status(string.Format(L10n.T("mp_downloading"), fileInfo.FileName));
+                await DownloadAndInstallModpackArchiveAsync(project, fileInfo.DownloadUrl, fileInfo.FileName, fileInfo.FileName, token);
+                return;
+            }
+
+            await InstallCurseForgeContentToSelectedAsync(project, apiKey, token);
+            return;
+        }
+
+        if (project.ProjectType == "world" || projectType() == "world")
+        {
+            var worldVersion = await ModrinthApiService.GetLatestVersionAsync(project.ProjectId, selectedVersion(), Array.Empty<string>(), token);
+            if (worldVersion == null)
+            {
+                status(string.Format(L10n.T("mp_no_compat_ver"), project.Title));
+            }
+            return;
+        }
+
+        var version = await ModrinthApiService.GetLatestVersionAsync(project.ProjectId, selectedVersion(), Array.Empty<string>(), token);
+        if (version == null)
+        {
+            status(string.Format(L10n.T("mp_no_compat_ver"), project.Title));
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(version.FileUrl))
+            await InstallVersionAsync(project, version.FileUrl, version.FileName, version.VersionNumber, token);
+    }
+
+    private static ModrinthVersionFile? PrimaryFile(ModrinthProjectVersion version)
+    {
+        var file = version.Files.FirstOrDefault(f => f.IsPrimary) ?? version.Files.FirstOrDefault();
+        return string.IsNullOrWhiteSpace(file?.Url) ? null : file;
+    }
+
+    private Task InstallVersionAsync(CatalogHit project, string url, string name, string version, CancellationToken token)
+    {
+        started();
+        status(L10n.T("mi_installing"));
+        return projectType() == "modpack"
+            ? DownloadAndInstallModpackArchiveAsync(project, url, name, version, token)
+            : InstallContentFileToSelectedAsync(project, url, name, cacheIcon: false, token);
+    }
+
+    private async Task InstallCurseForgeWorldAsync(CatalogHit project, string apiKey, CancellationToken token)
+    {
+        status(L10n.T("cb_fetching_map"));
+        var fileInfo = await CurseForgeApiService.GetLatestMapFileAsync(project.ProjectId, selectedVersion(), apiKey, token);
+        if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
+        {
+            status(string.Format(L10n.T("cb_no_map_file"), project.Title));
+            return;
+        }
+        status(L10n.T("mp_downloading_map"));
+        var targetInstance = instances.GetSelectedInstance();
+        if (targetInstance == null)
+        {
+            status(L10n.T("mp_select_profile_first"));
+            return;
+        }
+        var savesDir = Path.Combine(targetInstance.Path, "saves");
+        Directory.CreateDirectory(savesDir);
+        var tempZip = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}_{fileInfo.FileName}");
+        try
+        {
+            var mapDownloaded = await StreamDownloadAsync(new[] { fileInfo.DownloadUrl }, tempZip, fileInfo.FileName, token);
+            if (!mapDownloaded)
+            {
+                status(L10n.T("mp_download_failed_plain"));
+                return;
+            }
+            status(L10n.T("mp_extracting_map"));
+            try
+            {
+                ZipHelper.SafeExtractZip(tempZip, savesDir, overwriteFiles: true);
+            }
+            catch (Exception ex)
+            {
+                LauncherLog.Error("Failed to extract map", ex);
+            }
+        }
+        finally
+        {
+            try { if (File.Exists(tempZip)) File.Delete(tempZip); } catch { }
+        }
+        installed(new(CatalogDestination.SelectedProfile));
+        status(string.Format(L10n.T("mp_installed_to"), project.Title, targetInstance.Name));
+    }
+
+    private async Task InstallCurseForgeContentToSelectedAsync(CatalogHit project, string apiKey, CancellationToken token)
+    {
+        var targetInstance = instances.GetSelectedInstance();
+        if (targetInstance == null)
+        {
+            status(L10n.T("mp_select_profile_first"));
+            return;
+        }
+
+        status(string.Format(L10n.T("cb_fetching_details"), project.Title));
+        var fileInfo = await CurseForgeApiService.GetLatestProjectFileAsync(project.ProjectId, targetInstance.Version, targetInstance.LoaderType, apiKey, token);
+        if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
+            fileInfo = await CurseForgeApiService.GetLatestProjectFileAsync(project.ProjectId, targetInstance.Version, null, apiKey, token);
+        if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
+            fileInfo = await CurseForgeApiService.GetLatestProjectFileAsync(project.ProjectId, null, null, apiKey, token);
+        if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
+        {
+            status(string.Format(L10n.T("mp_no_compat_file"), project.Title));
+            return;
+        }
+
+        status(string.Format(L10n.T("mp_downloading"), fileInfo.FileName));
+        await InstallContentFileToSelectedAsync(project, fileInfo.DownloadUrl, fileInfo.FileName, cacheIcon: true, token);
+    }
+
+    private async Task InstallContentFileToSelectedAsync(
+        CatalogHit project,
+        string downloadUrl,
+        string fileName,
+        bool cacheIcon,
+        CancellationToken token)
+    {
+        var targetInstance = instances.GetSelectedInstance();
+        if (targetInstance == null)
+        {
+            status(L10n.T("mp_select_profile_first"));
+            return;
+        }
+        var targetDir = InstanceContentService.ResolveProjectTargetDir(targetInstance, project.ProjectType, projectType());
+        Directory.CreateDirectory(targetDir);
+        var destPath = Path.Combine(targetDir, fileName);
+        var downloaded = await StreamDownloadAsync(new[] { downloadUrl }, destPath, fileName, token);
+        if (token.IsCancellationRequested) return;
+        if (!downloaded)
+        {
+            status(L10n.T("mp_download_failed_plain"));
+            return;
+        }
+        if (cacheIcon)
+        {
+            await CatalogDownloadHelper.CacheProjectIconAsync(project.IconUrl, project.ProjectId, destPath, includeFileNameKey: true, token);
+        }
+        installed(new(CatalogDestination.SelectedProfile));
+        status(string.Format(L10n.T("mp_installed_to"), project.Title, targetInstance.Name));
+    }
+
+    internal async Task InstallToTargetAsync(CatalogHit project, InstanceModel target, string effectiveVersion,
+        string world, ModrinthProjectVersion? selected, CancellationToken token)
+    {
+        var itemType = CatalogProjectLookup.ResolveTargetContentType(
+            string.IsNullOrWhiteSpace(project.ProjectType) ? projectType() : project.ProjectType);
+        if (itemType == ContentType.DataPack && string.IsNullOrWhiteSpace(world))
+        {
+            status(L10n.T("cb_select_world_first"));
+            return;
+        }
+
+        if (selected != null)
+        {
+            var file = PrimaryFile(selected);
+            if (file == null)
+            {
+                status(string.Format(L10n.T("cb_no_download_file"), project.Title));
+                return;
+            }
+            started();
+            status(L10n.T("mi_installing"));
+            var download = new ModrinthVersionDownload
+            {
+                Id = selected.Id, VersionNumber = selected.VersionNumber, FileName = file.Filename, FileUrl = file.Url,
+                GameVersions = selected.GameVersions, Loaders = selected.Loaders, Dependencies = selected.Dependencies
+            };
+            if (itemType == ContentType.Mod)
+                await InstallModGraphAsync(project, target, download, token);
+            else
+                await InstallTargetFileAsync(project, target, itemType, world, download, false, token);
+            return;
+        }
+
+        if (itemType == ContentType.Mod)
+        {
+            await InstallModGraphAsync(project, target, null, token);
+            return;
+        }
+        var gameVersion = !string.IsNullOrWhiteSpace(effectiveVersion) ? effectiveVersion : (target.Version ?? "");
+        if (itemType == ContentType.World)
+        {
+            await InstallCurseForgeWorldToTargetAsync(project, target, gameVersion, token);
+            return;
+        }
+
+        if (project.Source == ContentSource.CurseForge)
+        {
+            await InstallCurseForgeContentToTargetAsync(project, target, itemType, gameVersion, world, token);
+            return;
+        }
+
+        started();
+        DiscordPresenceService.SetInstallingContent(project.Title);
+        status(string.Format(L10n.T("cb_resolving_for"), project.Title));
+
+        var loaders = Array.Empty<string>();
+        var version = await ModrinthApiService.GetLatestVersionAsync(project.ProjectId, gameVersion, loaders, token);
+        if (version == null || string.IsNullOrWhiteSpace(version.FileUrl))
+        {
+            status(string.Format(L10n.T("mp_no_compat_ver"), project.Title));
+            return;
+        }
+        await InstallTargetFileAsync(project, target, itemType, world, version, true, token);
+    }
+
+    private async Task InstallTargetFileAsync(CatalogHit project, InstanceModel target, ContentType itemType,
+        string world, ModrinthVersionDownload version, bool announce, CancellationToken token)
+    {
+        var targetFolder = itemType.InstallFolder(target.Path, world);
+        Directory.CreateDirectory(targetFolder);
+        var fileName = CatalogDownloadHelper.SanitizeFileName(version.FileName);
+        var dest = Path.Combine(targetFolder, fileName);
+
+        if (announce) status(string.Format(L10n.T("mp_downloading"), version.FileName));
+        var downloaded = await StreamDownloadAsync(new[] { version.FileUrl }, dest, version.FileName, token);
+        if (token.IsCancellationRequested) return;
+        if (!downloaded)
+        {
+            status(string.Format(L10n.T("cb_download_failed"), version.FileName));
+            return;
+        }
+
+        if (itemType is ContentType.Shader or ContentType.DataPack)
+            await CatalogDownloadHelper.CacheProjectIconAsync(project.IconUrl, project.ProjectId, dest, includeFileNameKey: false, token);
+
+        ContentInstalledRegistry.MarkInstalled(target.Path, project.ProjectId, Path.GetFileName(dest), project.Source,
+            itemType == ContentType.DataPack ? world : "");
+        installed(new(CatalogDestination.TargetFile, version.VersionNumber,
+            string.Format(L10n.T("cb_installed_file"), project.Title, version.FileName)));
+    }
+
+    private async Task InstallCurseForgeWorldToTargetAsync(
+        CatalogHit project,
+        InstanceModel target,
+        string gameVersion,
+        CancellationToken token)
+    {
+        var apiKey = getApiKey?.Invoke() ?? "";
+        started();
+        status(L10n.T("cb_fetching_map"));
+
+        var fileInfo = await CurseForgeApiService.GetLatestMapFileAsync(project.ProjectId, gameVersion, apiKey, token);
+        if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
+        {
+            status(string.Format(L10n.T("cb_no_map_file"), project.Title));
+            return;
+        }
+
+        status(string.Format(L10n.T("cb_downloading_item"), project.Title));
+        var savesDir = Path.Combine(target.Path, "saves");
+        Directory.CreateDirectory(savesDir);
+
+        var tempZip = Path.Combine(Path.GetTempPath(), $"{project.ProjectId}_{fileInfo.FileId}.zip");
+        try
+        {
+            var downloaded = await StreamDownloadAsync(new[] { fileInfo.DownloadUrl }, tempZip, fileInfo.FileName, token);
+            if (token.IsCancellationRequested || !downloaded)
+            {
+                if (!token.IsCancellationRequested)
+                    status(string.Format(L10n.T("cb_failed_map"), project.Title));
+                return;
+            }
+
+            status(L10n.T("cb_extracting_map"));
+            var mapDirName = CatalogDownloadHelper.SanitizeFolderName(project.Title);
+            var destMapDir = Path.Combine(savesDir, mapDirName);
+            if (Directory.Exists(destMapDir))
+            {
+                int counter = 1;
+                while (Directory.Exists($"{destMapDir} ({counter})")) counter++;
+                destMapDir = $"{destMapDir} ({counter})";
+            }
+            Directory.CreateDirectory(destMapDir);
+
+            await Task.Run(() =>
+            {
+                ZipHelper.SafeExtractZip(tempZip, destMapDir, overwriteFiles: true);
+                var subDirs = Directory.GetDirectories(destMapDir);
+                var rootFiles = Directory.GetFiles(destMapDir);
+                if (subDirs.Length == 1 && rootFiles.Length == 0 && File.Exists(Path.Combine(subDirs[0], "level.dat")))
+                {
+                    var nested = subDirs[0];
+                    foreach (var f in Directory.GetFiles(nested))
+                        File.Move(f, Path.Combine(destMapDir, Path.GetFileName(f)), true);
+                    foreach (var d in Directory.GetDirectories(nested))
+                        Directory.Move(d, Path.Combine(destMapDir, Path.GetFileName(d)));
+                    Directory.Delete(nested);
+                }
+            }, token);
+
+            ContentInstalledRegistry.MarkInstalled(target.Path, project.ProjectId, Path.GetFileName(destMapDir), project.Source);
+        }
+        finally
+        {
+            try { if (File.Exists(tempZip)) File.Delete(tempZip); }
+            catch (Exception ex) { LauncherLog.Error($"Failed to clean temp map archive '{tempZip}': {ex.Message}"); }
+        }
+
+        installed(new(CatalogDestination.TargetWorld, Message: string.Format(L10n.T("cb_installed_worlds"), project.Title)));
+    }
+
+    private async Task InstallCurseForgeContentToTargetAsync(
+        CatalogHit project,
+        InstanceModel target,
+        ContentType itemType,
+        string gameVersion,
+        string world, CancellationToken token)
+    {
+        var apiKey = getApiKey?.Invoke() ?? "";
+        started();
+        status(string.Format(L10n.T("cb_fetching_details"), project.Title));
+
+        var loader = itemType == ContentType.Mod ? target.LoaderType : null;
+        var fileInfo = await CurseForgeApiService.GetLatestProjectFileAsync(project.ProjectId, gameVersion, loader, apiKey, token);
+        if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
+        {
+            status(string.Format(L10n.T("cb_no_download_file"), project.Title));
+            return;
+        }
+
+        status(L10n.T("mi_installing"));
+        var targetDir = itemType.InstallFolder(target.Path, world);
+        Directory.CreateDirectory(targetDir);
+        var destPath = Path.Combine(targetDir, CatalogDownloadHelper.SanitizeFileName(fileInfo.FileName));
+
+        var downloaded = await StreamDownloadAsync(new[] { fileInfo.DownloadUrl }, destPath, fileInfo.FileName, token);
+        if (token.IsCancellationRequested || !downloaded)
+        {
+            if (!token.IsCancellationRequested)
+                status(string.Format(L10n.T("cb_failed_download"), project.Title));
+            return;
+        }
+
+        if (itemType is ContentType.Shader or ContentType.DataPack)
+            await CatalogDownloadHelper.CacheProjectIconAsync(project.IconUrl, project.ProjectId, destPath, includeFileNameKey: false, token);
+
+        ContentInstalledRegistry.MarkInstalled(target.Path, project.ProjectId, Path.GetFileName(destPath), project.Source,
+                itemType == ContentType.DataPack ? world : "");
+        installed(new(CatalogDestination.TargetContent, Message: string.Format(L10n.T("cb_installed_item"), project.Title)));
+    }
+
+    private async Task InstallModGraphAsync(CatalogHit project, InstanceModel target,
+        ModrinthVersionDownload? selected, CancellationToken token)
+    {
+        var game = target.Version ?? "";
+        var loaders = CatalogMergeHelper.MapLoaders(target.LoaderType);
+        var provider = project.Source;
+        var key = provider == ContentSource.CurseForge ? getApiKey?.Invoke() : null;
+        Task<ModrinthVersionDownload?> Resolve(ModrinthDependency dependency, CancellationToken ct) =>
+            provider == ContentSource.CurseForge
+                ? CurseForgeApiService.GetCompatibleModAsync(dependency.ProjectId, game, target.LoaderType, key, ct)
+                : ModrinthApiService.GetLatestVersionAsync(dependency.ProjectId, game, loaders, ct, dependency.VersionId);
+
+        started();
+        DiscordPresenceService.SetInstallingContent(project.Title);
+        status(string.Format(L10n.T("cb_resolving_for"), project.Title));
+        var version = selected ?? await Resolve(new ModrinthDependency { ProjectId = project.ProjectId }, token);
+        token.ThrowIfCancellationRequested();
+        var result = version == null
+            ? new ModInstallResult(ModInstallStatus.Incompatible, project.ProjectId)
+            : await RequiredModInstaller.InstallAsync(target.Path, provider, project.ProjectId, version, game, loaders,
+                Resolve, (file, path, ct) => StreamDownloadAsync([file.FileUrl], path, file.FileName, ct), token);
+        status(result.Status switch
+        {
+            ModInstallStatus.Cancelled => L10n.T("install_cancelled"),
+            ModInstallStatus.MissingRequiredDependency => string.Format(L10n.T("cb_required_missing"), result.ProjectId),
+            ModInstallStatus.Incompatible => string.Format(L10n.T("mp_no_compat_ver"), result.ProjectId),
+            ModInstallStatus.Installed when result.Dependencies > 0 => string.Format(L10n.T("cb_installed_deps"), project.Title, result.Dependencies),
+            ModInstallStatus.Installed => string.Format(L10n.T("cb_installed_item"), project.Title),
+            _ => string.Format(L10n.T("cb_download_failed"), result.ProjectId)
+        });
+        if (result.Status != ModInstallStatus.Installed) return;
+        installed(new(CatalogDestination.TargetFile, version!.VersionNumber));
+    }
+}

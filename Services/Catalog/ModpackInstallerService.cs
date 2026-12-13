@@ -17,8 +17,20 @@ namespace ZenithLauncher.Services.Catalog;
 /// </summary>
 public static class ModpackInstallerService
 {
-    public static async Task<InstanceModel?> InstallModpackFromZipAsync(
+    public static Task<InstanceModel?> InstallModpackFromZipAsync(
         ModrinthProjectItemViewModel project,
+        string zipPath,
+        string tempDir,
+        IInstanceService instanceService,
+        Func<string>? getCurseForgeApiKey,
+        string? fallbackGameVersion,
+        Action<string> setStatus,
+        string installedVersion = "",
+        CancellationToken token = default) =>
+        InstallModpackFromZipAsync(CatalogFirstPageCache.Snapshot(project), zipPath, tempDir, instanceService, getCurseForgeApiKey, fallbackGameVersion, setStatus, installedVersion, token);
+
+    internal static async Task<InstanceModel?> InstallModpackFromZipAsync(
+        CatalogHit project,
         string zipPath,
         string tempDir,
         IInstanceService instanceService,
@@ -80,8 +92,19 @@ public static class ModpackInstallerService
         }
     }
 
-    public static async Task<InstanceModel?> InstallModrinthMrpackAsync(
+    public static Task<InstanceModel?> InstallModrinthMrpackAsync(
         ModrinthProjectItemViewModel project,
+        string indexPath,
+        string extractDir,
+        IInstanceService instanceService,
+        string? fallbackGameVersion,
+        Action<string> setStatus,
+        string installedVersion = "",
+        CancellationToken token = default) =>
+        InstallModrinthMrpackAsync(CatalogFirstPageCache.Snapshot(project), indexPath, extractDir, instanceService, fallbackGameVersion, setStatus, installedVersion, token);
+
+    internal static async Task<InstanceModel?> InstallModrinthMrpackAsync(
+        CatalogHit project,
         string indexPath,
         string extractDir,
         IInstanceService instanceService,
@@ -175,8 +198,19 @@ public static class ModpackInstallerService
         return inst;
     }
 
-    public static async Task<InstanceModel?> InstallCurseforgePackAsync(
+    public static Task<InstanceModel?> InstallCurseforgePackAsync(
         ModrinthProjectItemViewModel project,
+        string manifestPath,
+        string extractDir,
+        IInstanceService instanceService,
+        Func<string>? getCurseForgeApiKey,
+        Action<string> setStatus,
+        string installedVersion = "",
+        CancellationToken token = default) =>
+        InstallCurseforgePackAsync(CatalogFirstPageCache.Snapshot(project), manifestPath, extractDir, instanceService, getCurseForgeApiKey, setStatus, installedVersion, token);
+
+    internal static async Task<InstanceModel?> InstallCurseforgePackAsync(
+        CatalogHit project,
         string manifestPath,
         string extractDir,
         IInstanceService instanceService,

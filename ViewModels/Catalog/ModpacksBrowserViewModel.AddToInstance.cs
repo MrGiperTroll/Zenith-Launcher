@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,6 +10,7 @@ using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services;
 using ZenithLauncher.Services.Catalog;
+using static ZenithLauncher.Services.CatalogFirstPageCache;
 using ZenithLauncher.ViewModels.Dialogs;
 using ZenithLauncher.ViewModels.Items;
 
@@ -36,8 +36,6 @@ public partial class ModpacksBrowserViewModel
     [ObservableProperty] private bool _isAddToInstanceStatusError;
 
     private CancellationTokenSource? _addVersionCts;
-    private readonly object _sessionInstalledLock = new();
-    private readonly Dictionary<string, HashSet<string>> _sessionInstalledFiles = new(StringComparer.OrdinalIgnoreCase);
     private int _targetInstancesGeneration;
     private int _worldTargetsGeneration;
 
@@ -191,11 +189,7 @@ public partial class ModpacksBrowserViewModel
 
         AvailableAddGroups.Clear();
         AvailableAddGroups.Add(L10n.T("add_inst_group_all"));
-        foreach (var grp in _instanceService.GetInstances()
-                     .Select(i => (i.Group ?? "").Trim())
-                     .Where(g => !string.IsNullOrWhiteSpace(g))
-                     .Distinct(StringComparer.OrdinalIgnoreCase)
-                     .OrderBy(g => g, StringComparer.OrdinalIgnoreCase))
+        foreach (var grp in _profiles.Groups())
         {
             AvailableAddGroups.Add(grp);
         }
@@ -261,9 +255,6 @@ public partial class ModpacksBrowserViewModel
 
         var targetGen = Interlocked.Increment(ref _targetInstancesGeneration);
         TargetInstances.Clear();
-        var allInstances = _instanceService.GetInstances().ToList();
-        var q = InstanceSearchQuery?.Trim().ToLowerInvariant() ?? "";
-        var grpFilter = (SelectedAddGroup ?? "").Trim();
         bool isDatapack = SelectedProjectType == "datapack" ||
                           string.Equals(targetProject.ProjectType, "datapack", StringComparison.OrdinalIgnoreCase);
 
@@ -272,30 +263,10 @@ public partial class ModpacksBrowserViewModel
             .Where(f => !string.IsNullOrWhiteSpace(f))
             .ToList();
 
-        var candidateList = new List<(InstanceModel Inst, bool Compatible)>();
-        foreach (var inst in allInstances)
-        {
-            if (!string.IsNullOrEmpty(q) &&
-                !inst.Name.ToLowerInvariant().Contains(q) &&
-                !(inst.Version ?? "").ToLowerInvariant().Contains(q) &&
-                !(inst.LoaderType ?? "").ToLowerInvariant().Contains(q))
-                continue;
-
-            if (!string.IsNullOrEmpty(grpFilter) &&
-                !string.Equals((inst.Group ?? "").Trim(), grpFilter, StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            bool isCompatible = InstanceContentService.IsInstanceCompatible(inst, targetProject, SelectedAddVersion, SelectedProjectType);
-            if (FilterCompatibleOnly && !isCompatible)
-                continue;
-
-            candidateList.Add((inst, isCompatible));
-        }
-
+        var candidateList = _profiles.Candidates(Snapshot(targetProject), InstanceSearchQuery, SelectedAddGroup,
+            SelectedAddVersion, SelectedProjectType, FilterCompatibleOnly);
         var createdItems = new List<InstanceTargetItem>(candidateList.Count);
-        foreach (var (inst, isCompatible) in candidateList
-                     .OrderByDescending(x => x.Compatible)
-                     .ThenBy(x => x.Inst.Name, StringComparer.OrdinalIgnoreCase))
+        foreach (var (inst, isCompatible) in candidateList)
         {
             var item = new InstanceTargetItem(
                 inst,
@@ -353,33 +324,21 @@ public partial class ModpacksBrowserViewModel
         OnPropertyChanged(nameof(AddToInstanceSummaryText));
 
         if (!isDatapack && createdItems.Count > 0)
+            _ = ApplyCandidateFlagsAsync();
+
+        async Task ApplyCandidateFlagsAsync()
         {
-            _ = Task.Run(() =>
+            var flags = await _profiles.CheckCandidatesAsync(createdItems.Select(item => item.Instance).ToList(),
+                Snapshot(targetProject), SelectedProjectType, modalVersionNames,
+                () => targetGen != _targetInstancesGeneration).ConfigureAwait(false);
+            if (targetGen != _targetInstancesGeneration) return;
+            Dispatcher.UIThread.Post(() =>
             {
-                var checks = new List<(InstanceTargetItem Item, bool Installed)>(createdItems.Count);
-                foreach (var item in createdItems)
-                {
-                    if (targetGen != _targetInstancesGeneration) return;
-                    bool installed = InstanceContentService.CheckIfProjectInstalledInInstance(
-                        item.Instance,
-                        targetProject,
-                        SelectedProjectType,
-                        dir => GetTrackedFilesSnapshot(targetProject.ProjectId, dir),
-                        modalVersionNames);
-                    checks.Add((item, installed));
-                }
-
-                Dispatcher.UIThread.Post(() =>
-                {
-                    if (targetGen != _targetInstancesGeneration || !ReferenceEquals(ProjectForAddToInstance, targetProject))
-                        return;
-
-                    foreach (var (item, installed) in checks)
-                        item.IsInstalled = installed;
-
-                    OnPropertyChanged(nameof(CompatibleInstanceCount));
-                    OnPropertyChanged(nameof(AddToInstanceSummaryText));
-                });
+                if (targetGen != _targetInstancesGeneration || !ReferenceEquals(ProjectForAddToInstance, targetProject))
+                    return;
+                for (int i = 0; i < flags.Length; i++) createdItems[i].IsInstalled = flags[i];
+                OnPropertyChanged(nameof(CompatibleInstanceCount));
+                OnPropertyChanged(nameof(AddToInstanceSummaryText));
             });
         }
     }
@@ -408,15 +367,12 @@ public partial class ModpacksBrowserViewModel
         OnPropertyChanged(nameof(AddToInstanceSummaryText));
         OnPropertyChanged(nameof(WorldsCountLabel));
 
-        _ = Task.Run(() =>
-        {
-            var scanned = InstanceContentService.ScanSavesWorlds(
-                instance,
-                targetProject,
-                modalVersionNames,
-                targetProject == null ? null : dir => GetTrackedFilesSnapshot(targetProject.ProjectId, dir),
-                () => worldGen != _worldTargetsGeneration);
+        _ = LoadWorldsAsync();
 
+        async Task LoadWorldsAsync()
+        {
+            var scanned = await _profiles.ScanWorldsAsync(instance, targetProject == null ? null : Snapshot(targetProject),
+                modalVersionNames, () => worldGen != _worldTargetsGeneration).ConfigureAwait(false);
             if (worldGen != _worldTargetsGeneration) return;
 
             Dispatcher.UIThread.Post(() =>
@@ -441,7 +397,7 @@ public partial class ModpacksBrowserViewModel
                                 {
                                     IsAddToInstanceStatusError = false;
                                     AddToInstanceStatusText = "";
-                                    await InstallDatapackToWorldAsync(ProjectForAddToInstance, instance, w.FolderName);
+                                    await InstallProjectToInstanceAsync(ProjectForAddToInstance, instance, w.FolderName);
                                 }
                                 catch (Exception ex)
                                 {
@@ -459,7 +415,7 @@ public partial class ModpacksBrowserViewModel
                                 {
                                     IsAddToInstanceStatusError = false;
                                     AddToInstanceStatusText = "";
-                                    await UninstallDatapackFromWorldAsync(ProjectForAddToInstance, instance, w.FolderName);
+                                    await UninstallProjectFromInstanceAsync(ProjectForAddToInstance, instance, w.FolderName);
                                 }
                                 catch (Exception ex)
                                 {
@@ -475,120 +431,24 @@ public partial class ModpacksBrowserViewModel
                 HasNoWorldsFound = TargetWorlds.Count == 0;
                 OnPropertyChanged(nameof(WorldsCountLabel));
             });
-        });
+        }
     }
 
-    private async Task InstallDatapackToWorldAsync(ModrinthProjectItemViewModel project, InstanceModel instance, string worldName)
+    private async Task InstallProjectToInstanceAsync(ModrinthProjectItemViewModel project,
+        InstanceModel instance, string? world = null)
     {
-        var targetFolder = Path.Combine(instance.Path, "saves", worldName, "datapacks");
-        Directory.CreateDirectory(targetFolder);
-        var (fileName, _) = await InstanceContentService.DownloadProjectArtifactToFileAsync(
-            project,
-            instance,
-            includeLoaderFilter: false,
-            SelectedAddVersion,
-            GetCurseForgeApiKey,
-            msg => StatusText = msg,
-            name => Path.Combine(targetFolder, name));
-        TrackInstalledFile(targetFolder, project.ProjectId, fileName);
-
+        await _profiles.InstallAsync(Snapshot(project), instance, SelectedProjectType, world,
+            SelectedAddVersion, GetCurseForgeApiKey, msg => StatusText = msg);
         project.IsInstalled = true;
     }
 
-    private async Task InstallProjectToInstanceAsync(ModrinthProjectItemViewModel project, InstanceModel instance)
-    {
-        var pType = project.ProjectType ?? SelectedProjectType;
-        var includeLoader = pType is "mod" or "modpack";
-        var targetFolder = InstanceContentService.ResolveProjectTargetDir(instance, pType, SelectedProjectType);
-        Directory.CreateDirectory(targetFolder);
-        var (fileName, dest) = await InstanceContentService.DownloadProjectArtifactToFileAsync(
-            project,
-            instance,
-            includeLoaderFilter: includeLoader,
-            SelectedAddVersion,
-            GetCurseForgeApiKey,
-            msg => StatusText = msg,
-            name => Path.Combine(targetFolder, name));
-        TrackInstalledFile(targetFolder, project.ProjectId, fileName);
-
-        await CatalogDownloadHelper.CacheProjectIconAsync(project.IconUrl, project.ProjectId, dest, includeFileNameKey: true, CancellationToken.None);
-
-        project.IsInstalled = true;
-    }
-
-    private async Task UninstallProjectFromInstanceAsync(ModrinthProjectItemViewModel project, InstanceModel instance)
-    {
-        var pType = project.ProjectType ?? SelectedProjectType;
-        var targetFolder = InstanceContentService.ResolveProjectTargetDir(instance, pType, SelectedProjectType);
-        await UninstallMatchingProjectFilesAsync(project, targetFolder);
-    }
-
-    private async Task UninstallDatapackFromWorldAsync(ModrinthProjectItemViewModel project, InstanceModel instance, string worldName)
-    {
-        var targetFolder = Path.Combine(instance.Path, "saves", worldName, "datapacks");
-        await UninstallMatchingProjectFilesAsync(project, targetFolder);
-    }
-
-    private async Task UninstallMatchingProjectFilesAsync(ModrinthProjectItemViewModel project, string targetFolder)
+    private async Task UninstallProjectFromInstanceAsync(ModrinthProjectItemViewModel project,
+        InstanceModel instance, string? world = null)
     {
         var modalVersionNames = ProjectForAddToInstance?.ProjectId == project.ProjectId
             ? AvailableAddVersions.Select(v => v.FileName).Where(f => !string.IsNullOrWhiteSpace(f)).ToList()
             : null;
-        var tracked = GetTrackedFilesSnapshot(project.ProjectId, targetFolder);
-
-        await Task.Run(() =>
-        {
-            var matches = InstanceContentService.FindMatchingProjectFiles(targetFolder, project, tracked, modalVersionNames);
-            if (matches.Count == 0)
-                throw new FileNotFoundException(string.Format(L10n.T("cb_delete_not_found"), project.Title));
-            foreach (var file in matches) File.Delete(file);
-        });
-        UntrackInstalledFolder(targetFolder, project.ProjectId);
-
-        var instancesSnapshot = _instanceService.GetInstances().ToList();
-        var stillInstalled = await Task.Run(() =>
-            instancesSnapshot.Any(i => InstanceContentService.CheckIfProjectInstalledInInstance(
-                i,
-                project,
-                SelectedProjectType,
-                dir => GetTrackedFilesSnapshot(project.ProjectId, dir),
-                modalVersionNames)));
-        if (!stillInstalled)
+        if (!await _profiles.RemoveAndCheckRemainingAsync(Snapshot(project), instance, SelectedProjectType, world, modalVersionNames))
             project.IsInstalled = false;
-    }
-
-    private IReadOnlyCollection<string> GetTrackedFilesSnapshot(string? projectId, string folder)
-    {
-        if (string.IsNullOrWhiteSpace(projectId)) return Array.Empty<string>();
-        lock (_sessionInstalledLock)
-        {
-            return _sessionInstalledFiles.TryGetValue($"{projectId}|{folder}", out var tracked)
-                ? tracked.ToArray()
-                : Array.Empty<string>();
-        }
-    }
-
-    private void TrackInstalledFile(string folder, string projectId, string fileName)
-    {
-        if (string.IsNullOrWhiteSpace(projectId) || string.IsNullOrWhiteSpace(fileName)) return;
-        var key = $"{projectId}|{folder}";
-        lock (_sessionInstalledLock)
-        {
-            if (!_sessionInstalledFiles.TryGetValue(key, out var set))
-            {
-                set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                _sessionInstalledFiles[key] = set;
-            }
-            set.Add(fileName);
-        }
-    }
-
-    private void UntrackInstalledFolder(string folder, string projectId)
-    {
-        if (string.IsNullOrWhiteSpace(projectId)) return;
-        lock (_sessionInstalledLock)
-        {
-            _sessionInstalledFiles.Remove($"{projectId}|{folder}");
-        }
     }
 }

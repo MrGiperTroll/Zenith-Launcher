@@ -10,6 +10,7 @@ using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services;
 using ZenithLauncher.Services.Catalog;
+using static ZenithLauncher.Services.CatalogFirstPageCache;
 using ZenithLauncher.ViewModels.Items;
 
 namespace ZenithLauncher.ViewModels;
@@ -41,7 +42,7 @@ public partial class ModpacksBrowserViewModel
     partial void OnPendingDeleteChanged(ModrinthProjectItemViewModel? value)
     {
         _pendingPackInstanceId = value != null && TargetInstance == null
-            ? ResolveSinglePack(value)?.Id : null;
+            ? _profiles.ResolveSinglePack(Snapshot(value))?.Id : null;
         OnPropertyChanged(nameof(IsDeleteConfirmOpen));
         OnPropertyChanged(nameof(DeleteItemName));
         OnPropertyChanged(nameof(DeleteConfirmText));
@@ -88,25 +89,8 @@ public partial class ModpacksBrowserViewModel
                     : L10n.T("mi_install");
             }
 
-            var instances = _instanceService.GetInstances();
-            if (SelectedVersionForDetails != null)
-            {
-                var verNum = SelectedVersionForDetails.VersionNumber;
-                var verId = SelectedVersionForDetails.Id;
-                bool isVersionInstalled = instances.Any(i => IsModpackInstanceMatch(i, SelectedProject) &&
-                    (!string.IsNullOrEmpty(i.ModpackVersion) &&
-                     (string.Equals(i.ModpackVersion, verNum, StringComparison.OrdinalIgnoreCase) ||
-                      string.Equals(i.ModpackVersion, verId, StringComparison.OrdinalIgnoreCase))));
-
-                return isVersionInstalled ? L10n.T("mi_reinstall") : L10n.T("mi_install");
-            }
-
-            if (!string.IsNullOrEmpty(SelectedProject.InstalledVersion))
-            {
-                return L10n.T("mi_reinstall");
-            }
-
-            return L10n.T("mi_reinstall");
+            return SelectedVersionForDetails == null || _profiles.HasPackVersion(Snapshot(SelectedProject), SelectedVersionForDetails)
+                ? L10n.T("mi_reinstall") : L10n.T("mi_install");
         }
     }
 
@@ -124,103 +108,40 @@ public partial class ModpacksBrowserViewModel
         });
     }
 
-    private static bool IsModpackInstanceMatch(InstanceModel instance, ModrinthProjectItemViewModel project)
-    {
-        if (project.ProjectType != "modpack" || string.IsNullOrWhiteSpace(project.ProjectId) ||
-            !string.Equals(instance.ModpackId, project.ProjectId, StringComparison.Ordinal))
-            return false;
-
-        // Legacy profiles have no source. CurseForge IDs are numeric; an all-digit
-        // legacy ID alone cannot prove which catalog owns the installation.
-        return instance.ModpackSource is { } source
-            ? source == project.Source
-            : project.IsModrinth && !project.ProjectId.All(char.IsAsciiDigit);
-    }
-
-    private InstanceModel? ResolveSinglePack(ModrinthProjectItemViewModel project)
-    {
-        var matches = _instanceService.GetInstances()
-            .Where(i => IsModpackInstanceMatch(i, project)).Take(2).ToList();
-        return matches.Count == 1 ? matches[0] : null;
-    }
-
     public void UpdateInstalledFlags()
     {
         _ = UpdateInstalledFlagsAsync();
     }
 
-    public Task UpdateInstalledFlagsAsync()
+    public async Task UpdateInstalledFlagsAsync()
     {
         var flagGen = Interlocked.Increment(ref _installedFlagsGeneration);
         var searchGen = _searchGeneration;
+        bool Stale() => flagGen != _installedFlagsGeneration || searchGen != _searchGeneration;
         var items = Results.ToList();
+        if (items.Count == 0) return;
 
-        if (items.Count == 0)
-            return Task.CompletedTask;
+        var states = await _profiles.StatesAsync(items.Select(Snapshot).ToList(), TargetInstance?.Path,
+            SelectedProjectType, SelectedTargetWorld ?? "", Stale).ConfigureAwait(false);
+        if (Stale()) return;
 
-        if (TargetInstance is { } target)
+        void ApplyStates()
         {
-            var instancePath = target.Path;
-            var contentType = ResolveTargetContentType(SelectedProjectType);
-            var selectedWorld = SelectedTargetWorld ?? "";
-
-            return Task.Run(async () =>
+            if (Stale()) return;
+            for (int index = 0; index < items.Count; index++)
             {
-                var states = ContentInstalledRegistry.ResolveInstalledStates(instancePath, contentType, selectedWorld, items);
-                if (flagGen != _installedFlagsGeneration || searchGen != _searchGeneration)
-                    return;
-
-                void ApplyStates()
-                {
-                    if (flagGen != _installedFlagsGeneration || searchGen != _searchGeneration)
-                        return;
-                    foreach (var (item, isInstalled) in states)
-                        item.IsInstalled = isInstalled;
-                }
-
-                if (Avalonia.Application.Current != null)
-                    await Dispatcher.UIThread.InvokeAsync(ApplyStates);
-                else
-                    ApplyStates();
-            });
+                var state = states[index];
+                var item = items[index];
+                if (state.Game != null) item.InstalledGameVersion = state.Game;
+                if (state.Pack != null) item.InstalledVersion = state.Pack;
+                item.IsInstalled = state.Installed;
+            }
         }
 
-        var instances = _instanceService.GetInstances().ToList();
-
-        return Task.Run(async () =>
-        {
-            var updates = new List<(ModrinthProjectItemViewModel Item, bool IsInstalled, string GameVersion, string PackVersion)>(items.Count);
-
-            foreach (var p in items)
-            {
-                if (flagGen != _installedFlagsGeneration || searchGen != _searchGeneration)
-                    return;
-
-                var matching = instances.FirstOrDefault(i => IsModpackInstanceMatch(i, p));
-                updates.Add((p, matching != null, matching?.Version ?? "", matching?.ModpackVersion ?? ""));
-            }
-
-            void ApplyUpdates()
-            {
-                if (flagGen != _installedFlagsGeneration || searchGen != _searchGeneration)
-                    return;
-
-                foreach (var (item, isInstalled, gameVer, packVer) in updates)
-                {
-                    if (isInstalled)
-                    {
-                        item.InstalledGameVersion = gameVer;
-                        item.InstalledVersion = packVer;
-                    }
-                    item.IsInstalled = isInstalled;
-                }
-            }
-
-            if (Avalonia.Application.Current != null)
-                await Dispatcher.UIThread.InvokeAsync(ApplyUpdates);
-            else
-                ApplyUpdates();
-        });
+        if (Avalonia.Application.Current != null)
+            await Dispatcher.UIThread.InvokeAsync(ApplyStates);
+        else
+            ApplyStates();
     }
 
     [RelayCommand]
@@ -394,14 +315,12 @@ public partial class ModpacksBrowserViewModel
         if (project == null) return;
         try
         {
-            var instance = ResolveSinglePack(project);
-            if (instance == null || instance.Id != confirmedId)
+            if (!await _profiles.DeletePackAsync(Snapshot(project), confirmedId))
             {
                 StatusText = L10n.T("cb_delete_choose_profile");
                 return;
             }
 
-            await _instanceService.DeleteInstanceAsync(instance.Id);
             project.IsInstalled = false;
             StatusText = string.Format(L10n.T("cb_deleted"), project.Title);
             UpdateInstalledFlags();

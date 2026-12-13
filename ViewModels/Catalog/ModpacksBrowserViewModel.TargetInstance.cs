@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -71,31 +70,8 @@ public partial class ModpacksBrowserViewModel
         return normalized is "fabric" or "forge" or "neoforge" or "quilt" ? normalized : "";
     }
 
-    internal static string NormalizeProjectTypeKey(string? contentType)
-    {
-        return (contentType ?? "").Trim().ToLowerInvariant() switch
-        {
-            "mod" or "mods" => "mod",
-            "resourcepack" or "resource packs" or "resourcepacks" => "resourcepack",
-            "shader" or "shaders" or "shader packs" or "shaderpacks" => "shader",
-            "datapack" or "datapacks" or "data packs" => "datapack",
-            "world" or "worlds" => "world",
-            "modpack" or "modpacks" => "modpack",
-            _ => "mod"
-        };
-    }
-
-    internal static ContentType ResolveTargetContentType(string? projectType)
-    {
-        return NormalizeProjectTypeKey(projectType) switch
-        {
-            "resourcepack" => ContentType.ResourcePack,
-            "shader" => ContentType.Shader,
-            "datapack" => ContentType.DataPack,
-            "world" => ContentType.World,
-            _ => ContentType.Mod
-        };
-    }
+    internal static string NormalizeProjectTypeKey(string? contentType) => CatalogProjectLookup.NormalizeProjectTypeKey(contentType);
+    internal static ContentType ResolveTargetContentType(string? projectType) => CatalogProjectLookup.ResolveTargetContentType(projectType);
 
     private string ResolveAllowedProjectTypeForTarget(string? requestedType)
     {
@@ -231,23 +207,8 @@ public partial class ModpacksBrowserViewModel
             return;
         }
 
-        var savesDir = Path.Combine(TargetInstance.Path, "saves");
-        if (Directory.Exists(savesDir))
-        {
-            try
-            {
-                foreach (var dir in Directory.GetDirectories(savesDir))
-                {
-                    var name = Path.GetFileName(dir);
-                    if (File.Exists(Path.Combine(dir, "level.dat")))
-                        AvailableTargetWorlds.Add(name);
-                }
-            }
-            catch (Exception ex)
-            {
-                LauncherLog.Error($"Failed to scan worlds in '{savesDir}': {ex.Message}");
-            }
-        }
+        foreach (var name in CatalogProfileSession.Worlds(TargetInstance.Path))
+            AvailableTargetWorlds.Add(name);
 
         if (!string.IsNullOrWhiteSpace(preferredWorld) &&
             AvailableTargetWorlds.Any(w => w.Equals(preferredWorld, StringComparison.OrdinalIgnoreCase)))
@@ -278,12 +239,8 @@ public partial class ModpacksBrowserViewModel
         try
         {
             FullProjectBusy = true;
-            var full = await ModrinthApiService.GetFullProjectAsync(projectId);
+            var (full, isInstalled) = await CatalogProjectLookup.FindAsync(projectId, () => (TargetInstance, SelectedTargetWorld));
             if (full == null) return;
-
-            var contentType = ResolveTargetContentType(full.ProjectType);
-            var isInstalled = TargetInstance != null &&
-                ContentInstalledRegistry.IsMarkedInstalled(TargetInstance.Path, contentType, SelectedTargetWorld, full.Id);
 
             var project = new ModrinthProjectItemViewModel
             {
@@ -315,16 +272,7 @@ public partial class ModpacksBrowserViewModel
             }
 
             ApplyLoadedProjectImmediate(full);
-            _allVersions = await ModrinthApiService.GetProjectVersionsAsync(projectId);
-            var memberMap = full.TeamMembers?
-                .Where(m => !string.IsNullOrWhiteSpace(m.Id) && !string.IsNullOrWhiteSpace(m.Username))
-                .ToDictionary(m => m.Id, m => m.Username) ?? new Dictionary<string, string>();
-            foreach (var v in _allVersions)
-            {
-                v.AuthorName = !string.IsNullOrWhiteSpace(v.AuthorId) && memberMap.TryGetValue(v.AuthorId, out var uname)
-                    ? uname
-                    : full.Author;
-            }
+            _allVersions = await CatalogProjectLookup.VersionsAsync(projectId, full);
 
             CatalogProjectDetailsHelper.PopulateVersionAndPlatformFilters(
                 _allVersions,

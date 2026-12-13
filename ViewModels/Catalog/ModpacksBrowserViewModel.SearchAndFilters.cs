@@ -2,16 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Threading;
-using CmlLib.Core;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services;
 using ZenithLauncher.Services.Catalog;
+using static ZenithLauncher.Services.CatalogFirstPageCache;
 using ZenithLauncher.ViewModels.Items;
 
 namespace ZenithLauncher.ViewModels;
@@ -179,86 +178,30 @@ public partial class ModpacksBrowserViewModel
     {
         try
         {
-            var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var offset in new[] { 0, 100, 200 })
-            {
-                var page = await ModrinthApiService.SearchAsync("", "", Array.Empty<string>(), "modpack", "downloads", offset, 100);
-                if (page == null || page.Hits.Count == 0) break;
-                foreach (var hit in page.Hits)
-                    foreach (var v in hit.GameVersions)
-                        if (IsStableRelease(v))
-                            found.Add(v);
-                if (page.Offset + page.Hits.Count >= page.TotalHits) break;
-            }
-
-            if (found.Count == 0) throw new Exception("empty");
-
-            var sorted = found.OrderByDescending(ParseVersion).ToList();
+            var (sorted, fromCatalog) = await CatalogVersionOptions.LoadAsync();
             Dispatcher.UIThread.Post(() =>
             {
                 AvailableVersions.Clear();
                 AvailableVersions.Add("");
                 foreach (var v in sorted)
                     AvailableVersions.Add(v);
-                if (string.IsNullOrEmpty(SelectedVersion) && AvailableVersions.Count > 1)
+                if (fromCatalog && string.IsNullOrEmpty(SelectedVersion) && AvailableVersions.Count > 1)
                     SelectedVersion = "";
                 BrowserVersionFilter.SetVersions(sorted);
             });
         }
         catch
         {
-            try
-            {
-                var path = new MinecraftPath(ZenithPaths.AppDataDir);
-                var launcher = new MinecraftLauncher(path);
-                var versions = await LaunchService.WithManifestRetryAsync(() => launcher.GetAllVersionsAsync().AsTask());
-                var releases = versions
-                    .Where(v => v.Type == "release")
-                    .Select(v => v.Name)
-                    .Where(IsStableRelease)
-                    .Distinct()
-                    .OrderByDescending(ParseVersion)
-                    .ToList();
-                Dispatcher.UIThread.Post(() =>
-                {
-                    AvailableVersions.Clear();
-                    AvailableVersions.Add("");
-                    foreach (var v in releases) AvailableVersions.Add(v);
-                    BrowserVersionFilter.SetVersions(releases);
-                });
-            }
-            catch
-            {
-                AvailableVersions.Clear();
-                AvailableVersions.Add("");
-                AvailableVersions.Add("1.21.1");
-                AvailableVersions.Add("1.20.1");
-                AvailableVersions.Add("1.19.4");
-                AvailableVersions.Add("1.18.2");
-                AvailableVersions.Add("1.16.5");
-                AvailableVersions.Add("1.12.2");
-                AvailableVersions.Add("1.7.10");
-            }
+            AvailableVersions.Clear();
+            AvailableVersions.Add("");
+            AvailableVersions.Add("1.21.1");
+            AvailableVersions.Add("1.20.1");
+            AvailableVersions.Add("1.19.4");
+            AvailableVersions.Add("1.18.2");
+            AvailableVersions.Add("1.16.5");
+            AvailableVersions.Add("1.12.2");
+            AvailableVersions.Add("1.7.10");
         }
-    }
-
-    private static bool IsStableRelease(string version)
-    {
-        if (string.IsNullOrWhiteSpace(version)) return false;
-        return Regex.IsMatch(version, @"^\d+\.\d+(\.\d+)?$");
-    }
-
-    private static long ParseVersion(string version)
-    {
-        var parts = version.Split('.');
-        long key = 0;
-        for (int i = 0; i < 3; i++)
-        {
-            key *= 1000;
-            if (i < parts.Length && long.TryParse(parts[i], out var n))
-                key += Math.Min(n, 999);
-        }
-        return key;
     }
 
     partial void OnSelectedVersionChanged(string value)
@@ -299,12 +242,7 @@ public partial class ModpacksBrowserViewModel
 
     private void RefreshAvailableLoadersSync()
     {
-        long key = string.IsNullOrWhiteSpace(SelectedVersion) ? long.MaxValue : ParseVersion(SelectedVersion);
-        var defs = new List<(string Id, string DisplayName)>();
-        if (key >= ParseVersion("1.14")) defs.Add(("fabric", "Fabric"));
-        if (key >= ParseVersion("1.1")) defs.Add(("forge", "Forge"));
-        if (key >= ParseVersion("1.20")) defs.Add(("neoforge", "NeoForge"));
-        if (key >= ParseVersion("1.14")) defs.Add(("quilt", "Quilt"));
+        var defs = CatalogVersionOptions.Loaders(SelectedVersion);
 
         var loaders = new List<string> { "" };
         foreach (var d in defs) loaders.Add(d.Id);
@@ -395,14 +333,10 @@ public partial class ModpacksBrowserViewModel
         return ReloadAsync(_searchCts.Token);
     }
 
-    internal string BuildFirstPageCacheKey()
-    {
-        var vers = BrowserVersionFilter.SelectedVersions.Count > 0
-            ? string.Join(",", BrowserVersionFilter.SelectedVersions)
-            : SelectedVersion;
-        var ldrs = string.Join(",", EffectiveLoaderFacets);
-        return $"mp|{SelectedSource}|{SelectedProjectType}|{SelectedSort}|{SearchQuery.Trim()}|{vers}|{SelectedCategory}|{ldrs}";
-    }
+    private CatalogQuery CurrentQuery() => new(SelectedSource, SelectedProjectType, SelectedSort, SearchQuery,
+        EffectiveVersion, BrowserVersionFilter.SelectedVersions, SelectedCategory, EffectiveLoaderFacets, EffectiveCurseForgeLoader);
+
+    internal string BuildFirstPageCacheKey() => CurrentQuery().CacheKey;
 
     private void ReplaceResults(IEnumerable<ModrinthProjectItemViewModel> items)
     {
@@ -420,7 +354,7 @@ public partial class ModpacksBrowserViewModel
         _pageCts?.Cancel();
         _pageCts?.Dispose();
         _pageCts = null;
-        _mrCursor = _cfCursor = default;
+        _pages = null;
         IsLoadingMore = false;
         IsBusy = false;
         OnPropertyChanged(nameof(HasMore));
@@ -432,22 +366,19 @@ public partial class ModpacksBrowserViewModel
         var gen = _searchGeneration;
         if (token.IsCancellationRequested) return;
         _pageCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var cacheKey = BuildFirstPageCacheKey();
+        var pages = new CatalogSearchSession(CurrentQuery(), GetCurseForgeApiKey, PageReader);
         IsBusy = true;
         try
         {
             ReplaceResults(Array.Empty<ModrinthProjectItemViewModel>());
-            if (!bypassCache && CatalogFirstPageCache.TryGet(cacheKey, out var cached) && cached != null)
+            _pages = pages;
+            if (!bypassCache && pages.RestoreFirstPage() is { } cached)
             {
-                _mrCursor = cached.Modrinth;
-                _cfCursor = cached.CurseForge;
-                AppendPage(cached.Cards, gen);
+                AppendPage(cached, gen);
                 return;
             }
             StatusText = "";
-            _mrCursor = new(0, SelectedSource != ContentSource.CurseForge && SelectedProjectType != "world");
-            _cfCursor = new(0, SelectedSource != ContentSource.Modrinth || SelectedProjectType == "world");
-            await FetchPageAsync(gen, cacheKey, _pageCts.Token);
+            await FetchPageAsync(pages, gen, true, _pageCts.Token);
         }
         finally
         {
@@ -464,10 +395,10 @@ public partial class ModpacksBrowserViewModel
     [RelayCommand(AllowConcurrentExecutions = true)]
     public async Task LoadMoreAsync()
     {
-        if (IsBusy || IsLoadingMore || !HasMore || _pageCts == null || _pageCts.IsCancellationRequested) return;
+        if (IsBusy || IsLoadingMore || _pages is not { HasMore: true } pages || _pageCts == null || _pageCts.IsCancellationRequested) return;
         var gen = _searchGeneration;
         IsLoadingMore = true;
-        try { await FetchPageAsync(gen, null, _pageCts.Token); }
+        try { await FetchPageAsync(pages, gen, false, _pageCts.Token); }
         finally
         {
             if (gen == _searchGeneration)
@@ -481,49 +412,14 @@ public partial class ModpacksBrowserViewModel
 
     internal Func<ContentSource, int, CancellationToken, Task<CatalogPage?>>? PageReader { get; init; }
 
-    private async Task<CatalogPage?> ReadPageAsync(ContentSource source, CatalogCursor cursor, CancellationToken token)
-    {
-        if (!cursor.HasMore) return null;
-        if (PageReader != null) return await PageReader(source, cursor.Offset, token);
-        if (source == ContentSource.CurseForge)
-        {
-            var cf = await CurseForgeApiService.SearchProjectsAsync(SearchQuery, SelectedProjectType,
-                EffectiveVersion, EffectiveCurseForgeLoader, cursor.Offset, PageSize, SelectedSort,
-                GetCurseForgeApiKey?.Invoke() ?? "", token);
-            return cf == null ? null : new(cf.Hits, cf.Consumed, cf.TotalHits);
-        }
-        var category = SelectedCategory == "exploration" ? "adventure" : SelectedCategory;
-        var mr = await ModrinthApiService.SearchAsync(SearchQuery, EffectiveVersion, EffectiveLoaderFacets,
-            SelectedProjectType, CatalogMergeHelper.MapSortToModrinth(SelectedSort),
-            string.IsNullOrWhiteSpace(category) ? Array.Empty<string>() : new[] { category },
-            cursor.Offset, PageSize, token, BrowserVersionFilter.SelectedVersions);
-        return mr == null ? null : new(mr.Hits, mr.Consumed, mr.TotalHits);
-    }
-
-    private async Task FetchPageAsync(int gen, string? cacheKey, CancellationToken token)
+    private async Task FetchPageAsync(CatalogSearchSession pages, int gen, bool firstPage, CancellationToken token)
     {
         try
         {
-            // An entire raw batch can disappear during filtering or cross-source deduplication.
-            // Advance past it even when no new row can trigger a scroll event.
-            while (gen == _searchGeneration && HasMore && !token.IsCancellationRequested)
-            {
-                var pages = await Task.WhenAll(ReadPageAsync(ContentSource.Modrinth, _mrCursor, token),
-                    ReadPageAsync(ContentSource.CurseForge, _cfCursor, token)).WaitAsync(token);
-                if (gen != _searchGeneration || token.IsCancellationRequested) return;
-                var mr = pages[0];
-                var cf = pages[1];
-                bool failed = (_mrCursor.HasMore && mr == null) || (_cfCursor.HasMore && cf == null);
-                var hits = CatalogMergeHelper.MergeProjectResults(mr?.Hits, cf?.Hits, SelectedSort,
-                    Results, SelectedSource == ContentSource.All);
-                _mrCursor = _mrCursor.Advance(mr);
-                _cfCursor = _cfCursor.Advance(cf);
-                if (hits.Count == 0 && HasMore && !failed) continue;
-                AppendPage(hits, gen);
-                if (failed) StatusText = L10n.T("mp_status_unreachable");
-                else if (cacheKey != null) CatalogFirstPageCache.Set(cacheKey, hits, _mrCursor, _cfCursor);
-                break;
-            }
+            var (hits, failed) = await pages.NextAsync(Results.Select(Snapshot), firstPage, token);
+            if (gen != _searchGeneration || token.IsCancellationRequested) return;
+            AppendPage(hits, gen);
+            if (failed) StatusText = L10n.T("mp_status_unreachable");
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
@@ -549,17 +445,9 @@ public partial class ModpacksBrowserViewModel
     private void LoadIcon(ModrinthProjectItemViewModel project, int generation)
     {
         if (string.IsNullOrWhiteSpace(project.IconUrl) || project.HasIcon) return;
-        _ = LoadIconAsync(project, generation);
-    }
-
-    private async Task LoadIconAsync(ModrinthProjectItemViewModel project, int generation)
-    {
-        try
+        _ = CatalogProjectLookup.LoadIconAsync(project.IconUrl, bytes =>
         {
-            var bytes = await ModrinthApiService.GetIconAsync(project.IconUrl);
-            if (generation == _searchGeneration)
-                project.SetIcon(bytes);
-        }
-        catch { }
+            if (generation == _searchGeneration) project.SetIcon(bytes);
+        });
     }
 }

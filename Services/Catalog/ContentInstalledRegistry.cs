@@ -141,25 +141,25 @@ public static class ContentInstalledRegistry
         IEnumerable<ModrinthProjectItemViewModel> results)
     {
         var items = results as IReadOnlyList<ModrinthProjectItemViewModel> ?? results.ToList();
-        var states = new List<(ModrinthProjectItemViewModel Item, bool IsInstalled)>(items.Count);
-        if (items.Count == 0)
-            return states;
+        var flags = ResolveFlags(instancePath, contentType, selectedWorld, items.Select(CatalogFirstPageCache.Snapshot).ToList());
+        return items.Select((item, index) => (item, flags[index])).ToList();
+    }
 
-        var targetFolder = contentType.InstallFolder(instancePath, selectedWorld);
-        if (!Directory.Exists(targetFolder))
-        {
-            foreach (var p in items) states.Add((p, false));
-            return states;
-        }
-
+    internal static bool[] ResolveFlags(string instancePath, ContentType contentType, string selectedWorld,
+        IReadOnlyList<CatalogHit> items)
+    {
+        var flags = new bool[items.Count];
+        if (items.Count == 0) return flags;
+        var folder = contentType.InstallFolder(instancePath, selectedWorld);
+        if (!Directory.Exists(folder)) return flags;
         var map = LoadMap(instancePath);
-        foreach (var item in items)
-            states.Add((item, ResolveArtifact(map, targetFolder, contentType, selectedWorld, item) != null));
-        return states;
+        for (int i = 0; i < items.Count; i++)
+            flags[i] = ResolveArtifact(map, folder, contentType, selectedWorld, items[i]) != null;
+        return flags;
     }
 
     private static string? ResolveArtifact(Dictionary<string, string> map, string folder, ContentType type,
-        string world, ModrinthProjectItemViewModel project)
+        string world, CatalogHit project)
     {
         if (type == ContentType.DataPack && (string.IsNullOrWhiteSpace(world) || world is "." or ".." ||
             Path.GetFileName(world) != world)) return null;
@@ -186,7 +186,10 @@ public static class ContentInstalledRegistry
         string instancePath,
         ContentType contentType,
         string selectedWorld,
-        ModrinthProjectItemViewModel project)
+        ModrinthProjectItemViewModel project) =>
+        DeleteArtifact(instancePath, contentType, selectedWorld, CatalogFirstPageCache.Snapshot(project));
+
+    internal static bool DeleteArtifact(string instancePath, ContentType contentType, string selectedWorld, CatalogHit project)
     {
         lock (Gate)
         {

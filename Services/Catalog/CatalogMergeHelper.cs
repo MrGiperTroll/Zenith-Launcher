@@ -24,7 +24,7 @@ public static class CatalogMergeHelper
 
     internal static List<CatalogHit> MergeProjectResults(IReadOnlyList<CatalogHit>? mrHits,
         IReadOnlyList<CatalogHit>? cfHits, string sortOption,
-        IEnumerable<ModrinthProjectItemViewModel> existing, bool combinedSearch)
+        IEnumerable<CatalogHit> existing, bool combinedSearch)
     {
         var mrList = mrHits ?? Array.Empty<CatalogHit>();
         var cfList = cfHits ?? Array.Empty<CatalogHit>();
@@ -50,9 +50,16 @@ public static class CatalogMergeHelper
             }
         }
 
-        var ids = existing.Select(p => (p.Source, p.ProjectId)).ToHashSet();
-        var titles = existing.Select(p => NormalizeKey(p.Title)).ToHashSet();
-        var slugs = existing.Select(p => NormalizeKey(p.Slug)).ToHashSet();
+        var ids = new HashSet<(ContentSource, string)>();
+        var titles = new HashSet<string>();
+        var slugs = new HashSet<string>();
+        foreach (var item in existing)
+        {
+            ids.Add((item.Source, item.ProjectId));
+            if (!combinedSearch) continue;
+            titles.Add(NormalizeKey(item.Title));
+            slugs.Add(NormalizeKey(item.Slug));
+        }
         var result = new List<CatalogHit>();
         foreach (var hit in combined)
         {

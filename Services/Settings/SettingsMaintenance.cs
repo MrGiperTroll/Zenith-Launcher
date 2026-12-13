@@ -30,13 +30,20 @@ internal static class SettingsMaintenance
                         try
                         {
                             if (file.Name.Equals("launcher.log", StringComparison.OrdinalIgnoreCase)) continue;
-                            bytesFreed += file.Length;
+                            var fileLength = file.Length;
                             file.Delete();
+                            bytesFreed += fileLength;
                         }
-                        catch { }
+                        catch (Exception ex)
+                        {
+                            LauncherLog.Warn($"Failed to delete cache file '{file.FullName}': {ex.Message}");
+                        }
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    LauncherLog.Warn($"Failed to enumerate cache directory '{dir}': {ex.Message}");
+                }
             }
         });
 

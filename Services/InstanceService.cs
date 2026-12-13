@@ -157,6 +157,7 @@ public partial class InstanceService : IInstanceService, IDisposable
 
     public void DeleteInstance(string instanceId)
     {
+        Exception? cleanupFailure = null;
         lock (_lock)
         {
             var inst = _instances.FirstOrDefault(i => i.Id == instanceId);
@@ -176,12 +177,9 @@ public partial class InstanceService : IInstanceService, IDisposable
             _instances.RemoveAt(index);
             if (_selectedInstanceId == instanceId)
                 _selectedInstanceId = _instances.FirstOrDefault()?.Id;
-            bool committed = false;
             try
             {
                 SaveInstances(requireSuccess: true);
-                committed = true;
-                if (staged != null) Directory.Delete(staged, recursive: true);
             }
             catch (Exception failure)
             {
@@ -190,7 +188,6 @@ public partial class InstanceService : IInstanceService, IDisposable
                 try
                 {
                     if (staged != null && Directory.Exists(staged)) Directory.Move(staged, inst.Path);
-                    if (committed) SaveInstances(requireSuccess: true);
                 }
                 catch (Exception rollback)
                 {
@@ -199,8 +196,24 @@ public partial class InstanceService : IInstanceService, IDisposable
                 }
                 throw;
             }
+
+            if (staged != null)
+            {
+                try
+                {
+                    Directory.Delete(staged, recursive: true);
+                }
+                catch (Exception failure)
+                {
+                    // Do not restore a partially deleted staged directory back into the index.
+                    LauncherLog.Error($"Profile '{instanceId}' removed from index, but failed to delete staged directory '{staged}'", failure);
+                    cleanupFailure = failure;
+                }
+            }
         }
         InstanceDeleted?.Invoke(instanceId);
+        if (cleanupFailure != null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(cleanupFailure).Throw();
     }
 
     public Task DeleteInstanceAsync(string instanceId) => Task.Run(() => DeleteInstance(instanceId));

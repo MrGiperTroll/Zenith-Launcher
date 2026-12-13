@@ -53,6 +53,17 @@ public static class ServersDatService
     private const byte TagIntArray = 11;
     private const byte TagLongArray = 12;
 
+    public const int MaxNbtStringBytes = ushort.MaxValue;
+    public const string IconDataUriPrefix = "data:image/png;base64,";
+    public const int MaxIconRawBytes = ((MaxNbtStringBytes - 22) / 4) * 3;
+
+    public static bool IsIconWithinNbtLimit(byte[]? iconBytes)
+    {
+        if (iconBytes == null || iconBytes.Length == 0) return true;
+        long base64Length = ((long)iconBytes.Length + 2) / 3 * 4;
+        return IconDataUriPrefix.Length + base64Length <= MaxNbtStringBytes;
+    }
+
     public static bool FileExists(string serversDatPath) => File.Exists(serversDatPath);
 
     /// <summary>Decompress stream if the file starts with a gzip magic header (0x1F 0x8B), else return as-is.
@@ -123,7 +134,11 @@ public static class ServersDatService
             WriteRawTagByte(out_, "hideAddress", (byte)(s.HideAddress ? 1 : 0));
             WriteRawTagByte(out_, "hidden", (byte)(s.HideAddress ? 1 : 0));
             if (s.IconBytes is { Length: > 0 })
-                WriteRawTagString(out_, "icon", "data:image/png;base64," + Convert.ToBase64String(s.IconBytes));
+            {
+                if (!IsIconWithinNbtLimit(s.IconBytes))
+                    throw new InvalidDataException($"Server icon exceeds NBT string limit of {MaxNbtStringBytes} bytes.");
+                WriteRawTagString(out_, "icon", IconDataUriPrefix + Convert.ToBase64String(s.IconBytes));
+            }
             if (!string.IsNullOrWhiteSpace(s.Motd))
                 WriteRawTagString(out_, "motd", s.Motd);
             foreach (var raw in s.UnknownTags)
@@ -170,6 +185,8 @@ public static class ServersDatService
     private static void WriteRawString(List<byte> o, string s)
     {
         var b = Encoding.UTF8.GetBytes(s);
+        if (b.Length > MaxNbtStringBytes)
+            throw new InvalidDataException($"NBT string exceeds maximum length of {MaxNbtStringBytes} UTF-8 bytes ({b.Length} bytes).");
         o.Add((byte)(b.Length >> 8)); o.Add((byte)b.Length);
         o.AddRange(b);
     }

@@ -32,6 +32,7 @@ public partial class ServerManagerViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private bool _editorHideAddress;
 
     private ServerEntry? _editing;
+    private byte[] _editorIconBytes = Array.Empty<byte>();
     private bool _readFailed;
 
     public ServerManagerViewModel(string serversDatPath)
@@ -64,6 +65,7 @@ public partial class ServerManagerViewModel : ViewModelBase, IDisposable
     private void ClearEditor()
     {
         _editing = null;
+        _editorIconBytes = Array.Empty<byte>();
         EditorName = "";
         EditorIp = "";
         EditorAcceptTextures = false;
@@ -76,6 +78,7 @@ public partial class ServerManagerViewModel : ViewModelBase, IDisposable
     {
         if (_readFailed) return;
         _editing = null;
+        _editorIconBytes = Array.Empty<byte>();
         EditorName = "";
         EditorIp = "";
         EditorAcceptTextures = false;
@@ -88,6 +91,7 @@ public partial class ServerManagerViewModel : ViewModelBase, IDisposable
     {
         if (entry == null) return;
         _editing = entry;
+        _editorIconBytes = entry.IconBytes is { Length: > 0 } ? entry.IconBytes.ToArray() : Array.Empty<byte>();
         EditorName = entry.Name;
         EditorIp = entry.Ip;
         EditorAcceptTextures = entry.AcceptTextures;
@@ -140,19 +144,24 @@ public partial class ServerManagerViewModel : ViewModelBase, IDisposable
         try
         {
             var bytes = await File.ReadAllBytesAsync(files[0].Path.LocalPath);
-            if (bytes.Length > 64 * 1024)
-            {
-                StatusText = L10n.T("sm_icon_too_large");
-                return;
-            }
-            if (_editing == null) _editing = new ServerEntry();
-            _editing.IconBytes = bytes;
-            StatusText = L10n.T("sm_icon_selected");
+            TrySetEditorIconBytes(bytes);
         }
         catch (Exception ex)
         {
             StatusText = string.Format(L10n.T("sm_icon_load_failed"), ex.Message);
         }
+    }
+
+    internal bool TrySetEditorIconBytes(byte[] bytes)
+    {
+        if (!ServersDatService.IsIconWithinNbtLimit(bytes))
+        {
+            StatusText = L10n.T("sm_icon_too_large");
+            return false;
+        }
+        _editorIconBytes = bytes.Length > 0 ? bytes.ToArray() : Array.Empty<byte>();
+        StatusText = L10n.T("sm_icon_selected");
+        return true;
     }
 
     [RelayCommand]
@@ -178,7 +187,8 @@ public partial class ServerManagerViewModel : ViewModelBase, IDisposable
                 Name = EditorName.Trim(),
                 Ip = EditorIp.Trim(),
                 AcceptTextures = EditorAcceptTextures,
-                HideAddress = EditorHideAddress
+                HideAddress = EditorHideAddress,
+                IconBytes = _editorIconBytes.Length > 0 ? _editorIconBytes.ToArray() : Array.Empty<byte>()
             });
         }
         else
@@ -187,6 +197,7 @@ public partial class ServerManagerViewModel : ViewModelBase, IDisposable
             _editing.Ip = EditorIp.Trim();
             _editing.AcceptTextures = EditorAcceptTextures;
             _editing.HideAddress = EditorHideAddress;
+            _editing.IconBytes = _editorIconBytes.Length > 0 ? _editorIconBytes.ToArray() : Array.Empty<byte>();
         }
 
         Save();

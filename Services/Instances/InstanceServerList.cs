@@ -80,10 +80,15 @@ internal static class InstanceServerList
             try
             {
                 var existing = ServersDatService.Read(file);
-                var toRemove = existing.FirstOrDefault(s => s.Ip == server.Subtitle || s.Name == server.Title);
-                if (toRemove != null)
+                var expectedIp = server.Subtitle ?? "";
+                var expectedName = !string.IsNullOrWhiteSpace(server.Name) ? server.Name : (server.Title ?? "");
+                var targetIndex = existing.FindIndex(s =>
+                    string.Equals(s.Ip ?? "", expectedIp, StringComparison.Ordinal) &&
+                    (string.Equals(s.Name ?? "", expectedName, StringComparison.Ordinal) ||
+                     string.Equals(string.IsNullOrWhiteSpace(s.Name) ? (s.Ip ?? "") : s.Name, expectedName, StringComparison.Ordinal)));
+                if (targetIndex >= 0)
                 {
-                    existing.Remove(toRemove);
+                    existing.RemoveAt(targetIndex);
                     ServersDatService.Write(file, existing);
                 }
             }

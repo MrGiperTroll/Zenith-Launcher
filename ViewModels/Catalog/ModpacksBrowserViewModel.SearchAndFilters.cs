@@ -353,6 +353,7 @@ public partial class ModpacksBrowserViewModel
     public void ResetFiltersCore(bool reload)
     {
         CatalogFirstPageCache.Clear();
+        InvalidatePages();
         _searchCts?.Cancel();
 
         _suppressFilterReload = true;
@@ -472,6 +473,7 @@ public partial class ModpacksBrowserViewModel
             if (gen == _searchGeneration)
             {
                 IsLoadingMore = false;
+                OnPropertyChanged(nameof(IsEmpty));
                 OnPropertyChanged(nameof(HasMore));
             }
         }
@@ -507,7 +509,7 @@ public partial class ModpacksBrowserViewModel
             while (gen == _searchGeneration && HasMore && !token.IsCancellationRequested)
             {
                 var pages = await Task.WhenAll(ReadPageAsync(ContentSource.Modrinth, _mrCursor, token),
-                    ReadPageAsync(ContentSource.CurseForge, _cfCursor, token));
+                    ReadPageAsync(ContentSource.CurseForge, _cfCursor, token)).WaitAsync(token);
                 if (gen != _searchGeneration || token.IsCancellationRequested) return;
                 var mr = pages[0];
                 var cf = pages[1];

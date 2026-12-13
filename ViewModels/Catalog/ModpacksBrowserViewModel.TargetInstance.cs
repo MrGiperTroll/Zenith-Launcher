@@ -118,6 +118,7 @@ public partial class ModpacksBrowserViewModel
     {
         ArgumentNullException.ThrowIfNull(instance);
 
+        InvalidatePages();
         _searchCts?.Cancel();
         CloseAuthorProfile();
         SelectedProject = null;
@@ -152,6 +153,7 @@ public partial class ModpacksBrowserViewModel
 
     public void ClearInstanceContext(bool reload = true)
     {
+        InvalidatePages();
         _searchCts?.Cancel();
         CloseAuthorProfile();
         SelectedProject = null;

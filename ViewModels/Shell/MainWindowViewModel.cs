@@ -576,6 +576,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         _isDisposed = true;
         _instanceService.InstancesChanged -= OnInstanceServiceChanged;
+        ModpacksBrowser?.Dispose();
         if (_ownsInstanceService && _instanceService is IDisposable disposable)
             disposable.Dispose();
         GC.SuppressFinalize(this);

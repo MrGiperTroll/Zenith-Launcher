@@ -10,6 +10,65 @@ namespace ZenithLauncher.Services.Plugins;
 
 public sealed partial class CatalogModResolverService
 {
+    private const string FabricApiModrinthProjectId = "P7dR8mSH";
+    private static readonly System.Text.RegularExpressions.Regex FabricApiSubmoduleVersionedRegex = new(
+        @"^fabric-[a-z0-9-]+-v\d+$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>
+    /// Returns true when <paramref name="modId"/> is an internal Fabric API JiJ submodule
+    /// (e.g. fabric-resource-loader-v0, fabric-api-base, fabric-lifecycle-events-v1).
+    /// </summary>
+    public static bool IsFabricApiSubmodule(string? modId)
+    {
+        if (string.IsNullOrWhiteSpace(modId))
+            return false;
+
+        var clean = modId.Trim().ToLowerInvariant();
+        if (!clean.StartsWith("fabric-", StringComparison.Ordinal))
+            return false;
+
+        if (clean is "fabric-api" or "fabric-loader" or "fabric-language-kotlin" or "fabric-language-scala" or "fabric-carpet")
+            return false;
+
+        return clean is "fabric-api-base" or "fabric-api-deprecated" or "fabric-renderer-indigo"
+            || FabricApiSubmoduleVersionedRegex.IsMatch(clean);
+    }
+
+    private static bool IsFabricApiInstalledAlongside(string? requesterFilePath)
+    {
+        if (string.IsNullOrWhiteSpace(requesterFilePath))
+            return false;
+
+        var modsDir = Path.GetDirectoryName(requesterFilePath);
+        if (string.IsNullOrWhiteSpace(modsDir) || !Directory.Exists(modsDir))
+            return false;
+
+        try
+        {
+            foreach (var jar in Directory.EnumerateFiles(modsDir, "*.jar"))
+            {
+                if (jar.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!ModMetaReader.TryReadDetailedMetadata(jar, out var meta))
+                    continue;
+
+                if (string.Equals(meta.ModId, "fabric-api", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(meta.ModId, "fabric", StringComparison.OrdinalIgnoreCase) ||
+                    meta.Provides.Any(p => string.Equals(p, "fabric-api", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LauncherLog.Warn($"[CatalogModResolver] Could not scan mods dir '{modsDir}': {ex.Message}");
+        }
+
+        return false;
+    }
+
     public async Task<PluginCatalogVersionInfo?> FindCompatibleVersionAsync(
         PluginCatalogFindRequest request,
         CancellationToken ct = default)
@@ -22,6 +81,20 @@ public sealed partial class CatalogModResolverService
         var gameVersion = string.IsNullOrWhiteSpace(request.GameVersion) ? null : request.GameVersion.Trim();
         var versionRange = string.IsNullOrWhiteSpace(request.VersionRange) ? null : request.VersionRange.Trim();
         var projectId = request.ProjectId?.Trim() ?? string.Empty;
+        var effectiveModId = request.ModId;
+        var effectiveQuery = request.Query;
+
+        // Fabric API JiJ submodule handling: never search/install standalone submodules like fabric-resource-loader-v0.
+        if (string.IsNullOrEmpty(projectId) && (IsFabricApiSubmodule(effectiveModId) || IsFabricApiSubmodule(effectiveQuery)))
+        {
+            if (IsFabricApiInstalledAlongside(request.RequesterFilePath))
+                return null;
+
+            projectId = FabricApiModrinthProjectId;
+            effectiveModId = "fabric-api";
+            effectiveQuery = "fabric-api";
+            versionRange = null;
+        }
 
         if (normalizedSource is "auto" or "modrinth")
         {
@@ -45,7 +118,7 @@ public sealed partial class CatalogModResolverService
 
                 // Tier 1: Direct Modrinth slug lookup (avoids search indexing gaps on underscores like mezz_config -> mezzconfig)
                 var triedModrinthIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var slug in BuildSlugCandidates(request.ModId, request.Query, request.FileNameHint))
+                foreach (var slug in BuildSlugCandidates(effectiveModId, effectiveQuery, request.FileNameHint))
                 {
                     var proj = await _queries.TryGetModrinthProjectAsync(slug, ct).ConfigureAwait(false);
                     if (proj == null || !triedModrinthIds.Add(proj.ProjectId))
@@ -58,9 +131,9 @@ public sealed partial class CatalogModResolverService
                 }
 
                 // Tier 2: Multi-query, multi-candidate ranked Modrinth search
-                foreach (var query in BuildSearchQueries(request.ModId, request.Query, request.FileNameHint))
+                foreach (var query in BuildSearchQueries(effectiveModId, effectiveQuery, request.FileNameHint))
                 {
-                    var hits = await _queries.SearchModrinthProjectsAsync(query, request.ModId, loader, ct).ConfigureAwait(false);
+                    var hits = await _queries.SearchModrinthProjectsAsync(query, effectiveModId, loader, ct).ConfigureAwait(false);
                     foreach (var hit in hits.Take(5))
                     {
                         if (!triedModrinthIds.Add(hit.ProjectId))
@@ -88,8 +161,8 @@ public sealed partial class CatalogModResolverService
             {
                 // Tier 3: CurseForge exact slug + popularity-sorted multi-candidate search
                 var triedCfIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var slugCandidates = BuildSlugCandidates(request.ModId, request.Query, request.FileNameHint);
-                var searchQueries = BuildSearchQueries(request.ModId, request.Query, request.FileNameHint);
+                var slugCandidates = BuildSlugCandidates(effectiveModId, effectiveQuery, request.FileNameHint);
+                var searchQueries = BuildSearchQueries(effectiveModId, effectiveQuery, request.FileNameHint);
 
                 for (int i = 0; i < Math.Max(slugCandidates.Count, searchQueries.Count); i++)
                 {
@@ -210,6 +283,8 @@ public sealed partial class CatalogModResolverService
         if (!string.IsNullOrWhiteSpace(modId))
         {
             var rawId = modId.Trim().ToLowerInvariant();
+            if (IsFabricApiSubmodule(rawId))
+                AddSlug("fabric-api");
             AddSlug(rawId);
             AddSlug(rawId.Replace('_', '-'));
             AddSlug(rawId.Replace("_", string.Empty).Replace("-", string.Empty));

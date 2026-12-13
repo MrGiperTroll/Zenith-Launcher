@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.2.1",
+  version: "2.2.2",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network"]
@@ -29,6 +29,8 @@ const SYSTEM_IDS = {
   fabric: 1, fabricloader: 1, "fabric-loader": 1,
   quilt_loader: 1, "quilt-loader": 1, fml: 1, lowcodefml: 1, mclanguage: 1
 };
+
+const FABRIC_API_MODRINTH_ID = "P7dR8mSH";
 
 const STACK_BLACKLIST = {
   net: 1, minecraft: 1, mojang: 1, com: 1, org: 1, java: 1, javax: 1, sun: 1, jdk: 1,
@@ -148,6 +150,8 @@ const I18N = {
     r_mod_conflict_d: "Installed mods declare an explicit incompatibility with each other.",
     r_mod_missing_t: "Missing or incompatible mod dependency ({0} -> {1})",
     r_mod_missing_d: "'{0}' cannot start without required library '{1}'. Install it automatically or disable the mod.",
+    r_mod_fabric_sub_t: "'{0}' is incompatible with the installed Fabric API",
+    r_mod_fabric_sub_d: "'{0}' requires Fabric API module '{1}', which is not provided by your current Fabric API build for Minecraft {2}. Update or disable '{0}'.",
     r_mod_dup_t: "Duplicate mod installed ({0})",
     r_mod_dup_d: "Multiple files provide the same mod ID in the mods folder.",
     r_mod_config_t: "Corrupted mod config file ({0})",
@@ -266,6 +270,8 @@ const I18N = {
     r_mod_conflict_d: "Эти два мода конфликтуют между собой — один нужно отключить.",
     r_mod_missing_t: "Для «{0}» нужна библиотека {1}",
     r_mod_missing_d: "Без мода «{1}» «{0}» не сможет загрузиться. Установите его сейчас или временно отключите «{0}».",
+    r_mod_fabric_sub_t: "«{0}» несовместим с установленным Fabric API",
+    r_mod_fabric_sub_d: "Моду «{0}» требуется модуль Fabric API «{1}», которого нет в текущей сборке Fabric API для Minecraft {2}. Обновите или отключите «{0}».",
     r_mod_dup_t: "Установлено две копии мода {0}",
     r_mod_dup_d: "В папке mods лежат два файла с одним идентификатором. Оставьте только одну версию.",
     r_mod_config_t: "Повреждён файл настроек {0}",
@@ -384,6 +390,8 @@ const I18N = {
     r_mod_conflict_d: "Встановлені моди несумісні один з одним.",
     r_mod_missing_t: "Для «{0}» потрібна бібліотека {1}",
     r_mod_missing_d: "Без «{1}» мод «{0}» не запуститься. Встановіть її зараз або тимчасово вимкніть «{0}».",
+    r_mod_fabric_sub_t: "«{0}» несумісний зі встановленим Fabric API",
+    r_mod_fabric_sub_d: "Моду «{0}» потрібен модуль Fabric API «{1}», якого немає в поточній збірці Fabric API для Minecraft {2}. Оновіть або вимкніть «{0}».",
     r_mod_dup_t: "Виявлено дублікат мода ({0})",
     r_mod_dup_d: "У папці mods знайдено кілька файлів із тим самим Mod ID.",
     r_mod_config_t: "Пошкоджено файл конфігурації ({0})",
@@ -502,6 +510,8 @@ const I18N = {
     r_mod_conflict_d: "Zwei installierte Mods sind miteinander inkompatibel.",
     r_mod_missing_t: "'{0}' benötigt {1}",
     r_mod_missing_d: "'{0}' kann ohne '{1}' nicht starten. Jetzt automatisch installieren oder Mod vorübergehend deaktivieren.",
+    r_mod_fabric_sub_t: "'{0}' ist mit dem installierten Fabric API inkompatibel",
+    r_mod_fabric_sub_d: "'{0}' benötigt das Fabric-API-Modul '{1}', das im aktuellen Fabric API für Minecraft {2} fehlt. Aktualisiere oder deaktiviere '{0}'.",
     r_mod_dup_t: "Doppelter Mod installiert ({0})",
     r_mod_dup_d: "Mehrere Dateien stellen dieselbe Mod-ID im mods-Ordner bereit.",
     r_mod_config_t: "Beschädigte Konfigurationsdatei ({0})",
@@ -620,6 +630,8 @@ const I18N = {
     r_mod_conflict_d: "Des mods installés sont incompatibles entre eux.",
     r_mod_missing_t: "'{0}' requiert {1}",
     r_mod_missing_d: "'{0}' ne peut pas démarrer sans '{1}'. Installez-le maintenant ou désactivez temporairement ce mod.",
+    r_mod_fabric_sub_t: "'{0}' est incompatible avec le Fabric API installé",
+    r_mod_fabric_sub_d: "'{0}' requiert le module Fabric API '{1}', absent de la version actuelle de Fabric API pour Minecraft {2}. Mettez à jour ou désactivez '{0}'.",
     r_mod_dup_t: "Mod en double détecté ({0})",
     r_mod_dup_d: "Plusieurs fichiers déclarent le même ID de mod.",
     r_mod_config_t: "Fichier de configuration corrompu ({0})",
@@ -738,6 +750,8 @@ const I18N = {
     r_mod_conflict_d: "Yüklü modlar birbirleriyle uyumsuzdur.",
     r_mod_missing_t: "'{0}' için {1} gerekli",
     r_mod_missing_d: "'{0}' modu '{1}' olmadan başlayamaz. Şimdi otomatik kurun veya modu geçici olarak kapatın.",
+    r_mod_fabric_sub_t: "'{0}' yüklü Fabric API ile uyumsuz",
+    r_mod_fabric_sub_d: "'{0}' modu Minecraft {2} için yüklü Fabric API'de bulunmayan '{1}' modülünü gerektiriyor. '{0}' modunu güncelleyin veya kapatın.",
     r_mod_dup_t: "Yinelenen mod algılandı ({0})",
     r_mod_dup_d: "mods klasöründe aynı Mod ID'ye sahip birden fazla dosya var.",
     r_mod_config_t: "Bozuk yapılandırma dosyası ({0})",
@@ -824,6 +838,24 @@ export function register(api) {
 
   function cleanId(raw) {
     return String(raw || "").trim().toLowerCase().replace(/^['"`\s]+|['"`\s,;:.]+$/g, "");
+  }
+
+  function isFabricApiSubmodule(id) {
+    const c = cleanId(id);
+    if (!c || c === "fabric-api" || c === "fabric-loader" || c === "fabric-language-kotlin" || c === "fabric-language-scala" || c === "fabric-carpet") return false;
+    return c === "fabric-api-base" || c === "fabric-api-deprecated" || c === "fabric-renderer-indigo" || /^fabric-[a-z0-9-]+-v\d+$/.test(c);
+  }
+
+  function hasFabricApiInstalled(enabledMods) {
+    if (!Array.isArray(enabledMods)) return false;
+    for (let i = 0; i < enabledMods.length; i++) {
+      const m = enabledMods[i];
+      if (!m) continue;
+      const id = cleanId(m.id);
+      if (id === "fabric-api" || id === "fabric") return true;
+      if (m.fileName && /^fabric-api[-_]/i.test(m.fileName)) return true;
+    }
+    return false;
   }
 
   function normKey(raw) {
@@ -1039,8 +1071,120 @@ export function register(api) {
       causes.push(cause);
     }
 
+    const fabricApiInstalled = hasFabricApiInstalled(enabledMods);
+    const seenMissingDepInstallIds = {};
     const incompatibleFiles = {};
     const incompatibleModIds = {};
+
+    function pushMissingDependencyCause(srcLabel, srcFileName, srcModId, rawDepId, versionRange) {
+      const depId = cleanId(rawDepId);
+      if (!depId || SYSTEM_IDS[depId]) return;
+
+      if (isFabricApiSubmodule(depId)) {
+        if (fabricApiInstalled) {
+          const key = srcFileName || srcModId || srcLabel;
+          const ruleId = "fabric_sub_incompat:" + key;
+          const fixes = [];
+          if (srcFileName) {
+            fixes.push({
+              id: "reinstall:" + srcFileName,
+              causeRuleId: ruleId,
+              kind: "reinstall_mod",
+              modFileName: srcFileName,
+              modId: srcModId || "",
+              modName: srcLabel,
+              style: "primary",
+              labelKey: "fix_reinstall_mod",
+              labelArgs: [inst.version, inst.loaderType]
+            });
+            fixes.push({
+              id: "disable:" + srcFileName,
+              causeRuleId: ruleId,
+              kind: "disable_mod",
+              modFileName: srcFileName,
+              modName: srcLabel,
+              style: "sub",
+              labelKey: "fix_disable_mod",
+              labelArgs: [srcLabel]
+            });
+          } else {
+            fixes.push({ id: "open_mods:dep", causeRuleId: ruleId, kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
+          }
+          pushCause({
+            ruleId: ruleId,
+            titleKey: "r_mod_fabric_sub_t",
+            titleArgs: [srcLabel, depId],
+            descKey: "r_mod_fabric_sub_d",
+            descArgs: [srcLabel, depId, inst.version || ""],
+            fixes: fixes
+          });
+          return;
+        }
+
+        if (seenMissingDepInstallIds["fabric-api"]) return;
+        seenMissingDepInstallIds["fabric-api"] = true;
+        const ruleId = "mod_missing_dep:fabric-api";
+        const fixes = [
+          {
+            id: "install_dep:fabric-api",
+            causeRuleId: ruleId,
+            kind: "install_dependency",
+            depModId: "fabric-api",
+            projectId: FABRIC_API_MODRINTH_ID,
+            requesterFileName: srcFileName || "",
+            versionRange: "",
+            style: "primary",
+            labelKey: "fix_install_dep",
+            labelArgs: ["fabric-api"]
+          }
+        ];
+        if (srcFileName) {
+          fixes.push({ id: "disable:" + srcFileName, causeRuleId: ruleId, kind: "disable_mod", modFileName: srcFileName, modName: srcLabel, style: "sub", labelKey: "fix_disable_mod", labelArgs: [srcLabel] });
+        } else {
+          fixes.push({ id: "open_mods:dep", causeRuleId: ruleId, kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
+        }
+        pushCause({
+          ruleId: ruleId,
+          titleKey: "r_mod_missing_t",
+          titleArgs: [srcLabel, "fabric-api"],
+          descKey: "r_mod_missing_d",
+          descArgs: [srcLabel, "fabric-api"],
+          fixes: fixes
+        });
+        return;
+      }
+
+      if (seenMissingDepInstallIds[depId]) return;
+      seenMissingDepInstallIds[depId] = true;
+      const ruleId = "mod_missing_dep:" + depId;
+      const fixes = [
+        {
+          id: "install_dep:" + depId,
+          causeRuleId: ruleId,
+          kind: "install_dependency",
+          depModId: depId,
+          projectId: depId === "fabric-api" ? FABRIC_API_MODRINTH_ID : "",
+          requesterFileName: srcFileName || "",
+          versionRange: depId === "fabric-api" ? "" : (versionRange || ""),
+          style: "primary",
+          labelKey: "fix_install_dep",
+          labelArgs: [depId]
+        }
+      ];
+      if (srcFileName) {
+        fixes.push({ id: "disable:" + srcFileName, causeRuleId: ruleId, kind: "disable_mod", modFileName: srcFileName, modName: srcLabel, style: "sub", labelKey: "fix_disable_mod", labelArgs: [srcLabel] });
+      } else {
+        fixes.push({ id: "open_mods:dep", causeRuleId: ruleId, kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
+      }
+      pushCause({
+        ruleId: ruleId,
+        titleKey: "r_mod_missing_t",
+        titleArgs: [srcLabel, depId],
+        descKey: "r_mod_missing_d",
+        descArgs: [srcLabel, depId],
+        fixes: fixes
+      });
+    }
     if (audit && Array.isArray(audit.issues)) {
       for (let i = 0; i < audit.issues.length; i++) {
         const iss = audit.issues[i];
@@ -1135,39 +1279,8 @@ export function register(api) {
           !SYSTEM_IDS[cleanId(issue.requiredModId)] &&
           !incompatibleFiles[issue.fileName] &&
           !incompatibleModIds[cleanId(issue.modId)]) {
-          const depId = cleanId(issue.requiredModId);
           const modLabel = issue.modName || issue.fileName;
-          const ruleId = "mod_missing_dep:" + issue.fileName + ":" + depId;
-          pushCause({
-            ruleId: ruleId,
-            titleKey: "r_mod_missing_t",
-            titleArgs: [modLabel, depId],
-            descKey: "r_mod_missing_d",
-            descArgs: [modLabel, depId],
-            fixes: [
-              {
-                id: "install_dep:" + depId,
-                causeRuleId: ruleId,
-                kind: "install_dependency",
-                depModId: depId,
-                requesterFileName: issue.fileName,
-                versionRange: issue.requiredVersionRange || "",
-                style: "primary",
-                labelKey: "fix_install_dep",
-                labelArgs: [depId]
-              },
-              {
-                id: "disable:" + issue.fileName,
-                causeRuleId: ruleId,
-                kind: "disable_mod",
-                modFileName: issue.fileName,
-                modName: modLabel,
-                style: "sub",
-                labelKey: "fix_disable_mod",
-                labelArgs: [modLabel]
-              }
-            ]
-          });
+          pushMissingDependencyCause(modLabel, issue.fileName, issue.modId || "", issue.requiredModId, issue.requiredVersionRange || "");
         } else if (issue.kind === "IncompatibleModConflict" && issue.requiredModId && !SYSTEM_IDS[cleanId(issue.requiredModId)]) {
           const conflictMod = matchMod(issue.requiredModId, enabledMods);
           const fixes = [
@@ -1396,37 +1509,8 @@ export function register(api) {
         const srcMod = matchMod(srcId, enabledMods);
         if (incompatibleModIds[srcId] || (srcMod && incompatibleFiles[srcMod.fileName])) continue;
 
-        const alreadyAdded = causes.some(c => c.ruleId.indexOf("mod_missing_dep:") === 0 && c.ruleId.endsWith(":" + depId));
-        if (!alreadyAdded) {
-          const logRuleId = "mod_missing_dep_log:" + depId;
-          const srcLabel = srcMod ? srcMod.name : (srcId || "mod");
-          const fixes = [
-            {
-              id: "install_dep:" + depId,
-              causeRuleId: logRuleId,
-              kind: "install_dependency",
-              depModId: depId,
-              requesterFileName: srcMod ? srcMod.fileName : "",
-              versionRange: "",
-              style: "primary",
-              labelKey: "fix_install_dep",
-              labelArgs: [depId]
-            }
-          ];
-          if (srcMod) {
-            fixes.push({ id: "disable:" + srcMod.fileName, causeRuleId: logRuleId, kind: "disable_mod", modFileName: srcMod.fileName, modName: srcMod.name, style: "sub", labelKey: "fix_disable_mod", labelArgs: [srcMod.name] });
-          } else {
-            fixes.push({ id: "open_mods:dep", causeRuleId: logRuleId, kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
-          }
-          pushCause({
-            ruleId: logRuleId,
-            titleKey: "r_mod_missing_t",
-            titleArgs: [srcLabel, depId],
-            descKey: "r_mod_missing_d",
-            descArgs: [srcLabel, depId],
-            fixes: fixes.slice(0, 2)
-          });
-        }
+        const srcLabel = srcMod ? srcMod.name : (srcId || "mod");
+        pushMissingDependencyCause(srcLabel, srcMod ? srcMod.fileName : "", srcMod ? srcMod.id : srcId, depId, "");
       }
     }
 
@@ -1742,11 +1826,14 @@ export function register(api) {
     setFixBusy(report, fix, true);
     try {
       const requesterFilePath = fix.requesterFileName ? api.fs.join(inst.path, "mods", fix.requesterFileName) : undefined;
+      const resolvedModId = isFabricApiSubmodule(depId) ? "fabric-api" : depId;
+      const resolvedProjectId = fix.projectId || (resolvedModId === "fabric-api" ? FABRIC_API_MODRINTH_ID : undefined);
       const compatible = await api.catalog.findCompatibleVersion({
-        modId: depId,
-        query: depId,
+        projectId: resolvedProjectId,
+        modId: resolvedModId,
+        query: resolvedModId,
         requesterFilePath: requesterFilePath,
-        versionRange: fix.versionRange || undefined,
+        versionRange: resolvedModId === "fabric-api" ? undefined : (fix.versionRange || undefined),
         gameVersion: inst.version,
         loader: inst.loaderType
       });

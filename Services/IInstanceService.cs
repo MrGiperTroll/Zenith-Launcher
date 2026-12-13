@@ -23,6 +23,7 @@ public interface IInstanceService
     void SetInstanceOrder(IReadOnlyList<string> orderedIds);
     System.IDisposable BeginExternalMutationScope();
     bool SyncFromDiskIfChanged();
+    void NotifyInstancesChanged();
 }
 
 

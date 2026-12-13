@@ -46,6 +46,12 @@ public partial class InstanceService : IInstanceService, IDisposable
     public event Action<InstanceModel>? InstanceCreated;
     public event Action<string>? InstanceDeleted;
 
+    public void NotifyInstancesChanged()
+    {
+        if (!_disposed)
+            InstancesChanged?.Invoke();
+    }
+
     public IReadOnlyList<InstanceModel> GetInstances() { lock (_lock) return _instances.ToList().AsReadOnly(); }
 
     public InstanceModel? GetSelectedInstance() { lock (_lock) return _instances.FirstOrDefault(i => i.Id == _selectedInstanceId); }

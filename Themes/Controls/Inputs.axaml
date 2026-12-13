@@ -269,8 +269,14 @@
             <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
             <Setter Property="FontSize" Value="12.5"/>
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="OffContent" Value=""/>
-            <Setter Property="OnContent" Value=""/>
+            <Setter Property="OffContent" Value="{x:Null}"/>
+            <Setter Property="OnContent" Value="{x:Null}"/>
+        </Style>
+        <Style Selector="ToggleSwitch /template/ Border#OuterBorder">
+            <Setter Property="Transitions" Value="{DynamicResource MotionBorderBgBorderTransitions}"/>
+        </Style>
+        <Style Selector="ToggleSwitch /template/ Border#SwitchKnobBounds">
+            <Setter Property="Transitions" Value="{DynamicResource MotionBorderBgBorderTransitions}"/>
         </Style>
 
         <!-- Unified ComboBox base (убирает дубли из каждого View) -->

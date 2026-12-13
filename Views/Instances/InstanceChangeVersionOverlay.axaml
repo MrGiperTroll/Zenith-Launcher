@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:ZenithLauncher.ViewModels"
              xmlns:anim="using:ZenithLauncher.UI.Animations"
+             xmlns:converters="using:ZenithLauncher.Converters"
              xmlns:l10n="using:ZenithLauncher.Extensions"
              x:Class="ZenithLauncher.Views.Instances.InstanceChangeVersionOverlay"
              x:DataType="vm:EditInstanceViewModel"
@@ -154,18 +155,74 @@
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    VerticalAlignment="Center"/>
-                        <ComboBox Grid.Column="1"
-                                  x:Name="LoaderVersionCombo"
-                                  Classes="darkCombo"
-                                  ItemsSource="{Binding AvailableChangeLoaderVersions}"
-                                  SelectedItem="{Binding SelectedChangeLoaderVersion, Mode=TwoWay}"
-                                  PlaceholderText="{Binding LoaderVersionPlaceholderText}"
-                                  IsEnabled="{Binding IsLoaderVersionPickerEnabled}"
-                                  HorizontalAlignment="Stretch"
-                                  Height="34"
-                                  MaxDropDownHeight="220"
-                                  FontFamily="{DynamicResource AppFontFamily}"
-                                  FontSize="12"/>
+                        <Button Grid.Column="1"
+                                x:Name="LoaderVersionDropdownBtn"
+                                Classes="filterDropdownBtn"
+                                IsEnabled="{Binding IsLoaderVersionPickerEnabled}"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                Height="34"
+                                Padding="10,0">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" VerticalAlignment="Center">
+                                <TextBlock Grid.Column="0"
+                                           x:Name="LoaderVersionDisplayText"
+                                           Text="{Binding SelectedChangeLoaderVersionDisplay}"
+                                           FontFamily="{DynamicResource AppFontFamily}"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                           TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center"/>
+                                <PathIcon Grid.Column="1"
+                                          Data="M7 10l5 5 5-5z"
+                                          Width="12" Height="12"
+                                          Foreground="{DynamicResource TextMutedBrush}"
+                                          VerticalAlignment="Center"/>
+                            </Grid>
+                            <Button.Flyout>
+                                <Flyout Placement="BottomEdgeAlignedLeft">
+                                    <Flyout.FlyoutPresenterTheme>
+                                        <ControlTheme TargetType="FlyoutPresenter" BasedOn="{StaticResource {x:Type FlyoutPresenter}}">
+                                            <Setter Property="Padding" Value="4"/>
+                                            <Setter Property="Background" Value="{DynamicResource CardBrush}"/>
+                                            <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}"/>
+                                            <Setter Property="BorderThickness" Value="1"/>
+                                            <Setter Property="CornerRadius" Value="10"/>
+                                            <Setter Property="MinWidth" Value="260"/>
+                                        </ControlTheme>
+                                    </Flyout.FlyoutPresenterTheme>
+                                    <ScrollViewer x:Name="LoaderVersionsScroll"
+                                                  MaxHeight="220"
+                                                  VerticalScrollBarVisibility="Auto"
+                                                  HorizontalScrollBarVisibility="Disabled"
+                                                  Loaded="OnSmoothScrollLoaded">
+                                        <ItemsControl x:Name="LoaderVersionsItemsControl"
+                                                      ItemsSource="{Binding AvailableChangeLoaderVersions}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="x:String">
+                                                    <Button Classes="flyoutOptionBtn"
+                                                            Tag="{Binding}"
+                                                            Padding="10,6"
+                                                            Click="OnLoaderVersionOptionClicked">
+                                                        <Classes.selected>
+                                                            <MultiBinding Converter="{x:Static converters:StringEqualityToBoolConverter.Instance}">
+                                                                <Binding Path="$parent[UserControl].((vm:EditInstanceViewModel)DataContext).SelectedChangeLoaderVersion"/>
+                                                                <Binding Path="."/>
+                                                            </MultiBinding>
+                                                        </Classes.selected>
+                                                        <TextBlock Text="{Binding}"
+                                                                   FontFamily="{DynamicResource AppFontFamily}"
+                                                                   FontSize="12"
+                                                                   FontWeight="SemiBold"
+                                                                   TextTrimming="CharacterEllipsis"/>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
                     </Grid>
                 </StackPanel>
 
@@ -196,8 +253,10 @@
                                        VerticalAlignment="Center"/>
                             <ToggleSwitch x:Name="SnapshotsToggle"
                                           IsChecked="{Binding VersionChangeShowSnapshots, Mode=TwoWay}"
-                                          OnContent=""
-                                          OffContent=""
+                                          OnContent="{x:Null}"
+                                          OffContent="{x:Null}"
+                                          MinWidth="0"
+                                          Padding="0"
                                           VerticalAlignment="Center"/>
                         </StackPanel>
                     </Grid>
@@ -254,8 +313,10 @@
                         <ToggleSwitch Grid.Column="1"
                                       x:Name="CreateAsNewToggle"
                                       IsChecked="{Binding CreateAsNewInstanceOnVersionChange, Mode=TwoWay}"
-                                      OnContent=""
-                                      OffContent=""
+                                      OnContent="{x:Null}"
+                                      OffContent="{x:Null}"
+                                      MinWidth="0"
+                                      Padding="0"
                                       HorizontalAlignment="Right"
                                       VerticalAlignment="Center"/>
                     </Grid>
@@ -292,8 +353,10 @@
                                 <ToggleSwitch Grid.Column="1"
                                               x:Name="MigrateModsToggle"
                                               IsChecked="{Binding MigrateModsOnVersionChange, Mode=TwoWay}"
-                                              OnContent=""
-                                              OffContent=""
+                                              OnContent="{x:Null}"
+                                              OffContent="{x:Null}"
+                                              MinWidth="0"
+                                              Padding="0"
                                               HorizontalAlignment="Right"
                                               VerticalAlignment="Center"/>
                             </Grid>
@@ -309,8 +372,10 @@
                                 <ToggleSwitch Grid.Column="1"
                                               x:Name="DisableIncompatibleToggle"
                                               IsChecked="{Binding DisableIncompatibleModsOnVersionChange, Mode=TwoWay}"
-                                              OnContent=""
-                                              OffContent=""
+                                              OnContent="{x:Null}"
+                                              OffContent="{x:Null}"
+                                              MinWidth="0"
+                                              Padding="0"
                                               HorizontalAlignment="Right"
                                               VerticalAlignment="Center"/>
                             </Grid>

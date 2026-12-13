@@ -125,14 +125,20 @@ public static class ModCompatibilityAuditService
             };
         }
 
-        // Index installed enabled mod IDs and aliases ("provides") for dependency validation
+        // Index installed enabled mod IDs and aliases ("provides" + Fabric/Quilt JiJ submodules) for dependency validation
         var installedVersions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var e in entries)
         {
             var ver = e.Metadata.Version ?? string.Empty;
             installedVersions.TryAdd(e.Metadata.ModId, ver);
             foreach (var alias in e.Metadata.Provides)
-                installedVersions.TryAdd(alias, ver);
+            {
+                var aliasVer = e.Metadata.ProvidedVersions.TryGetValue(alias, out var providedVer) &&
+                               !string.IsNullOrWhiteSpace(providedVer)
+                    ? providedVer
+                    : ver;
+                installedVersions.TryAdd(alias, aliasVer);
+            }
         }
 
         var issues = new List<ModCompatibilityIssue>();

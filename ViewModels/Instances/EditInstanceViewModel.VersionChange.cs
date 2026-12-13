@@ -99,6 +99,7 @@ public partial class EditInstanceViewModel
     [NotifyPropertyChangedFor(nameof(IsLoaderVersionPickerEnabled))]
     [NotifyPropertyChangedFor(nameof(LoaderVersionRowOpacity))]
     [NotifyPropertyChangedFor(nameof(LoaderVersionPlaceholderText))]
+    [NotifyPropertyChangedFor(nameof(SelectedChangeLoaderVersionDisplay))]
     [NotifyPropertyChangedFor(nameof(CanMigrateModsOnVersionChange))]
     [NotifyPropertyChangedFor(nameof(HasVersionChangeDiff))]
     [NotifyCanExecuteChangedFor(nameof(ApplyVersionChangeCommand))]
@@ -135,7 +136,13 @@ public partial class EditInstanceViewModel
         }
     }
 
+    public string SelectedChangeLoaderVersionDisplay =>
+        !string.IsNullOrWhiteSpace(SelectedChangeLoaderVersion)
+            ? SelectedChangeLoaderVersion
+            : LoaderVersionPlaceholderText;
+
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedChangeLoaderVersionDisplay))]
     [NotifyPropertyChangedFor(nameof(HasVersionChangeDiff))]
     [NotifyCanExecuteChangedFor(nameof(ApplyVersionChangeCommand))]
     private string _selectedChangeLoaderVersion = string.Empty;
@@ -143,6 +150,7 @@ public partial class EditInstanceViewModel
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsLoaderVersionPickerEnabled))]
     [NotifyPropertyChangedFor(nameof(LoaderVersionPlaceholderText))]
+    [NotifyPropertyChangedFor(nameof(SelectedChangeLoaderVersionDisplay))]
     [NotifyPropertyChangedFor(nameof(HasVersionChangeDiff))]
     [NotifyCanExecuteChangedFor(nameof(ApplyVersionChangeCommand))]
     private bool _isLoadingChangeLoaderVersions;
@@ -193,7 +201,7 @@ public partial class EditInstanceViewModel
     }
 
     [ObservableProperty]
-    private bool _disableIncompatibleModsOnVersionChange;
+    private bool _disableIncompatibleModsOnVersionChange = true;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasVersionChangeDiff))]
@@ -262,7 +270,7 @@ public partial class EditInstanceViewModel
             VersionChangeSearchText = string.Empty;
             VersionChangeShowSnapshots = false;
             MigrateModsOnVersionChange = false;
-            DisableIncompatibleModsOnVersionChange = false;
+            DisableIncompatibleModsOnVersionChange = true;
             CreateAsNewInstanceOnVersionChange = false;
             VersionChangeTotalModsCount = 0;
             VersionChangeIncompatibleModsCount = 0;
@@ -306,6 +314,7 @@ public partial class EditInstanceViewModel
         OnPropertyChanged(nameof(IsLoaderVersionPickerEnabled));
         OnPropertyChanged(nameof(LoaderVersionRowOpacity));
         OnPropertyChanged(nameof(LoaderVersionPlaceholderText));
+        OnPropertyChanged(nameof(SelectedChangeLoaderVersionDisplay));
         ApplyVersionChangeCommand.NotifyCanExecuteChanged();
 
         IsLoadingVersionChangeData = true;
@@ -366,6 +375,7 @@ public partial class EditInstanceViewModel
             IsLoadingChangeLoaderVersions = false;
             OnPropertyChanged(nameof(IsLoaderVersionPickerEnabled));
             OnPropertyChanged(nameof(LoaderVersionPlaceholderText));
+            OnPropertyChanged(nameof(SelectedChangeLoaderVersionDisplay));
             OnPropertyChanged(nameof(HasVersionChangeDiff));
             ApplyVersionChangeCommand.NotifyCanExecuteChanged();
             return;
@@ -433,6 +443,7 @@ public partial class EditInstanceViewModel
                 IsLoadingChangeLoaderVersions = false;
                 OnPropertyChanged(nameof(IsLoaderVersionPickerEnabled));
                 OnPropertyChanged(nameof(LoaderVersionPlaceholderText));
+                OnPropertyChanged(nameof(SelectedChangeLoaderVersionDisplay));
                 OnPropertyChanged(nameof(HasVersionChangeDiff));
                 ApplyVersionChangeCommand.NotifyCanExecuteChanged();
             }
@@ -521,6 +532,7 @@ public partial class EditInstanceViewModel
             {
                 LastCreatedVersionChangeInstance = result.TargetInstance;
                 _instanceService.SetSelectedInstance(result.TargetInstance.Id);
+                _host.SyncInstancesFromService();
                 _host.NavigateToEditInstance(result.TargetInstance, "Overview");
                 _host.ShowToast(FormatCreatedNewToast(result), "success");
                 LauncherLog.Info($"[VersionChange] Cloned '{Instance.Name}' -> '{result.TargetInstance.Name}' ({result.TargetInstance.DisplayVersion}), migratedMods={result.MigratedModsCount}, disabledMods={result.DisabledModsCount}");

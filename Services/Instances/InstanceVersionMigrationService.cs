@@ -143,6 +143,8 @@ public sealed class InstanceVersionMigrationService
     {
         var isVanilla = newLoader.Equals("Vanilla", StringComparison.OrdinalIgnoreCase);
         InstanceModel created;
+        int migratedCount;
+        int disabledCount;
 
         using (_instanceService.BeginExternalMutationScope())
         {
@@ -160,7 +162,7 @@ public sealed class InstanceVersionMigrationService
 
             _instanceService.SaveInstance(created);
 
-            var (migratedCount, disabledCount) = await RunModMigrationAndDisableAsync(
+            (migratedCount, disabledCount) = await RunModMigrationAndDisableAsync(
                 created,
                 newVersion,
                 newLoader,
@@ -170,9 +172,11 @@ public sealed class InstanceVersionMigrationService
                 beginSuppressWatcher: null,
                 endSuppressWatcher: null,
                 cancellationToken).ConfigureAwait(false);
-
-            return new InstanceVersionChangeResult(created, CreatedAsNew: true, migratedCount, disabledCount);
         }
+
+        // Notify subscribers AFTER exiting BeginExternalMutationScope so UI lists sync immediately.
+        _instanceService.NotifyInstancesChanged();
+        return new InstanceVersionChangeResult(created, CreatedAsNew: true, migratedCount, disabledCount);
     }
 
     private async Task<(int MigratedCount, int DisabledCount)> RunModMigrationAndDisableAsync(

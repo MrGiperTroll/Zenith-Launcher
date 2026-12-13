@@ -23,6 +23,7 @@ public sealed class ModDetailedMetadata
     public string? LoaderDependencyRange { get; init; }
     public IReadOnlyList<ModDependencyRequirement> Dependencies { get; init; } = Array.Empty<ModDependencyRequirement>();
     public IReadOnlyList<string> Provides { get; init; } = Array.Empty<string>();
+    public IReadOnlyDictionary<string, string> ProvidedVersions { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     public int? DeclaredJavaMajor { get; init; }
     public int? BytecodeJavaMajor { get; init; }
 }
@@ -64,11 +65,11 @@ public static class ModMetaReader
             int? bytecodeJava = TryReadJarClassJavaMajor(zip);
 
             var fabric = FindEntry(zip, "fabric.mod.json");
-            if (fabric != null && TryParseFabricModJson(fabric, bytecodeJava, out metadata))
+            if (fabric != null && TryParseFabricModJson(zip, fabric, bytecodeJava, out metadata))
                 return true;
 
             var quilt = FindEntry(zip, "quilt.mod.json");
-            if (quilt != null && TryParseQuiltModJson(quilt, bytecodeJava, out metadata))
+            if (quilt != null && TryParseQuiltModJson(zip, quilt, bytecodeJava, out metadata))
                 return true;
 
             var neoToml = FindEntry(zip, "META-INF/neoforge.mods.toml");
@@ -95,7 +96,7 @@ public static class ModMetaReader
         return false;
     }
 
-    private static bool TryParseFabricModJson(ZipArchiveEntry entry, int? bytecodeJava, out ModDetailedMetadata metadata)
+    private static bool TryParseFabricModJson(ZipArchive zip, ZipArchiveEntry entry, int? bytecodeJava, out ModDetailedMetadata metadata)
     {
         metadata = new ModDetailedMetadata();
         using var s = entry.Open();
@@ -112,6 +113,7 @@ public static class ModMetaReader
         var version = r.TryGetProperty("version", out var vEl) && vEl.ValueKind == JsonValueKind.String ? vEl.GetString() : null;
 
         var provides = new List<string>();
+        var providedVersions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (r.TryGetProperty("provides", out var provEl) && provEl.ValueKind == JsonValueKind.Array)
         {
             foreach (var p in provEl.EnumerateArray())
@@ -120,6 +122,9 @@ public static class ModMetaReader
                     provides.Add(p.GetString()!.Trim().ToLowerInvariant());
             }
         }
+
+        var declaredJarPaths = ReadFabricNestedJarPaths(r);
+        CollectNestedJarProvides(zip, modId, declaredJarPaths, provides, providedVersions);
 
         var mcRanges = new List<string>();
         var deps = new List<ModDependencyRequirement>();
@@ -166,6 +171,7 @@ public static class ModMetaReader
             LoaderDependencyRange = loaderRange,
             Dependencies = deps,
             Provides = provides,
+            ProvidedVersions = providedVersions,
             DeclaredJavaMajor = declaredJava,
             BytecodeJavaMajor = bytecodeJava
         };
@@ -185,7 +191,7 @@ public static class ModMetaReader
         }
     }
 
-    private static bool TryParseQuiltModJson(ZipArchiveEntry entry, int? bytecodeJava, out ModDetailedMetadata metadata)
+    private static bool TryParseQuiltModJson(ZipArchive zip, ZipArchiveEntry entry, int? bytecodeJava, out ModDetailedMetadata metadata)
     {
         metadata = new ModDetailedMetadata();
         using var s = entry.Open();
@@ -209,6 +215,7 @@ public static class ModMetaReader
         var version = ql.TryGetProperty("version", out var vEl) && vEl.ValueKind == JsonValueKind.String ? vEl.GetString() : null;
 
         var provides = new List<string>();
+        var providedVersions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (ql.TryGetProperty("provides", out var provArr) && provArr.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in provArr.EnumerateArray())
@@ -221,10 +228,17 @@ public static class ModMetaReader
                 {
                     var pid = pidEl.GetString()?.Trim().ToLowerInvariant();
                     if (!string.IsNullOrEmpty(pid))
+                    {
                         provides.Add(pid);
+                        if (item.TryGetProperty("version", out var pVerEl) && pVerEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(pVerEl.GetString()))
+                            providedVersions.TryAdd(pid, pVerEl.GetString()!.Trim());
+                    }
                 }
             }
         }
+
+        var declaredJarPaths = ReadQuiltNestedJarPaths(ql);
+        CollectNestedJarProvides(zip, modId, declaredJarPaths, provides, providedVersions);
 
         var mcRanges = new List<string>();
         var deps = new List<ModDependencyRequirement>();
@@ -263,6 +277,7 @@ public static class ModMetaReader
             LoaderDependencyRange = loaderRange,
             Dependencies = deps,
             Provides = provides,
+            ProvidedVersions = providedVersions,
             BytecodeJavaMajor = bytecodeJava
         };
         return true;
@@ -535,6 +550,167 @@ public static class ModMetaReader
         catch { /* ignore unreadable class entry */ }
 
         return null;
+    }
+
+    private static List<string> ReadFabricNestedJarPaths(JsonElement root)
+    {
+        var paths = new List<string>();
+        if (!root.TryGetProperty("jars", out var jarsEl) || jarsEl.ValueKind != JsonValueKind.Array)
+            return paths;
+
+        foreach (var item in jarsEl.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.Object &&
+                item.TryGetProperty("file", out var fileEl) &&
+                fileEl.ValueKind == JsonValueKind.String)
+            {
+                var f = fileEl.GetString()?.Trim().TrimStart('/');
+                if (!string.IsNullOrEmpty(f))
+                    paths.Add(f);
+            }
+        }
+        return paths;
+    }
+
+    private static List<string> ReadQuiltNestedJarPaths(JsonElement quiltLoader)
+    {
+        var paths = new List<string>();
+        if (!quiltLoader.TryGetProperty("jars", out var jarsEl) || jarsEl.ValueKind != JsonValueKind.Array)
+            return paths;
+
+        foreach (var item in jarsEl.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String)
+            {
+                var f = item.GetString()?.Trim().TrimStart('/');
+                if (!string.IsNullOrEmpty(f))
+                    paths.Add(f);
+            }
+        }
+        return paths;
+    }
+
+    private static void CollectNestedJarProvides(
+        ZipArchive zip,
+        string parentModId,
+        IReadOnlyList<string> declaredJarPaths,
+        List<string> provides,
+        Dictionary<string, string> providedVersions)
+    {
+        const int maxNestedJars = 256;
+        const long maxNestedJarBytes = 16L * 1024 * 1024;
+
+        var seenProvides = new HashSet<string>(provides, StringComparer.OrdinalIgnoreCase);
+        var nestedEntries = new List<ZipArchiveEntry>();
+        var seenEntryPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var rel in declaredJarPaths)
+        {
+            var normalized = rel.Replace('\\', '/');
+            var found = FindEntry(zip, normalized);
+            if (found != null && seenEntryPaths.Add(found.FullName))
+                nestedEntries.Add(found);
+        }
+
+        foreach (var entry in zip.Entries)
+        {
+            if (nestedEntries.Count >= maxNestedJars)
+                break;
+            if (entry.FullName.StartsWith("META-INF/jars/", StringComparison.OrdinalIgnoreCase) &&
+                entry.FullName.EndsWith(".jar", StringComparison.OrdinalIgnoreCase) &&
+                seenEntryPaths.Add(entry.FullName))
+            {
+                nestedEntries.Add(entry);
+            }
+        }
+
+        foreach (var jarEntry in nestedEntries.Take(maxNestedJars))
+        {
+            if (jarEntry.Length <= 0 || jarEntry.Length > maxNestedJarBytes)
+                continue;
+            try
+            {
+                using var rawStream = jarEntry.Open();
+                using var ms = new MemoryStream((int)Math.Min(jarEntry.Length, 256 * 1024));
+                rawStream.CopyTo(ms);
+                if (ms.Length > maxNestedJarBytes)
+                    continue;
+                ms.Position = 0;
+
+                using var nestedZip = new ZipArchive(ms, ZipArchiveMode.Read, leaveOpen: false);
+                ExtractNestedModIds(nestedZip, parentModId, provides, seenProvides, providedVersions);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or JsonException)
+            {
+                // Skip unreadable or non-mod nested jar entry safely.
+            }
+        }
+    }
+
+    private static void ExtractNestedModIds(
+        ZipArchive nestedZip,
+        string parentModId,
+        List<string> provides,
+        HashSet<string> seenProvides,
+        Dictionary<string, string> providedVersions)
+    {
+        void AddProvided(string? id, string? version)
+        {
+            if (string.IsNullOrWhiteSpace(id))
+                return;
+            var clean = id.Trim().ToLowerInvariant();
+            if (clean.Length == 0 || string.Equals(clean, parentModId, StringComparison.OrdinalIgnoreCase))
+                return;
+            if (seenProvides.Add(clean))
+                provides.Add(clean);
+            if (!string.IsNullOrWhiteSpace(version))
+                providedVersions.TryAdd(clean, version.Trim());
+        }
+
+        var fabric = FindEntry(nestedZip, "fabric.mod.json");
+        if (fabric != null)
+        {
+            using var s = fabric.Open();
+            using var doc = JsonDocument.Parse(s);
+            var r = doc.RootElement;
+            var nestedId = r.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
+            var nestedVer = r.TryGetProperty("version", out var vEl) && vEl.ValueKind == JsonValueKind.String ? vEl.GetString() : null;
+            AddProvided(nestedId, nestedVer);
+            if (r.TryGetProperty("provides", out var pEl) && pEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var p in pEl.EnumerateArray())
+                {
+                    if (p.ValueKind == JsonValueKind.String)
+                        AddProvided(p.GetString(), nestedVer);
+                }
+            }
+            return;
+        }
+
+        var quilt = FindEntry(nestedZip, "quilt.mod.json");
+        if (quilt != null)
+        {
+            using var s = quilt.Open();
+            using var doc = JsonDocument.Parse(s);
+            if (!doc.RootElement.TryGetProperty("quilt_loader", out var ql) || ql.ValueKind != JsonValueKind.Object)
+                return;
+            var nestedId = ql.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
+            var nestedVer = ql.TryGetProperty("version", out var vEl) && vEl.ValueKind == JsonValueKind.String ? vEl.GetString() : null;
+            AddProvided(nestedId, nestedVer);
+            if (ql.TryGetProperty("provides", out var pArr) && pArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in pArr.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.String)
+                        AddProvided(item.GetString(), nestedVer);
+                    else if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("id", out var pidEl) && pidEl.ValueKind == JsonValueKind.String)
+                    {
+                        var pVer = item.TryGetProperty("version", out var pvEl) && pvEl.ValueKind == JsonValueKind.String ? pvEl.GetString() : nestedVer;
+                        AddProvided(pidEl.GetString(), pVer);
+                    }
+                }
+            }
+        }
     }
 
     private static ZipArchiveEntry? FindEntry(ZipArchive zip, string name) =>

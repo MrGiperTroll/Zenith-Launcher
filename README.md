@@ -38,19 +38,13 @@
 
 ## Screenshots
 
-> _Fresh UI screenshots are being prepared in `docs/assets/`. Run the launcher locally or check the latest release to explore the interface._
-
-<!--
 <p align="center">
-  <img src="docs/assets/screenshot-profiles.png" alt="Profiles & Launch Bar"/>
+  <img src="docs/assets/screenshot-profiles.png" alt="Profiles &amp; Launch Bar"/>
 </p>
 
-| Unified Catalog | Profile Editor & 1-Click Updates |
-| :---: | :---: |
-| <img src="docs/assets/screenshot-catalog.png" alt="Unified Modrinth and CurseForge Catalog"/> | <img src="docs/assets/screenshot-instance.png" alt="Instance Editor and Updates"/> |
-| **Crash Doctor & Plugins** | **Live Themes & Appearance** |
-| <img src="docs/assets/screenshot-plugins.png" alt="Crash Doctor and Plugin System"/> | <img src="docs/assets/screenshot-themes.png" alt="Live Themes and Customization"/> |
--->
+| Unified Catalog | Crash Doctor &amp; Plugins | Live Themes &amp; Appearance |
+| :---: | :---: | :---: |
+| <img src="docs/assets/screenshot-catalog.png" alt="Unified Modrinth and CurseForge Catalog"/> | <img src="docs/assets/screenshot-plugins.png" alt="Crash Doctor and Plugin System"/> | <img src="docs/assets/screenshot-themes.png" alt="Live Themes and Customization"/> |
 
 ## Features
 

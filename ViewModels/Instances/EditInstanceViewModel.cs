@@ -22,6 +22,7 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
 {
     private readonly MainWindowViewModel _host;
     private readonly IInstanceService _instanceService;
+    private readonly ContentUpdateService _contentUpdateService;
     private readonly DispatcherTimer _logTimer;
     private readonly LauncherConfigData _globalConfig;
 
@@ -101,10 +102,10 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
         ResourcePackList.OpenProjectDetails = OnOpenProjectDetails;
         ShaderList.OpenProjectDetails = OnOpenProjectDetails;
 
-        var contentUpdateService = new ContentUpdateService();
-        ModList.ConfigureContentUpdates(instance, "mod", contentUpdateService, _host.ShowToast);
-        ResourcePackList.ConfigureContentUpdates(instance, "resourcepack", contentUpdateService, _host.ShowToast);
-        ShaderList.ConfigureContentUpdates(instance, "shader", contentUpdateService, _host.ShowToast);
+        _contentUpdateService = new ContentUpdateService();
+        ModList.ConfigureContentUpdates(instance, "mod", _contentUpdateService, _host.ShowToast);
+        ResourcePackList.ConfigureContentUpdates(instance, "resourcepack", _contentUpdateService, _host.ShowToast);
+        ShaderList.ConfigureContentUpdates(instance, "shader", _contentUpdateService, _host.ShowToast);
 
         _logTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2000) };
         _logTimer.Tick += OnLogTimerTick;

@@ -247,14 +247,10 @@
                     <Button Classes="updateAllBtn" Command="{Binding UpdateAllCommand}"
                             IsVisible="{Binding HasAvailableUpdates}"
                             VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <PathIcon Data="M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z"
-                                      Width="12" Height="12" VerticalAlignment="Center"/>
-                            <TextBlock Text="{Binding UpdateAllButtonText}"
-                                       FontSize="12" FontWeight="SemiBold"
-                                       FontFamily="{DynamicResource AppFontFamily}"
-                                       VerticalAlignment="Center"/>
-                        </StackPanel>
+                        <TextBlock Text="{Binding UpdateAllButtonText}"
+                                   FontSize="12" FontWeight="SemiBold"
+                                   FontFamily="{DynamicResource AppFontFamily}"
+                                   VerticalAlignment="Center"/>
                     </Button>
                     <Button Classes="primaryBtn" Command="{Binding PrimaryActionCommand}" CommandParameter="{Binding PrimaryActionCommandParameter}"
                             Content="{Binding PrimaryActionText}" FontSize="12" FontWeight="Bold" Height="32" Padding="14,0" VerticalAlignment="Center"

@@ -619,6 +619,7 @@ internal static class LocaleDe
         ["cb_delete_title"] = "Löschen",
         ["cb_delete_question"] = "Sind Sie sicher, dass Sie dieses Element löschen möchten?",
         ["cb_deleted"] = "{0} gelöscht",
+        ["cb_delete_choose_profile"] = "Die Installation ist nicht eindeutig. Lösche das gewünschte Profil unter „Profile“.",
         ["cb_delete_not_found"] = "{0} wurde auf dem Datenträger nicht gefunden.",
         ["cb_details"] = "Details",
         ["cb_about"] = "Über",

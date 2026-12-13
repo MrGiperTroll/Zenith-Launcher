@@ -27,6 +27,7 @@ public partial class ModpacksBrowserViewModel
     private CancellationTokenSource? _reinstallCts;
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _installCts = new();
     private int _installedFlagsGeneration;
+    private string? _pendingPackInstanceId;
 
     public string ReinstallConfirmButtonText => ReinstallCountdownSeconds > 0
         ? $"{L10n.T("mi_reinstall")} ({ReinstallCountdownSeconds})"
@@ -39,8 +40,11 @@ public partial class ModpacksBrowserViewModel
 
     partial void OnPendingDeleteChanged(ModrinthProjectItemViewModel? value)
     {
+        _pendingPackInstanceId = value != null && TargetInstance == null
+            ? ResolveSinglePack(value)?.Id : null;
         OnPropertyChanged(nameof(IsDeleteConfirmOpen));
         OnPropertyChanged(nameof(DeleteItemName));
+        OnPropertyChanged(nameof(DeleteConfirmText));
     }
 
     partial void OnIsDetailsInstallButtonHoveredChanged(bool value)
@@ -85,18 +89,11 @@ public partial class ModpacksBrowserViewModel
             }
 
             var instances = _instanceService.GetInstances();
-            var slug = SelectedProject.Slug?.ToLowerInvariant() ?? "";
-            var title = SelectedProject.Title.ToLowerInvariant();
-            var projectId = SelectedProject.ProjectId;
-
-            bool IsMatchingInstance(InstanceModel inst) =>
-                IsModpackInstanceMatch(inst, projectId, slug, title);
-
             if (SelectedVersionForDetails != null)
             {
                 var verNum = SelectedVersionForDetails.VersionNumber;
                 var verId = SelectedVersionForDetails.Id;
-                bool isVersionInstalled = instances.Any(i => IsMatchingInstance(i) &&
+                bool isVersionInstalled = instances.Any(i => IsModpackInstanceMatch(i, SelectedProject) &&
                     (!string.IsNullOrEmpty(i.ModpackVersion) &&
                      (string.Equals(i.ModpackVersion, verNum, StringComparison.OrdinalIgnoreCase) ||
                       string.Equals(i.ModpackVersion, verId, StringComparison.OrdinalIgnoreCase))));
@@ -127,40 +124,24 @@ public partial class ModpacksBrowserViewModel
         });
     }
 
-    private static string NormalizeModpackMatchKey(string? value)
-        => string.IsNullOrWhiteSpace(value)
-            ? ""
-            : value.Trim().ToLowerInvariant().Replace(" ", "-");
-
-    private static bool IsModpackInstanceMatch(InstanceModel inst, string projectId, string slug, string title)
+    private static bool IsModpackInstanceMatch(InstanceModel instance, ModrinthProjectItemViewModel project)
     {
-        if (!string.IsNullOrEmpty(inst.ModpackId))
-        {
-            if (!string.IsNullOrEmpty(projectId) &&
-                inst.ModpackId.Equals(projectId, StringComparison.OrdinalIgnoreCase))
-                return true;
+        if (project.ProjectType != "modpack" || string.IsNullOrWhiteSpace(project.ProjectId) ||
+            !string.Equals(instance.ModpackId, project.ProjectId, StringComparison.Ordinal))
+            return false;
 
-            if (!string.IsNullOrEmpty(slug) &&
-                inst.ModpackId.Equals(slug, StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
+        // Legacy profiles have no source. CurseForge IDs are numeric; an all-digit
+        // legacy ID alone cannot prove which catalog owns the installation.
+        return instance.ModpackSource is { } source
+            ? source == project.Source
+            : project.IsModrinth && !project.ProjectId.All(char.IsAsciiDigit);
+    }
 
-        if (!string.IsNullOrEmpty(title) &&
-            inst.Name.Equals(title, StringComparison.OrdinalIgnoreCase))
-            return true;
-
-        if (!string.IsNullOrEmpty(slug))
-        {
-            if (inst.Name.Equals(slug, StringComparison.OrdinalIgnoreCase))
-                return true;
-
-            var normName = NormalizeModpackMatchKey(inst.Name);
-            var normSlug = NormalizeModpackMatchKey(slug);
-            if (!string.IsNullOrEmpty(normSlug) && normName == normSlug)
-                return true;
-        }
-
-        return false;
+    private InstanceModel? ResolveSinglePack(ModrinthProjectItemViewModel project)
+    {
+        var matches = _instanceService.GetInstances()
+            .Where(i => IsModpackInstanceMatch(i, project)).Take(2).ToList();
+        return matches.Count == 1 ? matches[0] : null;
     }
 
     public void UpdateInstalledFlags()
@@ -215,16 +196,7 @@ public partial class ModpacksBrowserViewModel
                 if (flagGen != _installedFlagsGeneration || searchGen != _searchGeneration)
                     return;
 
-                var slug = p.Slug ?? "";
-                var title = p.Title ?? "";
-                var projectId = p.ProjectId ?? "";
-
-                var matching = instances.FirstOrDefault(i =>
-                        !string.IsNullOrEmpty(i.ModpackId) &&
-                        ((!string.IsNullOrEmpty(projectId) && i.ModpackId.Equals(projectId, StringComparison.OrdinalIgnoreCase)) ||
-                         (!string.IsNullOrEmpty(slug) && i.ModpackId.Equals(slug, StringComparison.OrdinalIgnoreCase))))
-                    ?? instances.FirstOrDefault(i => IsModpackInstanceMatch(i, projectId, slug, title));
-
+                var matching = instances.FirstOrDefault(i => IsModpackInstanceMatch(i, p));
                 updates.Add((p, matching != null, matching?.Version ?? "", matching?.ModpackVersion ?? ""));
             }
 
@@ -407,37 +379,29 @@ public partial class ModpacksBrowserViewModel
     {
         var project = PendingDelete;
         if (project == null) return;
+        var confirmedId = _pendingPackInstanceId;
         PendingDelete = null;
         if (TargetInstance != null)
         {
             await DeleteFromTargetInstanceAsync(project);
             return;
         }
-        await DeleteModpackAsync(project);
+        await DeleteModpackAsync(project, confirmedId);
     }
 
-    private async Task DeleteModpackAsync(ModrinthProjectItemViewModel project)
+    private async Task DeleteModpackAsync(ModrinthProjectItemViewModel project, string? confirmedId)
     {
         if (project == null) return;
         try
         {
-            var slug = project.Slug ?? "";
-            var title = project.Title ?? "";
-            var projectId = project.ProjectId ?? "";
-            var instances = _instanceService.GetInstances();
-            var matches = instances
-                .Where(i => IsModpackInstanceMatch(i, projectId, slug, title))
-                .ToList();
-
-            if (matches.Count == 0)
+            var instance = ResolveSinglePack(project);
+            if (instance == null || instance.Id != confirmedId)
             {
-                StatusText = string.Format(L10n.T("cb_delete_not_found"), project.Title);
+                StatusText = L10n.T("cb_delete_choose_profile");
                 return;
             }
 
-            foreach (var inst in matches)
-                await _instanceService.DeleteInstanceAsync(inst.Id);
-
+            await _instanceService.DeleteInstanceAsync(instance.Id);
             project.IsInstalled = false;
             StatusText = string.Format(L10n.T("cb_deleted"), project.Title);
             UpdateInstalledFlags();
@@ -446,7 +410,7 @@ public partial class ModpacksBrowserViewModel
         catch (Exception ex)
         {
             LauncherLog.Error($"Modpack delete failed for {project.Title}", ex);
-            StatusText = string.Format(L10n.T("mp_install_failed"), ex.Message);
+            StatusText = string.Format(L10n.T("cs_delete_error"), ex.Message);
         }
     }
 }

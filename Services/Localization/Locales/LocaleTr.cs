@@ -619,6 +619,7 @@ internal static class LocaleTr
         ["cb_delete_title"] = "Sil",
         ["cb_delete_question"] = "Bu öğeyi silmek istediğinizden emin misiniz?",
         ["cb_deleted"] = "{0} silindi",
+        ["cb_delete_choose_profile"] = "Kurulum kesin olarak belirlenemedi. İlgili profili Profiller bölümünden silin.",
         ["cb_delete_not_found"] = "{0} diskte bulunamadı.",
         ["cb_details"] = "Detaylar",
         ["cb_about"] = "Hakkında",

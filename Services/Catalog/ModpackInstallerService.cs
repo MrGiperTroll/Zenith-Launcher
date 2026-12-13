@@ -143,6 +143,7 @@ public static class ModpackInstallerService
         }
 
         inst.ModpackId = project.ProjectId;
+        inst.ModpackSource = project.Source;
         inst.ModpackVersion = !string.IsNullOrWhiteSpace(installedVersion)
             ? installedVersion
             : (root.TryGetProperty("versionId", out var vidProp) ? vidProp.GetString() ?? "" : "");
@@ -321,6 +322,7 @@ public static class ModpackInstallerService
         }
 
         inst.ModpackId = project.ProjectId;
+        inst.ModpackSource = project.Source;
         inst.ModpackVersion = !string.IsNullOrWhiteSpace(installedVersion)
             ? installedVersion
             : (manifest.TryGetProperty("version", out var vProp) ? vProp.GetString() ?? "" : "");

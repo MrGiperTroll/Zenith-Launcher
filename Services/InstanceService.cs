@@ -358,6 +358,7 @@ public partial class InstanceService : IInstanceService, IDisposable
                             newInst.Name = instName;
                             // A folder copy is not the catalog installation of the original.
                             newInst.ModpackId = "";
+                            newInst.ModpackSource = null;
                             newInst.ModpackVersion = "";
                         }
                         if (string.IsNullOrWhiteSpace(newInst.Name)) newInst.Name = instName;

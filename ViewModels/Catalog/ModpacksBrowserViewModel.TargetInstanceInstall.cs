@@ -392,7 +392,7 @@ public partial class ModpacksBrowserViewModel
         catch (Exception ex)
         {
             LauncherLog.Error($"Target instance delete failed for {project.Title}", ex);
-            StatusText = string.Format(L10n.T("mp_install_failed"), ex.Message);
+            StatusText = string.Format(L10n.T("cs_delete_error"), ex.Message);
         }
 
         return Task.CompletedTask;

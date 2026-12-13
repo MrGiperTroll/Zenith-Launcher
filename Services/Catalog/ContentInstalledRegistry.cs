@@ -41,7 +41,7 @@ public static class ContentInstalledRegistry
     {
         var path = GetRegistryPath(instancePath);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, JsonSerializer.Serialize(map, LauncherJsonContext.Default.DictionaryStringString));
+        AtomicFileWriter.WriteAllText(path, JsonSerializer.Serialize(map, LauncherJsonContext.Default.DictionaryStringString));
     }
 
     public static void MarkInstalled(string instancePath, string projectId, string fileName)
@@ -59,8 +59,7 @@ public static class ContentInstalledRegistry
         var fullPath = Path.Combine(targetFolder, savedFile);
         if (File.Exists(fullPath) || Directory.Exists(fullPath)) return true;
         if (File.Exists(fullPath + ".disabled") || Directory.Exists(fullPath + ".disabled")) return true;
-        map.Remove(projectId);
-        SaveMap(instancePath, map);
+        // A missing or temporarily inaccessible file is not a successful uninstall.
         return false;
     }
 
@@ -93,55 +92,29 @@ public static class ContentInstalledRegistry
             return states;
         }
 
-        HashSet<string> installedLower;
-        try
-        {
-            var files = Directory.GetFiles(targetFolder).Select(f => Path.GetFileName(f).ToLowerInvariant()).ToList();
-            var dirs = Directory.GetDirectories(targetFolder).Select(d => Path.GetFileName(d).ToLowerInvariant()).ToList();
-            installedLower = new HashSet<string>(files.Concat(dirs), StringComparer.OrdinalIgnoreCase);
-        }
-        catch (Exception ex)
-        {
-            LauncherLog.Error($"Failed to scan installed content in '{targetFolder}': {ex.Message}");
-            return states;
-        }
-
-        var installedMap = LoadMap(instancePath);
-        foreach (var p in items)
-        {
-            if (installedMap.TryGetValue(p.ProjectId, out var savedFile))
-            {
-                var fullPath = Path.Combine(targetFolder, savedFile);
-                if (File.Exists(fullPath) || Directory.Exists(fullPath) || File.Exists(fullPath + ".disabled"))
-                {
-                    states.Add((p, true));
-                    continue;
-                }
-                var savedLower = savedFile.ToLowerInvariant();
-                if (installedLower.Contains(savedLower) || installedLower.Contains(savedLower + ".disabled"))
-                {
-                    states.Add((p, true));
-                    continue;
-                }
-            }
-
-            var slugNorm = p.Slug?.ToLowerInvariant().Replace("-", "").Replace("_", "") ?? "";
-            bool isInstalled = false;
-            if (!string.IsNullOrWhiteSpace(slugNorm) && slugNorm.Length > 3)
-            {
-                isInstalled = installedLower.Any(f =>
-                {
-                    var baseName = Path.GetFileNameWithoutExtension(f).ToLowerInvariant();
-                    if (baseName.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase))
-                        baseName = Path.GetFileNameWithoutExtension(baseName);
-                    var fNorm = baseName.Replace("-", "").Replace("_", "");
-                    return fNorm == slugNorm || fNorm.StartsWith(slugNorm);
-                });
-            }
-            states.Add((p, isInstalled));
-        }
-
+        var map = LoadMap(instancePath);
+        foreach (var item in items)
+            states.Add((item, ResolveArtifact(map, targetFolder, contentType, selectedWorld, item) != null));
         return states;
+    }
+
+    private static string? ResolveArtifact(Dictionary<string, string> map, string folder, ContentType type,
+        string world, ModrinthProjectItemViewModel project)
+    {
+        if (type == ContentType.DataPack && (string.IsNullOrWhiteSpace(world) || world is "." or ".." ||
+            Path.GetFileName(world) != world)) return null;
+        var tracked = map.TryGetValue(project.ProjectId, out var saved);
+        var name = tracked ? saved : InstanceContentService.ExactFileName(project);
+        if (string.IsNullOrWhiteSpace(name) || name is "." or ".." || Path.GetFileName(name) != name)
+            return null;
+
+        if (map.Any(entry => !string.Equals(entry.Key, project.ProjectId, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(entry.Value, name, StringComparison.OrdinalIgnoreCase))) return null;
+        var path = Path.Combine(folder, name);
+        if (type == ContentType.World)
+            return tracked && Directory.Exists(path) ? path : null;
+        if (File.Exists(path)) return path;
+        return File.Exists(path + ".disabled") ? path + ".disabled" : null;
     }
 
     public static bool DeleteInstalledProject(
@@ -150,59 +123,17 @@ public static class ContentInstalledRegistry
         string selectedWorld,
         ModrinthProjectItemViewModel project)
     {
-        var targetFolder = contentType.InstallFolder(instancePath, selectedWorld);
-        var deleted = false;
-
+        var folder = contentType.InstallFolder(instancePath, selectedWorld);
         var map = LoadMap(instancePath);
-        if (map.TryGetValue(project.ProjectId, out var savedFile))
-        {
-            DeleteResolved(Path.Combine(targetFolder, savedFile), ref deleted);
-            map.Remove(project.ProjectId);
-            SaveMap(instancePath, map);
-        }
+        var path = ResolveArtifact(map, folder, contentType, selectedWorld, project);
+        if (path == null) return false;
 
-        if (!deleted)
-        {
-            var slugNorm = project.Slug?.ToLowerInvariant().Replace("-", "").Replace("_", "") ?? "";
-            if (Directory.Exists(targetFolder) && !string.IsNullOrWhiteSpace(slugNorm) && slugNorm.Length > 3)
-            {
-                foreach (var f in Directory.GetFiles(targetFolder))
-                {
-                    var baseName = Path.GetFileNameWithoutExtension(f).ToLowerInvariant();
-                    if (baseName.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase))
-                        baseName = Path.GetFileNameWithoutExtension(baseName);
-                    var fNorm = baseName.Replace("-", "").Replace("_", "");
-                    if (fNorm == slugNorm || fNorm.StartsWith(slugNorm))
-                    {
-                        CatalogDownloadHelper.SafeDeleteFile(f);
-                        deleted = true;
-                    }
-                }
-                foreach (var d in Directory.GetDirectories(targetFolder))
-                {
-                    var baseName = Path.GetFileName(d).ToLowerInvariant();
-                    if (baseName.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase))
-                        baseName = baseName[..^".disabled".Length];
-                    var dNorm = baseName.Replace("-", "").Replace("_", "");
-                    if (dNorm == slugNorm || dNorm.StartsWith(slugNorm))
-                    {
-                        CatalogDownloadHelper.SafeDeleteDir(d);
-                        deleted = true;
-                    }
-                }
-            }
-        }
-
-        return deleted;
-    }
-
-    private static bool DeleteResolved(string path, ref bool deleted)
-    {
-        if (File.Exists(path)) { CatalogDownloadHelper.SafeDeleteFile(path); deleted = true; return true; }
-        if (Directory.Exists(path)) { CatalogDownloadHelper.SafeDeleteDir(path); deleted = true; return true; }
-        var disabled = path + ".disabled";
-        if (File.Exists(disabled)) { CatalogDownloadHelper.SafeDeleteFile(disabled); deleted = true; return true; }
-        if (Directory.Exists(disabled)) { CatalogDownloadHelper.SafeDeleteDir(disabled); deleted = true; return true; }
-        return false;
+        // File-system errors propagate to the command. Never forget a failed deletion.
+        if (contentType == ContentType.World)
+            Directory.Delete(path, recursive: true);
+        else
+            File.Delete(path);
+        if (map.Remove(project.ProjectId)) SaveMap(instancePath, map);
+        return true;
     }
 }

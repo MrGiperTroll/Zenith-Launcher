@@ -686,6 +686,7 @@ internal static class LocaleEn
         ["cb_delete_title"] = "Delete",
         ["cb_delete_question"] = "Are you sure you want to delete this item?",
         ["cb_deleted"] = "{0} deleted",
+        ["cb_delete_choose_profile"] = "Cannot identify a single installation. Delete the intended profile from Profiles.",
         ["cb_delete_not_found"] = "{0} was not found on disk.",
         ["cb_details"] = "Details",
         ["cb_about"] = "About",

@@ -77,6 +77,9 @@ public partial class InstanceModel : ObservableObject
     private string _modpackId = "";
     public string ModpackId { get => _modpackId; set => SetProperty(ref _modpackId, value); }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ContentSource? ModpackSource { get; set; }
+
     private string _modpackVersion = "";
     public string ModpackVersion { get => _modpackVersion; set => SetProperty(ref _modpackVersion, value); }
 

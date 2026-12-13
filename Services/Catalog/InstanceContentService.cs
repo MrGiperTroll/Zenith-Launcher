@@ -295,6 +295,18 @@ public static class InstanceContentService
         return Path.Combine(instance.Path, subDir);
     }
 
+    // Without a tracked filename accept only the exact artifact, never a prefix or a directory.
+    internal static string? ExactFileName(ModrinthProjectItemViewModel project)
+    {
+        if (string.IsNullOrWhiteSpace(project.Slug)) return null;
+        return project.ProjectType switch
+        {
+            "mod" => project.Slug + ".jar",
+            "resourcepack" or "shader" or "datapack" => project.Slug + ".zip",
+            _ => null
+        };
+    }
+
     public static List<string> FindMatchingProjectFiles(
         string folder,
         ModrinthProjectItemViewModel project,
@@ -304,43 +316,17 @@ public static class InstanceContentService
         var matches = new List<string>();
         if (!Directory.Exists(folder) || project == null) return matches;
 
-        var slug = project.Slug?.ToLowerInvariant() ?? "";
-        var title = project.Title?.ToLowerInvariant() ?? "";
-        var titleCompact = title.Replace(" ", "").Replace("-", "");
-        var titleDashed = title.Replace(" ", "-");
-        var id = project.ProjectId?.ToLowerInvariant() ?? "";
-
         var knownNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (sessionTrackedNames != null)
+        if (sessionTrackedNames != null) knownNames.UnionWith(sessionTrackedNames);
+        if (modalVersionFileNames != null) knownNames.UnionWith(modalVersionFileNames);
+        var exactName = knownNames.Count == 0 ? ExactFileName(project) : null;
+        foreach (var file in Directory.EnumerateFiles(folder))
         {
-            foreach (var t in sessionTrackedNames)
-                knownNames.Add(t);
-        }
-        if (modalVersionFileNames != null)
-        {
-            foreach (var name in modalVersionFileNames)
-            {
-                if (!string.IsNullOrWhiteSpace(name))
-                    knownNames.Add(name);
-            }
-        }
-
-        foreach (var file in Directory.GetFiles(folder))
-        {
-            var rawName = Path.GetFileName(file);
-            var baseName = rawName.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase)
-                ? rawName[..^".disabled".Length]
-                : rawName;
-            var fn = baseName.ToLowerInvariant();
-            var fnCompact = fn.Replace("-", "").Replace("_", "").Replace(" ", "");
-
-            bool matched = knownNames.Contains(rawName) || knownNames.Contains(baseName)
-                || (!string.IsNullOrEmpty(slug) && fn.Contains(slug))
-                || (!string.IsNullOrEmpty(id) && fn.Contains(id))
-                || (!string.IsNullOrEmpty(titleDashed) && fn.Contains(titleDashed))
-                || (titleCompact.Length >= 4 && fnCompact.Contains(titleCompact));
-
-            if (matched)
+            var raw = Path.GetFileName(file);
+            var name = raw.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase)
+                ? raw[..^".disabled".Length] : raw;
+            if (knownNames.Contains(raw) || knownNames.Contains(name) ||
+                string.Equals(name, exactName, StringComparison.OrdinalIgnoreCase))
                 matches.Add(file);
         }
 

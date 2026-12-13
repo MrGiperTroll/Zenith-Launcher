@@ -642,6 +642,7 @@ internal static class LocaleUk
         ["cb_delete_title"] = "Видалити",
         ["cb_delete_question"] = "Ви впевнені, що хочете видалити цей елемент?",
         ["cb_deleted"] = "{0} видалено",
+        ["cb_delete_choose_profile"] = "Не вдалося однозначно визначити встановлення. Видаліть потрібний профіль у розділі «Профілі».",
         ["cb_delete_not_found"] = "{0} не знайдено на диску.",
         ["cb_details"] = "Деталі",
         ["cb_about"] = "Опис",

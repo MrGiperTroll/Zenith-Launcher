@@ -619,6 +619,7 @@ internal static class LocaleFr
         ["cb_delete_title"] = "Supprimer",
         ["cb_delete_question"] = "Êtes-vous sûr de vouloir supprimer cet élément ?",
         ["cb_deleted"] = "{0} supprimé",
+        ["cb_delete_choose_profile"] = "Installation non identifiée avec certitude. Supprimez le profil souhaité dans « Profils ».",
         ["cb_delete_not_found"] = "{0} introuvable sur le disque.",
         ["cb_details"] = "Détails",
         ["cb_about"] = "À propos",

@@ -537,10 +537,10 @@ public partial class ModpacksBrowserViewModel
 
         await Task.Run(() =>
         {
-            foreach (var file in InstanceContentService.FindMatchingProjectFiles(targetFolder, project, tracked, modalVersionNames))
-            {
-                try { File.Delete(file); } catch { }
-            }
+            var matches = InstanceContentService.FindMatchingProjectFiles(targetFolder, project, tracked, modalVersionNames);
+            if (matches.Count == 0)
+                throw new FileNotFoundException(string.Format(L10n.T("cb_delete_not_found"), project.Title));
+            foreach (var file in matches) File.Delete(file);
         });
         UntrackInstalledFolder(targetFolder, project.ProjectId);
 

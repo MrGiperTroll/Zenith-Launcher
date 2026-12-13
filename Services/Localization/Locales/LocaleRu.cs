@@ -682,6 +682,7 @@ internal static class LocaleRu
         ["cb_delete_title"] = "Удалить",
         ["cb_delete_question"] = "Вы уверены, что хотите удалить этот элемент?",
         ["cb_deleted"] = "{0} удалён",
+        ["cb_delete_choose_profile"] = "Не удалось однозначно определить установку. Удалите нужный профиль в разделе «Профили».",
         ["cb_delete_not_found"] = "{0} не найден на диске.",
         ["cb_details"] = "Детали",
         ["cb_about"] = "Описание",

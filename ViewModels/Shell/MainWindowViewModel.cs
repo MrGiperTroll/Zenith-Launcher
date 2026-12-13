@@ -550,6 +550,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         target.IconPath = source.IconPath;
         target.Group = source.Group;
         target.ModpackId = source.ModpackId;
+        target.ModpackSource = source.ModpackSource;
         target.ModpackVersion = source.ModpackVersion;
         target.GameWidth = source.GameWidth;
         target.GameHeight = source.GameHeight;

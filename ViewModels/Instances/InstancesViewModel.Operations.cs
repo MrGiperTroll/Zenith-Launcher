@@ -378,7 +378,7 @@ public partial class InstancesViewModel
                 catch (Exception ex)
                 {
                     LauncherLog.Error($"Export to {format} failed for {instance.Name}", ex);
-                    OnStatusChanged?.Invoke($"Export to {format} failed.");
+                    OnStatusChanged?.Invoke(string.Format(L10n.T("inst_export_failed"), format, ex.Message));
                 }
             }
         }
@@ -391,7 +391,7 @@ public partial class InstancesViewModel
         if (inst == null) return;
         IsDeleteConfirmOpen = false;
         PendingDeleteInstance = null;
-        OnStatusChanged?.Invoke($"Deleting {inst.Name}...");
+        OnStatusChanged?.Invoke(string.Format(L10n.T("inst_deleting"), inst.Name));
 
         try
         {

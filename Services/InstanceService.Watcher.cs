@@ -225,7 +225,8 @@ public partial class InstanceService
                 {
                     renamed.Name = e.Name;
                 }
-                SaveInstances();
+                try { SaveInstance(renamed); }
+                catch (Exception ex) { LauncherLog.Error("Failed to persist external profile rename", ex); }
                 changed = true;
             }
         }

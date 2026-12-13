@@ -1,11 +1,9 @@
 ﻿using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using System.Threading;
 using System.Threading.Tasks;
 using ZenithLauncher.Models;
 
@@ -26,7 +24,6 @@ public partial class InstanceService : IInstanceService, IDisposable
     private List<InstanceModel> _instances = new();
     private string? _selectedInstanceId;
     private readonly object _lock = new();
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _instanceWriteLocks = new(StringComparer.OrdinalIgnoreCase);
 
     public InstanceService()
     {
@@ -163,84 +160,81 @@ public partial class InstanceService : IInstanceService, IDisposable
         lock (_lock)
         {
             var inst = _instances.FirstOrDefault(i => i.Id == instanceId);
-            if (inst == null) return;
+            if (inst == null) throw new InvalidOperationException(string.Format(L10n.T("cb_delete_not_found"), instanceId));
 
             using var mutation = BeginExternalMutationScope();
+            // Move out of discovery first. A failed index commit can still restore the entire folder.
+            string? staged = null;
             if (OwnsDirectory(inst))
-                Directory.Delete(DirectoryKey(inst.Path), recursive: true);
+            {
+                staged = Path.Combine(Path.GetDirectoryName(_instancesFilePath)!, $".deleting-{Guid.NewGuid():N}");
+                Directory.Move(DirectoryKey(inst.Path), staged);
+            }
 
-            _instances.Remove(inst);
+            var index = _instances.IndexOf(inst);
+            var previousSelection = _selectedInstanceId;
+            _instances.RemoveAt(index);
             if (_selectedInstanceId == instanceId)
                 _selectedInstanceId = _instances.FirstOrDefault()?.Id;
-            SaveInstances();
+            bool committed = false;
+            try
+            {
+                SaveInstances(requireSuccess: true);
+                committed = true;
+                if (staged != null) Directory.Delete(staged, recursive: true);
+            }
+            catch (Exception failure)
+            {
+                _instances.Insert(index, inst);
+                _selectedInstanceId = previousSelection;
+                try
+                {
+                    if (staged != null && Directory.Exists(staged)) Directory.Move(staged, inst.Path);
+                    if (committed) SaveInstances(requireSuccess: true);
+                }
+                catch (Exception rollback)
+                {
+                    LauncherLog.Error($"Profile rollback failed; check '{staged}'", rollback);
+                    throw new AggregateException(failure, rollback);
+                }
+                throw;
+            }
         }
         InstanceDeleted?.Invoke(instanceId);
     }
 
     public Task DeleteInstanceAsync(string instanceId) => Task.Run(() => DeleteInstance(instanceId));
 
-    private SemaphoreSlim GetInstanceWriteGate(InstanceModel instance)
-    {
-        var lockKey = !string.IsNullOrWhiteSpace(instance.Id)
-            ? instance.Id
-            : (!string.IsNullOrWhiteSpace(instance.Path) ? Path.GetFullPath(instance.Path) : "default");
-        return _instanceWriteLocks.GetOrAdd(lockKey, _ => new SemaphoreSlim(1, 1));
-    }
-
     public void SaveInstance(InstanceModel instance)
     {
-        if (instance == null) return;
-
-        var writeGate = GetInstanceWriteGate(instance);
-        writeGate.Wait();
-        try
+        lock (_lock)
         {
-            if (!string.IsNullOrEmpty(instance.Path) && Directory.Exists(instance.Path))
+            // A watcher reload may have replaced the object still held by the editor.
+            // Explicit saves win by ID, but cannot resurrect or relocate a profile.
+            var index = _instances.FindIndex(i => string.Equals(i.Id, instance.Id, StringComparison.OrdinalIgnoreCase));
+            if (index < 0) return;
+            var current = _instances[index];
+            if (!string.Equals(DirectoryKey(current.Path), DirectoryKey(instance.Path), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(L10n.T("rename_error"));
+
+            var json = JsonSerializer.Serialize(instance, LauncherJsonContext.Default.InstanceModel);
+            var snapshot = JsonSerializer.Deserialize(json, LauncherJsonContext.Default.InstanceModel)!;
+            _instances[index] = snapshot;
+            try { SaveInstances(requireSuccess: true); }
+            catch
             {
-                var jsonPath = Path.Combine(instance.Path, "instance.json");
-                var json = JsonSerializer.Serialize(instance, LauncherJsonContext.Default.InstanceModel);
-                AtomicFileWriter.WriteAllText(jsonPath, json);
+                _instances[index] = current;
+                throw;
             }
-        }
-        catch (Exception ex)
-        {
-            LauncherLog.Error($"Failed to save instance.json for '{instance.Name}'", ex);
-        }
-        finally
-        {
-            writeGate.Release();
-        }
+            _instances[index] = instance;
 
-        lock (_lock) { SaveInstances(); }
+            // The index is authoritative. Only dedicated folders have a discovery mirror.
+            if (OwnsDirectory(snapshot))
+                AtomicFileWriter.WriteAllText(Path.Combine(snapshot.Path, "instance.json"), json);
+        }
     }
 
-    public async Task SaveInstanceAsync(InstanceModel instance)
-    {
-        if (instance == null) return;
-
-        var writeGate = GetInstanceWriteGate(instance);
-
-        await writeGate.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            if (!string.IsNullOrEmpty(instance.Path) && Directory.Exists(instance.Path))
-            {
-                var jsonPath = Path.Combine(instance.Path, "instance.json");
-                var json = JsonSerializer.Serialize(instance, LauncherJsonContext.Default.InstanceModel);
-                await AtomicFileWriter.WriteAllTextAsync(jsonPath, json).ConfigureAwait(false);
-            }
-        }
-        catch (Exception ex)
-        {
-            LauncherLog.Error($"Failed to save instance.json for '{instance.Name}'", ex);
-        }
-        finally
-        {
-            writeGate.Release();
-        }
-
-        lock (_lock) { SaveInstances(); }
-    }
+    public Task SaveInstanceAsync(InstanceModel instance) => Task.Run(() => SaveInstance(instance));
 
     public static DirectoryMode GetSelectedDirectoryMode()
     {
@@ -304,7 +298,7 @@ public partial class InstanceService : IInstanceService, IDisposable
                 catch (Exception ex)
                 {
                     LauncherLog.Error("Failed to load instances.json", ex);
-                    _instances = new();
+                    return; // Never overwrite an unreadable index with discovered folders.
                 }
             }
 
@@ -394,7 +388,7 @@ public partial class InstanceService : IInstanceService, IDisposable
         }
     }
 
-    private void SaveInstances()
+    private void SaveInstances(bool requireSuccess = false)
     {
         try
         {
@@ -418,6 +412,7 @@ public partial class InstanceService : IInstanceService, IDisposable
         catch (Exception ex)
         {
             LauncherLog.Error("Failed to save instances.json", ex);
+            if (requireSuccess) throw;
         }
     }
 
@@ -439,7 +434,13 @@ public partial class InstanceService : IInstanceService, IDisposable
         }
 
         bool canMove;
-        lock (_lock) canMove = OwnsDirectory(instance);
+        lock (_lock)
+        {
+            var current = _instances.FirstOrDefault(i => i.Id == instance.Id);
+            if (current == null || !string.Equals(DirectoryKey(current.Path), DirectoryKey(instance.Path), StringComparison.OrdinalIgnoreCase))
+                return (false, L10n.T("rename_error"));
+            canMove = OwnsDirectory(current);
+        }
         if (canMove)
         {
             var parentDir = Path.GetDirectoryName(instance.Path);
@@ -456,7 +457,14 @@ public partial class InstanceService : IInstanceService, IDisposable
                 BeginSuppressWatcher();
                 try
                 {
-                    Directory.Move(instance.Path, newFolderPath);
+                    lock (_lock)
+                    {
+                        var current = _instances.FirstOrDefault(i => i.Id == instance.Id);
+                        if (current == null || !OwnsDirectory(current) || current.Path != instance.Path)
+                            return (false, L10n.T("rename_error"));
+                        Directory.Move(current.Path, newFolderPath);
+                        current.Path = newFolderPath;
+                    }
                 }
                 catch (Exception ex)
                 {

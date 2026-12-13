@@ -23,7 +23,7 @@ Compact architectural index for `ZenithLauncher` (C# / .NET 10 / Avalonia 12 / `
 All user state lives under `%AppData%\.zenith` (overridable via `ZenithPaths.AppDataDirOverride` or `ZENITH_APPDATA_DIR`):
 
 - `launcher_config.json` — `LauncherConfigData` (RAM, Java slots, theme/accent, particles, motion, language, scale, hardware acceleration).
-- `instances.json` + `instances/<name>/` (or `families/`, `shared_game/`) — profiles keyed by ID in `InstanceService`; only exclusive `instances/` folders are removed. Discovered copies receive independent IDs and paths.
+- `instances.json` + `instances/<name>/` (or `families/`, `shared_game/`) — authoritative index by ID in `InstanceService`; explicit saves supersede reloaded metadata at the same path. Only exclusive folders get `instance.json` discovery mirrors or physical deletion. Deletion moves owned folders out of discovery, commits the index, then removes staged data; failures trigger rollback before any success event. `InstanceExportService` replaces archives only after closing a complete sibling ZIP. Discovered copies receive independent IDs and paths.
 - `accounts.json` — DPAPI-protected accounts (`AccountService`, `MicrosoftAuthService`, `ElyAuthService`).
 - `plugins/` + `plugins_state.json` — user `.js` and `.dll` plugins, per-plugin `<id>/config.json`, and synced `PLUGINS_AI_GUIDE.md`.
 - `servers/` — managed dedicated servers (`ServerCreatorService`); world import stages a replacement, retains a sibling `.backup-<id>` and restores it on failed promotion.

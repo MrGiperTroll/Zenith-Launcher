@@ -26,28 +26,50 @@ public static class InstanceExportService
     {
         await Task.Run(() =>
         {
-            if (File.Exists(targetZipPath))
-                File.Delete(targetZipPath);
-
-            using var archive = ZipFile.Open(targetZipPath, ZipArchiveMode.Create);
-
-            switch (format.ToLowerInvariant())
+            var target = Path.GetFullPath(targetZipPath);
+            var temp = Path.Combine(Path.GetDirectoryName(target)!, $".export-{Guid.NewGuid():N}.tmp");
+            foreach (var folder in RelevantFolders)
             {
-                case "curseforge":
-                    ExportCurseForge(archive, instance);
-                    break;
-                case "modrinth":
-                    ExportModrinth(archive, instance);
-                    break;
-                case "prism":
-                case "multimc":
-                    ExportPrism(archive, instance);
-                    break;
-                default:
-                    ExportGeneric(archive, instance);
-                    break;
+                var source = Path.GetFullPath(Path.Combine(instance.Path, folder)) + Path.DirectorySeparatorChar;
+                if (target.StartsWith(source, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException(L10n.T("inst_export_inside"));
+            }
+            foreach (var file in RelevantFiles)
+                if (string.Equals(target, Path.GetFullPath(Path.Combine(instance.Path, file)), StringComparison.OrdinalIgnoreCase))
+                    throw new IOException(L10n.T("inst_export_inside"));
+
+            try
+            {
+                using (var archive = ZipFile.Open(temp, ZipArchiveMode.Create))
+                    WriteArchive(archive, instance, format);
+                File.Move(temp, target, overwrite: true);
+            }
+            finally
+            {
+                try { File.Delete(temp); }
+                catch (Exception ex) { LauncherLog.Warn($"Export cleanup failed: {ex.Message}"); }
             }
         });
+    }
+
+    private static void WriteArchive(ZipArchive archive, InstanceModel instance, string format)
+    {
+        switch (format.ToLowerInvariant())
+        {
+            case "curseforge":
+                ExportCurseForge(archive, instance);
+                break;
+            case "modrinth":
+                ExportModrinth(archive, instance);
+                break;
+            case "prism":
+            case "multimc":
+                ExportPrism(archive, instance);
+                break;
+            default:
+                ExportGeneric(archive, instance);
+                break;
+        }
     }
 
     private static void ExportCurseForge(ZipArchive archive, InstanceModel instance)
@@ -223,35 +245,21 @@ public static class InstanceExportService
 
     private static void CopyFoldersToZip(ZipArchive archive, string instancePath, string prefix)
     {
-        if (!Directory.Exists(instancePath)) return;
-
-        foreach (var folder in RelevantFolders)
+        // Enumeration surfaces access errors instead of treating inaccessible files as absent.
+        foreach (var path in Directory.EnumerateFileSystemEntries(instancePath))
         {
-            var dir = Path.Combine(instancePath, folder);
-            if (!Directory.Exists(dir)) continue;
-
-            var targetFolderPrefix = string.IsNullOrEmpty(prefix) ? folder : $"{prefix}/{folder}";
-            AddDirectoryToZip(archive, dir, targetFolderPrefix);
-        }
-
-        foreach (var file in RelevantFiles)
-        {
-            var filePath = Path.Combine(instancePath, file);
-            if (!File.Exists(filePath)) continue;
-
-            var targetFile = string.IsNullOrEmpty(prefix) ? file : $"{prefix}/{file}";
-            try
-            {
-                archive.CreateEntryFromFile(filePath, targetFile);
-            }
-            catch { }
+            var name = Path.GetFileName(path);
+            var entry = string.IsNullOrEmpty(prefix) ? name : $"{prefix}/{name}";
+            if (Array.Exists(RelevantFolders, folder => folder.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                AddDirectoryToZip(archive, path, entry);
+            else if (Array.Exists(RelevantFiles, file => file.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                archive.CreateEntryFromFile(path, entry);
         }
     }
 
     private static void AddDirectoryToZip(ZipArchive archive, string sourceDir, string entryPrefix)
     {
         var dirInfo = new DirectoryInfo(sourceDir);
-        if (!dirInfo.Exists) return;
 
         foreach (var file in dirInfo.GetFiles("*", SearchOption.AllDirectories))
         {
@@ -259,11 +267,7 @@ public static class InstanceExportService
 
             var rel = Path.GetRelativePath(sourceDir, file.FullName).Replace('\\', '/');
             var entryName = $"{entryPrefix}/{rel}";
-            try
-            {
-                archive.CreateEntryFromFile(file.FullName, entryName);
-            }
-            catch { }
+            archive.CreateEntryFromFile(file.FullName, entryName);
         }
     }
 }

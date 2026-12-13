@@ -155,17 +155,55 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
             : Path.Combine(instance.Path, "saves", world, "datapacks");
 
     internal async Task InstallAsync(CatalogHit project, InstanceModel instance, string fallback,
-        string? world, AddVersionOption? version, Func<string>? apiKey, Action<string> status)
+        string? world, AddVersionOption? version, Func<string>? apiKey, Action<string> status,
+        CancellationToken ct = default,
+        Func<ModrinthDependency, CancellationToken, Task<ModrinthVersionDownload?>>? resolveModOverride = null,
+        Func<ModrinthVersionDownload, string, CancellationToken, Task<bool>>? downloadModOverride = null)
     {
         var targetFolder = Folder(instance, project, fallback, world);
+        var resolvedType = CatalogProjectLookup.ResolveTargetContentType(
+            string.IsNullOrWhiteSpace(project.ProjectType) ? fallback : project.ProjectType);
+
+        if (world == null && resolvedType == ContentType.Mod)
+        {
+            ModrinthVersionDownload? selectedDownload = null;
+            if (version is { IsAuto: false } picked &&
+                !string.IsNullOrWhiteSpace(picked.FileUrl) &&
+                !string.IsNullOrWhiteSpace(picked.FileName))
+            {
+                selectedDownload = new ModrinthVersionDownload
+                {
+                    Id = picked.Id,
+                    VersionNumber = picked.Label,
+                    FileName = picked.FileName,
+                    FileUrl = picked.FileUrl,
+                    GameVersions = picked.GameVersions,
+                    Loaders = picked.Loaders,
+                    Dependencies = picked.Dependencies?.ToList() ?? new()
+                };
+            }
+
+            var (result, resolvedVersion, message) = await CatalogInstallCoordinator.InstallModGraphCoreAsync(
+                project, instance, selectedDownload, apiKey, status, ct, resolveModOverride, downloadModOverride);
+            if (result.Status != ModInstallStatus.Installed || resolvedVersion == null)
+                throw new InvalidOperationException(message);
+
+            var destPath = Path.Combine(targetFolder, resolvedVersion.FileName);
+            TrackInstalledFile(targetFolder, project.ProjectId, resolvedVersion.FileName);
+            await CatalogDownloadHelper.CacheProjectIconAsync(project.IconUrl, project.ProjectId, destPath,
+                includeFileNameKey: true, ct);
+            return;
+        }
+
         var includeLoader = world == null && (project.ProjectType ?? fallback) is "mod" or "modpack";
         Directory.CreateDirectory(targetFolder);
         var (fileName, dest) = await InstanceContentService.DownloadProjectArtifactToFileAsync(
-            project, instance, includeLoader, version, apiKey, status, name => Path.Combine(targetFolder, name));
+            project, instance, includeLoader, version, apiKey, status, name => Path.Combine(targetFolder, name), ct);
+        ContentInstalledRegistry.MarkInstalled(instance.Path, project.ProjectId, fileName, project.Source, world ?? "");
         TrackInstalledFile(targetFolder, project.ProjectId, fileName);
         if (world == null)
             await CatalogDownloadHelper.CacheProjectIconAsync(project.IconUrl, project.ProjectId, dest,
-                includeFileNameKey: true, CancellationToken.None);
+                includeFileNameKey: true, ct);
     }
 
     internal async Task<bool> RemoveAndCheckRemainingAsync(CatalogHit project, InstanceModel instance,

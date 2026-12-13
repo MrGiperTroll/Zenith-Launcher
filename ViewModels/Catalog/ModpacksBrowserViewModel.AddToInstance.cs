@@ -440,6 +440,7 @@ public partial class ModpacksBrowserViewModel
         await _profiles.InstallAsync(Snapshot(project), instance, SelectedProjectType, world,
             SelectedAddVersion, GetCurseForgeApiKey, msg => StatusText = msg);
         project.IsInstalled = true;
+        _onInstanceContentChanged?.Invoke();
     }
 
     private async Task UninstallProjectFromInstanceAsync(ModrinthProjectItemViewModel project,

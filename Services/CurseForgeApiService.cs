@@ -269,6 +269,16 @@ public static class CurseForgeApiService
         return result;
     }
 
+    internal static Task<CurseForgeFileInfo?> GetStrictProjectFileAsync(
+        string projectId,
+        string? gameVersion,
+        string? loader,
+        string? apiKey = null,
+        CancellationToken token = default) =>
+        string.IsNullOrWhiteSpace(projectId)
+            ? Task.FromResult<CurseForgeFileInfo?>(null)
+            : FetchLatestFileInternalAsync(projectId, gameVersion, loader, apiKey, token, strict: true);
+
     internal static async Task<ModrinthVersionDownload?> GetCompatibleModAsync(string id, string game, string loader,
         string? key, CancellationToken token)
     {
@@ -391,7 +401,10 @@ public static class CurseForgeApiService
                     fileName,
                     dlUrl,
                     fileLen,
-                    gvs.ToArray()));
+                    gvs.ToArray())
+                {
+                    Dependencies = RequiredDependencies(f)
+                });
             }
         }
         catch { }
@@ -664,4 +677,7 @@ public record CurseForgeProjectFileOption(
     string FileName,
     string DownloadUrl,
     long FileLength,
-    string[] GameVersions);
+    string[] GameVersions)
+{
+    public List<ModrinthDependency> Dependencies { get; init; } = new();
+}

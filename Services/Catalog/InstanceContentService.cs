@@ -54,7 +54,8 @@ public static class InstanceContentService
                     f.DownloadUrl,
                     cleanGvs,
                     Array.Empty<string>(),
-                    IsAuto: false));
+                    IsAuto: false,
+                    Dependencies: f.Dependencies));
             }
         }
         else
@@ -87,7 +88,8 @@ public static class InstanceContentService
                     pf.Url,
                     cleanGvs,
                     cleanLoaders,
-                    IsAuto: false));
+                    IsAuto: false,
+                    Dependencies: v.Dependencies));
             }
         }
         return fetched;
@@ -253,13 +255,9 @@ public static class InstanceContentService
         {
             var apiKey = getCurseForgeApiKey?.Invoke() ?? "";
             var loader = includeLoaderFilter ? instance.LoaderType : null;
-            var fileInfo = await CurseForgeApiService.GetLatestProjectFileAsync(project.ProjectId, instance.Version, loader, apiKey, ct);
-            if ((fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl)) && !string.IsNullOrWhiteSpace(loader))
-                fileInfo = await CurseForgeApiService.GetLatestProjectFileAsync(project.ProjectId, instance.Version, null, apiKey, ct);
+            var fileInfo = await CurseForgeApiService.GetStrictProjectFileAsync(project.ProjectId, instance.Version, loader, apiKey, ct);
             if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
-                fileInfo = await CurseForgeApiService.GetLatestProjectFileAsync(project.ProjectId, null, null, apiKey, ct);
-            if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
-                throw new Exception($"No downloadable file found on CurseForge for {project.Title}.");
+                throw new InvalidOperationException(string.Format(L10n.T("mp_no_compat_ver"), project.Title));
 
             fileUrl = fileInfo.DownloadUrl;
             fileName = fileInfo.FileName;
@@ -268,23 +266,20 @@ public static class InstanceContentService
         {
             ct.ThrowIfCancellationRequested();
             var mcVer = instance.Version;
-            var mrLoader = (instance.LoaderType ?? "").ToLowerInvariant();
+            var loaders = includeLoaderFilter ? CatalogMergeHelper.MapLoaders(instance.LoaderType) : Array.Empty<string>();
             var versions = await ModrinthApiService.GetProjectVersionsAsync(
                 project.ProjectId,
-                includeLoaderFilter && !string.IsNullOrWhiteSpace(mrLoader) && mrLoader != "vanilla" ? new[] { mrLoader } : null,
+                loaders.Length > 0 ? loaders : null,
                 !string.IsNullOrWhiteSpace(mcVer) ? new[] { mcVer } : null);
-
-            if (versions.Count == 0)
-                versions = await ModrinthApiService.GetProjectVersionsAsync(project.ProjectId);
             ct.ThrowIfCancellationRequested();
 
-            var targetVer = versions.FirstOrDefault(v => v.GameVersions.Contains(mcVer)) ?? versions.FirstOrDefault();
+            var targetVer = SelectCompatibleModrinthVersion(versions, mcVer, instance.LoaderType, includeLoaderFilter);
             if (targetVer == null || targetVer.Files == null || targetVer.Files.Count == 0)
-                throw new Exception("No compatible version found.");
+                throw new InvalidOperationException(string.Format(L10n.T("mp_no_compat_ver"), project.Title));
 
             var primaryFile = targetVer.Files.FirstOrDefault(f => f.IsPrimary) ?? targetVer.Files[0];
             if (string.IsNullOrWhiteSpace(primaryFile.Url))
-                throw new Exception("No file URL.");
+                throw new InvalidOperationException("No file URL.");
 
             fileUrl = primaryFile.Url;
             fileName = primaryFile.Filename;
@@ -314,6 +309,40 @@ public static class InstanceContentService
             throw new Exception("Download failed.");
 
         return (fileName, destPath);
+    }
+
+    internal static ModrinthProjectVersion? SelectCompatibleModrinthVersion(
+        IReadOnlyList<ModrinthProjectVersion> versions,
+        string? gameVersion,
+        string? loaderType,
+        bool includeLoaderFilter)
+    {
+        if (versions == null || versions.Count == 0) return null;
+        var mcVer = (gameVersion ?? "").Trim();
+        var mappedLoaders = includeLoaderFilter ? CatalogMergeHelper.MapLoaders(loaderType) : Array.Empty<string>();
+
+        foreach (var v in versions)
+        {
+            if (v.Files == null || v.Files.Count == 0) continue;
+            if (!string.IsNullOrEmpty(mcVer) &&
+                (v.GameVersions == null || !v.GameVersions.Contains(mcVer, StringComparer.OrdinalIgnoreCase)))
+                continue;
+            if (includeLoaderFilter)
+            {
+                var versionLoaders = (v.Loaders ?? Array.Empty<string>())
+                    .Where(l => !string.IsNullOrWhiteSpace(l) &&
+                                !l.Equals("minecraft", StringComparison.OrdinalIgnoreCase) &&
+                                !l.Equals("datapack", StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+                if (versionLoaders.Length > 0)
+                {
+                    if (mappedLoaders.Length == 0 || !versionLoaders.Intersect(mappedLoaders, StringComparer.OrdinalIgnoreCase).Any())
+                        continue;
+                }
+            }
+            return v;
+        }
+        return null;
     }
 
     public static string ResolveProjectTargetDir(InstanceModel instance, string? projectType, string? fallbackType)

@@ -447,28 +447,39 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         installed(new(CatalogDestination.TargetContent, Message: string.Format(L10n.T("cb_installed_item"), project.Title)));
     }
 
-    private async Task InstallModGraphAsync(CatalogHit project, InstanceModel target,
-        ModrinthVersionDownload? selected, CancellationToken token)
+    internal static async Task<(ModInstallResult Result, ModrinthVersionDownload? Version, string Message)> InstallModGraphCoreAsync(
+        CatalogHit project,
+        InstanceModel target,
+        ModrinthVersionDownload? selected,
+        Func<string>? getApiKey,
+        Action<string> status,
+        CancellationToken token,
+        Func<ModrinthDependency, CancellationToken, Task<ModrinthVersionDownload?>>? resolveOverride = null,
+        Func<ModrinthVersionDownload, string, CancellationToken, Task<bool>>? downloadOverride = null)
     {
         var game = target.Version ?? "";
         var loaders = CatalogMergeHelper.MapLoaders(target.LoaderType);
         var provider = project.Source;
         var key = provider == ContentSource.CurseForge ? getApiKey?.Invoke() : null;
         Task<ModrinthVersionDownload?> Resolve(ModrinthDependency dependency, CancellationToken ct) =>
-            provider == ContentSource.CurseForge
-                ? CurseForgeApiService.GetCompatibleModAsync(dependency.ProjectId, game, target.LoaderType, key, ct)
-                : ModrinthApiService.GetLatestVersionAsync(dependency.ProjectId, game, loaders, ct, dependency.VersionId);
+            resolveOverride != null
+                ? resolveOverride(dependency, ct)
+                : provider == ContentSource.CurseForge
+                    ? CurseForgeApiService.GetCompatibleModAsync(dependency.ProjectId, game, target.LoaderType, key, ct)
+                    : ModrinthApiService.GetLatestVersionAsync(dependency.ProjectId, game, loaders, ct, dependency.VersionId);
+        Task<bool> Download(ModrinthVersionDownload file, string path, CancellationToken ct) =>
+            downloadOverride != null
+                ? downloadOverride(file, path, ct)
+                : CatalogDownloadHelper.StreamDownloadAsync([file.FileUrl], path, file.FileName, sha256Hex: null, status, ct, maxRounds: 2);
 
-        started();
-        DiscordPresenceService.SetInstallingContent(project.Title);
         status(string.Format(L10n.T("cb_resolving_for"), project.Title));
         var version = selected ?? await Resolve(new ModrinthDependency { ProjectId = project.ProjectId }, token);
         token.ThrowIfCancellationRequested();
         var result = version == null
             ? new ModInstallResult(ModInstallStatus.Incompatible, project.ProjectId)
             : await RequiredModInstaller.InstallAsync(target.Path, provider, project.ProjectId, version, game, loaders,
-                Resolve, (file, path, ct) => StreamDownloadAsync([file.FileUrl], path, file.FileName, ct), token);
-        status(result.Status switch
+                Resolve, Download, token);
+        var message = result.Status switch
         {
             ModInstallStatus.Cancelled => L10n.T("install_cancelled"),
             ModInstallStatus.MissingRequiredDependency => string.Format(L10n.T("cb_required_missing"), result.ProjectId),
@@ -476,7 +487,19 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             ModInstallStatus.Installed when result.Dependencies > 0 => string.Format(L10n.T("cb_installed_deps"), project.Title, result.Dependencies),
             ModInstallStatus.Installed => string.Format(L10n.T("cb_installed_item"), project.Title),
             _ => string.Format(L10n.T("cb_download_failed"), result.ProjectId)
-        });
+        };
+        status(message);
+        return (result, version, message);
+    }
+
+    private async Task InstallModGraphAsync(CatalogHit project, InstanceModel target,
+        ModrinthVersionDownload? selected, CancellationToken token)
+    {
+        started();
+        DiscordPresenceService.SetInstallingContent(project.Title);
+        var (result, version, _) = await InstallModGraphCoreAsync(
+            project, target, selected, getApiKey, status, token,
+            downloadOverride: (file, path, ct) => StreamDownloadAsync([file.FileUrl], path, file.FileName, ct));
         if (result.Status != ModInstallStatus.Installed) return;
         installed(new(CatalogDestination.TargetFile, version!.VersionNumber));
     }

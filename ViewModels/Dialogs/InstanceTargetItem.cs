@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -15,7 +16,8 @@ public sealed record AddVersionOption(
     string FileUrl,
     string[] GameVersions,
     string[] Loaders,
-    bool IsAuto = false)
+    bool IsAuto = false,
+    IReadOnlyList<ModrinthDependency>? Dependencies = null)
 {
     public bool HasSubtitle => !string.IsNullOrWhiteSpace(Subtitle);
 }

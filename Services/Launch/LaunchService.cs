@@ -20,7 +20,17 @@ namespace ZenithLauncher.Services;
 public partial class LaunchService : ILaunchService
 {
     private readonly IInstanceService _instanceService;
-    private readonly ConcurrentDictionary<string, Process> _runningProcesses = new();
+    private sealed record RunningGame(Process Process, TaskCompletionSource Exit);
+    private readonly Dictionary<string, RunningGame> _runningProcesses = new();
+    private readonly object _processGate = new();
+
+    internal Task? GetExitTask(Process process)
+    {
+        lock (_processGate)
+            foreach (var game in _runningProcesses.Values)
+                if (ReferenceEquals(game.Process, process)) return game.Exit.Task;
+        return null;
+    }
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> InstallLocks = new();
     private static readonly HttpClientHandler HttpHandler = new()
     {
@@ -106,17 +116,16 @@ public partial class LaunchService : ILaunchService
 
     public void KillProcess(string instanceId)
     {
-        if (_runningProcesses.TryRemove(instanceId, out var proc) && !proc.HasExited)
+        lock (_processGate)
         {
+            if (!_runningProcesses.TryGetValue(instanceId, out var game)) return;
             try
             {
-                proc.Kill(entireProcessTree: true);
-                LogReceived?.Invoke($"Process {instanceId} terminated.");
+                if (!game.Process.HasExited) game.Process.Kill(entireProcessTree: true);
+                // The exit monitor still owns disposal; a retry may now reserve the ID.
+                _runningProcesses.Remove(instanceId);
             }
-            catch (Exception ex)
-            {
-                LogReceived?.Invoke($"Failed to kill process: {ex.Message}");
-            }
+            catch (Exception ex) { LauncherLog.Error($"Could not stop {instanceId}", ex); }
         }
     }
 
@@ -201,8 +210,12 @@ public partial class LaunchService : ILaunchService
         cancellationToken.ThrowIfCancellationRequested();
         var process = await launcher.BuildProcessAsync(targetVersion, launchOption, cancellationToken).ConfigureAwait(false);
 
-        ApplyPluginOverrides(process, extraGameArgs, envVars);
-        LogCommandLine(process, logFilePath);
+        try
+        {
+            ApplyPluginOverrides(process, extraGameArgs, envVars);
+            LogCommandLine(process, logFilePath);
+        }
+        catch { process.Dispose(); throw; }
 
         return StartMonitoredGameProcess(instance, account, process, logFilePath, cancellationToken);
     }
@@ -333,7 +346,7 @@ public partial class LaunchService : ILaunchService
         LaunchLogWriter.SafeAppend(logFilePath, $"[DEBUG] Full command line:\n[DEBUG] {safeCommandLine}\n");
     }
 
-    private Process StartMonitoredGameProcess(
+    internal Process StartMonitoredGameProcess(
         InstanceModel instance,
         AccountModel account,
         Process process,
@@ -343,7 +356,6 @@ public partial class LaunchService : ILaunchService
         process.StartInfo.UseShellExecute = false;
         process.StartInfo.RedirectStandardOutput = true;
         process.StartInfo.RedirectStandardError = true;
-        process.EnableRaisingEvents = true;
 
         process.OutputDataReceived += (_, e) =>
         {
@@ -370,68 +382,87 @@ public partial class LaunchService : ILaunchService
             }
         };
 
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var launchStartTime = DateTime.UtcNow;
-        instance.LastPlayed = DateTime.UtcNow;
-        _ = _instanceService.SaveInstanceAsync(instance);
-
-        process.Exited += (_, _) =>
+        var game = new RunningGame(process, new(TaskCreationOptions.RunContinuationsAsynchronously));
+        var startedAt = DateTime.UtcNow;
+        try
         {
-            _runningProcesses.TryRemove(instance.Id, out _);
-            Dispatcher.UIThread.Post(() => instance.IsRunning = false);
-            var exitCode = 1;
-            try { exitCode = process.ExitCode; } catch { }
-
-            var sessionDuration = (DateTime.UtcNow - launchStartTime).TotalSeconds;
-            if (sessionDuration > 0)
+            lock (_processGate)
             {
-                instance.PlaytimeSeconds += (long)sessionDuration;
-                _ = _instanceService.SaveInstanceAsync(instance);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_runningProcesses.ContainsKey(instance.Id) || !process.Start())
+                    throw new InvalidOperationException(string.Format(L10n.T("mw_status_launch_failed"), instance.Name));
+                _runningProcesses.Add(instance.Id, game);
             }
-
-            try
-            {
-                LogReceived?.Invoke($"Game {instance.Name} exited with code {exitCode}.");
-                LaunchLogWriter.SafeAppend(logFilePath, $"[DEBUG] Process exited with code {exitCode}\n");
-            }
-            catch { }
-
-            LaunchLogWriter.FlushQueue(logFilePath);
-
-            GameExited?.Invoke(instance, exitCode);
-        };
+        }
+        catch { process.Dispose(); throw; }
 
         try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            process.Start();
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
+            Dispatcher.UIThread.Post(() =>
+            {
+                instance.HasLaunchedInCurrentSession = true;
+                lock (_processGate)
+                    if (_runningProcesses.GetValueOrDefault(instance.Id) == game) instance.IsRunning = true;
+            });
+            instance.LastPlayed = startedAt;
+            _ = _instanceService.SaveInstanceAsync(instance);
+            GameLaunched?.Invoke(instance, account.Type.ToString());
+            return process;
         }
-        catch (OperationCanceledException)
+        catch
         {
-            _runningProcesses.TryRemove(instance.Id, out _);
-            Dispatcher.UIThread.Post(() => instance.IsRunning = false);
-            try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+            lock (_processGate)
+                if (_runningProcesses.GetValueOrDefault(instance.Id) == game) KillProcess(instance.Id);
             throw;
         }
+        finally
+        {
+            // Observe only after registration and launch notifications, even on partial startup.
+            _ = ObserveExitAsync(game, instance, startedAt, logFilePath);
+        }
+    }
+
+    private async Task ObserveExitAsync(RunningGame game, InstanceModel instance, DateTime start, string logFilePath)
+    {
+        var process = game.Process;
+        // WaitForExitAsync enables Exited, rechecks HasExited after subscribing and drains both redirected streams.
+        try { await process.WaitForExitAsync().ConfigureAwait(false); }
         catch (Exception ex)
         {
-            _runningProcesses.TryRemove(instance.Id, out _);
-            Dispatcher.UIThread.Post(() => instance.IsRunning = false);
-            throw new InvalidOperationException($"Failed to start Minecraft process: {ex.Message}", ex);
+            LauncherLog.Error("Asynchronous process wait failed; falling back to a worker wait", ex);
+            await Task.Run(process.WaitForExit).ConfigureAwait(false);
         }
-
-        _runningProcesses[instance.Id] = process;
-        Dispatcher.UIThread.Post(() =>
+        try
         {
-            instance.HasLaunchedInCurrentSession = true;
-            instance.IsRunning = true;
-        });
-
-        GameLaunched?.Invoke(instance, account.Type.ToString());
-
-        return process;
+            lock (_processGate)
+            {
+                if (_runningProcesses.GetValueOrDefault(instance.Id) == game)
+                    _runningProcesses.Remove(instance.Id);
+            }
+            Dispatcher.UIThread.Post(() =>
+            {
+                lock (_processGate)
+                    if (!_runningProcesses.ContainsKey(instance.Id)) instance.IsRunning = false;
+            });
+            int code = process.ExitCode;
+            var seconds = (long)(DateTime.UtcNow - start).TotalSeconds;
+            if (seconds > 0)
+            {
+                instance.PlaytimeSeconds += seconds;
+                _ = _instanceService.SaveInstanceAsync(instance);
+            }
+            LaunchLogWriter.SafeAppend(logFilePath, $"[DEBUG] Process exited with code {code}\n");
+            LaunchLogWriter.FlushQueue(logFilePath);
+            GameExited?.Invoke(instance, code);
+            LogReceived?.Invoke($"Game {instance.Name} exited with code {code}.");
+        }
+        catch (Exception ex) { LauncherLog.Error("Game exit notification failed", ex); }
+        finally
+        {
+            process.Dispose();
+            game.Exit.TrySetResult();
+        }
     }
 }

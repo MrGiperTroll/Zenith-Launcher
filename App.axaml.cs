@@ -1,7 +1,6 @@
 ﻿using System;
 using System.IO.Pipes;
 using System.Linq;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
@@ -48,7 +47,7 @@ public partial class App : Application
         Name = "Zenith Launcher";
     }
 
-    public override async void OnFrameworkInitializationCompleted()
+    public override void OnFrameworkInitializationCompleted()
     {
         try
         {
@@ -58,22 +57,6 @@ public partial class App : Application
                 var args = Environment.GetCommandLineArgs().Skip(1).ToArray();
                 var wantsDirectLaunch = args.Length >= 2 &&
                     args[0].Equals("--launch", StringComparison.OrdinalIgnoreCase);
-
-                if (wantsDirectLaunch && vm.HasProfile(args[1].Trim('\"')))
-                {
-                    // Desktop-shortcut launch: start the game straight away without
-                    // ever showing the main launcher window, then exit.
-                    desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-                    try
-                    {
-                        await vm.CheckCommandLineLaunchAsync(args);
-                    }
-                    finally
-                    {
-                        desktop.Shutdown();
-                    }
-                    return;
-                }
 
                 desktop.MainWindow = new MainWindow
                 {
@@ -101,7 +84,11 @@ public partial class App : Application
                 // Handle command-line launch for desktop shortcuts
                 if (wantsDirectLaunch)
                 {
-                    await vm.CheckCommandLineLaunchAsync(args);
+                    Dispatcher.UIThread.Post(async () =>
+                    {
+                        try { await vm.CheckCommandLineLaunchAsync(args); }
+                        catch (Exception ex) { LauncherLog.Error("Startup launch failed", ex); }
+                    });
                 }
             }
 
@@ -242,25 +229,24 @@ public partial class App : Application
                         PipeDirection.In,
                         1,
                         PipeTransmissionMode.Byte,
-                        PipeOptions.Asynchronous);
+                        PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
                     await server.WaitForConnectionAsync(cts.Token).ConfigureAwait(false);
 
-                    var buf = new byte[64];
-                    int read = await server.ReadAsync(buf, cts.Token).ConfigureAwait(false);
-                    var msg = read > 0 ? Encoding.UTF8.GetString(buf, 0, read).Trim() : string.Empty;
-
-                    if (msg.StartsWith("SHOW", StringComparison.OrdinalIgnoreCase))
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                    var args = await Program.ReadCommandAsync(server, timeout.Token).ConfigureAwait(false);
+                    if (args == null) continue;
+                    Dispatcher.UIThread.Post(async () =>
                     {
-                        Dispatcher.UIThread.Post(() =>
-                        {
-                            if (desktop.MainWindow is MainWindow mainWin)
-                            {
-                                mainWin.ShowAndActivate();
-                            }
-                        });
-                    }
+                        if (desktop.MainWindow is not MainWindow mainWin) return;
+                        mainWin.ShowAndActivate();
+                        if (args.Length == 0 || mainWin.DataContext is not MainWindowViewModel vm) return;
+                        try { await vm.CheckCommandLineLaunchAsync(args); }
+                        catch (Exception ex) { LauncherLog.Error("Shortcut launch failed", ex); }
+                    });
                 }
+                catch (OperationCanceledException) when (!cts.IsCancellationRequested) { continue; }
                 catch (OperationCanceledException)
                 {
                     break;

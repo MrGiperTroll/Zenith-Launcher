@@ -53,9 +53,6 @@ class Program
             return ok ? 0 : 3;
         }
 
-        bool isDirectGameLaunch = args != null && args.Length >= 2 &&
-            args[0].Equals("--launch", StringComparison.OrdinalIgnoreCase);
-
         if (args != null && args.Length >= 2 &&
             args[0].Equals("--restart", StringComparison.OrdinalIgnoreCase) &&
             int.TryParse(args[1], out var oldPid))
@@ -69,7 +66,6 @@ class Program
             catch { }
         }
 
-        if (!isDirectGameLaunch)
         {
             bool createdNew = false;
             Mutex? candidate = null;
@@ -87,8 +83,7 @@ class Program
 
             if (!createdNew)
             {
-                NotifyExistingInstance();
-                return 0;
+                return NotifyExistingInstance(args ?? []) ? 0 : 1;
             }
             _singleInstanceMutex = candidate;
         }
@@ -136,20 +131,36 @@ class Program
         return 0;
     }
 
-    private static void NotifyExistingInstance()
+    internal static bool NotifyExistingInstance(string[] args, string pipeName = SingleInstancePipeName)
     {
         try
         {
-            using var client = new NamedPipeClientStream(".", SingleInstancePipeName, PipeDirection.Out);
-            client.Connect(1500);
-            var payload = Encoding.UTF8.GetBytes("SHOW\n");
-            client.Write(payload, 0, payload.Length);
-            client.Flush();
+            using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
+            client.Connect(5000);
+            var launch = args.Length >= 2 && args[0].Equals("--launch", StringComparison.OrdinalIgnoreCase);
+            var command = launch ? "LAUNCH " + Convert.ToBase64String(Encoding.UTF8.GetBytes(args[1])) : "SHOW";
+            client.Write(Encoding.UTF8.GetBytes(command + "\n"));
+            return true;
         }
-        catch
+        catch (Exception ex)
         {
-            // Existing instance may be starting up or shutting down; fail silently instead of spawning a duplicate tray.
+            LauncherLog.Warn($"Cannot forward launcher command: {ex.Message}");
+            return false;
         }
+    }
+
+    internal static async Task<string[]?> ReadCommandAsync(Stream input, CancellationToken token)
+    {
+        using var reader = new StreamReader(input, Encoding.UTF8, false, 1024, leaveOpen: true);
+        var line = await reader.ReadLineAsync(token).ConfigureAwait(false);
+        if (line == "SHOW") return [];
+        if (line == null || !line.StartsWith("LAUNCH ", StringComparison.Ordinal)) return null;
+        try
+        {
+            var target = Encoding.UTF8.GetString(Convert.FromBase64String(line[7..]));
+            return string.IsNullOrWhiteSpace(target) ? null : ["--launch", target];
+        }
+        catch (FormatException) { return null; }
     }
 
     private static void AppendLog(string logFile, string text)

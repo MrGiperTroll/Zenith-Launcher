@@ -13,7 +13,7 @@ Compact architectural index for `ZenithLauncher` (C# / .NET 10 / Avalonia 12 / `
   - `ZenithLauncher.Tests/ZenithLauncher.Tests.csproj` — xUnit v3 + `Avalonia.Headless.XUnit` (`TestAppBuilder.cs`, `TempAppDataScope`).
 - **Startup pipeline**:
   1. `Program.Main` (`Program.cs`) — sets AppUserModelID, handles `--rpc-selftest`, enforces single-instance mutex + Named Pipe IPC (`ZenithLauncher_SingleInstance_IPC`), initializes `StartupHardwareAcceleration` from config, and starts Avalonia (`App`).
-  2. `App.Initialize` & `App.OnFrameworkInitializationCompleted` (`App.axaml.cs`) — attaches crash handlers, loads XAML/resources, instantiates `MainWindowViewModel`, handles headless `--launch <idOrName>` shortcut mode (`OnExplicitShutdown`), otherwise creates `MainWindow`, `TrayIcon`, and the single-instance pipe listener.
+  2. `App.Initialize` & `App.OnFrameworkInitializationCompleted` (`App.axaml.cs`) — attaches crash handlers, loads XAML/resources, instantiates `MainWindowViewModel`, routes cold and forwarded `--launch <idOrName>` commands through the same VM (current-user `SHOW` / `LAUNCH` pipe), creates `MainWindow`, `TrayIcon`, and the single-instance pipe listener.
   3. **Composition Root**: `MainWindowViewModel` (`ViewModels/Shell/MainWindowViewModel.cs` + `Config`/`Updates`/`Plugins`/`DialogsAndBindings`) constructs core services (`AccountService`, `InstanceService`, `LaunchService`, `ModLoaderService`, `PluginManager`, `PluginHostBridge`) and child ViewModels (`AccountsVm`, `Launch`, `InstancesManager`, `ThemeSettingsVm`, `LauncherSettingsVm`, `Navigation`, `Console`).
 
 ---
@@ -49,7 +49,7 @@ All user state lives under `%AppData%\.zenith` (overridable via `ZenithPaths.App
 ## 4. Core Data Flows
 
 1. **Game Launch**:
-   `BottomLaunchBarControl` -> `LaunchViewModel.LaunchGameAsync` -> `PluginManager.InvokeBeforeGameLaunchAsync` (extra JVM/game args, env vars, or cancel) -> `LaunchService.LaunchAsync` (Java resolution/Adoptium download, ModLoader install via CmlLib/meta APIs, natives extraction, process spawn) -> `ConsoleViewModel` (bounded pending FIFO, 128 lines/tick into an indexed ring) / `PluginManager.InvokeLogReceived` -> exit -> `PluginManager.InvokeGameExitedAsync`.
+   `BottomLaunchBarControl` -> `LaunchViewModel.LaunchGameAsync` (per-attempt CTS; service owns process through `WaitForExitAsync` and disposal) -> `PluginManager.InvokeBeforeGameLaunchAsync` (extra JVM/game args, env vars, or cancel) -> `LaunchService.LaunchAsync` (Java resolution/Adoptium download, ModLoader install via CmlLib/meta APIs, natives extraction, process spawn) -> `ConsoleViewModel` (bounded pending FIFO, 128 lines/tick into an indexed ring) / `PluginManager.InvokeLogReceived` -> exit -> `PluginManager.InvokeGameExitedAsync`.
 2. **Catalog Browse & Install**:
    `ModpacksView` -> unified `ModpacksBrowserViewModel` (global mode or `TargetInstance` profile context) -> `ModrinthApiService` + `CurseForgeApiService` (`CatalogHit` DTOs merged before card creation; `CatalogFirstPageCache` stores full batch + both raw cursors; browser owns localization) -> `ResilientDownloadService` -> direct install into `TargetInstance` (with required Modrinth dependencies) or `InstanceService` / `Modpack` archive extraction -> `InstancesViewModel` refresh. Removal requires a unique confirmed profile (catalog source + exact `ModpackId`) or an exact artifact name; failed file deletes retain the installation record.
 3. **Config & Live Theming**:

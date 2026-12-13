@@ -26,7 +26,7 @@ public partial class LaunchViewModel : ViewModelBase
     private readonly IAccountService _accountService;
     private readonly IInstanceService _instanceService;
     private readonly ConsoleViewModel _console;
-    private readonly HashSet<string> _launchingInstanceIds = new();
+    // Each operation disposes only its own CTS. Removing a cancelled owner allows immediate retry.
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _launchCtsMap = new();
 
     public Func<InstanceModel?>? GetSelectedInstance { get; set; }
@@ -84,7 +84,7 @@ public partial class LaunchViewModel : ViewModelBase
         get
         {
             var inst = GetSelectedInstance?.Invoke();
-            return inst == null || (!inst.IsRunning && !_launchingInstanceIds.Contains(inst.Id));
+            return inst == null || (!inst.IsRunning && !_launchCtsMap.ContainsKey(inst.Id));
         }
     }
 
@@ -217,23 +217,20 @@ public partial class LaunchViewModel : ViewModelBase
 
     public void NotifyInstanceChanged()
     {
+        IsLaunching = (GetSelectedInstance?.Invoke() ?? _instanceService.GetSelectedInstance()) is { } current && IsInstanceLaunching(current.Id);
         OnPropertyChanged(nameof(CanLaunch));
         OnPropertyChanged(nameof(CanLaunchOrCancel));
         OnPropertyChanged(nameof(LaunchButtonText));
     }
 
-    public bool IsInstanceLaunching(string instanceId) => _launchingInstanceIds.Contains(instanceId);
+    public bool IsInstanceLaunching(string instanceId) => _launchCtsMap.ContainsKey(instanceId);
 
     public void StopInstance(InstanceModel? inst)
     {
         if (inst == null) return;
-        if (_launchCtsMap.TryGetValue(inst.Id, out var cts))
-        {
-            try { cts.Cancel(); } catch { }
-        }
-        _launchingInstanceIds.Remove(inst.Id);
-        inst.IsLaunching = false;
+        if (_launchCtsMap.TryRemove(inst.Id, out var owner)) owner.Cancel();
         _launchService.KillProcess(inst.Id);
+        inst.IsLaunching = false;
         inst.IsRunning = false;
         NotifyInstanceChanged();
     }
@@ -241,28 +238,14 @@ public partial class LaunchViewModel : ViewModelBase
     [RelayCommand(AllowConcurrentExecutions = true)]
     public async Task LaunchOrCancelAsync()
     {
-        if (IsLaunching)
+        var instance = GetSelectedInstance?.Invoke() ?? _instanceService.GetSelectedInstance();
+        if (instance != null && IsInstanceLaunching(instance.Id))
         {
-            var instance = GetSelectedInstance?.Invoke() ?? _instanceService.GetSelectedInstance();
-            if (instance != null)
-            {
-                if (_launchCtsMap.TryGetValue(instance.Id, out var cts))
-                {
-                    try { cts.Cancel(); } catch { }
-                }
-                _launchingInstanceIds.Remove(instance.Id);
-                instance.IsLaunching = false;
-                _launchService.KillProcess(instance.Id);
-                instance.IsRunning = false;
-            }
-            IsLaunching = false;
+            StopInstance(instance);
             StatusText = L10n.T("mw_status_launch_cancelled");
-            NotifyInstanceChanged();
+            return;
         }
-        else
-        {
-            await LaunchGameAsync();
-        }
+        await LaunchGameAsync();
     }
 
     [RelayCommand]
@@ -275,7 +258,7 @@ public partial class LaunchViewModel : ViewModelBase
     {
         var instance = GetSelectedInstance?.Invoke() ?? _instanceService.GetSelectedInstance();
         if (instance == null) return false;
-        if (instance.IsRunning || _launchingInstanceIds.Contains(instance.Id)) return false;
+        if (instance.IsRunning || _launchCtsMap.ContainsKey(instance.Id)) return false;
 
         FlushConfigRequested?.Invoke();
 
@@ -283,30 +266,21 @@ public partial class LaunchViewModel : ViewModelBase
             instance.MinRamMb = MinRamMb;
         instance.MaxMemoryMb = instance.RamMb ?? RamMb;
 
-        var launchCts = new CancellationTokenSource();
-        if (_launchCtsMap.TryGetValue(instance.Id, out var staleCts))
-        {
-            try { staleCts.Cancel(); staleCts.Dispose(); } catch { }
-        }
-        _launchCtsMap[instance.Id] = launchCts;
+        using var launchCts = new CancellationTokenSource();
+        if (!_launchCtsMap.TryAdd(instance.Id, launchCts)) return false;
         var ct = launchCts.Token;
-
-        _launchingInstanceIds.Add(instance.Id);
-        instance.IsLaunching = true;
-
-        var currentSelected = GetSelectedInstance?.Invoke();
-        if (ReferenceEquals(currentSelected, instance))
-            IsLaunching = true;
-
-        NotifyInstanceChanged();
-        LaunchProgress = 0;
-        DiscordPresenceService.SetLaunchingGame(instance.Name);
-
         try
         {
+            instance.IsLaunching = true;
+
+            NotifyInstanceChanged();
+            LaunchProgress = 0;
+            DiscordPresenceService.SetLaunchingGame(instance.Name);
+
             var activeName = GetActiveAccountName?.Invoke() ?? "Steve";
             var account = _accountService.GetActiveAccount() ?? await _accountService.AddOfflineAccountAsync(activeName);
 
+            ct.ThrowIfCancellationRequested();
             var javaMode = GetSelectedJavaMode?.Invoke() ?? "Recommended";
             var customJava = CustomJavaPath;
 
@@ -324,6 +298,7 @@ public partial class LaunchViewModel : ViewModelBase
             if (BeforeGameLaunchHook != null)
             {
                 var beforeLaunch = await BeforeGameLaunchHook(instance, ct);
+                ct.ThrowIfCancellationRequested();
                 if (beforeLaunch.Cancelled)
                 {
                     StatusText = string.IsNullOrWhiteSpace(beforeLaunch.CancelReason)
@@ -353,19 +328,14 @@ public partial class LaunchViewModel : ViewModelBase
 
             ct.ThrowIfCancellationRequested();
             var process = await Task.Run(() => _launchService.LaunchAsync(instance, account, combinedGameArgs, ct, pluginJvmArgs, pluginEnvVars), ct);
-            if (ct.IsCancellationRequested)
-            {
-                _launchService.KillProcess(instance.Id);
-                throw new OperationCanceledException(ct);
-            }
-
+            ct.ThrowIfCancellationRequested();
             StatusText = string.Format(L10n.T("mw_status_launched"), instance.Name);
             ApplyLaunchBehavior(process);
             return true;
         }
+        catch (Exception) when (ct.IsCancellationRequested) { return false; }
         catch (OperationCanceledException)
         {
-            _launchService.KillProcess(instance.Id);
             StatusText = L10n.T("mw_status_launch_cancelled");
             return false;
         }
@@ -400,21 +370,12 @@ public partial class LaunchViewModel : ViewModelBase
         }
         finally
         {
-            if (_launchCtsMap.TryRemove(instance.Id, out var removedCts))
+            if (_launchCtsMap.TryRemove(new KeyValuePair<string, CancellationTokenSource>(instance.Id, launchCts)))
             {
-                try { removedCts.Dispose(); } catch { }
+                instance.IsLaunching = false;
+                NotifyInstanceChanged();
+                if (!instance.IsRunning) DiscordPresenceService.SetBrowsingProfiles();
             }
-            _launchingInstanceIds.Remove(instance.Id);
-            instance.IsLaunching = false;
-
-            var current = GetSelectedInstance?.Invoke();
-            if (ReferenceEquals(current, instance))
-                IsLaunching = false;
-
-            NotifyInstanceChanged();
-
-            if (!instance.IsRunning)
-                DiscordPresenceService.SetBrowsingProfiles();
         }
     }
 
@@ -423,39 +384,23 @@ public partial class LaunchViewModel : ViewModelBase
         if (Avalonia.Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop || desktop.MainWindow == null)
             return;
 
-        var behavior = SelectedLaunchBehavior;
-        if (string.Equals(behavior, "Hide", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(SelectedLaunchBehavior, "Hide", StringComparison.OrdinalIgnoreCase))
         {
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (desktop.MainWindow != null)
-                    desktop.MainWindow.WindowState = Avalonia.Controls.WindowState.Minimized;
-            });
-
-            if (process != null)
-            {
-                try
-                {
-                    process.EnableRaisingEvents = true;
-                    process.Exited += (_, _) =>
-                    {
-                        Dispatcher.UIThread.Post(() =>
-                        {
-                            if (desktop.MainWindow != null)
-                            {
-                                desktop.MainWindow.WindowState = Avalonia.Controls.WindowState.Normal;
-                                desktop.MainWindow.Activate();
-                            }
-                        });
-                    };
-                }
-                catch { }
-            }
+            if (process != null && _launchService is LaunchService service && service.GetExitTask(process) is { IsCompleted: false } exit)
+                _ = HideUntilExitAsync(desktop, exit);
         }
-        else if (string.Equals(behavior, "Close", StringComparison.OrdinalIgnoreCase))
-        {
+        else if (string.Equals(SelectedLaunchBehavior, "Close", StringComparison.OrdinalIgnoreCase))
             Dispatcher.UIThread.Post(() => desktop.MainWindow?.Close());
-        }
+    }
+
+    private static async Task HideUntilExitAsync(IClassicDesktopStyleApplicationLifetime desktop, Task exit)
+    {
+        if (desktop.MainWindow is not { } window) return;
+        window.WindowState = Avalonia.Controls.WindowState.Minimized;
+        await exit;
+        if (desktop.MainWindow != window || !window.IsVisible) return;
+        window.WindowState = Avalonia.Controls.WindowState.Normal;
+        window.Activate();
     }
 
     [RelayCommand]
@@ -666,9 +611,7 @@ public partial class LaunchViewModel : ViewModelBase
             return false;
         }
 
-        SelectInstanceRequested?.Invoke(match);
-        await LaunchGameAsync();
-        return match.IsRunning;
+        return await LaunchSpecificInstanceWithResultAsync(match, null);
     }
 
     [RelayCommand]

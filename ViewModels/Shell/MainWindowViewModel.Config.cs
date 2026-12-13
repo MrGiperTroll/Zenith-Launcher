@@ -175,10 +175,8 @@ public partial class MainWindowViewModel
     private readonly object _configDebounceGate = new();
     private CancellationTokenSource? _configDebounceCts;
     private bool _hasPendingDebouncedConfigSave;
-    private string? _pendingConfigPath;
-    private string? _pendingConfigJson;
-    private LauncherConfigData? _pendingConfigSnapshot;
-    private int _configWriteInFlight;
+    private sealed record ConfigWrite(string Path, string Json, LauncherConfigData Snapshot);
+    private ConfigWrite? _pendingConfig;
 
     public void SaveLauncherConfig(bool flushSync = false)
     {
@@ -214,11 +212,8 @@ public partial class MainWindowViewModel
                             try { _configDebounceCts.Dispose(); } catch { }
                             _configDebounceCts = null;
                         }
-                        if (CaptureAndQueueConfigSnapshot() &&
-                            Interlocked.CompareExchange(ref _configWriteInFlight, 1, 0) == 0)
-                        {
-                            RunBackgroundConfigFlush();
-                        }
+                        if (CaptureAndQueueConfigSnapshot())
+                            _ = Task.Run(FlushConfigWithRetryAsync);
                     });
                 }
                 catch (OperationCanceledException) { }
@@ -251,7 +246,6 @@ public partial class MainWindowViewModel
         _isSavingConfig = true;
         try
         {
-            ZenithPaths.EnsureAppDataExists();
             var configPath = ZenithPaths.ConfigFilePath;
 
             var configData = new LauncherConfigData
@@ -279,16 +273,12 @@ public partial class MainWindowViewModel
 
             var json = JsonSerializer.Serialize(configData, LauncherJsonContext.Default.LauncherConfigData);
             lock (_configDiskGate)
-            {
-                _pendingConfigPath = configPath;
-                _pendingConfigJson = json;
-                _pendingConfigSnapshot = configData;
-            }
-            LauncherConfigData.UpdateCache(configData);
+                _pendingConfig = new ConfigWrite(configPath, json, configData);
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            ReportConfigFailure(ex);
             return false;
         }
         finally
@@ -297,69 +287,56 @@ public partial class MainWindowViewModel
         }
     }
 
-    private void RunBackgroundConfigFlush()
+    private async Task FlushConfigWithRetryAsync()
     {
-        _ = Task.Run(() =>
-        {
-            try
-            {
-                FlushPendingConfigSave(syncToDisk: false);
-            }
-            finally
-            {
-                Interlocked.Exchange(ref _configWriteInFlight, 0);
-                bool hasMore;
-                lock (_configDiskGate)
-                {
-                    hasMore = _pendingConfigJson != null;
-                }
-                if (hasMore && Interlocked.CompareExchange(ref _configWriteInFlight, 1, 0) == 0)
-                {
-                    RunBackgroundConfigFlush();
-                }
-            }
-        });
+        if (TryWriteConfig(syncToDisk: false)) return;
+        // One bounded retry. A persistent failure remains queued for the next explicit flush.
+        await Task.Delay(500).ConfigureAwait(false);
+        TryWriteConfig(syncToDisk: false);
     }
 
     public void FlushPendingConfigSave(bool syncToDisk = true)
     {
-        bool hadDebounced;
-        lock (_configDebounceGate)
+        // Only a synchronous UI flush can consume a debounce that has no snapshot yet.
+        if (syncToDisk && Dispatcher.UIThread.CheckAccess())
         {
-            hadDebounced = _hasPendingDebouncedConfigSave;
-            _hasPendingDebouncedConfigSave = false;
-            if (_configDebounceCts != null)
+            bool capture;
+            lock (_configDebounceGate)
             {
-                try { _configDebounceCts.Cancel(); _configDebounceCts.Dispose(); } catch { }
-                _configDebounceCts = null;
+                capture = _hasPendingDebouncedConfigSave;
+                if (capture) CancelPendingConfigDebounce();
             }
+            if (capture) CaptureAndQueueConfigSnapshot();
         }
+        TryWriteConfig(syncToDisk);
+    }
 
-        if (hadDebounced && Dispatcher.UIThread.CheckAccess())
-        {
-            CaptureAndQueueConfigSnapshot();
-        }
-
+    private bool TryWriteConfig(bool syncToDisk)
+    {
         lock (_configDiskGate)
         {
-            while (_pendingConfigJson != null && _pendingConfigPath != null)
+            if (_pendingConfig is not { } write) return true;
+            try
             {
-                var path = _pendingConfigPath;
-                var json = _pendingConfigJson;
-                var snapshot = _pendingConfigSnapshot;
-                _pendingConfigPath = null;
-                _pendingConfigJson = null;
-                _pendingConfigSnapshot = null;
-
-                try
-                {
-                    AtomicFileWriter.WriteAllText(path, json, flushToDisk: syncToDisk);
-                    if (snapshot != null)
-                        LauncherConfigData.UpdateCache(snapshot);
-                }
-                catch { }
+                AtomicFileWriter.WriteAllText(write.Path, write.Json, flushToDisk: syncToDisk);
+                LauncherConfigData.UpdateCache(write.Snapshot);
+                _pendingConfig = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ReportConfigFailure(ex);
+                return false;
             }
         }
+    }
+
+    private void ReportConfigFailure(Exception error)
+    {
+        LauncherLog.Error("Failed to save launcher configuration", error);
+        void ShowFailure() => StatusText = string.Format(L10n.T("cs_save_error"), error.Message);
+        if (Dispatcher.UIThread.CheckAccess()) ShowFailure();
+        else Dispatcher.UIThread.Post(ShowFailure);
     }
 
     public LauncherConfigData GetLauncherConfigSnapshot()

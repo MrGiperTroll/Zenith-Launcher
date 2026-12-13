@@ -253,6 +253,34 @@ public static class ServerConfigAndFilesService
         return $"{bytes / (1024.0 * 1024.0):F1} MB";
     }
 
+    internal static void ReplaceWorld(string preparedDir, string worldDir)
+    {
+        if (!Directory.Exists(worldDir))
+        {
+            FileRetry.MoveDirectory(preparedDir, worldDir);
+            return;
+        }
+
+        // Keep the old world outside staging, including if rollback itself fails.
+        var backup = $"{worldDir}.backup-{Guid.NewGuid():N}";
+        FileRetry.MoveDirectory(worldDir, backup);
+        try
+        {
+            FileRetry.MoveDirectory(preparedDir, worldDir);
+        }
+        catch (Exception installError)
+        {
+            try { FileRetry.MoveDirectory(backup, worldDir); }
+            catch (Exception restoreError)
+            {
+                LauncherLog.Error($"World restore failed; previous world retained at '{backup}'", restoreError);
+                throw new AggregateException(backup, installError, restoreError);
+            }
+            throw;
+        }
+        LauncherLog.Info($"Previous world retained at '{backup}'");
+    }
+
     public static void ResetWorld(string serverDir, string worldName = "world")
     {
         if (string.IsNullOrWhiteSpace(worldName)) worldName = "world";

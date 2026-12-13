@@ -12,6 +12,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Servers;
 
 namespace ZenithLauncher.ViewModels;
 
@@ -342,6 +343,7 @@ public partial class CreateServerViewModel
         var topLevel = Avalonia.Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop ? desktop.MainWindow : null;
         if (topLevel?.StorageProvider == null) return;
 
+        var worldDir = Path.Combine(ActiveServerDirectory, WorldNameDisplay);
         var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = L10n.T("cs_select_world_zip"),
@@ -358,7 +360,6 @@ public partial class CreateServerViewModel
             {
                 WorldStatusMessage = L10n.T("cs_importing_world");
                 var srcZip = files[0].Path.LocalPath;
-                var worldDir = Path.Combine(ActiveServerDirectory, WorldNameDisplay);
                 if (!IsInActiveServer(worldDir))
                 {
                     WorldStatusMessage = L10n.T("cs_invalid_world_loc");
@@ -373,54 +374,33 @@ public partial class CreateServerViewModel
                 // Extract into a staging folder first: a corrupt archive must
                 // not leave a half-replaced world behind. Declared sizes are
                 // capped so a zip bomb cannot fill the disk (archive ceiling).
-                var stagingDir = worldDir + ".tmp-import";
+                var stagingDir = $"{worldDir}.tmp-import-{Guid.NewGuid():N}";
                 try
                 {
-                    if (Directory.Exists(stagingDir))
-                        FileRetry.DeleteDirectory(stagingDir, true);
                     Directory.CreateDirectory(stagingDir);
                     await Task.Run(() => ExtractZipCapped(srcZip, stagingDir, 32L * 1024 * 1024 * 1024));
                     // Flatten a single top-level folder (world zips often wrap it).
                     var entries = Directory.GetFileSystemEntries(stagingDir);
-                    if (entries.Length == 1 && Directory.Exists(entries[0]) &&
-                        File.Exists(Path.Combine(entries[0], "level.dat")))
-                    {
-                        var single = entries[0];
-                        var flattened = worldDir + ".tmp-flat";
-                        if (Directory.Exists(flattened))
-                            FileRetry.DeleteDirectory(flattened, true);
-                        Directory.CreateDirectory(flattened);
-                        foreach (var e in Directory.GetFileSystemEntries(single))
-                        {
-                            var dest = Path.Combine(flattened, Path.GetFileName(e));
-                            if (Directory.Exists(e))
-                                Directory.Move(e, dest);
-                            else
-                                File.Move(e, dest, true);
-                        }
-                        FileRetry.DeleteDirectory(stagingDir, true);
-                        stagingDir = flattened;
-                    }
-                    if (!File.Exists(Path.Combine(stagingDir, "level.dat")))
+                    var prepared = entries.Length == 1 && Directory.Exists(entries[0]) ? entries[0] : stagingDir;
+                    if (!File.Exists(Path.Combine(prepared, "level.dat")))
                     {
                         WorldStatusMessage = L10n.T("cs_bad_world_zip");
                         return;
                     }
-                    if (Directory.Exists(worldDir))
-                        FileRetry.DeleteDirectory(worldDir, true);
-                    FileRetry.MoveDirectory(stagingDir, worldDir);
+                    if (IsServerRunning || !IsInActiveServer(worldDir))
+                    {
+                        WorldStatusMessage = L10n.T(IsServerRunning ? "cs_stop_before_upload" : "cs_invalid_world_loc");
+                        return;
+                    }
+                    ServerConfigAndFilesService.ReplaceWorld(prepared, worldDir);
                 }
                 finally
                 {
                     try
                     {
-                        if (Directory.Exists(stagingDir) && !string.Equals(stagingDir, worldDir, StringComparison.OrdinalIgnoreCase))
-                            FileRetry.DeleteDirectory(stagingDir, true);
-                        var flat = worldDir + ".tmp-flat";
-                        if (Directory.Exists(flat))
-                            FileRetry.DeleteDirectory(flat, true);
+                        if (Directory.Exists(stagingDir)) FileRetry.DeleteDirectory(stagingDir, true);
                     }
-                    catch { }
+                    catch (Exception ex) { LauncherLog.Warn($"World staging cleanup failed: {ex.Message}"); }
                 }
                 await RefreshWorldInfoAsync();
                 WorldStatusMessage = L10n.T("cs_world_uploaded_ok");

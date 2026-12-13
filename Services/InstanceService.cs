@@ -109,16 +109,6 @@ public partial class InstanceService : IInstanceService, IDisposable
             folderPath = Path.Combine(_instancesDir, safeName);
         }
 
-        BeginSuppressWatcher();
-        try
-        {
-            Directory.CreateDirectory(folderPath);
-        }
-        finally
-        {
-            EndSuppressWatcher();
-        }
-
         var instance = new InstanceModel
         {
             Id = instanceId,
@@ -132,6 +122,8 @@ public partial class InstanceService : IInstanceService, IDisposable
 
         lock (_lock)
         {
+            using var mutation = BeginExternalMutationScope();
+            Directory.CreateDirectory(folderPath);
             _instances.Add(instance);
             _selectedInstanceId = instance.Id;
             SaveInstances();
@@ -141,89 +133,52 @@ public partial class InstanceService : IInstanceService, IDisposable
         return Task.FromResult<InstanceModel?>(instance);
     }
 
+    private static string DirectoryKey(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+
+    // Only a dedicated, direct child of instances/ is owned by a single profile.
+    // Never infer ownership from the current preference (it may have changed).
+    private bool OwnsDirectory(InstanceModel instance)
+    {
+        if (!Directory.Exists(instance.Path)) return false;
+        var path = DirectoryKey(instance.Path);
+        if (!string.Equals(Path.GetDirectoryName(path), DirectoryKey(_instancesDir), StringComparison.OrdinalIgnoreCase) ||
+            File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+            return false;
+
+        foreach (var other in _instances)
+        {
+            if (other.Id == instance.Id) continue;
+            var otherPath = DirectoryKey(other.Path);
+            if (Directory.Exists(otherPath) && File.GetAttributes(otherPath).HasFlag(FileAttributes.ReparsePoint) &&
+                Directory.ResolveLinkTarget(otherPath, true) is { } target)
+                otherPath = DirectoryKey(target.FullName);
+            if (string.Equals(otherPath, path, StringComparison.OrdinalIgnoreCase) ||
+                otherPath.StartsWith(path + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+        return true;
+    }
+
     public void DeleteInstance(string instanceId)
     {
-        string? pathToDel = null;
-        bool removed = false;
         lock (_lock)
         {
             var inst = _instances.FirstOrDefault(i => i.Id == instanceId);
-            if (inst != null)
-            {
-                _instances.Remove(inst);
-                pathToDel = inst.Path;
-                removed = true;
-                if (_selectedInstanceId == instanceId)
-                    _selectedInstanceId = _instances.FirstOrDefault()?.Id;
+            if (inst == null) return;
 
-                SaveInstances();
-            }
+            using var mutation = BeginExternalMutationScope();
+            if (OwnsDirectory(inst))
+                Directory.Delete(DirectoryKey(inst.Path), recursive: true);
+
+            _instances.Remove(inst);
+            if (_selectedInstanceId == instanceId)
+                _selectedInstanceId = _instances.FirstOrDefault()?.Id;
+            SaveInstances();
         }
-
-        if (!string.IsNullOrEmpty(pathToDel) && Directory.Exists(pathToDel))
-        {
-            BeginSuppressWatcher();
-            try
-            {
-                Directory.Delete(pathToDel, true);
-            }
-            catch (Exception ex)
-            {
-                LauncherLog.Warn($"Failed to delete instance directory '{pathToDel}': {ex.Message}");
-            }
-            finally
-            {
-                EndSuppressWatcher();
-                lock (_lock) CaptureDiskSnapshotLocked();
-            }
-        }
-
-        if (removed)
-            InstanceDeleted?.Invoke(instanceId);
+        InstanceDeleted?.Invoke(instanceId);
     }
 
-    public async Task DeleteInstanceAsync(string instanceId)
-    {
-        string? pathToDel = null;
-        bool removed = false;
-        lock (_lock)
-        {
-            var inst = _instances.FirstOrDefault(i => i.Id == instanceId);
-            if (inst != null)
-            {
-                _instances.Remove(inst);
-                pathToDel = inst.Path;
-                removed = true;
-                if (_selectedInstanceId == instanceId)
-                    _selectedInstanceId = _instances.FirstOrDefault()?.Id;
-
-                SaveInstances();
-            }
-        }
-
-        if (!string.IsNullOrEmpty(pathToDel) && Directory.Exists(pathToDel))
-        {
-            await Task.Run(() =>
-            {
-                BeginSuppressWatcher();
-                try
-                {
-                    Directory.Delete(pathToDel, true);
-                }
-                catch (Exception ex)
-                {
-                    LauncherLog.Warn($"Failed to delete instance directory '{pathToDel}': {ex.Message}");
-                }
-                finally
-                {
-                    EndSuppressWatcher();
-                }
-            }).ConfigureAwait(false);
-        }
-
-        if (removed)
-            InstanceDeleted?.Invoke(instanceId);
-    }
+    public Task DeleteInstanceAsync(string instanceId) => Task.Run(() => DeleteInstance(instanceId));
 
     private SemaphoreSlim GetInstanceWriteGate(InstanceModel instance)
     {
@@ -317,7 +272,7 @@ public partial class InstanceService : IInstanceService, IDisposable
                     if (store != null)
                     {
                         var raw = store.Instances ?? new();
-                        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                         _instances = new List<InstanceModel>(raw.Count);
                         foreach (var inst in raw)
                         {
@@ -326,7 +281,12 @@ public partial class InstanceService : IInstanceService, IDisposable
                                 needsCleanupSave = true;
                                 continue;
                             }
-                            if (!seenPaths.Add(inst.Path))
+                            if (string.IsNullOrWhiteSpace(inst.Id))
+                            {
+                                inst.Id = Guid.NewGuid().ToString("N");
+                                needsCleanupSave = true;
+                            }
+                            if (!seenIds.Add(inst.Id))
                             {
                                 needsCleanupSave = true;
                                 continue;
@@ -355,7 +315,9 @@ public partial class InstanceService : IInstanceService, IDisposable
                 bool discovered = false;
                 foreach (var dir in Directory.GetDirectories(_instancesDir))
                 {
-                    if (_instances.Any(i => string.Equals(i.Path, dir, StringComparison.OrdinalIgnoreCase)))
+                    var key = DirectoryKey(dir);
+                    if (_instances.Any(i => string.Equals(DirectoryKey(i.Path), key, StringComparison.OrdinalIgnoreCase)) ||
+                        new DirectoryInfo(dir).Attributes.HasFlag(FileAttributes.ReparsePoint))
                         continue;
 
                     var instName = Path.GetFileName(dir);
@@ -387,8 +349,31 @@ public partial class InstanceService : IInstanceService, IDisposable
                     }
                     else
                     {
-                        if (string.IsNullOrEmpty(newInst.Path)) newInst.Path = dir;
-                        if (string.IsNullOrEmpty(newInst.Name)) newInst.Name = instName;
+                        var copied = _instances.Any(i => string.Equals(i.Id, newInst.Id, StringComparison.OrdinalIgnoreCase));
+                        var moved = !string.Equals(newInst.Path, dir, StringComparison.Ordinal);
+                        newInst.Path = dir;
+                        if (copied)
+                        {
+                            newInst.Id = Guid.NewGuid().ToString("N");
+                            newInst.Name = instName;
+                            // A folder copy is not the catalog installation of the original.
+                            newInst.ModpackId = "";
+                            newInst.ModpackVersion = "";
+                        }
+                        if (string.IsNullOrWhiteSpace(newInst.Name)) newInst.Name = instName;
+                        if (copied || moved)
+                        {
+                            try
+                            {
+                                AtomicFileWriter.WriteAllText(instJsonPath,
+                                    JsonSerializer.Serialize(newInst, LauncherJsonContext.Default.InstanceModel));
+                            }
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                            {
+                                LauncherLog.Error($"Cannot persist discovered profile in '{dir}'", ex);
+                                continue;
+                            }
+                        }
                     }
                     _instances.Add(newInst);
                     discovered = true;
@@ -453,9 +438,9 @@ public partial class InstanceService : IInstanceService, IDisposable
                 return (false, L10n.T("rename_conflict"));
         }
 
-        var dirMode = GetSelectedDirectoryMode();
-        if (dirMode == DirectoryMode.Separate &&
-            !string.IsNullOrEmpty(instance.Path) && Directory.Exists(instance.Path))
+        bool canMove;
+        lock (_lock) canMove = OwnsDirectory(instance);
+        if (canMove)
         {
             var parentDir = Path.GetDirectoryName(instance.Path);
             if (parentDir == null)

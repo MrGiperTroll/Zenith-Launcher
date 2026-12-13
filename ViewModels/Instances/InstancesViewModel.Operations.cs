@@ -393,8 +393,17 @@ public partial class InstancesViewModel
         PendingDeleteInstance = null;
         OnStatusChanged?.Invoke($"Deleting {inst.Name}...");
 
-        await _instanceService.DeleteInstanceAsync(inst.Id);
-        OnStatusChanged?.Invoke($"Deleted {inst.Name}");
+        try
+        {
+            await _instanceService.DeleteInstanceAsync(inst.Id);
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Error($"Failed to delete profile '{inst.Name}'", ex);
+            OnStatusChanged?.Invoke(string.Format(L10n.T("cs_delete_error"), ex.Message));
+            return;
+        }
+        OnStatusChanged?.Invoke(string.Format(L10n.T("cb_deleted"), inst.Name));
         RefreshStateRequested?.Invoke();
         _getHost().ModpacksBrowser?.UpdateInstalledFlags();
     }

@@ -3,6 +3,7 @@
              xmlns:vm="using:ZenithLauncher.ViewModels"
              xmlns:anim="using:ZenithLauncher.UI.Animations"
              xmlns:l10n="using:ZenithLauncher.Extensions"
+             xmlns:instances="using:ZenithLauncher.Views.Instances"
              x:Class="ZenithLauncher.Views.Instances.InstanceOverlaysControl"
              x:DataType="vm:EditInstanceViewModel">
     <Panel>
@@ -168,5 +169,8 @@
                 </Grid>
             </Border>
         </Border>
+
+        <!-- Change Version & Loader Overlay -->
+        <instances:InstanceChangeVersionOverlay/>
     </Panel>
 </UserControl>

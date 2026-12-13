@@ -1,0 +1,318 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ZenithLauncher.ViewModels"
+             xmlns:anim="using:ZenithLauncher.UI.Animations"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Instances.InstanceChangeVersionOverlay"
+             x:DataType="vm:EditInstanceViewModel"
+             UseLayoutRounding="True">
+
+    <UserControl.Styles>
+        <Style Selector="ListBox.vcLoaderPills">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+        </Style>
+        <Style Selector="ListBox.vcLoaderPills ListBoxItem">
+            <Setter Property="Background" Value="{DynamicResource FieldBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderDarkBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="11,5"/>
+            <Setter Property="Margin" Value="0,0,6,6"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="ListBox.vcLoaderPills ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        </Style>
+        <Style Selector="ListBox.vcLoaderPills ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+        </Style>
+        <Style Selector="ListBox.vcLoaderPills ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentBrushHover}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrushHover}"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+        </Style>
+        <Style Selector="ListBox.vcLoaderPills ListBoxItem:pressed">
+            <Setter Property="RenderTransform" Value="none"/>
+        </Style>
+
+        <Style Selector="ListBox.vcVersionList">
+            <Setter Property="Background" Value="{DynamicResource FieldBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderDarkBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="4"/>
+        </Style>
+        <Style Selector="ListBox.vcVersionList ListBoxItem">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="Margin" Value="0,1"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}"/>
+            <Setter Property="FontSize" Value="12.5"/>
+        </Style>
+        <Style Selector="ListBox.vcVersionList ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        </Style>
+        <Style Selector="ListBox.vcVersionList ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+        </Style>
+        <Style Selector="ListBox.vcVersionList ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentBrushHover}"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+        </Style>
+        <Style Selector="ListBox.vcVersionList ListBoxItem:pressed">
+            <Setter Property="RenderTransform" Value="none"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Border x:Name="ChangeVersionBackdrop"
+            Background="{DynamicResource OverlayBrush}"
+            IsVisible="False"
+            anim:ZenithMotion.ModalOpen="{Binding IsChangeVersionDialogOpen}"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Stretch"
+            ZIndex="120">
+        <Border Background="{DynamicResource CardBrush}"
+                BorderBrush="{DynamicResource BorderDarkBrush}"
+                BorderThickness="1"
+                CornerRadius="12"
+                Padding="22"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Width="500"
+                MaxWidth="540">
+            <StackPanel Spacing="14">
+                <!-- Header -->
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" VerticalAlignment="Center">
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="{l10n:Tr Key=vc_modal_title}"
+                                   FontFamily="{DynamicResource AppFontFamily}"
+                                   FontSize="16"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <TextBlock Text="{l10n:Tr Key=vc_current_label}"
+                                       FontFamily="{DynamicResource AppFontFamily}"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextMutedBrush}"/>
+                            <TextBlock Text="{Binding Instance.DisplayVersion}"
+                                       FontFamily="{DynamicResource AppFontFamily}"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </StackPanel>
+                    </StackPanel>
+                    <Button Grid.Column="1"
+                            Classes="rowActionBtn"
+                            Background="Transparent"
+                            Command="{Binding CancelChangeVersionDialogCommand}"
+                            VerticalAlignment="Top"
+                            ToolTip.Tip="{l10n:Tr Key=close}">
+                        <PathIcon Data="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"
+                                  Width="12" Height="12"/>
+                    </Button>
+                </Grid>
+
+                <!-- Minecraft Version Section -->
+                <StackPanel Spacing="8">
+                    <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                        <TextBlock Text="{l10n:Tr Key=vc_mc_version_label}"
+                                   FontFamily="{DynamicResource AppFontFamily}"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center"/>
+                        <CheckBox Grid.Column="1"
+                                  x:Name="SnapshotsCheckBox"
+                                  Content="{l10n:Tr Key=vc_snapshots}"
+                                  IsChecked="{Binding VersionChangeShowSnapshots, Mode=TwoWay}"
+                                  FontFamily="{DynamicResource AppFontFamily}"
+                                  FontSize="11.5"
+                                  Foreground="{DynamicResource TextMutedBrush}"
+                                  VerticalAlignment="Center"/>
+                    </Grid>
+
+                    <TextBox x:Name="VersionSearchBox"
+                             Classes="darkInput"
+                             Text="{Binding VersionChangeSearchText, Mode=TwoWay}"
+                             PlaceholderText="{l10n:Tr Key=vc_search_ph}"
+                             FontFamily="{DynamicResource AppFontFamily}"
+                             FontSize="12.5"
+                             Height="34"/>
+
+                    <Panel>
+                        <ListBox x:Name="VersionsListBox"
+                                 Classes="vcVersionList"
+                                 Height="172"
+                                 ItemsSource="{Binding FilteredChangeVersions}"
+                                 SelectedItem="{Binding SelectedChangeMcVersion, Mode=TwoWay}"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <VirtualizingStackPanel/>
+                                </ItemsPanelTemplate>
+                            </ListBox.ItemsPanel>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <TextBlock Text="{Binding}"
+                                               FontFamily="{DynamicResource AppFontFamily}"
+                                               FontSize="12.5"
+                                               VerticalAlignment="Center"/>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+
+                        <TextBlock IsVisible="{Binding IsLoadingVersionChangeData}"
+                                   Text="{l10n:Tr Key=vc_loading}"
+                                   FontFamily="{DynamicResource AppFontFamily}"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"/>
+                    </Panel>
+                </StackPanel>
+
+                <!-- Mod Loader Section -->
+                <StackPanel Spacing="6">
+                    <TextBlock Text="{l10n:Tr Key=vc_loader_label}"
+                               FontFamily="{DynamicResource AppFontFamily}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextSecondaryBrush}"/>
+                    <ListBox x:Name="LoadersListBox"
+                             Classes="vcLoaderPills"
+                             ItemsSource="{Binding AvailableChangeLoaders}"
+                             SelectedItem="{Binding SelectedChangeLoaderType, Mode=TwoWay}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal"/>
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <TextBlock Text="{Binding}"
+                                           FontFamily="{DynamicResource AppFontFamily}"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center"/>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </StackPanel>
+
+                <!-- Loader Version Section -->
+                <StackPanel Spacing="6" IsVisible="{Binding IsChangeLoaderVersionVisible}">
+                    <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                        <TextBlock Text="{l10n:Tr Key=vc_loader_version_label}"
+                                   FontFamily="{DynamicResource AppFontFamily}"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1"
+                                   IsVisible="{Binding IsLoadingChangeLoaderVersions}"
+                                   Text="{l10n:Tr Key=vc_loading}"
+                                   FontFamily="{DynamicResource AppFontFamily}"
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource AccentBrush}"
+                                   VerticalAlignment="Center"/>
+                    </Grid>
+                    <ComboBox x:Name="LoaderVersionCombo"
+                              Classes="darkCombo"
+                              ItemsSource="{Binding AvailableChangeLoaderVersions}"
+                              SelectedItem="{Binding SelectedChangeLoaderVersion, Mode=TwoWay}"
+                              PlaceholderText="{l10n:Tr Key=vc_no_loader_versions}"
+                              IsEnabled="{Binding !IsLoadingChangeLoaderVersions}"
+                              HorizontalAlignment="Stretch"
+                              Height="34"
+                              MaxDropDownHeight="220"
+                              FontFamily="{DynamicResource AppFontFamily}"
+                              FontSize="12"/>
+                </StackPanel>
+
+                <!-- Calm Warnings Block -->
+                <Border x:Name="WarningsBlock"
+                        IsVisible="{Binding HasAnyVersionChangeWarning}"
+                        Background="{DynamicResource FieldBrush}"
+                        BorderBrush="{DynamicResource BorderDarkBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="12,10">
+                    <StackPanel Spacing="8">
+                        <StackPanel x:Name="ModWarningPanel"
+                                    IsVisible="{Binding HasVersionChangeModWarning}"
+                                    Spacing="6">
+                            <TextBlock x:Name="ModWarningText"
+                                       Text="{Binding VersionChangeModWarningText}"
+                                       FontFamily="{DynamicResource AppFontFamily}"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       TextWrapping="Wrap"/>
+                            <CheckBox x:Name="DisableIncompatibleCheckBox"
+                                      Content="{l10n:Tr Key=vc_disable_incompatible}"
+                                      IsChecked="{Binding DisableIncompatibleModsOnVersionChange, Mode=TwoWay}"
+                                      FontFamily="{DynamicResource AppFontFamily}"
+                                      FontSize="12"
+                                      Foreground="{DynamicResource TextPrimaryBrush}"/>
+                        </StackPanel>
+
+                        <TextBlock x:Name="CustomJavaWarningText"
+                                   IsVisible="{Binding HasCustomJavaMismatchWarning}"
+                                   Text="{Binding CustomJavaMismatchWarningText}"
+                                   FontFamily="{DynamicResource AppFontFamily}"
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Footer -->
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10" Margin="0,2,0,0" VerticalAlignment="Center">
+                    <Button Grid.Column="1"
+                            x:Name="CancelButton"
+                            Classes="subBtn"
+                            Content="{l10n:Tr Key=cancel}"
+                            Command="{Binding CancelChangeVersionDialogCommand}"
+                            Height="34"
+                            Padding="16,0"
+                            FontSize="12"
+                            FontWeight="SemiBold"
+                            HorizontalContentAlignment="Center"
+                            VerticalContentAlignment="Center"/>
+                    <Button Grid.Column="2"
+                            x:Name="ApplyButton"
+                            Classes="primaryBtn"
+                            Content="{l10n:Tr Key=vc_apply}"
+                            Command="{Binding ApplyVersionChangeCommand}"
+                            IsEnabled="{Binding HasVersionChangeDiff}"
+                            Height="34"
+                            Padding="18,0"
+                            FontSize="12"
+                            FontWeight="SemiBold"
+                            HorizontalContentAlignment="Center"
+                            VerticalContentAlignment="Center"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+    </Border>
+</UserControl>

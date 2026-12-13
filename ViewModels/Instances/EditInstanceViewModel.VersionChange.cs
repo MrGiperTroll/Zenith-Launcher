@@ -59,7 +59,10 @@ public partial class EditInstanceViewModel
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasVersionChangeDiff))]
+    [NotifyPropertyChangedFor(nameof(TargetRequiredJavaMajor))]
     [NotifyPropertyChangedFor(nameof(HasCustomJavaMismatchWarning))]
+    [NotifyPropertyChangedFor(nameof(CustomJavaMismatchWarningText))]
+    [NotifyPropertyChangedFor(nameof(HasAnyVersionChangeWarning))]
     [NotifyCanExecuteChangedFor(nameof(ApplyVersionChangeCommand))]
     private string _selectedChangeMcVersion = string.Empty;
 
@@ -101,15 +104,37 @@ public partial class EditInstanceViewModel
     private bool _isLoadingChangeLoaderVersions;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(VersionChangeModWarningText))]
     private int _versionChangeTotalModsCount;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasVersionChangeModWarning))]
+    [NotifyPropertyChangedFor(nameof(HasAnyVersionChangeWarning))]
+    [NotifyPropertyChangedFor(nameof(VersionChangeModWarningText))]
     private int _versionChangeIncompatibleModsCount;
 
     public IReadOnlyList<string> VersionChangeIncompatibleModPaths { get; private set; } = Array.Empty<string>();
 
     public bool HasVersionChangeModWarning => VersionChangeIncompatibleModsCount > 0;
+
+    public bool HasAnyVersionChangeWarning => HasVersionChangeModWarning || HasCustomJavaMismatchWarning;
+
+    public string VersionChangeModWarningText =>
+        string.Format(L10n.T("vc_mod_warning"), VersionChangeIncompatibleModsCount, VersionChangeTotalModsCount);
+
+    public int TargetRequiredJavaMajor
+    {
+        get
+        {
+            var targetVersion = SelectedChangeMcVersion?.Trim();
+            return string.IsNullOrWhiteSpace(targetVersion)
+                ? RequiredJavaMajor
+                : JavaVersionHelper.InferRequiredJavaMajor(targetVersion);
+        }
+    }
+
+    public string CustomJavaMismatchWarningText =>
+        string.Format(L10n.T("vc_custom_java_hint"), TargetRequiredJavaMajor);
 
     [ObservableProperty]
     private bool _disableIncompatibleModsOnVersionChange;
@@ -193,7 +218,11 @@ public partial class EditInstanceViewModel
         }
 
         OnPropertyChanged(nameof(HasVersionChangeDiff));
+        OnPropertyChanged(nameof(TargetRequiredJavaMajor));
         OnPropertyChanged(nameof(HasCustomJavaMismatchWarning));
+        OnPropertyChanged(nameof(CustomJavaMismatchWarningText));
+        OnPropertyChanged(nameof(HasAnyVersionChangeWarning));
+        OnPropertyChanged(nameof(VersionChangeModWarningText));
         ApplyVersionChangeCommand.NotifyCanExecuteChanged();
 
         IsLoadingVersionChangeData = true;

@@ -82,6 +82,13 @@ public partial class EditInstanceView : UserControl
 
     private void OnKeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && DataContext is EditInstanceViewModel escapeVm && escapeVm.IsChangeVersionDialogOpen)
+        {
+            escapeVm.CancelChangeVersionDialogCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.F && e.KeyModifiers.HasFlag(KeyModifiers.Control))
         {
             if (DataContext is EditInstanceViewModel vm)

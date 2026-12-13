@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 72" width="360" height="72" role="img" aria-label="Download for Windows">
-  <rect x="1" y="1" width="358" height="70" rx="12" fill="#16161A" stroke="#2A2A32" stroke-width="1.5"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 264 72" width="264" height="72" role="img" aria-label="Download for Windows">
+  <rect x="1" y="1" width="262" height="70" rx="12" fill="#16161A" stroke="#2A2A32" stroke-width="1.5"/>
 
   <!-- Windows 4-pane mark -->
   <rect x="16" y="18" width="36" height="36" rx="8" fill="#1F1F26"/>
-  <g fill="#E4E4E7">
+  <g fill="#8B5CF6">
     <rect x="25" y="27" width="8" height="8" rx="1"/>
     <rect x="35" y="27" width="8" height="8" rx="1"/>
     <rect x="25" y="37" width="8" height="8" rx="1"/>
@@ -17,14 +17,4 @@
   <text x="66" y="51" fill="#8E929B" font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="400">
     Windows 10 &amp; 11 · 64-bit
   </text>
-
-  <!-- Flat purple action button -->
-  <rect x="258" y="19" width="86" height="34" rx="8" fill="#8B5CF6"/>
-  <text x="294" y="40.5" fill="#FFFFFF" font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="13" font-weight="600" text-anchor="middle">
-    Get .exe
-  </text>
-  <g transform="translate(324 30)" stroke="#FFFFFF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none">
-    <path d="M4 1v8"/>
-    <path d="M1 6.5L4 9.5L7 6.5"/>
-  </g>
 </svg>

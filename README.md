@@ -26,7 +26,7 @@
 
 <p align="center">
   <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest">
-    <img src="docs/assets/download-windows.svg" width="320" alt="Download Zenith Launcher for Windows"/>
+    <img src="docs/assets/download-windows.svg" width="264" alt="Download Zenith Launcher for Windows"/>
   </a>
 </p>
 

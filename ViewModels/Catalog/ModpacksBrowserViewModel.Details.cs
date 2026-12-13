@@ -178,18 +178,10 @@ public partial class ModpacksBrowserViewModel
         OnPropertyChanged(nameof(IsVersionsTab));
         OnPropertyChanged(nameof(VersionList));
 
-        if (FullProject?.Gallery != null)
+        if (FullProject?.Gallery != null && !IsGalleryTab)
         {
-            if (IsGalleryTab)
-            {
-                foreach (var g in FullProject.Gallery)
-                    g.LoadImage();
-            }
-            else
-            {
-                foreach (var g in FullProject.Gallery)
-                    g.StopAnimation();
-            }
+            foreach (var g in FullProject.Gallery)
+                g.UnloadImage();
         }
     }
 
@@ -236,6 +228,7 @@ public partial class ModpacksBrowserViewModel
     public void OpenGalleryModal(ModrinthGalleryItem? item)
     {
         if (item == null) return;
+        item.LoadImage();
         ActiveGalleryModalItem = item;
         GalleryZoom = 1.0;
         OnPropertyChanged(nameof(IsGalleryModalOpen));

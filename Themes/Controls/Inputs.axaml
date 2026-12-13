@@ -35,7 +35,7 @@
             <Setter Property="BorderBrush" Value="{DynamicResource BorderDarkBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="BoxShadow" Value="0 10 32 0 #50000000"/>
+            <Setter Property="BoxShadow" Value="{DynamicResource PopupBoxShadow}"/>
             <Setter Property="Padding" Value="4"/>
             <Setter Property="Margin" Value="0,4,0,4"/>
         </Style>

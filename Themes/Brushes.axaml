@@ -110,6 +110,12 @@
         <!-- Overlays -->
         <SolidColorBrush x:Key="OverlayBrush" Color="#C8000000"/>
 
+        <!-- Shadows (harmonized at runtime by ZenithTheme) -->
+        <BoxShadows x:Key="PopupBoxShadow">0 10 32 0 #50000000</BoxShadows>
+        <BoxShadows x:Key="SubmenuBoxShadow">0 10 28 0 #50000000</BoxShadows>
+        <BoxShadows x:Key="ModalBoxShadow">0 18 46 0 #55000000</BoxShadows>
+        <BoxShadows x:Key="ToastBoxShadow">0 4 16 0 #40000000</BoxShadows>
+
         <!-- Override Fluent list selection highlights to completely eliminate system blue/cyan -->
         <SolidColorBrush x:Key="SystemControlHighlightListAccentLowBrush" Color="Transparent"/>
         <SolidColorBrush x:Key="SystemControlHighlightListAccentMediumBrush" Color="Transparent"/>

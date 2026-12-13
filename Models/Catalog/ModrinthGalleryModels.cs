@@ -44,7 +44,12 @@ public partial class ModrinthGalleryItem : ObservableObject, IDisposable
             {
                 if (_disposed) return;
                 var bytes = await Services.ModrinthApiService.GetIconAsync(Url).ConfigureAwait(false);
-                if (_disposed || bytes is not { Length: > 0 }) return;
+                if (_disposed) return;
+                if (bytes is not { Length: > 0 })
+                {
+                    Interlocked.Exchange(ref _loadStarted, 0);
+                    return;
+                }
 
                 try
                 {
@@ -178,6 +183,38 @@ public partial class ModrinthGalleryItem : ObservableObject, IDisposable
     public void StopAnimation()
     {
         try { _animCts?.Cancel(); } catch { }
+    }
+
+    public void UnloadImage()
+    {
+        try { _animCts?.Cancel(); _animCts?.Dispose(); } catch { }
+        _animCts = null;
+
+        void ReleaseBitmaps()
+        {
+            var currentImage = Image;
+            Image = null;
+            OnPropertyChanged(nameof(HasImage));
+            bool currentWasInFrames = false;
+            lock (_allFrames)
+            {
+                foreach (var f in _allFrames)
+                {
+                    if (ReferenceEquals(f, currentImage)) currentWasInFrames = true;
+                    try { f?.Dispose(); } catch { }
+                }
+                _allFrames.Clear();
+            }
+            if (!currentWasInFrames && currentImage != null)
+            {
+                try { currentImage.Dispose(); } catch { }
+            }
+            if (!_disposed)
+                Interlocked.Exchange(ref _loadStarted, 0);
+        }
+
+        if (Dispatcher.UIThread.CheckAccess()) ReleaseBitmaps();
+        else Dispatcher.UIThread.Post(ReleaseBitmaps);
     }
 
     public void Dispose()

@@ -191,7 +191,7 @@
                                                     <Border Grid.Column="1" Width="210" VerticalAlignment="Bottom" Margin="0"
                                                             Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1"
                                                             CornerRadius="10" ClipToBounds="False" Padding="4"
-                                                            BoxShadow="0 10 28 0 #50000000"
+                                                            BoxShadow="{DynamicResource SubmenuBoxShadow}"
                                                             TextElement.FontFamily="{DynamicResource AppFontFamily}"
                                                             IsVisible="False"
                                                             anim:ZenithMotion.SubmenuPanelOpen="{Binding IsSwitchAccountsMenuOpen}">

@@ -4,7 +4,8 @@
              xmlns:converters="using:ZenithLauncher.Converters"
              xmlns:l10n="using:ZenithLauncher.Extensions"
              x:Class="ZenithLauncher.Views.Catalog.ProjectGalleryTab"
-             x:CompileBindings="False">
+             x:CompileBindings="False"
+             UseLayoutRounding="True">
 
     <UserControl.Styles>
         <Style Selector="Border.galleryCard">
@@ -21,7 +22,7 @@
     </UserControl.Styles>
 
     <StackPanel Spacing="14">
-        <ItemsControl ItemsSource="{Binding GalleryItems}">
+        <ItemsControl x:Name="GalleryItemsControl" ItemsSource="{Binding GalleryItems}">
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
                     <WrapPanel Orientation="Horizontal"/>

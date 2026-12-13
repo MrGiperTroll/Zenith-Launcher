@@ -187,6 +187,14 @@ public static class ZenithTheme
         // Overlays
         SetBrushColor(r, "OverlayBrush", Color.FromArgb(205, bg.R, bg.G, bg.B));
 
+        // Shadows (harmonized with theme luminance)
+        var bgLuminance = (0.299 * bg.R + 0.587 * bg.G + 0.114 * bg.B) / 255.0;
+        var shadowBase = bgLuminance > 0.5 ? Color.FromRgb(15, 23, 42) : Colors.Black;
+        r["PopupBoxShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 10, Blur = 32, Spread = 0, Color = Color.FromArgb(bgLuminance > 0.5 ? (byte)0x30 : (byte)0x50, shadowBase.R, shadowBase.G, shadowBase.B) });
+        r["SubmenuBoxShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 10, Blur = 28, Spread = 0, Color = Color.FromArgb(bgLuminance > 0.5 ? (byte)0x2E : (byte)0x50, shadowBase.R, shadowBase.G, shadowBase.B) });
+        r["ModalBoxShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 18, Blur = 46, Spread = 0, Color = Color.FromArgb(bgLuminance > 0.5 ? (byte)0x38 : (byte)0x55, shadowBase.R, shadowBase.G, shadowBase.B) });
+        r["ToastBoxShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 4, Blur = 16, Spread = 0, Color = Color.FromArgb(bgLuminance > 0.5 ? (byte)0x28 : (byte)0x40, shadowBase.R, shadowBase.G, shadowBase.B) });
+
         // Text
         SetBrushColor(r, "TextPrimaryBrush", textPrimary);
         SetBrushColor(r, "TextSecondaryBrush", textSecondary);

@@ -263,7 +263,7 @@
         <Border Background="{DynamicResource OverlayBrush}" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding InstancesManager.IsGroupDialogOpen}" ZIndex="1050"
                 HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
             <Border Background="{DynamicResource CardBrush}" CornerRadius="12" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1"
-                    Width="400" HorizontalAlignment="Center" VerticalAlignment="Center" BoxShadow="0 18 46 0 #55000000" Padding="22">
+                    Width="400" HorizontalAlignment="Center" VerticalAlignment="Center" BoxShadow="{DynamicResource ModalBoxShadow}" Padding="22">
                 <StackPanel Spacing="14">
                     <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
                         <TextBlock Text="{l10n:Tr Key=grp_modal_title}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>

@@ -37,7 +37,7 @@ public partial class ModpacksBrowserViewModel
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"zenith_modpack_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
-        var zipPath = Path.Combine(tempDir, fileName);
+        var zipPath = Path.Combine(tempDir, Path.GetFileName(fileName));
 
         bool zipDownloaded;
         try

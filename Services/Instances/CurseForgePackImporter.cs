@@ -39,7 +39,7 @@ internal static class CurseForgePackImporter
             var ovName = root.TryGetProperty("overrides", out var ovEl) && !string.IsNullOrWhiteSpace(ovEl.GetString())
                 ? ovEl.GetString()!
                 : "overrides";
-            var overridesDir = Path.Combine(dir, ovName);
+            var overridesDir = RequiredPackFiles.Under(dir, ovName);
             var sourceDir = Directory.Exists(overridesDir) ? overridesDir : dir;
 
             return new FoundInstance(name, mcVer, loader, build, 0, "", "", sourceDir, dir);
@@ -68,81 +68,5 @@ internal static class CurseForgePackImporter
         }
 
         return (name, mcVer, loader, build);
-    }
-
-    public static async Task DownloadPackFilesAsync(
-        string manifestPath,
-        string instancePath,
-        string? curseForgeApiKey,
-        List<string> warnings,
-        CancellationToken ct)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(manifestPath, ct));
-            if (!doc.RootElement.TryGetProperty("files", out var filesEl) || filesEl.ValueKind != JsonValueKind.Array)
-                return;
-
-            var fileIds = new List<long>();
-            foreach (var f in filesEl.EnumerateArray())
-            {
-                if (f.TryGetProperty("fileID", out var fidEl) && fidEl.TryGetInt64(out var fid) && fid > 0)
-                    fileIds.Add(fid);
-            }
-
-            if (fileIds.Count == 0) return;
-
-            var apiKey = curseForgeApiKey ?? "";
-            var filesInfo = await CurseForgeApiService.GetModFilesBatchAsync(fileIds, apiKey, ct);
-            if (filesInfo.Count == 0)
-            {
-                warnings.Add("CurseForge mod files could not be resolved (API key may be required for third-party downloads).");
-                return;
-            }
-
-            var modsDir = Path.Combine(instancePath, "mods");
-            Directory.CreateDirectory(modsDir);
-
-            using var sem = new SemaphoreSlim(6);
-            var tasks = filesInfo.Select(async info =>
-            {
-                await sem.WaitAsync(ct);
-                try
-                {
-                    ct.ThrowIfCancellationRequested();
-                    if (string.IsNullOrWhiteSpace(info.DownloadUrl)) return;
-                    var dest = Path.Combine(modsDir, Path.GetFileName(info.FileName));
-                    if (!File.Exists(dest))
-                    {
-                        try
-                        {
-                            await ResilientDownloadService.DownloadFileAsync(new[] { info.DownloadUrl }, dest, ct: ct, maxRounds: 2);
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            try { if (File.Exists(dest + ".part")) File.Delete(dest + ".part"); } catch { }
-                            throw;
-                        }
-                    }
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex)
-                {
-                    lock (warnings)
-                        warnings.Add($"{info.FileName}: {ex.Message}");
-                }
-                finally
-                {
-                    sem.Release();
-                }
-            });
-
-            await Task.WhenAll(tasks);
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
-        {
-            warnings.Add($"CurseForge manifest.json: {ex.Message}");
-        }
     }
 }

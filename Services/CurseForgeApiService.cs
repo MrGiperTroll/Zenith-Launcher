@@ -401,6 +401,7 @@ public static class CurseForgeApiService
                     }
                 }
             }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
                 LauncherLog.Warn($"Failed to fetch CurseForge files batch: {ex.Message}");

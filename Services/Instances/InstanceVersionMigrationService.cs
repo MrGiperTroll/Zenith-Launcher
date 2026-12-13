@@ -120,25 +120,88 @@ public sealed class InstanceVersionMigrationService
                 cancellationToken).ConfigureAwait(false);
         }
 
-        // In-place update: update ONLY version/loader fields; CustomJavaPath and JavaMode are strictly preserved.
         var target = request.SourceInstance;
-        target.Version = newVersion;
-        target.LoaderType = newLoader;
-        target.LoaderVersion = newLoaderVersion;
-        _instanceService.SaveInstance(target);
+        cancellationToken.ThrowIfCancellationRequested();
+        using var stage = new ProfileStage(target.Name, newVersion, newLoader, newLoaderVersion);
+        var mods = Path.Combine(target.Path, "mods");
+        var stagedMods = Path.Combine(stage.Profile.Path, "mods");
+        if ((request.MigrateMods || request.DisableIncompatibleMods) && Directory.Exists(mods))
+        {
+            await Task.Run(() => CopyDirectoryRecursive(mods, stagedMods, cancellationToken), cancellationToken);
+            CopyContentInstalledRegistry(target.Path, stage.Profile.Path);
+        }
 
-        var (migratedCount, disabledCount) = await RunModMigrationAndDisableAsync(
-            target,
-            newVersion,
-            newLoader,
-            isVanilla,
-            request.MigrateMods,
-            request.DisableIncompatibleMods,
-            beginSuppressWatcher,
-            endSuppressWatcher,
-            cancellationToken).ConfigureAwait(false);
+        var (migrated, disabled) = await RunModMigrationAndDisableAsync(stage.Profile, newVersion, newLoader,
+            isVanilla, request.MigrateMods, request.DisableIncompatibleMods, null, null, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        beginSuppressWatcher?.Invoke();
+        try
+        {
+            CommitVersion(target, stage.Profile, migrated > 0 || disabled > 0, cancellationToken);
+            stage.Committed = true;
+        }
+        finally { endSuppressWatcher?.Invoke(); }
+        return new InstanceVersionChangeResult(target, CreatedAsNew: false, migrated, disabled);
+    }
 
-        return new InstanceVersionChangeResult(target, CreatedAsNew: false, migratedCount, disabledCount);
+    private void CommitVersion(InstanceModel target, InstanceModel staged, bool replaceMods, CancellationToken ct)
+    {
+        var previous = (target.Version, target.LoaderType, target.LoaderVersion);
+        var undo = new Stack<Action>();
+        void Move(string source, string dest, bool folder = false)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (folder) Directory.Move(source, dest);
+            else File.Move(source, dest);
+            undo.Push(() =>
+            {
+                if (folder) Directory.Move(dest, source);
+                else File.Move(dest, source);
+            });
+        }
+
+        using var mutation = _instanceService.BeginExternalMutationScope();
+        try
+        {
+            if (replaceMods)
+            {
+                var mods = Path.Combine(target.Path, "mods");
+                Move(mods, Path.Combine(staged.Path, "previous-mods"), true);
+                Move(Path.Combine(staged.Path, "mods"), mods, true);
+                var registry = ContentInstalledRegistry.GetRegistryPath(target.Path);
+                var updated = ContentInstalledRegistry.GetRegistryPath(staged.Path);
+                if (File.Exists(updated))
+                {
+                    if (File.Exists(registry)) Move(registry, Path.Combine(staged.Path, "previous-registry"));
+                    Move(updated, registry);
+                }
+                var backups = Path.Combine(staged.Path, ".zenith_backups", "mods");
+                if (Directory.Exists(backups))
+                {
+                    var dest = Directory.CreateDirectory(Path.Combine(target.Path, ".zenith_backups", "mods"));
+                    foreach (var file in Directory.GetFiles(backups)) Move(file, Path.Combine(dest.FullName, Path.GetFileName(file)));
+                }
+            }
+            ct.ThrowIfCancellationRequested();
+            (target.Version, target.LoaderType, target.LoaderVersion) = (staged.Version, staged.LoaderType, staged.LoaderVersion);
+            undo.Push(() =>
+            {
+                (target.Version, target.LoaderType, target.LoaderVersion) = previous;
+                _instanceService.SaveInstance(target);
+            });
+            _instanceService.SaveInstance(target);
+        }
+        catch (Exception failure)
+        {
+            var errors = new List<Exception> { failure };
+            while (undo.TryPop(out var restore))
+            {
+                try { restore(); }
+                catch (Exception ex) { errors.Add(ex); }
+            }
+            if (errors.Count > 1) throw new AggregateException(errors);
+            throw;
+        }
     }
 
     private async Task<InstanceVersionChangeResult> ApplyAsNewProfileAsync(
@@ -158,9 +221,8 @@ public sealed class InstanceVersionMigrationService
         using (_instanceService.BeginExternalMutationScope())
         {
             var uniqueName = BuildUniqueProfileName(source.Name, newVersion);
-            created = await _instanceService.CreateInstanceAsync(uniqueName, newVersion, newLoader, newLoaderVersion)
-                .ConfigureAwait(false)
-                ?? throw new InvalidOperationException($"Failed to create profile '{uniqueName}'.");
+            using var stage = new ProfileStage(uniqueName, newVersion, newLoader, newLoaderVersion);
+            created = stage.Profile;
 
             await Task.Run(
                 () => CopyInstanceContent(source.Path, created.Path, cancellationToken),
@@ -168,8 +230,6 @@ public sealed class InstanceVersionMigrationService
 
             CopyContentInstalledRegistry(source.Path, created.Path);
             CopyProfileSettings(source, created);
-
-            _instanceService.SaveInstance(created);
 
             (migratedCount, disabledCount) = await RunModMigrationAndDisableAsync(
                 created,
@@ -181,6 +241,7 @@ public sealed class InstanceVersionMigrationService
                 beginSuppressWatcher: null,
                 endSuppressWatcher: null,
                 cancellationToken).ConfigureAwait(false);
+            stage.Publish(_instanceService, cancellationToken);
         }
 
         // Notify subscribers AFTER exiting BeginExternalMutationScope so UI lists sync immediately.
@@ -210,7 +271,7 @@ public sealed class InstanceVersionMigrationService
             try
             {
                 var candidates = await _contentUpdateService
-                    .CheckUpdatesAsync(target, "mod", null, cancellationToken)
+                    .CheckUpdatesAsync(target, "mod", null, cancellationToken, strict: true)
                     .ConfigureAwait(false);
 
                 if (candidates.Count > 0)
@@ -218,16 +279,10 @@ public sealed class InstanceVersionMigrationService
                     var results = await _contentUpdateService
                         .ApplyUpdatesAsync(target, "mod", candidates, null, cancellationToken)
                         .ConfigureAwait(false);
-                    migratedCount = results.Count(r => r.Success);
+                    var failure = results.FirstOrDefault(r => !r.Success);
+                    if (failure != null) throw new IOException(failure.Error);
+                    migratedCount = results.Count;
                 }
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                LauncherLog.Warn($"[VersionChange] Mod migration skipped due to error: {ex.Message}");
             }
             finally
             {
@@ -253,18 +308,8 @@ public sealed class InstanceVersionMigrationService
                             continue;
 
                         var disabledPath = jarPath + ".disabled";
-                        if (File.Exists(disabledPath))
-                            continue;
-
-                        try
-                        {
-                            File.Move(jarPath, disabledPath);
-                            disabledCount++;
-                        }
-                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                        {
-                            LauncherLog.Warn($"[VersionChange] Could not disable '{jarPath}': {ex.Message}");
-                        }
+                        File.Move(jarPath, disabledPath);
+                        disabledCount++;
                     }
                 }
                 finally
@@ -298,10 +343,15 @@ public sealed class InstanceVersionMigrationService
         return $"{candidateBase} ({Guid.NewGuid():N}"[..Math.Min(candidateBase.Length + 10, 64)] + ")";
     }
 
-    private static void CopyInstanceContent(string sourceRoot, string destRoot, CancellationToken cancellationToken)
+    internal static void CopyInstanceContent(string sourceRoot, string destRoot, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(sourceRoot) || !Directory.Exists(sourceRoot))
-            return;
+            throw new DirectoryNotFoundException(sourceRoot);
+        var source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceRoot)) + Path.DirectorySeparatorChar;
+        var destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destRoot)) + Path.DirectorySeparatorChar;
+        if (source.StartsWith(destination, StringComparison.OrdinalIgnoreCase) || destination.StartsWith(source, StringComparison.OrdinalIgnoreCase))
+            throw new IOException(L10n.T("rename_error"));
 
         Directory.CreateDirectory(destRoot);
 
@@ -329,6 +379,7 @@ public sealed class InstanceVersionMigrationService
 
     private static void CopyDirectoryRecursive(string sourceDir, string destDir, CancellationToken cancellationToken)
     {
+        if (File.GetAttributes(sourceDir).HasFlag(FileAttributes.ReparsePoint)) throw new IOException(sourceDir);
         Directory.CreateDirectory(destDir);
 
         foreach (var file in Directory.GetFiles(sourceDir))

@@ -66,7 +66,8 @@ public sealed class ContentUpdateService
         InstanceModel instance,
         string contentType,
         IReadOnlyList<string>? filePaths = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool strict = false)
     {
         ArgumentNullException.ThrowIfNull(instance);
 
@@ -78,7 +79,7 @@ public sealed class ContentUpdateService
 
         var targetDir = Path.Combine(instance.Path, subfolder);
         var scannedFiles = await Task.Run(
-            () => ScanAndHashFiles(targetDir, allowedExtensions, filePaths, cancellationToken),
+            () => ScanAndHashFiles(targetDir, allowedExtensions, filePaths, cancellationToken, strict),
             cancellationToken).ConfigureAwait(false);
 
         if (scannedFiles.Count == 0)
@@ -154,7 +155,7 @@ public sealed class ContentUpdateService
             if (registry.Count > 0)
             {
                 await CheckCurseForgeRegistryUpdatesAsync(
-                    instance, normalizedType, unmatched, registry, candidates, cancellationToken).ConfigureAwait(false);
+                    instance, normalizedType, unmatched, registry, candidates, cancellationToken, strict).ConfigureAwait(false);
             }
         }
 
@@ -360,7 +361,7 @@ public sealed class ContentUpdateService
         List<ScannedContentFile> unmatched,
         Dictionary<string, string> registry,
         List<ContentUpdateCandidate> candidates,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool strict)
     {
         var fileToProjectId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (projectId, savedFile) in registry)
@@ -439,6 +440,7 @@ public sealed class ContentUpdateService
             }
             catch (Exception ex)
             {
+                if (strict) throw;
                 LauncherLog.Warn($"[ContentUpdate] CurseForge check failed for project '{rawProjectId}': {ex.Message}");
             }
         }
@@ -459,7 +461,7 @@ public sealed class ContentUpdateService
         string targetDir,
         string[] allowedExtensions,
         IReadOnlyList<string>? explicitPaths,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool strict)
     {
         var results = new List<ScannedContentFile>();
         IEnumerable<string> paths;
@@ -496,6 +498,7 @@ public sealed class ContentUpdateService
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                if (strict) throw;
                 LauncherLog.Warn($"[ContentUpdate] Skipping unreadable file '{path}': {ex.Message}");
             }
         }

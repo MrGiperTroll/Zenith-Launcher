@@ -212,6 +212,7 @@ public static class InstanceImportService
         string? tempExtractDir = null;
         try
         {
+            ct.ThrowIfCancellationRequested();
             var targetPath = path;
             if (File.Exists(path))
             {
@@ -236,6 +237,7 @@ public static class InstanceImportService
                 }
             }
 
+            ct.ThrowIfCancellationRequested();
             var warnings = new List<string>();
             if (found.Count == 0)
                 return new ImportResult(0, 0, warnings);
@@ -256,37 +258,39 @@ public static class InstanceImportService
                         ? customName.Trim()
                         : f.Name;
                     var name = UniqueName(svc, baseName);
-                    var inst = await svc.CreateInstanceAsync(name, mcVer, loaderType, loaderBuild);
-                    if (inst == null)
-                    {
-                        warnings.Add($"{baseName}: name is taken, skipped.");
-                        skipped++;
-                        continue;
-                    }
+                    using var stage = new ProfileStage(name, mcVer, loaderType, loaderBuild);
+                    var inst = stage.Profile;
                     if (f.MaxMemMb >= 512) inst.RamMb = f.MaxMemMb;
                     if (!string.IsNullOrWhiteSpace(f.JavaPath)) inst.CustomJavaPath = f.JavaPath;
                     if (!string.IsNullOrWhiteSpace(f.JvmArgs)) inst.JvmArgs = f.JvmArgs;
                     if (!string.IsNullOrWhiteSpace(normalizedGroup)) inst.Group = normalizedGroup;
 
-                    CopyUserContent(f.SourceDir, inst.Path);
+                    if (!Directory.Exists(f.SourceDir)) throw new DirectoryNotFoundException(f.SourceDir);
+                    CopyUserContent(f.SourceDir, inst.Path, ct);
 
                     var packRoot = !string.IsNullOrWhiteSpace(f.PackRootDir) ? f.PackRootDir : f.SourceDir;
                     var clientOverrides = Path.Combine(packRoot, "client-overrides");
                     if (Directory.Exists(clientOverrides) && !string.Equals(clientOverrides, f.SourceDir, StringComparison.OrdinalIgnoreCase))
-                        CopyUserContent(clientOverrides, inst.Path);
+                        CopyUserContent(clientOverrides, inst.Path, ct);
 
                     var modrinthIndex = Path.Combine(packRoot, "modrinth.index.json");
                     if (File.Exists(modrinthIndex))
-                        await ModrinthPackImporter.DownloadPackFilesAsync(modrinthIndex, inst.Path, warnings, ct);
+                    {
 
-                    var curseForgeManifest = Path.Combine(packRoot, "manifest.json");
-                    if (File.Exists(curseForgeManifest))
-                        await CurseForgePackImporter.DownloadPackFilesAsync(curseForgeManifest, inst.Path, curseForgeApiKey, warnings, ct);
+                        using var index = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(modrinthIndex, ct));
+                        await RequiredPackFiles.ModrinthAsync(index.RootElement, inst.Path, ct);
+                    }
+                    else if (File.Exists(Path.Combine(packRoot, "manifest.json")))
+                    {
+                        using var index = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(packRoot, "manifest.json"), ct));
+                        await RequiredPackFiles.CurseForgeAsync(index.RootElement, inst.Path, curseForgeApiKey, ct);
+                    }
 
                     ApplyInstanceIcon(inst, f.SourceDir, packRoot, tempExtractDir, customIconPath);
-                    await svc.SaveInstanceAsync(inst);
+                    stage.Publish(svc, ct);
                     imported++;
                 }
+                catch (OperationCanceledException) { throw; }
                 catch (Exception ex)
                 {
                     warnings.Add($"{f.Name}: {ex.Message}");
@@ -372,46 +376,19 @@ public static class InstanceImportService
         return null;
     }
 
-    private static void CopyUserContent(string gameDir, string destRoot)
+    private static void CopyUserContent(string gameDir, string destRoot, CancellationToken ct)
     {
         foreach (var sub in CopyDirs)
         {
+            ct.ThrowIfCancellationRequested();
             var src = Path.Combine(gameDir, sub);
-            if (!Directory.Exists(src)) continue;
-            CopyDirectory(src, Path.Combine(destRoot, sub));
+            if (Directory.Exists(src)) Catalog.ModpackInstallerService.CopyDirectoryRecursive(src, Path.Combine(destRoot, sub), ct);
         }
         foreach (var file in CopyFiles)
         {
+            ct.ThrowIfCancellationRequested();
             var src = Path.Combine(gameDir, file);
-            if (!File.Exists(src)) continue;
-            try
-            {
-                Directory.CreateDirectory(destRoot);
-                File.Copy(src, Path.Combine(destRoot, file), true);
-            }
-            catch (Exception ex)
-            {
-                LauncherLog.Warn($"Instance import: failed to copy {file}: {ex.Message}");
-            }
-        }
-    }
-
-    private static void CopyDirectory(string src, string dest)
-    {
-        try
-        {
-            Directory.CreateDirectory(dest);
-            foreach (var f in Directory.GetFiles(src))
-            {
-                try { File.Copy(f, Path.Combine(dest, Path.GetFileName(f)), true); }
-                catch (Exception ex) { LauncherLog.Warn($"Instance import: failed to copy file: {ex.Message}"); }
-            }
-            foreach (var d in Directory.GetDirectories(src))
-                CopyDirectory(d, Path.Combine(dest, Path.GetFileName(d)));
-        }
-        catch (Exception ex)
-        {
-            LauncherLog.Warn($"Instance import: failed to copy folder {src}: {ex.Message}");
+            if (File.Exists(src)) File.Copy(src, Path.Combine(destRoot, file), true);
         }
     }
 

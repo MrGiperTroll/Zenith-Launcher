@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using ZenithLauncher.Models;
+using ZenithLauncher.Services.Instances;
 using ZenithLauncher.ViewModels.Items;
 
 namespace ZenithLauncher.Services.Catalog;
@@ -66,6 +67,7 @@ public static class ModpackInstallerService
             setStatus(L10n.T("mp_invalid_modpack"));
             return null;
         }
+        catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             LauncherLog.Error("Failed to install modpack from zip", ex);
@@ -135,13 +137,8 @@ public static class ModpackInstallerService
         var finalName = ResolveUniqueInstanceName(packName, instanceService);
 
         setStatus(string.Format(L10n.T("mp_creating_instance"), finalName));
-        var inst = await instanceService.CreateInstanceAsync(finalName, mcVersion, loaderType, loaderVersion);
-        if (inst == null)
-        {
-            setStatus(string.Format(L10n.T("mp_create_failed"), packName));
-            return null;
-        }
-
+        using var stage = new ProfileStage(finalName, mcVersion, loaderType, loaderVersion);
+        var inst = stage.Profile;
         inst.ModpackId = project.ProjectId;
         inst.ModpackSource = project.Source;
         inst.ModpackVersion = !string.IsNullOrWhiteSpace(installedVersion)
@@ -158,92 +155,23 @@ public static class ModpackInstallerService
                     var iconPath = Path.Combine(inst.Path, "icon.png");
                     await File.WriteAllBytesAsync(iconPath, iconBytes, token);
                     inst.IconPath = iconPath;
-                    await instanceService.SaveInstanceAsync(inst);
                 }
             }
-            catch { }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { LauncherLog.Warn(ex.Message); }
         }
 
         var baseDir = Path.GetDirectoryName(indexPath) ?? extractDir;
         var overridesDir = Path.Combine(baseDir, "overrides");
         if (Directory.Exists(overridesDir))
-            CopyDirectoryRecursive(overridesDir, inst.Path);
+            CopyDirectoryRecursive(overridesDir, inst.Path, token);
 
         var clientOverridesDir = Path.Combine(baseDir, "client-overrides");
         if (Directory.Exists(clientOverridesDir))
-            CopyDirectoryRecursive(clientOverridesDir, inst.Path);
+            CopyDirectoryRecursive(clientOverridesDir, inst.Path, token);
 
-        if (root.TryGetProperty("files", out var filesProp) && filesProp.ValueKind == JsonValueKind.Array)
-        {
-            var files = filesProp.EnumerateArray().ToList();
-            int total = files.Count;
-            int done = 0;
-            setStatus(string.Format(L10n.T("mp_installing_files_progress"), 0, total));
-
-            using var sem = new SemaphoreSlim(6);
-
-            var tasks = files.Select(async file =>
-            {
-                await sem.WaitAsync(token);
-                try
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (file.TryGetProperty("env", out var env) && env.TryGetProperty("client", out var envClient))
-                    {
-                        if (envClient.GetString() == "unsupported") return;
-                    }
-
-                    if (!file.TryGetProperty("path", out var pathEl)) return;
-                    var relPath = pathEl.GetString();
-                    if (string.IsNullOrWhiteSpace(relPath)) return;
-
-                    var destPath = Path.Combine(inst.Path, relPath.Replace('/', Path.DirectorySeparatorChar));
-                    var dir = Path.GetDirectoryName(destPath);
-                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-
-                    if (!file.TryGetProperty("downloads", out var downloads) || downloads.GetArrayLength() == 0) return;
-
-                    var urlList = new List<string>();
-                    foreach (var dl in downloads.EnumerateArray())
-                    {
-                        token.ThrowIfCancellationRequested();
-                        var url = dl.GetString();
-                        if (!string.IsNullOrWhiteSpace(url))
-                            urlList.Add(url);
-                    }
-                    if (urlList.Count > 0)
-                    {
-                        try
-                        {
-                            await ResilientDownloadService.DownloadFileAsync(urlList, destPath, ct: token, maxRounds: 2);
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            try { if (File.Exists(destPath + ".part")) File.Delete(destPath + ".part"); } catch { }
-                            throw;
-                        }
-                    }
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    LauncherLog.Error($"Failed to download modpack file for {packName}", ex);
-                }
-                finally
-                {
-                    var count = Interlocked.Increment(ref done);
-                    setStatus(string.Format(L10n.T("mp_installing_files_progress"), count, total));
-                    sem.Release();
-                }
-            });
-
-            await Task.WhenAll(tasks);
-        }
-
-        await instanceService.SaveInstanceAsync(inst);
+        await RequiredPackFiles.ModrinthAsync(root, inst.Path, token, setStatus);
+        stage.Publish(instanceService, token);
         return inst;
     }
 
@@ -257,7 +185,7 @@ public static class ModpackInstallerService
         string installedVersion = "",
         CancellationToken token = default)
     {
-        var manifestJson = await File.ReadAllTextAsync(manifestPath);
+        var manifestJson = await File.ReadAllTextAsync(manifestPath, token);
         using var manifestDoc = JsonDocument.Parse(manifestJson);
         var manifest = manifestDoc.RootElement;
 
@@ -314,13 +242,8 @@ public static class ModpackInstallerService
         }
 
         setStatus(string.Format(L10n.T("mp_creating_instance"), finalName));
-        var inst = await instanceService.CreateInstanceAsync(finalName, mcVersion, loaderType, loaderVersion);
-        if (inst == null)
-        {
-            setStatus(string.Format(L10n.T("mp_create_failed"), packName));
-            return null;
-        }
-
+        using var stage = new ProfileStage(finalName, mcVersion, loaderType, loaderVersion);
+        var inst = stage.Profile;
         inst.ModpackId = project.ProjectId;
         inst.ModpackSource = project.Source;
         inst.ModpackVersion = !string.IsNullOrWhiteSpace(installedVersion)
@@ -344,7 +267,8 @@ public static class ModpackInstallerService
                     await File.WriteAllBytesAsync(Path.Combine(cacheDir, $"{project.ProjectId}.png"), iconBytes, token);
                 }
             }
-            catch { }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { LauncherLog.Warn(ex.Message); }
         }
 
         if (string.IsNullOrWhiteSpace(inst.IconPath) || !File.Exists(inst.IconPath))
@@ -367,76 +291,28 @@ public static class ModpackInstallerService
         var baseDir = Path.GetDirectoryName(manifestPath) ?? extractDir;
         var overridesDir = Path.Combine(baseDir, "overrides");
         if (manifest.TryGetProperty("overrides", out var ovProp) && !string.IsNullOrWhiteSpace(ovProp.GetString()))
-            overridesDir = Path.Combine(baseDir, ovProp.GetString()!);
+            overridesDir = RequiredPackFiles.Under(baseDir, ovProp.GetString()!);
 
         if (Directory.Exists(overridesDir))
-            CopyDirectoryRecursive(overridesDir, inst.Path);
+            CopyDirectoryRecursive(overridesDir, inst.Path, token);
 
-        if (manifest.TryGetProperty("files", out var filesProp) && filesProp.ValueKind == JsonValueKind.Array)
-        {
-            var fileIds = new List<long>();
-            foreach (var f in filesProp.EnumerateArray())
-            {
-                if (f.TryGetProperty("fileID", out var fid) && fid.GetInt64() is long id && id > 0)
-                    fileIds.Add(id);
-            }
-
-            if (fileIds.Count > 0)
-            {
-                setStatus(string.Format(L10n.T("mp_fetching_pack_files"), fileIds.Count));
-                var apiKey = getCurseForgeApiKey?.Invoke() ?? "";
-                var filesInfo = await CurseForgeApiService.GetModFilesBatchAsync(fileIds, apiKey, token);
-                var modsDir = Path.Combine(inst.Path, "mods");
-                Directory.CreateDirectory(modsDir);
-
-                int total = filesInfo.Count;
-                int done = 0;
-                setStatus(string.Format(L10n.T("mp_downloading_mods_progress"), 0, total));
-
-                using var sem = new SemaphoreSlim(6);
-                var tasks = filesInfo.Select(async info =>
-                {
-                    await sem.WaitAsync(token);
-                    try
-                    {
-                        token.ThrowIfCancellationRequested();
-                        var destFile = Path.Combine(modsDir, info.FileName);
-                        if (!File.Exists(destFile) && !string.IsNullOrWhiteSpace(info.DownloadUrl))
-                        {
-                            try
-                            {
-                                await ResilientDownloadService.DownloadFileAsync(new[] { info.DownloadUrl }, destFile, ct: token, maxRounds: 2);
-                            }
-                            catch (OperationCanceledException)
-                            {
-                                try { if (File.Exists(destFile + ".part")) File.Delete(destFile + ".part"); } catch { }
-                                throw;
-                            }
-                        }
-                        var count = Interlocked.Increment(ref done);
-                        setStatus(string.Format(L10n.T("mp_downloading_mods_progress"), count, total));
-                    }
-                    finally
-                    {
-                        sem.Release();
-                    }
-                });
-
-                await Task.WhenAll(tasks);
-            }
-        }
-
-        await instanceService.SaveInstanceAsync(inst);
+        await RequiredPackFiles.CurseForgeAsync(manifest, inst.Path, getCurseForgeApiKey?.Invoke(), token, setStatus);
+        stage.Publish(instanceService, token);
         return inst;
     }
 
-    public static void CopyDirectoryRecursive(string sourceDir, string destDir)
+    public static void CopyDirectoryRecursive(string sourceDir, string destDir, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
+        if (File.GetAttributes(sourceDir).HasFlag(FileAttributes.ReparsePoint)) throw new IOException(sourceDir);
         Directory.CreateDirectory(destDir);
         foreach (var file in Directory.GetFiles(sourceDir))
+        {
+            token.ThrowIfCancellationRequested();
             File.Copy(file, Path.Combine(destDir, Path.GetFileName(file)), true);
+        }
         foreach (var dir in Directory.GetDirectories(sourceDir))
-            CopyDirectoryRecursive(dir, Path.Combine(destDir, Path.GetFileName(dir)));
+            CopyDirectoryRecursive(dir, Path.Combine(destDir, Path.GetFileName(dir)), token);
     }
 
     private static string ResolveUniqueInstanceName(string packName, IInstanceService instanceService)

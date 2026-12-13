@@ -792,6 +792,7 @@ internal static class LocaleDe
         ["update_browser"] = "Release-Seite wird im Browser geöffnet...",
         ["update_btn"] = "Aktualisieren",
         ["update_checking"] = "Nach Updates suchen...",
+        ["update_check_failed"] = "Die Suche nach Updates ist fehlgeschlagen. Prüfe die Internetverbindung oder versuche es später erneut.",
         ["update_uptodate"] = "Sie sind auf dem neuesten Stand.",
         ["imp_single_archive"] = "Archiv (.zip, .mrpack) oder einzelner Instanzordner.",
         ["modal_add_to_instance"] = "Zur Instanz hinzufügen",

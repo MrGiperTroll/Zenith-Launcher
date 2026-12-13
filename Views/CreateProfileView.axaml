@@ -215,8 +215,8 @@
                 </Border>
 
                 <!-- Loader Error Banner -->
-                <Border Grid.Row="1" Background="{DynamicResource DangerBrush}" CornerRadius="6" Padding="12,8" Margin="0,0,0,10" IsVisible="{Binding LoaderErrorVisible}">
-                    <TextBlock Text="{Binding LoaderError}" FontSize="11.5" Foreground="#FFFFFF" TextWrapping="Wrap"/>
+                <Border Grid.Row="1" Background="{DynamicResource DangerSoftBrush}" CornerRadius="6" Padding="12,8" Margin="0,0,0,10" IsVisible="{Binding LoaderErrorVisible}">
+                    <TextBlock Text="{Binding LoaderError}" FontSize="11.5" Foreground="{DynamicResource DangerLightBrush}" TextWrapping="Wrap"/>
                 </Border>
 
                 <!-- Versions Direct Container (No Extra Outer Card) -->

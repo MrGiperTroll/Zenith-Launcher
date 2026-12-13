@@ -31,8 +31,8 @@ public partial class MainWindowViewModel
             await Task.Delay(5000);
             var service = new GitHubUpdateService();
             var result = await service.CheckForUpdatesAsync();
-            if (result is { IsNewerThanCurrent: true })
-                Dispatcher.UIThread.Post(() => OpenUpdate(result));
+            if (result is { Status: UpdateCheckStatus.Available, Release: { } release })
+                Dispatcher.UIThread.Post(() => OpenUpdate(release));
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -65,21 +65,20 @@ public partial class MainWindowViewModel
             }
 
             var result = await new GitHubUpdateService().CheckForUpdatesAsync();
-            if (result?.IsNewerThanCurrent == true)
+            if (result is { Status: UpdateCheckStatus.Available, Release: { } release })
             {
-                OpenUpdate(result);
+                StatusText = "";
+                OpenUpdate(release);
+                return;
             }
-            else
-            {
-                StatusText = L10n.T("update_uptodate");
-                ShowInfoDialog(L10n.T("update_btn"), L10n.T("update_uptodate"));
-            }
+            StatusText = L10n.T(result.Status == UpdateCheckStatus.UpToDate ? "update_uptodate" : "update_check_failed");
+            ShowInfoDialog(L10n.T("update_btn"), StatusText);
         }
         catch (Exception ex)
         {
             LauncherLog.Error("Manual update check failed.", ex);
-            StatusText = L10n.T("update_failed");
-            ShowInfoDialog(L10n.T("update_btn"), L10n.T("update_failed"));
+            StatusText = L10n.T("update_check_failed");
+            ShowInfoDialog(L10n.T("update_btn"), StatusText);
         }
         finally
         {

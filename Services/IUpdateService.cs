@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
-using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -26,16 +25,14 @@ public sealed record DownloadProgress(
     long DownloadedBytes,
     long TotalBytes);
 
-/// <summary>
-/// Update pipeline contract. The download/apply stage is intentionally
-/// reserved: the launcher ships without an installer yet, so nothing calls
-/// these members from the startup pipeline. Wire CheckForUpdatesAsync into
-/// the UI once a distribution channel exists.
-/// </summary>
+public enum UpdateCheckStatus { Available, UpToDate, NetworkError, HttpError, Timeout, InvalidResponse }
+
+public sealed record UpdateCheckOutcome(UpdateCheckStatus Status, UpdateCheckResult? Release = null);
+
 public interface IUpdateService
 {
-    /// <summary>Latest available version, or null when up-to-date / disabled / offline.</summary>
-    Task<UpdateCheckResult?> CheckForUpdatesAsync(CancellationToken ct = default);
+    /// <summary>Only a valid release response can establish that the app is up to date.</summary>
+    Task<UpdateCheckOutcome> CheckForUpdatesAsync(CancellationToken ct = default);
 
     /// <summary>Reserved for the future auto-update flow (not activated).</summary>
     Task<bool> DownloadAndApplyAsync(UpdateCheckResult update, CancellationToken ct = default, IProgress<DownloadProgress>? progress = null);
@@ -43,7 +40,6 @@ public interface IUpdateService
 
 /// <summary>
 /// GitHub Releases implementation of <see cref="IUpdateService"/>.
-/// Disabled while Owner/Repo are empty - fill them in to activate checks.
 /// </summary>
 public sealed class GitHubUpdateService : IUpdateService
 {
@@ -68,13 +64,11 @@ public sealed class GitHubUpdateService : IUpdateService
         Timeout = TimeSpan.FromMinutes(10)
     };
 
-    static GitHubUpdateService()
-    {
-        SharedHttp.DefaultRequestHeaders.UserAgent.ParseAdd("ZenithLauncher");
-        SharedHttp.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-    }
+    private readonly HttpClient _http;
+    public GitHubUpdateService() : this(SharedHttp) { }
+    internal GitHubUpdateService(HttpClient http) => _http = http;
 
-    public async Task<UpdateCheckResult?> CheckForUpdatesAsync(CancellationToken ct = default)
+    public async Task<UpdateCheckOutcome> CheckForUpdatesAsync(CancellationToken ct = default)
     {
         try
         {
@@ -83,11 +77,11 @@ public sealed class GitHubUpdateService : IUpdateService
             req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
             req.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
 
-            using var response = await SharedHttp.SendAsync(req, ct).ConfigureAwait(false);
+            using var response = await _http.SendAsync(req, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 LauncherLog.Warn($"Update check returned HTTP {response.StatusCode}");
-                return null;
+                return new(UpdateCheckStatus.HttpError);
             }
 
             var json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
@@ -95,11 +89,11 @@ public sealed class GitHubUpdateService : IUpdateService
             var root = doc.RootElement;
 
             var tagName = root.TryGetProperty("tag_name", out var tag) ? tag.GetString() : null;
-            if (string.IsNullOrWhiteSpace(tagName))
-                return null;
+            if (string.IsNullOrWhiteSpace(tagName) || !Version.TryParse(tagName.TrimStart('v', 'V'), out _))
+                return new(UpdateCheckStatus.InvalidResponse);
 
-            var current = Assembly.GetEntryAssembly()?.GetName().Version?.ToString(3) ?? "0.0.0";
-            var isNewer = CompareVersions(tagName!.TrimStart('v', 'V'), current) > 0;
+            var current = typeof(GitHubUpdateService).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+            var isNewer = CompareVersions(tagName.TrimStart('v', 'V'), current) > 0;
 
             string? assetUrl = null;
             if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
@@ -142,17 +136,24 @@ public sealed class GitHubUpdateService : IUpdateService
 
             var fallbackUrl = $"https://github.com/{Owner}/{Repo}/releases/download/{tagName}/ZenithLauncher_Setup_{tagName}.exe";
 
-            return new UpdateCheckResult(
+            var release = new UpdateCheckResult(
                 Version: tagName,
                 DownloadUrl: assetUrl ?? fallbackUrl,
                 ReleaseNotes: root.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "",
                 IsNewerThanCurrent: isNewer);
+            return new(isNewer ? UpdateCheckStatus.Available : UpdateCheckStatus.UpToDate, release);
         }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) { return new(UpdateCheckStatus.Timeout); }
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
-            LauncherLog.Error("Update check failed.", ex);
-            return null;
+            LauncherLog.Warn($"Update request failed: {ex.Message}");
+            return new(UpdateCheckStatus.NetworkError);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            LauncherLog.Warn($"Invalid update response: {ex.Message}");
+            return new(UpdateCheckStatus.InvalidResponse);
         }
     }
 

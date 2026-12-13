@@ -712,6 +712,7 @@ internal static class LocaleFr
         ["update_failed"] = "Échec du téléchargement. Réessayez ou téléchargez depuis GitHub.",
         ["update_btn"] = "Mettre à jour",
         ["update_checking"] = "Recherche de mises à jour...",
+        ["update_check_failed"] = "Impossible de vérifier les mises à jour. Vérifiez votre connexion Internet ou réessayez plus tard.",
         ["update_uptodate"] = "Tu es à jour.",
         ["update_browser"] = "Ouverture de la page de version dans le navigateur...",
         ["sort_by"] = "Trier par : ",

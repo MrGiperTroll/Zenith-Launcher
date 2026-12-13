@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Input;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 
 namespace ZenithLauncher.Common.Utils;
@@ -59,21 +60,13 @@ public class MarkdownParagraphControl : TextBlock
 
             if (!string.IsNullOrWhiteSpace(s.LinkUrl))
             {
-                if (Application.Current?.Resources.TryGetResource("AccentBrush", null, out var ab) == true && ab is IBrush linkBrush)
-                    run.Foreground = linkBrush;
-                else
-                    run.Foreground = new SolidColorBrush(Color.Parse("#60A5FA"));
-
+                run[!Run.ForegroundProperty] = new DynamicResourceExtension("AccentBrush");
                 run.TextDecorations = Avalonia.Media.TextDecorations.Underline;
                 _linkRanges.Add(new LinkRange(pos, s.Text.Length, s.LinkUrl!));
             }
-            else if (Application.Current?.Resources.TryGetResource(s.IsBold ? "TextPrimaryBrush" : "TextSecondaryBrush", null, out var b) == true && b is IBrush resBrush)
-            {
-                run.Foreground = resBrush;
-            }
             else
             {
-                run.Foreground = s.IsBold ? new SolidColorBrush(Color.Parse("#E2E8F0")) : new SolidColorBrush(Color.Parse("#94A3B8"));
+                run[!Run.ForegroundProperty] = new DynamicResourceExtension(s.IsBold ? "TextPrimaryBrush" : "TextSecondaryBrush");
             }
 
             Inlines?.Add(run);

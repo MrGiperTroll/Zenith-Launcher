@@ -300,11 +300,11 @@
         </Style>
         <Style Selector="ComboBox.zenCombo:pointerover /template/ Border#Background">
             <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource BorderMediumBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}"/>
         </Style>
         <Style Selector="ComboBox.darkCombo:pointerover /template/ Border#Background">
             <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource BorderMediumBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}"/>
         </Style>
 
         <!-- Unified Slider matching Interface Scaling (4px track, 14px thumb) -->

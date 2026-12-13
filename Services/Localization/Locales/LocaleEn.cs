@@ -779,6 +779,7 @@ internal static class LocaleEn
         ["update_failed"] = "Download failed. Try again or download from GitHub.",
         ["update_btn"] = "Update",
         ["update_checking"] = "Checking for updates...",
+        ["update_check_failed"] = "Could not check for updates. Check your internet connection or try again later.",
         ["update_uptodate"] = "You're up to date.",
         ["update_browser"] = "Opening the release page in your browser...",
         ["sort_by"] = "Sort by: ",

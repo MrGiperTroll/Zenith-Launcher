@@ -54,10 +54,10 @@
                                     <Panel>
                                         <Image Source="{Binding FilePath, Converter={x:Static converters:IconPathToBitmapConverter.Instance}}" Stretch="UniformToFill" Width="64" Height="64" IsVisible="{Binding FilePath, Converter={x:Static converters:IsNotNullConverter.Instance}}"/>
                                         <Border Background="{Binding Color, Converter={x:Static converters:StringToBrushConverter.Instance}}" CornerRadius="8" IsVisible="{Binding FilePath, Converter={x:Static converters:IsNullConverter.Instance}}">
-                                            <Path Data="{Binding GeometryData}" Fill="White" Stretch="Uniform" Width="28" Height="28" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding GeometryData, Converter={x:Static converters:IsNotNullConverter.Instance}}"/>
+                                            <Path Data="{Binding GeometryData}" Fill="{DynamicResource TextPrimaryBrush}" Stretch="Uniform" Width="28" Height="28" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding GeometryData, Converter={x:Static converters:IsNotNullConverter.Instance}}"/>
                                         </Border>
-                                        <Border Background="#80000000" CornerRadius="8" IsVisible="{Binding IsCustom}" VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Height="14">
-                                            <TextBlock Text="{Binding Name}" FontSize="7" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        <Border Background="{DynamicResource OverlayBrush}" CornerRadius="8" IsVisible="{Binding IsCustom}" VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Height="14">
+                                            <TextBlock Text="{Binding Name}" FontSize="7" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                         </Border>
                                     </Panel>
                                 </Button>

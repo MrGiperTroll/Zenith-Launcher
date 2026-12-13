@@ -69,13 +69,13 @@
         </Grid>
 
         <!-- LIGHTBOX MODAL: FULLSCREEN GALLERY VIEWER -->
-        <Border IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsGalleryModalOpen}" Background="#E6000000" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="2000">
+        <Border IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsGalleryModalOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="2000">
             <Grid RowDefinitions="Auto,*" Margin="20">
                 <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,12">
-                    <TextBlock Text="{Binding ActiveGalleryModalItem.Title}" FontSize="15" FontWeight="Bold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding ActiveGalleryModalItem.Title}" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
                         <Button Content="-" Command="{Binding GalleryZoomOutCommand}" Classes="dialogBtn" Width="32" Height="32" HorizontalContentAlignment="Center"/>
-                        <TextBlock Text="{Binding GalleryZoom, StringFormat='{}{0:P0}'}" Foreground="#FFFFFF" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" MinWidth="45" TextAlignment="Center"/>
+                        <TextBlock Text="{Binding GalleryZoom, StringFormat='{}{0:P0}'}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" MinWidth="45" TextAlignment="Center"/>
                         <Button Content="+" Command="{Binding GalleryZoomInCommand}" Classes="dialogBtn" Width="32" Height="32" HorizontalContentAlignment="Center"/>
                         <Button Content="100%" Command="{Binding GalleryZoomResetCommand}" Classes="dialogBtn" Padding="8,4" Height="32"/>
                         <Button Content="&#x2715;" Command="{Binding CloseGalleryModalCommand}" Classes="dialogBtn" Width="32" Height="32" HorizontalContentAlignment="Center"/>

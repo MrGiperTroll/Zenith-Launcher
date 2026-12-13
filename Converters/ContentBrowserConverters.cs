@@ -4,6 +4,7 @@ using System.Globalization;
 using Avalonia.Data.Converters;
 using Avalonia.Media;
 using ZenithLauncher.Models;
+using ZenithLauncher.UI.Theming;
 using ZenithLauncher.Services;
 
 namespace ZenithLauncher.Converters;
@@ -74,21 +75,7 @@ public static class ContentBrowserConverters
     {
         public static readonly IValueConverter Instance = new SourceToBrushConverter();
         public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-        {
-            if (value is ContentSource src)
-            {
-                if (src == ContentSource.Modrinth)
-                {
-                    if (Avalonia.Application.Current?.Resources.TryGetResource("AccentBrush", Avalonia.Styling.ThemeVariant.Default, out var res) == true && res is ISolidColorBrush b)
-                        return b;
-                    return new SolidColorBrush(Color.Parse("#10B981"));
-                }
-                if (Avalonia.Application.Current?.Resources.TryGetResource("FieldBrush", Avalonia.Styling.ThemeVariant.Default, out var fb) == true && fb is ISolidColorBrush f)
-                    return f;
-                return new SolidColorBrush(Color.Parse("#2A2E3A"));
-            }
-            return new SolidColorBrush(Color.Parse("#2A2E3A"));
-        }
+            => ThemeBrush.Get(value is ContentSource.Modrinth ? "AccentBrush" : "FieldBrush");
         public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => throw new NotImplementedException();
     }
 
@@ -96,21 +83,7 @@ public static class ContentBrowserConverters
     {
         public static readonly IValueConverter Instance = new SourceToForegroundConverter();
         public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-        {
-            if (value is ContentSource src)
-            {
-                if (src == ContentSource.Modrinth)
-                {
-                    if (Avalonia.Application.Current?.Resources.TryGetResource("OnAccentBrush", Avalonia.Styling.ThemeVariant.Default, out var res) == true && res is ISolidColorBrush ob)
-                        return ob;
-                    return new SolidColorBrush(Color.Parse("#FFFFFF"));
-                }
-                if (Avalonia.Application.Current?.Resources.TryGetResource("TextSecondaryBrush", Avalonia.Styling.ThemeVariant.Default, out var fb) == true && fb is ISolidColorBrush f)
-                    return f;
-                return new SolidColorBrush(Color.Parse("#9CA3AF"));
-            }
-            return new SolidColorBrush(Color.Parse("#9CA3AF"));
-        }
+            => ThemeBrush.Get(value is ContentSource.Modrinth ? "OnAccentBrush" : "TextSecondaryBrush");
         public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => throw new NotImplementedException();
     }
 
@@ -118,18 +91,7 @@ public static class ContentBrowserConverters
     {
         public static readonly IValueConverter Instance = new BoolToTagBackgroundConverter();
         public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-        {
-            var isSelected = value is bool b && b;
-            if (isSelected)
-            {
-                if (Avalonia.Application.Current?.Resources.TryGetResource("AccentBrush", Avalonia.Styling.ThemeVariant.Default, out var res) == true && res is ISolidColorBrush ab)
-                    return ab;
-                return new SolidColorBrush(Color.Parse("#10B981"));
-            }
-            if (Avalonia.Application.Current?.Resources.TryGetResource("FieldBrush", Avalonia.Styling.ThemeVariant.Default, out var fb) == true && fb is ISolidColorBrush f)
-                return f;
-            return new SolidColorBrush(Color.Parse("#2A2E3A"));
-        }
+            => ThemeBrush.Get(value is true ? "AccentBrush" : "FieldBrush");
         public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => throw new NotImplementedException();
     }
 
@@ -137,18 +99,7 @@ public static class ContentBrowserConverters
     {
         public static readonly IValueConverter Instance = new BoolToTagForegroundConverter();
         public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-        {
-            var isSelected = value is bool b && b;
-            if (isSelected)
-            {
-                if (Avalonia.Application.Current?.Resources.TryGetResource("OnAccentBrush", Avalonia.Styling.ThemeVariant.Default, out var res) == true && res is ISolidColorBrush ob)
-                    return ob;
-                return new SolidColorBrush(Color.Parse("#FFFFFF"));
-            }
-            if (Avalonia.Application.Current?.Resources.TryGetResource("TextSecondaryBrush", Avalonia.Styling.ThemeVariant.Default, out var fb) == true && fb is ISolidColorBrush f)
-                return f;
-            return new SolidColorBrush(Color.Parse("#9CA3AF"));
-        }
+            => ThemeBrush.Get(value is true ? "OnAccentBrush" : "TextSecondaryBrush");
         public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => throw new NotImplementedException();
     }
 
@@ -156,18 +107,7 @@ public static class ContentBrowserConverters
     {
         public static readonly IValueConverter Instance = new BoolToTagBorderConverter();
         public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-        {
-            var isSelected = value is bool b && b;
-            if (isSelected)
-            {
-                if (Avalonia.Application.Current?.Resources.TryGetResource("AccentBrush", Avalonia.Styling.ThemeVariant.Default, out var res) == true && res is ISolidColorBrush ab)
-                    return ab;
-                return new SolidColorBrush(Color.Parse("#10B981"));
-            }
-            if (Avalonia.Application.Current?.Resources.TryGetResource("BorderEditorBrush", Avalonia.Styling.ThemeVariant.Default, out var fb) == true && fb is ISolidColorBrush f)
-                return f;
-            return new SolidColorBrush(Color.Parse("#374151"));
-        }
+            => ThemeBrush.Get(value is true ? "AccentBrush" : "BorderEditorBrush");
         public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => throw new NotImplementedException();
     }
 
@@ -185,11 +125,9 @@ public static class ContentBrowserConverters
                     "alpha" => "DangerSoftBrush",
                     _ => "FieldBrush"
                 };
-                if (Avalonia.Application.Current?.Resources.TryGetResource(key, Avalonia.Styling.ThemeVariant.Default, out var res) == true && res is ISolidColorBrush b)
-                    return b;
-                return new SolidColorBrush(Color.Parse("#2A2E3A"));
+                return ThemeBrush.Get(key);
             }
-            return new SolidColorBrush(Color.Parse("#2A2E3A"));
+            return ThemeBrush.Get("FieldBrush");
         }
         public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => throw new NotImplementedException();
     }
@@ -208,11 +146,9 @@ public static class ContentBrowserConverters
                     "alpha" => "DangerBrush",
                     _ => "TextSecondaryBrush"
                 };
-                if (Avalonia.Application.Current?.Resources.TryGetResource(key, Avalonia.Styling.ThemeVariant.Default, out var res) == true && res is ISolidColorBrush b)
-                    return b;
-                return new SolidColorBrush(Color.Parse("#9CA3AF"));
+                return ThemeBrush.Get(key);
             }
-            return new SolidColorBrush(Color.Parse("#9CA3AF"));
+            return ThemeBrush.Get("TextSecondaryBrush");
         }
         public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => throw new NotImplementedException();
     }
@@ -228,10 +164,10 @@ public static class ContentBrowserConverters
     public static IValueConverter VersionTypeFg => VersionTypeFgConverter.Instance;
 
     public static readonly IValueConverter ModrinthIconBrush = new FuncValueConverter<bool, IBrush>(active =>
-        active ? new SolidColorBrush(Color.Parse("#10B981")) : new SolidColorBrush(Color.Parse("#8E9297")));
+        ThemeBrush.Get(active ? "ModrinthBrandBrush" : "TextMutedBrush"));
 
     public static readonly IValueConverter CurseForgeIconBrush = new FuncValueConverter<bool, IBrush>(active =>
-        active ? new SolidColorBrush(Color.Parse("#F16436")) : new SolidColorBrush(Color.Parse("#8E9297")));
+        ThemeBrush.Get(active ? "CurseForgeBrandBrush" : "TextMutedBrush"));
 
     /// <summary>
     /// MultiValue converter: returns true when two string values are equal.
@@ -260,9 +196,7 @@ public static class ContentBrowserConverters
             var isSelected = values.Count == 2 && values[0] != null && values[1] != null
                 && string.Equals(values[0]?.ToString(), values[1]?.ToString(), StringComparison.Ordinal);
             var key = isSelected ? "AccentSoftBrush" : "SurfaceBrush";
-            if (Avalonia.Application.Current?.Resources.TryGetResource(key, Avalonia.Styling.ThemeVariant.Default, out var res) == true && res is ISolidColorBrush b)
-                return b;
-            return new SolidColorBrush(isSelected ? Color.Parse("#0D2B1E") : Color.Parse("#0A0D15"));
+            return ThemeBrush.Get(key);
         }
     }
 
@@ -278,9 +212,7 @@ public static class ContentBrowserConverters
             var isSelected = values.Count == 2 && values[0] != null && values[1] != null
                 && string.Equals(values[0]?.ToString(), values[1]?.ToString(), StringComparison.Ordinal);
             var key = isSelected ? "AccentBrush" : "BorderCardSoftBrush";
-            if (Avalonia.Application.Current?.Resources.TryGetResource(key, Avalonia.Styling.ThemeVariant.Default, out var res) == true && res is ISolidColorBrush b)
-                return b;
-            return new SolidColorBrush(isSelected ? Color.Parse("#10B981") : Color.Parse("#1E2530"));
+            return ThemeBrush.Get(key);
         }
     }
 
@@ -296,9 +228,7 @@ public static class ContentBrowserConverters
             var isSelected = values.Count == 2 && values[0] != null && values[1] != null
                 && string.Equals(values[0]?.ToString(), values[1]?.ToString(), StringComparison.Ordinal);
             var key = isSelected ? "AccentBrush" : "FieldBrush";
-            if (Avalonia.Application.Current?.Resources.TryGetResource(key, Avalonia.Styling.ThemeVariant.Default, out var res) == true && res is ISolidColorBrush b)
-                return b;
-            return new SolidColorBrush(isSelected ? Color.Parse("#10B981") : Color.Parse("#1A1D28"));
+            return ThemeBrush.Get(key);
         }
     }
 
@@ -314,9 +244,7 @@ public static class ContentBrowserConverters
             var isSelected = values.Count == 2 && values[0] != null && values[1] != null
                 && string.Equals(values[0]?.ToString(), values[1]?.ToString(), StringComparison.Ordinal);
             var key = isSelected ? "OnAccentBrush" : "TextSecondaryBrush";
-            if (Avalonia.Application.Current?.Resources.TryGetResource(key, Avalonia.Styling.ThemeVariant.Default, out var res) == true && res is ISolidColorBrush b)
-                return b;
-            return new SolidColorBrush(isSelected ? Color.Parse("#FFFFFF") : Color.Parse("#C5CBD6"));
+            return ThemeBrush.Get(key);
         }
     }
 

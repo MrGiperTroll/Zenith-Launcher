@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Data.Converters;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
@@ -37,7 +38,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         Opacity = 1.0;
         ZenithMotion.RegisterWindow(this);
-        AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
+        KeyDown += OnLaunchShortcut;
 
         foreach (var pane in GetAllPagePanes())
         {
@@ -428,16 +429,27 @@ private void OnTopBarDoubleTapped(object? sender, TappedEventArgs e)
 
 
 
-    private void OnKeyDown(object? sender, KeyEventArgs e)
+    internal static bool IsLaunchKey(KeyEventArgs e, IInputElement? focus, Window window) =>
+        !e.Handled && e.KeyModifiers == KeyModifiers.None && e.Key is Key.Space or Key.Enter &&
+        (focus == null || ReferenceEquals(focus, window)) &&
+        (e.Source == null || ReferenceEquals(e.Source, window));
+
+    private void OnLaunchShortcut(object? sender, KeyEventArgs e)
     {
-        if (e.Key is not (Key.Space or Key.Enter)) return;
-        if (FocusManager?.GetFocusedElement() is TextBox) return;
-        if (DataContext is not MainWindowViewModel vm) return;
-        if (vm.CanLaunch && vm.SelectedInstance != null)
-        {
-            vm.LaunchOrCancelCommand.Execute(null);
-            e.Handled = true;
-        }
+        // Bubble only: descendants keep ownership of keyboard activation, even if focus moved on keydown.
+        if (!IsLaunchKey(e, FocusManager?.GetFocusedElement(), this) || !IsActive ||
+            DataContext is not MainWindowViewModel vm || !vm.IsProfilesView || !vm.CanLaunch ||
+            vm.SelectedInstance == null || vm.IsConsoleDialogOpen || vm.HasPluginOverlays ||
+            vm.IsRightSidebarOpen || vm.IsVersionPickerOpen || vm.IsSwitchAccountsMenuOpen ||
+            vm.IsCloneDialogOpen || vm.IsInfoDialogOpen || vm.IsUpdateOpen || vm.PluginModals.IsOpen ||
+            HasVisibleModalOverlay(ModalsHost) || HasVisibleModalOverlay(ConsoleDrawer)) return;
+
+        if (this.GetLogicalDescendants().Any(node => node is Popup { IsOpen: true } or
+            Control { ContextMenu.IsOpen: true } or Control { ContextFlyout.IsOpen: true } or
+            Button { Flyout.IsOpen: true } or ComboBox { IsDropDownOpen: true })) return;
+
+        vm.LaunchOrCancelCommand.Execute(null);
+        e.Handled = true;
     }
 
     private void OnLinkTapped(object? sender, TappedEventArgs e)

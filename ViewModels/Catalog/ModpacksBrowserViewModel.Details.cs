@@ -437,7 +437,6 @@ public partial class ModpacksBrowserViewModel
         FullProject = null;
         HeaderImage = null;
         PendingDelete = null;
-        Views.MainWindow.RequestBackgroundMemoryCleanup();
     }
 
     [RelayCommand]

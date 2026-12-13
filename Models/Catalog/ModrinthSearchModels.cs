@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace ZenithLauncher.Models;
@@ -17,4 +19,34 @@ public partial class FilterCheckItem : ObservableObject
 
     [ObservableProperty]
     private bool _isSelected;
+}
+
+public sealed class CatalogHit
+{
+    public ContentSource Source { get; init; } = ContentSource.Modrinth;
+    public string ProjectId { get; init; } = "";
+    public string Slug { get; init; } = "";
+    public string Title { get; init; } = "";
+    public string Author { get; init; } = "";
+    public string Description { get; init; } = "";
+    public long Downloads { get; init; }
+    public long Follows { get; init; }
+    public string IconUrl { get; init; } = "";
+    public string[] GameVersions { get; init; } = Array.Empty<string>();
+    public string[] Categories { get; init; } = Array.Empty<string>();
+    public string[] Loaders { get; init; } = Array.Empty<string>();
+    public DateTime Updated { get; init; }
+    public string ProjectType { get; init; } = "mod";
+}
+
+internal sealed record CatalogPage(IReadOnlyList<CatalogHit> Hits, int Consumed, int Total);
+
+internal readonly record struct CatalogCursor(int Offset, bool HasMore)
+{
+    public CatalogCursor Advance(CatalogPage? page)
+    {
+        if (page == null) return this;
+        int next = Offset + page.Consumed;
+        return new(next, page.Consumed > 0 && next < page.Total);
+    }
 }

@@ -128,6 +128,7 @@ public partial class ModpacksBrowserViewModel
     partial void OnSearchQueryChanged(string value)
     {
         if (_suppressFilterReload) return;
+        InvalidatePages();
         _searchCts?.Cancel();
         _searchCts?.Dispose();
         _searchCts = new CancellationTokenSource();
@@ -412,145 +413,40 @@ public partial class ModpacksBrowserViewModel
         OnPropertyChanged(nameof(IsEmpty));
     }
 
+    private void InvalidatePages()
+    {
+        Interlocked.Increment(ref _searchGeneration);
+        _pageCts?.Cancel();
+        _pageCts?.Dispose();
+        _pageCts = null;
+        _mrCursor = _cfCursor = default;
+        IsLoadingMore = false;
+        IsBusy = false;
+        OnPropertyChanged(nameof(HasMore));
+    }
+
     public async Task ReloadAsync(CancellationToken token = default, bool bypassCache = false)
     {
-        var gen = Interlocked.Increment(ref _searchGeneration);
+        InvalidatePages();
+        var gen = _searchGeneration;
+        if (token.IsCancellationRequested) return;
+        _pageCts = CancellationTokenSource.CreateLinkedTokenSource(token);
         var cacheKey = BuildFirstPageCacheKey();
-
-        if (!bypassCache && CatalogFirstPageCache.TryGet(cacheKey, out var cached) && cached != null)
-        {
-            var restored = CatalogFirstPageCache.MaterializeCards(cached);
-            ReplaceResults(restored);
-            _totalHits = cached.TotalHits;
-            _offset = cached.NextOffset;
-            StatusText = cached.StatusText;
-            IsBusy = false;
-            UpdateInstalledFlags();
-            foreach (var p in Results) LoadIcon(p, gen);
-            OnPropertyChanged(nameof(IsInitialLoading));
-            OnPropertyChanged(nameof(IsEmpty));
-            OnPropertyChanged(nameof(HasMore));
-            return;
-        }
-
-        ReplaceResults(Array.Empty<ModrinthProjectItemViewModel>());
         IsBusy = true;
-        StatusText = "";
-        _offset = 0;
-        _totalHits = 0;
         try
         {
-            var sort = CatalogMergeHelper.MapSortToModrinth(SelectedSort);
-            var catSlug = SelectedCategory == "exploration" ? "adventure" : SelectedCategory;
-            var categoryFilter = string.IsNullOrWhiteSpace(catSlug) ? Array.Empty<string>() : new[] { catSlug };
-            if (SelectedSource == ContentSource.All)
+            ReplaceResults(Array.Empty<ModrinthProjectItemViewModel>());
+            if (!bypassCache && CatalogFirstPageCache.TryGet(cacheKey, out var cached) && cached != null)
             {
-                var apiKey = GetCurseForgeApiKey?.Invoke() ?? "";
-                var cfTask = CurseForgeApiService.SearchProjectsAsync(
-                    SearchQuery,
-                    SelectedProjectType,
-                    EffectiveVersion,
-                    EffectiveCurseForgeLoader,
-                    0,
-                    PageSize,
-                    SelectedSort,
-                    apiKey,
-                    token);
-
-                var mrTask = ModrinthApiService.SearchAsync(
-                    SearchQuery,
-                    EffectiveVersion,
-                    EffectiveLoaderFacets,
-                    SelectedProjectType,
-                    sort,
-                    categoryFilter,
-                    0,
-                    PageSize,
-                    token,
-                    BrowserVersionFilter.SelectedVersions);
-
-                await Task.WhenAll(cfTask, mrTask);
-                if (token.IsCancellationRequested || gen != _searchGeneration) return;
-
-                var cfRes = cfTask.Result;
-                var mrPage = mrTask.Result;
-
-                var merged = CatalogMergeHelper.MergeProjectResults(mrPage?.Hits, cfRes?.Hits, SelectedSort);
-                _totalHits = (mrPage?.TotalHits ?? 0) + (cfRes?.TotalHits ?? 0);
-                _offset = merged.Count;
-
-                foreach (var p in merged)
-                {
-                    Results.Add(p);
-                    LoadIcon(p, gen);
-                }
-                UpdateInstalledFlags();
-                StatusText = _totalHits == 0 ? L10n.T("mp_status_none") : "";
-                CatalogFirstPageCache.Set(cacheKey, Results, _totalHits, StatusText);
+                _mrCursor = cached.Modrinth;
+                _cfCursor = cached.CurseForge;
+                AppendPage(cached.Cards, gen);
                 return;
             }
-
-            if (SelectedSource == ContentSource.CurseForge || SelectedProjectType == "world")
-            {
-                var apiKey = GetCurseForgeApiKey?.Invoke() ?? "";
-                var res = await CurseForgeApiService.SearchProjectsAsync(
-                    SearchQuery,
-                    SelectedProjectType,
-                    EffectiveVersion,
-                    EffectiveCurseForgeLoader,
-                    0,
-                    PageSize,
-                    SelectedSort,
-                    apiKey,
-                    token);
-                if (token.IsCancellationRequested || gen != _searchGeneration) return;
-                if (res == null)
-                {
-                    StatusText = L10n.T("mp_status_unreachable");
-                    return;
-                }
-                _totalHits = res.TotalHits;
-                _offset = res.Limit;
-                foreach (var p in res.Hits)
-                {
-                    Results.Add(p);
-                    LoadIcon(p, gen);
-                }
-                UpdateInstalledFlags();
-                StatusText = res.TotalHits == 0 ? L10n.T("mp_status_none") : "";
-                CatalogFirstPageCache.Set(cacheKey, Results, _totalHits, StatusText);
-                return;
-            }
-
-            var page = await ModrinthApiService.SearchAsync(SearchQuery, EffectiveVersion, EffectiveLoaderFacets, SelectedProjectType, sort, categoryFilter, 0, PageSize, token, BrowserVersionFilter.SelectedVersions);
-            if (token.IsCancellationRequested || gen != _searchGeneration) return;
-            if (page == null)
-            {
-                StatusText = L10n.T("mp_status_unreachable");
-                return;
-            }
-            _totalHits = page.TotalHits;
-            _offset = page.Limit;
-            foreach (var p in page.Hits)
-            {
-                Results.Add(p);
-                LoadIcon(p, gen);
-            }
-            UpdateInstalledFlags();
-            StatusText = page.TotalHits == 0 ? L10n.T("mp_status_none") : "";
-            CatalogFirstPageCache.Set(cacheKey, Results, _totalHits, StatusText);
-        }
-        catch (OperationCanceledException)
-        {
-            // Cancelled cleanly
-        }
-        catch (Exception ex)
-        {
-            if (!token.IsCancellationRequested && gen == _searchGeneration)
-            {
-                LauncherLog.Error("Modpack search failed", ex);
-                StatusText = string.Format(L10n.T("mp_status_failed"), ex.Message);
-            }
+            StatusText = "";
+            _mrCursor = new(0, SelectedSource != ContentSource.CurseForge && SelectedProjectType != "world");
+            _cfCursor = new(0, SelectedSource != ContentSource.Modrinth || SelectedProjectType == "world");
+            await FetchPageAsync(gen, cacheKey, _pageCts.Token);
         }
         finally
         {
@@ -564,109 +460,13 @@ public partial class ModpacksBrowserViewModel
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     public async Task LoadMoreAsync()
     {
-        if (IsBusy || IsLoadingMore || !HasMore) return;
-        IsLoadingMore = true;
+        if (IsBusy || IsLoadingMore || !HasMore || _pageCts == null || _pageCts.IsCancellationRequested) return;
         var gen = _searchGeneration;
-        try
-        {
-            var catSlug = SelectedCategory == "exploration" ? "adventure" : SelectedCategory;
-            var categoryFilter = string.IsNullOrWhiteSpace(catSlug) ? Array.Empty<string>() : new[] { catSlug };
-            var sort = CatalogMergeHelper.MapSortToModrinth(SelectedSort);
-            if (SelectedSource == ContentSource.All)
-            {
-                var apiKey = GetCurseForgeApiKey?.Invoke() ?? "";
-                var cfTask = CurseForgeApiService.SearchProjectsAsync(
-                    SearchQuery,
-                    SelectedProjectType,
-                    EffectiveVersion,
-                    EffectiveCurseForgeLoader,
-                    _offset / 2,
-                    PageSize,
-                    SelectedSort,
-                    apiKey);
-
-                var mrTask = ModrinthApiService.SearchAsync(
-                    SearchQuery,
-                    EffectiveVersion,
-                    EffectiveLoaderFacets,
-                    SelectedProjectType,
-                    sort,
-                    categoryFilter,
-                    _offset / 2,
-                    PageSize,
-                    default,
-                    BrowserVersionFilter.SelectedVersions);
-
-                await Task.WhenAll(cfTask, mrTask);
-                if (gen != _searchGeneration) return;
-
-                var cfRes = cfTask.Result;
-                var mrPage = mrTask.Result;
-
-                var merged = CatalogMergeHelper.MergeProjectResults(mrPage?.Hits, cfRes?.Hits, SelectedSort);
-                if (merged.Count == 0)
-                {
-                    _offset = _totalHits;
-                }
-                else
-                {
-                    _offset += merged.Count;
-                    _totalHits = (mrPage?.TotalHits ?? 0) + (cfRes?.TotalHits ?? 0);
-                    CatalogMergeHelper.AppendDeduplicatedMergedResults(Results, merged, p => LoadIcon(p, gen));
-                    UpdateInstalledFlags();
-                }
-                return;
-            }
-
-            if (SelectedSource == ContentSource.CurseForge || SelectedProjectType == "world")
-            {
-                var apiKey = GetCurseForgeApiKey?.Invoke() ?? "";
-                var res = await CurseForgeApiService.SearchProjectsAsync(
-                    SearchQuery,
-                    SelectedProjectType,
-                    EffectiveVersion,
-                    EffectiveCurseForgeLoader,
-                    _offset,
-                    PageSize,
-                    SelectedSort,
-                    apiKey);
-                if (res != null && gen == _searchGeneration)
-                {
-                    _totalHits = res.TotalHits;
-                    if (res.Hits.Count == 0) _offset = _totalHits;
-                    else
-                    {
-                        _offset += res.Limit;
-                        CatalogMergeHelper.AppendDistinctById(Results, res.Hits, p => LoadIcon(p, gen));
-                        UpdateInstalledFlags();
-                    }
-                }
-                return;
-            }
-
-            var page = await ModrinthApiService.SearchAsync(SearchQuery, EffectiveVersion, EffectiveLoaderFacets, SelectedProjectType, sort, categoryFilter, _offset, PageSize, default, BrowserVersionFilter.SelectedVersions);
-            if (page != null && gen == _searchGeneration)
-            {
-                if (page.Hits.Count == 0)
-                {
-                    _offset = _totalHits;
-                }
-                else
-                {
-                    _offset += page.Limit;
-                    _totalHits = page.TotalHits;
-                    CatalogMergeHelper.AppendDistinctById(Results, page.Hits, p => LoadIcon(p, gen));
-                    UpdateInstalledFlags();
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            LauncherLog.Error("Modpack load-more failed", ex);
-        }
+        IsLoadingMore = true;
+        try { await FetchPageAsync(gen, null, _pageCts.Token); }
         finally
         {
             if (gen == _searchGeneration)
@@ -675,6 +475,73 @@ public partial class ModpacksBrowserViewModel
                 OnPropertyChanged(nameof(HasMore));
             }
         }
+    }
+
+    internal Func<ContentSource, int, CancellationToken, Task<CatalogPage?>>? PageReader { get; init; }
+
+    private async Task<CatalogPage?> ReadPageAsync(ContentSource source, CatalogCursor cursor, CancellationToken token)
+    {
+        if (!cursor.HasMore) return null;
+        if (PageReader != null) return await PageReader(source, cursor.Offset, token);
+        if (source == ContentSource.CurseForge)
+        {
+            var cf = await CurseForgeApiService.SearchProjectsAsync(SearchQuery, SelectedProjectType,
+                EffectiveVersion, EffectiveCurseForgeLoader, cursor.Offset, PageSize, SelectedSort,
+                GetCurseForgeApiKey?.Invoke() ?? "", token);
+            return cf == null ? null : new(cf.Hits, cf.Consumed, cf.TotalHits);
+        }
+        var category = SelectedCategory == "exploration" ? "adventure" : SelectedCategory;
+        var mr = await ModrinthApiService.SearchAsync(SearchQuery, EffectiveVersion, EffectiveLoaderFacets,
+            SelectedProjectType, CatalogMergeHelper.MapSortToModrinth(SelectedSort),
+            string.IsNullOrWhiteSpace(category) ? Array.Empty<string>() : new[] { category },
+            cursor.Offset, PageSize, token, BrowserVersionFilter.SelectedVersions);
+        return mr == null ? null : new(mr.Hits, mr.Consumed, mr.TotalHits);
+    }
+
+    private async Task FetchPageAsync(int gen, string? cacheKey, CancellationToken token)
+    {
+        try
+        {
+            // An entire raw batch can disappear during filtering or cross-source deduplication.
+            // Advance past it even when no new row can trigger a scroll event.
+            while (gen == _searchGeneration && HasMore && !token.IsCancellationRequested)
+            {
+                var pages = await Task.WhenAll(ReadPageAsync(ContentSource.Modrinth, _mrCursor, token),
+                    ReadPageAsync(ContentSource.CurseForge, _cfCursor, token));
+                if (gen != _searchGeneration || token.IsCancellationRequested) return;
+                var mr = pages[0];
+                var cf = pages[1];
+                bool failed = (_mrCursor.HasMore && mr == null) || (_cfCursor.HasMore && cf == null);
+                var hits = CatalogMergeHelper.MergeProjectResults(mr?.Hits, cf?.Hits, SelectedSort,
+                    Results, SelectedSource == ContentSource.All);
+                _mrCursor = _mrCursor.Advance(mr);
+                _cfCursor = _cfCursor.Advance(cf);
+                if (hits.Count == 0 && HasMore && !failed) continue;
+                AppendPage(hits, gen);
+                if (failed) StatusText = L10n.T("mp_status_unreachable");
+                else if (cacheKey != null) CatalogFirstPageCache.Set(cacheKey, hits, _mrCursor, _cfCursor);
+                break;
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (gen != _searchGeneration || token.IsCancellationRequested) return;
+            LauncherLog.Error("Catalog search failed", ex);
+            StatusText = string.Format(L10n.T("mp_status_failed"), ex.Message);
+        }
+    }
+
+    private void AppendPage(IReadOnlyList<CatalogHit> hits, int gen)
+    {
+        foreach (var hit in hits)
+        {
+            var item = CatalogFirstPageCache.Materialize(hit);
+            Results.Add(item);
+            LoadIcon(item, gen);
+        }
+        UpdateInstalledFlags();
+        StatusText = Results.Count == 0 ? L10n.T("mp_status_none") : "";
     }
 
     private void LoadIcon(ModrinthProjectItemViewModel project, int generation)

@@ -185,28 +185,13 @@ public partial class ModrinthProjectItemViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private readonly Action _languageChangedHandler;
-
-    public ModrinthProjectItemViewModel()
+    internal void RefreshLanguage()
     {
-        _languageChangedHandler = () =>
-        {
-            if (_disposed) return;
-            void Notify()
-            {
-                if (_disposed) return;
-                OnPropertyChanged(nameof(InstallButtonText));
-                OnPropertyChanged(nameof(RelativeUpdated));
-                OnPropertyChanged(nameof(DownloadsLabel));
-                OnPropertyChanged(nameof(ProjectTypeDisplay));
-            }
-
-            if (Dispatcher.UIThread.CheckAccess())
-                Notify();
-            else
-                Dispatcher.UIThread.Post(Notify);
-        };
-        L10n.LanguageChanged += _languageChangedHandler;
+        if (_disposed) return;
+        OnPropertyChanged(nameof(InstallButtonText));
+        OnPropertyChanged(nameof(RelativeUpdated));
+        OnPropertyChanged(nameof(DownloadsLabel));
+        OnPropertyChanged(nameof(ProjectTypeDisplay));
     }
 
     public string InstallButtonText =>
@@ -257,7 +242,6 @@ public partial class ModrinthProjectItemViewModel : ViewModelBase, IDisposable
     public void Dispose()
     {
         _disposed = true;
-        L10n.LanguageChanged -= _languageChangedHandler;
         try { Icon?.Dispose(); } catch { }
         Icon = null;
         OnPropertyChanged(nameof(HasIcon));

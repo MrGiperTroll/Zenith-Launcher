@@ -4,6 +4,7 @@ using System.Threading;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using ZenithLauncher.Models;
 using ZenithLauncher.Services;
 using ZenithLauncher.ViewModels.Items;
 
@@ -15,8 +16,8 @@ public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
     private readonly IInstanceService _instanceService;
     private readonly ModLoaderService _modLoaderService;
     private readonly Action? _onInstalled;
-    private int _offset;
-    private int _totalHits;
+    private CatalogCursor _mrCursor, _cfCursor;
+    private CancellationTokenSource? _pageCts;
     private bool _showInstallFeedback;
 
     public ObservableCollection<ModrinthProjectItemViewModel> Results { get; } = new();
@@ -48,7 +49,7 @@ public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
 
     public bool IsInitialLoading => IsBusy && Results.Count == 0;
     public bool IsEmpty => Results.Count == 0 && !IsBusy && !IsLoadingMore;
-    public bool HasMore => _offset < _totalHits;
+    public bool HasMore => _mrCursor.HasMore || _cfCursor.HasMore;
 
     partial void OnIsBusyChanged(bool value)
     {
@@ -87,7 +88,7 @@ public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
         {
             SelectedSort = newSort;
         };
-        L10n.LanguageChanged += () => OnPropertyChanged(nameof(SearchPlaceholder));
+        L10n.LanguageChanged += RefreshLanguage;
         // Defer version & catalog requests until Modpacks view is opened (fast cold start)
     }
 
@@ -123,9 +124,21 @@ public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
         OnAuthorProfileChanged?.Invoke(false);
     }
 
+    private void RefreshLanguage()
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(RefreshLanguage);
+            return;
+        }
+        OnPropertyChanged(nameof(SearchPlaceholder));
+        foreach (var item in Results) item.RefreshLanguage();
+    }
+
     public void Dispose()
     {
-        Interlocked.Increment(ref _searchGeneration);
+        L10n.LanguageChanged -= RefreshLanguage;
+        InvalidatePages();
         try { _searchCts?.Cancel(); _searchCts?.Dispose(); _searchCts = null; } catch { }
         try { _reinstallCts?.Cancel(); _reinstallCts?.Dispose(); _reinstallCts = null; } catch { }
         try { _fullProjectCts?.Cancel(); _fullProjectCts?.Dispose(); _fullProjectCts = null; } catch { }

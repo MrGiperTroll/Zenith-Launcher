@@ -27,16 +27,13 @@ namespace ZenithLauncher.Views;
 public partial class MainWindow : Window
 {
     private MainWindowViewModel? _observedVm;
-    private System.Threading.CancellationTokenSource? _unloadCleanupCts;
     private LauncherNavPage? _lastAnimatedPage;
     private object? _lastPageVmInstance;
     private bool _isPageMotionReady;
 
-    private static MainWindow? _activeWindow;
 
     public MainWindow()
     {
-        _activeWindow = this;
         InitializeComponent();
         Opacity = 1.0;
         ZenithMotion.RegisterWindow(this);
@@ -117,8 +114,6 @@ public partial class MainWindow : Window
         try { _observedVm?.CurrentEditInstanceVm?.FlushSettings(syncToDisk: true); } catch { }
         try { _observedVm?.FlushPendingConfigSave(syncToDisk: true); } catch { }
         try { ParticleOverlay?.FlushSnowPersistence(); } catch { }
-        try { _unloadCleanupCts?.Cancel(); _unloadCleanupCts?.Dispose(); } catch { }
-        _unloadCleanupCts = null;
         if (_observedVm != null)
         {
             _observedVm.PropertyChanged -= OnMainVmPropertyChanged;
@@ -191,21 +186,15 @@ public partial class MainWindow : Window
     private void SyncSecondaryPanes(MainWindowViewModel vm)
     {
         var page = vm.CurrentPage;
-        bool anyUnloaded = false;
 
         var patches = vm.VisualPatchService;
-        anyUnloaded |= SyncPane<Pages.ModpacksView>(ModpacksPane, LauncherScreenId.Modpacks, page == LauncherNavPage.Modpacks, explicitDataContext: null, hasExplicitDc: false, patches);
-        anyUnloaded |= SyncPane<EditInstanceView>(EditInstancePane, LauncherScreenId.EditInstance, page == LauncherNavPage.EditInstance, vm.CurrentEditInstanceVm, hasExplicitDc: true, patches);
-        anyUnloaded |= SyncPane<LauncherSettingsView>(SettingsPane, LauncherScreenId.Settings, page == LauncherNavPage.Settings, vm.LauncherSettingsVm, hasExplicitDc: true, patches);
-        anyUnloaded |= SyncPane<ServerManagerView>(ServerManagerPane, LauncherScreenId.ServerManager, page == LauncherNavPage.ServerManager, vm.CurrentServerManagerVm, hasExplicitDc: true, patches);
-        anyUnloaded |= SyncPane<AccountsView>(AccountsPane, LauncherScreenId.Accounts, page == LauncherNavPage.Accounts, vm.AccountsVm, hasExplicitDc: true, patches);
-        anyUnloaded |= SyncPane<CreateProfileView>(CreateProfilePane, LauncherScreenId.CreateProfile, page == LauncherNavPage.CreateProfile, vm.CreateProfileVm, hasExplicitDc: true, patches);
-        anyUnloaded |= SyncPane<CreateServerView>(CreateServerPane, LauncherScreenId.CreateServer, page == LauncherNavPage.CreateServer, vm.CreateServerVm, hasExplicitDc: true, patches);
-
-        if (anyUnloaded)
-        {
-            ScheduleHeavyPageCleanup();
-        }
+        SyncPane<Pages.ModpacksView>(ModpacksPane, LauncherScreenId.Modpacks, page == LauncherNavPage.Modpacks, explicitDataContext: null, hasExplicitDc: false, patches);
+        SyncPane<EditInstanceView>(EditInstancePane, LauncherScreenId.EditInstance, page == LauncherNavPage.EditInstance, vm.CurrentEditInstanceVm, hasExplicitDc: true, patches);
+        SyncPane<LauncherSettingsView>(SettingsPane, LauncherScreenId.Settings, page == LauncherNavPage.Settings, vm.LauncherSettingsVm, hasExplicitDc: true, patches);
+        SyncPane<ServerManagerView>(ServerManagerPane, LauncherScreenId.ServerManager, page == LauncherNavPage.ServerManager, vm.CurrentServerManagerVm, hasExplicitDc: true, patches);
+        SyncPane<AccountsView>(AccountsPane, LauncherScreenId.Accounts, page == LauncherNavPage.Accounts, vm.AccountsVm, hasExplicitDc: true, patches);
+        SyncPane<CreateProfileView>(CreateProfilePane, LauncherScreenId.CreateProfile, page == LauncherNavPage.CreateProfile, vm.CreateProfileVm, hasExplicitDc: true, patches);
+        SyncPane<CreateServerView>(CreateServerPane, LauncherScreenId.CreateServer, page == LauncherNavPage.CreateServer, vm.CreateServerVm, hasExplicitDc: true, patches);
 
         object? activeSubVm = GetPageSubVm(vm, page);
         if (_isPageMotionReady && _lastAnimatedPage == page && !ReferenceEquals(_lastPageVmInstance, activeSubVm))
@@ -287,45 +276,6 @@ public partial class MainWindow : Window
                 ZenithMotion.AnimateEntrance(target, offsetX: 0, offsetY: 0, startScale: 0.96, startOpacity: 0.0, durationMs: 275);
                 break;
         }
-    }
-
-    public static void RequestBackgroundMemoryCleanup()
-    {
-        _activeWindow?.ScheduleHeavyPageCleanup();
-    }
-
-    private void ScheduleHeavyPageCleanup()
-    {
-        try { SkiaSharp.SKGraphics.PurgeAllCaches(); } catch { }
-
-        try { _unloadCleanupCts?.Cancel(); _unloadCleanupCts?.Dispose(); } catch { }
-        var cts = new System.Threading.CancellationTokenSource();
-        _unloadCleanupCts = cts;
-        var token = cts.Token;
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await Task.Delay(420, token).ConfigureAwait(false);
-                if (token.IsCancellationRequested) return;
-                try
-                {
-                    GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
-                }
-                catch { }
-                if (token.IsCancellationRequested) return;
-                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                {
-                    if (!token.IsCancellationRequested)
-                    {
-                        try { SkiaSharp.SKGraphics.PurgeAllCaches(); } catch { }
-                    }
-                }, Avalonia.Threading.DispatcherPriority.Background);
-            }
-            catch (OperationCanceledException) { }
-            catch { }
-        }, token);
     }
 
     private static bool SyncPane<TView>(

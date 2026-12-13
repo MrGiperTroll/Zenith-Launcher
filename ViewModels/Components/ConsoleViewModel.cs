@@ -1,7 +1,7 @@
 using System;
-using System.Collections.Concurrent;
+using System.Collections;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
@@ -19,11 +19,14 @@ public partial class ConsoleViewModel : ViewModelBase
 {
     public const int MaxConsoleLines = IncrementalLogReader.DefaultMaxBufferLines;
 
-    private readonly ConcurrentQueue<string> _consolePending = new();
+    internal const int BatchSize = 128;
+    private readonly Queue<string> _consolePending = new(MaxConsoleLines);
+    internal int PendingCount { get { lock (_consolePending) return _consolePending.Count; } }
     private readonly DispatcherTimer _consoleFlushTimer;
-    private int _flushScheduled;
+    private bool _flushScheduled;
 
-    public ObservableCollection<LogLineItem> ConsoleLogLines { get; } = new();
+    private readonly LogRing _lines = new();
+    public IReadOnlyList<LogLineItem> ConsoleLogLines => _lines;
 
     public event Action? ConsoleLinesAppended;
 
@@ -34,13 +37,14 @@ public partial class ConsoleViewModel : ViewModelBase
             : string.Join(Environment.NewLine, ConsoleLogLines.Select(l => l.Text));
         set
         {
-            ConsoleLogLines.Clear();
+            ClearLogs();
             if (!string.IsNullOrEmpty(value))
             {
                 var lines = value.Replace("\r\n", "\n").Split('\n');
                 int startIdx = Math.Max(0, lines.Length - MaxConsoleLines);
                 for (int i = startIdx; i < lines.Length; i++)
-                    ConsoleLogLines.Add(LogLineItem.Parse(lines[i]));
+                    _lines.Append(LogLineItem.Parse(lines[i]));
+                _lines.Publish();
             }
             OnPropertyChanged(nameof(ConsoleLogs));
         }
@@ -60,80 +64,94 @@ public partial class ConsoleViewModel : ViewModelBase
     public void AppendLog(string line)
     {
         if (string.IsNullOrEmpty(line)) return;
-        _consolePending.Enqueue(line);
-        if (System.Threading.Interlocked.Exchange(ref _flushScheduled, 1) == 0)
+        lock (_consolePending)
         {
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (!_consolePending.IsEmpty && !_consoleFlushTimer.IsEnabled)
-                    _consoleFlushTimer.Start();
-            });
+            if (_consolePending.Count == MaxConsoleLines) _consolePending.Dequeue();
+            _consolePending.Enqueue(line);
+            if (_flushScheduled) return;
+            _flushScheduled = true;
         }
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (PendingCount > 0 && !_consoleFlushTimer.IsEnabled) _consoleFlushTimer.Start();
+        });
     }
 
     public void FlushConsolePending()
     {
-        if (_consolePending.IsEmpty)
+        string[] batch;
+        lock (_consolePending)
         {
-            System.Threading.Interlocked.Exchange(ref _flushScheduled, 0);
-            if (_consolePending.IsEmpty)
-            {
-                _consoleFlushTimer.Stop();
-                return;
-            }
+            batch = new string[Math.Min(BatchSize, _consolePending.Count)];
+            for (int i = 0; i < batch.Length; i++) batch[i] = _consolePending.Dequeue();
+            _flushScheduled = _consolePending.Count > 0;
+            if (!_flushScheduled) _consoleFlushTimer.Stop();
         }
-
-        var batch = new List<LogLineItem>();
-        while (_consolePending.TryDequeue(out var line))
-            batch.Add(LogLineItem.Parse(line));
-
-        if (batch.Count > 0)
-        {
-            int overflow = (ConsoleLogLines.Count + batch.Count) - MaxConsoleLines;
-            if (overflow > 0)
-            {
-                if (overflow >= ConsoleLogLines.Count)
-                {
-                    ConsoleLogLines.Clear();
-                    int startIdx = Math.Max(0, batch.Count - MaxConsoleLines);
-                    for (int i = startIdx; i < batch.Count; i++)
-                        ConsoleLogLines.Add(batch[i]);
-                }
-                else
-                {
-                    for (int i = 0; i < overflow; i++)
-                        ConsoleLogLines.RemoveAt(0);
-                    for (int i = 0; i < batch.Count; i++)
-                        ConsoleLogLines.Add(batch[i]);
-                }
-            }
-            else
-            {
-                for (int i = 0; i < batch.Count; i++)
-                    ConsoleLogLines.Add(batch[i]);
-            }
-
-            ConsoleLinesAppended?.Invoke();
-        }
-
-        System.Threading.Interlocked.Exchange(ref _flushScheduled, 0);
-        if (_consolePending.IsEmpty)
-        {
-            _consoleFlushTimer.Stop();
-        }
-        else if (!_consoleFlushTimer.IsEnabled)
-        {
-            _consoleFlushTimer.Start();
-        }
+        if (batch.Length == 0) return;
+        foreach (var line in batch) _lines.Append(LogLineItem.Parse(line));
+        _lines.Publish();
+        ConsoleLinesAppended?.Invoke();
     }
 
     public void ClearLogs()
     {
         _consoleFlushTimer.Stop();
-        System.Threading.Interlocked.Exchange(ref _flushScheduled, 0);
-        ConsoleLogLines.Clear();
-        while (_consolePending.TryDequeue(out _)) { }
+        lock (_consolePending)
+        {
+            _consolePending.Clear();
+            _flushScheduled = false;
+        }
+        _lines.Clear();
         OnPropertyChanged(nameof(ConsoleLogs));
+    }
+
+    // IList lets Avalonia index the ring directly instead of copying the enumerable on every batch.
+    private sealed class LogRing : IReadOnlyList<LogLineItem>, IList, INotifyCollectionChanged
+    {
+        private readonly LogLineItem[] _items = new LogLineItem[MaxConsoleLines];
+        private int _start;
+        public int Count { get; private set; }
+        public LogLineItem this[int i] => (uint)i < (uint)Count
+            ? _items[(_start + i) % MaxConsoleLines] : throw new ArgumentOutOfRangeException(nameof(i));
+        public void Append(LogLineItem item)
+        {
+            _items[(_start + Count) % MaxConsoleLines] = item;
+            if (Count == MaxConsoleLines) _start = (_start + 1) % MaxConsoleLines;
+            else Count++;
+        }
+        public event NotifyCollectionChangedEventHandler? CollectionChanged;
+        public void Publish() => CollectionChanged?.Invoke(this, new(NotifyCollectionChangedAction.Reset));
+        public void Clear()
+        {
+            Array.Clear(_items);
+            _start = Count = 0;
+            Publish();
+        }
+        public IEnumerator<LogLineItem> GetEnumerator()
+        {
+            for (int i = 0; i < Count; i++) yield return this[i];
+        }
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+        int IList.IndexOf(object? item)
+        {
+            for (int i = 0; i < Count; i++) if (Equals(this[i], item)) return i;
+            return -1;
+        }
+        bool IList.Contains(object? item) => ((IList)this).IndexOf(item) >= 0;
+        void ICollection.CopyTo(Array array, int index)
+        {
+            foreach (var line in this) array.SetValue(line, index++);
+        }
+        bool ICollection.IsSynchronized => false;
+        object ICollection.SyncRoot => this;
+        bool IList.IsReadOnly => true;
+        bool IList.IsFixedSize => false;
+        object? IList.this[int index] { get => this[index]; set => throw new NotSupportedException(); }
+        int IList.Add(object? value) => throw new NotSupportedException();
+        void IList.Clear() => throw new NotSupportedException();
+        void IList.Insert(int index, object? value) => throw new NotSupportedException();
+        void IList.Remove(object? value) => throw new NotSupportedException();
+        void IList.RemoveAt(int index) => throw new NotSupportedException();
     }
 
     [RelayCommand]

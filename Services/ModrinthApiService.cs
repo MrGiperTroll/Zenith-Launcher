@@ -14,12 +14,13 @@ namespace ZenithLauncher.Services;
 
 public sealed class ModrinthSearchPage
 {
-    public List<ModrinthProjectItemViewModel> Hits { get; }
+    public List<CatalogHit> Hits { get; }
     public int Offset { get; }
     public int Limit { get; }
+    public int Consumed { get; init; }
     public int TotalHits { get; }
 
-    public ModrinthSearchPage(List<ModrinthProjectItemViewModel> hits, int offset, int limit, int totalHits)
+    public ModrinthSearchPage(List<CatalogHit> hits, int offset, int limit, int totalHits)
     {
         Hits = hits;
         Offset = offset;
@@ -217,7 +218,7 @@ public static class ModrinthApiService
 
     private static ModrinthSearchPage? ParseSearchPage(JsonElement root, IReadOnlyList<string> selectedResolutions, string? query = null)
     {
-        var hits = new List<ModrinthProjectItemViewModel>();
+        var hits = new List<CatalogHit>();
         var totalHits = root.TryGetProperty("total_hits", out var th) ? th.GetInt32() : 0;
         var offset = root.TryGetProperty("offset", out var off) ? off.GetInt32() : 0;
         var limit = root.TryGetProperty("limit", out var lim) ? lim.GetInt32() : 20;
@@ -240,7 +241,7 @@ public static class ModrinthApiService
                 var otherCats = cats.Where(c => c is not "fabric" and not "forge" and not "neoforge" and not "neoforged" and not "quilt" and not "iris" and not "optifine").ToArray();
                 var updatedStr = GetString(hit, "date_modified");
                 DateTime.TryParse(updatedStr, out var updated);
-                hits.Add(new ModrinthProjectItemViewModel
+                hits.Add(new CatalogHit
                 {
                     Source = ContentSource.Modrinth,
                     ProjectId = GetString(hit, "project_id") ?? "",
@@ -279,8 +280,10 @@ public static class ModrinthApiService
             });
         }
 
-        var total = GetInt(root, "total_hits");
-        return new ModrinthSearchPage(hits, offset, limit, total);
+        return new ModrinthSearchPage(hits, offset, limit, totalHits)
+        {
+            Consumed = hitsArr.ValueKind == JsonValueKind.Array ? hitsArr.GetArrayLength() : 0
+        };
     }
 
     /// <summary>Finds the newest version of a project that matches the exact game version and loader(s).</summary>

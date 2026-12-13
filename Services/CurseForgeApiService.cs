@@ -87,7 +87,7 @@ public static class CurseForgeApiService
         var effectiveKey = !string.IsNullOrWhiteSpace(apiKey) ? apiKey.Trim() : DefaultApiKey?.Trim();
         if (string.IsNullOrWhiteSpace(effectiveKey) && IsDirectCurseForgeApi())
         {
-            return new CurseForgeSearchResult(new List<ModrinthProjectItemViewModel>(), 0, offset, pageSize);
+            return new CurseForgeSearchResult(new List<CatalogHit>(), 0, offset, pageSize);
         }
 
         var classId = (projectType?.ToLowerInvariant()) switch
@@ -138,7 +138,7 @@ public static class CurseForgeApiService
         using var response = await Http.SendAsync(request, token).ConfigureAwait(false);
         if (response.StatusCode == System.Net.HttpStatusCode.Forbidden || response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
         {
-            return new CurseForgeSearchResult(new List<ModrinthProjectItemViewModel>(), 0, offset, pageSize);
+            return new CurseForgeSearchResult(new List<CatalogHit>(), 0, offset, pageSize);
         }
 
         response.EnsureSuccessStatusCode();
@@ -146,7 +146,7 @@ public static class CurseForgeApiService
         using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
 
-        var hits = new List<ModrinthProjectItemViewModel>();
+        var hits = new List<CatalogHit>();
         var root = doc.RootElement;
 
         var totalCount = 0;
@@ -203,7 +203,7 @@ public static class CurseForgeApiService
                     }
                 }
 
-                hits.Add(new ModrinthProjectItemViewModel
+                hits.Add(new CatalogHit
                 {
                     Source = ContentSource.CurseForge,
                     ProjectId = id,
@@ -221,7 +221,8 @@ public static class CurseForgeApiService
             }
         }
 
-        return new CurseForgeSearchResult(hits, totalCount, offset, pageSize);
+        return new CurseForgeSearchResult(hits, totalCount, offset, pageSize,
+            data.ValueKind == JsonValueKind.Array ? data.GetArrayLength() : 0);
     }
 
     public static async Task<CurseForgeFileInfo?> GetLatestMapFileAsync(
@@ -605,10 +606,11 @@ public static class CurseForgeApiService
 }
 
 public record CurseForgeSearchResult(
-    IReadOnlyList<ModrinthProjectItemViewModel> Hits,
+    IReadOnlyList<CatalogHit> Hits,
     int TotalHits,
     int Offset,
-    int Limit
+    int Limit,
+    int Consumed = 0
 );
 
 public record CurseForgeFileInfo(long FileId, string FileName, string DownloadUrl);

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Linq;
 using System.Text.RegularExpressions;
 using ZenithLauncher.Models;
@@ -23,58 +22,14 @@ public static class CatalogMergeHelper
         return new string(chars);
     }
 
-    public static List<ModrinthProjectItemViewModel> DeduplicateProjects(IEnumerable<ModrinthProjectItemViewModel> items)
+    internal static List<CatalogHit> MergeProjectResults(IReadOnlyList<CatalogHit>? mrHits,
+        IReadOnlyList<CatalogHit>? cfHits, string sortOption,
+        IEnumerable<ModrinthProjectItemViewModel> existing, bool combinedSearch)
     {
-        var result = new List<ModrinthProjectItemViewModel>();
-        var seenTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var seenSlugs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var mrList = mrHits ?? Array.Empty<CatalogHit>();
+        var cfList = cfHits ?? Array.Empty<CatalogHit>();
 
-        foreach (var p in items)
-        {
-            if (p == null) continue;
-            var titleKey = NormalizeKey(p.Title);
-            var slugKey = NormalizeKey(p.Slug);
-
-            if (!string.IsNullOrEmpty(p.ProjectId) && !seenIds.Add(p.ProjectId))
-                continue;
-
-            bool duplicate = false;
-            if (!string.IsNullOrEmpty(titleKey) && !seenTitles.Add(titleKey))
-                duplicate = true;
-
-            if (!string.IsNullOrEmpty(slugKey) && !seenSlugs.Add(slugKey))
-                duplicate = true;
-
-            if (!duplicate)
-                result.Add(p);
-        }
-        return result;
-    }
-
-    public static List<ModrinthProjectItemViewModel> MergeProjectResults(
-        IReadOnlyList<ModrinthProjectItemViewModel>? mrHits,
-        IReadOnlyList<ModrinthProjectItemViewModel>? cfHits,
-        ContentSortOption sortOption)
-    {
-        return MergeProjectResults(mrHits, cfHits, sortOption switch
-        {
-            ContentSortOption.Downloads => "Downloads",
-            ContentSortOption.Newest => "Newest",
-            ContentSortOption.RecentlyUpdated => "Recently Updated",
-            _ => "Relevance"
-        });
-    }
-
-    public static List<ModrinthProjectItemViewModel> MergeProjectResults(
-        IReadOnlyList<ModrinthProjectItemViewModel>? mrHits,
-        IReadOnlyList<ModrinthProjectItemViewModel>? cfHits,
-        string sortOption)
-    {
-        var mrList = mrHits ?? Array.Empty<ModrinthProjectItemViewModel>();
-        var cfList = cfHits ?? Array.Empty<ModrinthProjectItemViewModel>();
-
-        List<ModrinthProjectItemViewModel> combined;
+        List<CatalogHit> combined;
         if (string.Equals(sortOption, "Downloads", StringComparison.OrdinalIgnoreCase))
         {
             combined = mrList.Concat(cfList).OrderByDescending(p => p.Downloads).ToList();
@@ -86,7 +41,7 @@ public static class CatalogMergeHelper
         }
         else
         {
-            combined = new List<ModrinthProjectItemViewModel>();
+            combined = new List<CatalogHit>();
             int max = Math.Max(mrList.Count, cfList.Count);
             for (int i = 0; i < max; i++)
             {
@@ -95,46 +50,24 @@ public static class CatalogMergeHelper
             }
         }
 
-        return DeduplicateProjects(combined);
-    }
-
-    public static void AppendDeduplicatedMergedResults(
-        ObservableCollection<ModrinthProjectItemViewModel> target,
-        IEnumerable<ModrinthProjectItemViewModel> merged,
-        Action<ModrinthProjectItemViewModel>? onAdded = null)
-    {
-        var existingIds = target.Select(r => r.ProjectId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var existingTitles = target.Select(r => NormalizeKey(r.Title)).Where(k => !string.IsNullOrEmpty(k)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var existingSlugs = target.Select(r => NormalizeKey(r.Slug)).Where(k => !string.IsNullOrEmpty(k)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var p in merged)
+        var ids = existing.Select(p => (p.Source, p.ProjectId)).ToHashSet();
+        var titles = existing.Select(p => NormalizeKey(p.Title)).ToHashSet();
+        var slugs = existing.Select(p => NormalizeKey(p.Slug)).ToHashSet();
+        var result = new List<CatalogHit>();
+        foreach (var hit in combined)
         {
-            var tKey = NormalizeKey(p.Title);
-            var sKey = NormalizeKey(p.Slug);
-            if (existingIds.Add(p.ProjectId) &&
-                (string.IsNullOrEmpty(tKey) || existingTitles.Add(tKey)) &&
-                (string.IsNullOrEmpty(sKey) || existingSlugs.Add(sKey)))
+            if (!ids.Add((hit.Source, hit.ProjectId))) continue;
+            if (combinedSearch)
             {
-                target.Add(p);
-                onAdded?.Invoke(p);
+                var title = NormalizeKey(hit.Title);
+                var slug = NormalizeKey(hit.Slug);
+                if ((title.Length > 0 && titles.Contains(title)) || (slug.Length > 0 && slugs.Contains(slug))) continue;
+                titles.Add(title);
+                slugs.Add(slug);
             }
+            result.Add(hit);
         }
-    }
-
-    public static void AppendDistinctById(
-        ObservableCollection<ModrinthProjectItemViewModel> target,
-        IEnumerable<ModrinthProjectItemViewModel> hits,
-        Action<ModrinthProjectItemViewModel>? onAdded = null)
-    {
-        var existing = target.Select(r => r.ProjectId).ToHashSet();
-        foreach (var p in hits)
-        {
-            if (existing.Add(p.ProjectId))
-            {
-                target.Add(p);
-                onAdded?.Invoke(p);
-            }
-        }
+        return result;
     }
 
     public static List<string> SortGameVersionsDesc(IEnumerable<string>? rawVersions)

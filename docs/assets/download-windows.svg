@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 72" width="320" height="72" role="img" aria-label="Download Zenith Launcher for Windows">
+  <defs>
+    <linearGradient id="cardBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#221D35"/>
+      <stop offset="55%" stop-color="#18191C"/>
+      <stop offset="100%" stop-color="#141518"/>
+    </linearGradient>
+    <linearGradient id="cardBorder" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8B5CF6" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#6D28D9" stop-opacity="0.45"/>
+    </linearGradient>
+    <linearGradient id="iconTile" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#9F75FF"/>
+      <stop offset="100%" stop-color="#7C3AED"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="1.5" y="1.5" width="317" height="69" rx="14" fill="url(#cardBg)" stroke="url(#cardBorder)" stroke-width="1.5"/>
+
+  <rect x="14" y="14" width="44" height="44" rx="11" fill="url(#iconTile)"/>
+  <!-- Windows 11 4-pane mark -->
+  <g fill="#FFFFFF">
+    <rect x="25" y="25" width="9.5" height="9.5" rx="1.2"/>
+    <rect x="37.5" y="25" width="9.5" height="9.5" rx="1.2"/>
+    <rect x="25" y="37.5" width="9.5" height="9.5" rx="1.2"/>
+    <rect x="37.5" y="37.5" width="9.5" height="9.5" rx="1.2"/>
+  </g>
+
+  <text x="72" y="33" fill="#FFFFFF" font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="16" font-weight="600" letter-spacing="-0.2">
+    Download for Windows
+  </text>
+  <text x="72" y="51" fill="#A1A6B2" font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="400">
+    Windows 10 / 11 (x64) · Installer (.exe)
+  </text>
+
+  <!-- Subtle download arrow -->
+  <g transform="translate(284 26)" stroke="#C4B5FD" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M10 2v11"/>
+    <path d="M5.5 8.5L10 13l4.5-4.5"/>
+    <path d="M4 17h12"/>
+  </g>
+</svg>

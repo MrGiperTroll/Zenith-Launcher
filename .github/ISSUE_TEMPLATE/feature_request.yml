@@ -1,0 +1,49 @@
+name: Feature Request
+description: Suggest a new feature, improvement, or Plugin API addition for Zenith Launcher.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea that would make Zenith Launcher better? Describe the problem you want to solve and how you envision it working.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Catalog (Modrinth / CurseForge)
+        - Profiles & Version Migration
+        - Launch & Java Management
+        - Plugins & Crash Doctor
+        - Themes, UI & Animations
+        - Localization
+        - Accounts & Multiplayer
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the workflow gap, annoyance, or use case.
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe how you would like this feature to work.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Optional — any workarounds or alternative designs you considered.
+    validations:
+      required: false

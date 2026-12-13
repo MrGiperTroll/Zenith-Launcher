@@ -63,7 +63,7 @@
 1. Download the latest Windows installer from [GitHub Releases](https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest).
 2. *(Optional)* Verify its SHA-256 checksum against `SHA256SUMS.txt`:
    ```powershell
-   Get-FileHash .\ZenithLauncher-Setup-X.Y.Z.exe -Algorithm SHA256
+   Get-FileHash .\ZenithLauncher_Setup_vX.Y.Z.exe -Algorithm SHA256
    ```
 3. Run the installer. It installs per-user without requiring administrator privileges and checks for updates automatically.
 

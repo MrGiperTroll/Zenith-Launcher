@@ -1,10 +1,10 @@
 <p>
-  <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/download/v1.2.0/ZenithLauncher-Setup-1.2.0.exe">
-    <img src="https://raw.githubusercontent.com/MrGiperTroll/Zenith-Launcher/main/docs/assets/download-windows.svg" width="360" alt="Download Zenith Launcher for Windows"/>
+  <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/download/v1.2.0/ZenithLauncher_Setup_v1.2.0.exe">
+    <img src="https://raw.githubusercontent.com/MrGiperTroll/Zenith-Launcher/main/docs/assets/download-windows.svg" width="264" alt="Download Zenith Launcher for Windows"/>
   </a>
 </p>
 
-> **Verify integrity (SHA-256):** Run `Get-FileHash .\ZenithLauncher-Setup-1.2.0.exe -Algorithm SHA256` in PowerShell and compare the result with `SHA256SUMS.txt` attached below. Windows SmartScreen may warn on unsigned open-source installers — see [SECURITY.md](https://github.com/MrGiperTroll/Zenith-Launcher/blob/main/SECURITY.md) for details.
+> **Verify integrity (SHA-256):** Run `Get-FileHash .\ZenithLauncher_Setup_v1.2.0.exe -Algorithm SHA256` in PowerShell and compare with `6713833a0af2e4990328d8c0eea2a4a2ee74a37ff0b94252842a053dc6ddcdd9` (also in `SHA256SUMS.txt` below). Windows SmartScreen may warn on unsigned open-source installers — see [SECURITY.md](https://github.com/MrGiperTroll/Zenith-Launcher/blob/main/SECURITY.md) for details.
 
 ### What's New
 

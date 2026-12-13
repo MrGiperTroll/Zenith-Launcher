@@ -5,7 +5,7 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] — Preparing 1.2.0
+## [1.2.0] - 2026-12-14
 
 ### Added
 - **Unified Modrinth + CurseForge Catalog:** Merged the legacy per-instance Content Browser into a single unified catalog supporting both global browsing and profile-targeted installs for mods, modpacks, resource packs, shaders, and world-scoped datapacks.
@@ -125,7 +125,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial release of Zenith Launcher on .NET & Avalonia UI with multi-account authentication (Microsoft, Ely.by, Offline), DPAPI token encryption, Modrinth & CurseForge modpack browsing, Fabric/Forge/NeoForge/Quilt/OptiFine support, Java runtime management, Discord Rich Presence, crash analysis, auto-updates, 6-language localization, and an Inno Setup 6 dark-mode Windows installer.
 
-[Unreleased]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.1.4...HEAD
+[Unreleased]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.1.4...v1.2.0
 [1.1.4]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.1.3...v1.1.4
 [1.1.3]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.1.2...v1.1.3
 [1.1.2]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.1.1...v1.1.2

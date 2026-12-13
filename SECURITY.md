@@ -9,7 +9,7 @@ Every release from `v1.2.0` onward ships with a `SHA256SUMS.txt` file alongside 
 To verify a downloaded installer in PowerShell:
 
 ```powershell
-Get-FileHash .\ZenithLauncher-Setup-X.Y.Z.exe -Algorithm SHA256
+Get-FileHash .\ZenithLauncher_Setup_vX.Y.Z.exe -Algorithm SHA256
 ```
 
 Compare the printed `Hash` value with the corresponding entry in `SHA256SUMS.txt` attached to the same [GitHub Release](https://github.com/MrGiperTroll/Zenith-Launcher/releases). The two hashes must match character for character.

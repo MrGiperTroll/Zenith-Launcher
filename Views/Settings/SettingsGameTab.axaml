@@ -5,7 +5,7 @@
              xmlns:controls="using:ZenithLauncher.Controls"
              xmlns:l10n="using:ZenithLauncher.Extensions"
              x:Class="ZenithLauncher.Views.Settings.SettingsGameTab"
-             x:DataType="pages:LauncherSettingsViewModel">
+             x:DataType="pages:LauncherSettingsViewModel" UseLayoutRounding="True">
     <StackPanel Spacing="18"
                 controls:SnowCollider.PageKey="Settings:Game"
                 controls:SnowCollider.IsPageScope="True">
@@ -123,7 +123,7 @@
                     </StackPanel>
                     <ComboBox Grid.Column="1" ItemsSource="{Binding DirectoryModes}" SelectedItem="{Binding SelectedDirectoryMode}" Classes="darkCombo" Width="260" Height="32" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <ComboBox.ItemTemplate>
-                            <DataTemplate>
+                            <DataTemplate x:DataType="x:String">
                                 <TextBlock Text="{Binding Converter={x:Static converters:DirectoryModeDisplayConverter.Instance}}"/>
                             </DataTemplate>
                         </ComboBox.ItemTemplate>

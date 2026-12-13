@@ -160,8 +160,15 @@ public static class SmoothScrollBehavior
                 }
 
                 state.CurrentY = nextY;
-                state.LastWrittenY = nextY;
-                sv.Offset = new Vector(sv.Offset.X, nextY);
+                // Keep integrating at full precision, but avoid arranging the same pixel
+                // repeatedly during the slow tail. The final step writes the exact target.
+                double scale = tl.RenderScaling;
+                double offset = sv.UseLayoutRounding
+                    ? Math.Clamp(Math.Round(nextY * scale) / scale, 0, limit)
+                    : nextY;
+                if (offset != sv.Offset.Y)
+                    sv.Offset = new Vector(sv.Offset.X, offset);
+                state.LastWrittenY = offset;
                 tl.RequestAnimationFrame(Step);
             }
 

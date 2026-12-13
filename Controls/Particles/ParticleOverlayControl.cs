@@ -540,8 +540,11 @@ public partial class ParticleOverlayControl : Control
 
             if (!hasIncomingPageCollider && elapsedMs < 90.0)
             {
-                // Hold publishing empty intermediate frame until incoming tab finishes first Arrange pass
-                ScheduleColliderSync();
+                // Yield to layout instead of reposting at Render priority for up to 90 ms.
+                _hostWindow?.RequestAnimationFrame(_ =>
+                {
+                    if (_contextSwitchTicks != 0) ScheduleColliderSync();
+                });
                 return;
             }
 

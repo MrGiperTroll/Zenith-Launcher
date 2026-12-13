@@ -164,12 +164,17 @@ public partial class MainWindow : Window
     internal static bool HasVisibleModalOverlay(Control? host)
     {
         if (host == null || !host.IsVisible) return false;
-        foreach (var b in host.GetVisualDescendants().OfType<Border>())
+        return ContainsVisibleModal(host);
+    }
+
+    private static bool ContainsVisibleModal(Visual parent)
+    {
+        // LayoutUpdated also fires on every scroll step. Skip entire hidden dialogs.
+        foreach (var child in parent.GetVisualChildren())
         {
-            if (b.IsEffectivelyVisible && ZenithMotion.GetModalOpen(b))
-            {
-                return true;
-            }
+            if (!child.IsEffectivelyVisible) continue;
+            if (child is Border border && ZenithMotion.GetModalOpen(border)) return true;
+            if (ContainsVisibleModal(child)) return true;
         }
         return false;
     }

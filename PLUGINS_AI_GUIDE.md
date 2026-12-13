@@ -201,7 +201,8 @@ export function register(api) {
 - `api.instances.setModEnabled(instanceId, modFileName, enabled)` *(требует `fs.instances`)* -> `Promise<boolean>`. Переключает `<mod>.jar` <-> `<mod>.jar.disabled` строго внутри `<instance.path>\mods\`.
 - `api.instances.openSettings(instanceId, tab?)` *(без повышенных прав)* -> открывает окно/страницу редактирования профиля на указанной вкладке (`"Overview"`, `"Mods"`, `"Settings"`, `"Logs"`, `"Worlds"`, `"Servers"` и т.д.).
 - `api.instances.openFile(instanceId, relativePath)` *(требует `fs.instances`)* -> `boolean`. Безопасно открывает файл **только внутри каталога сборки** с защитой от path traversal (`..`), выхода симлинков и строгим белым списком расширений: **`.log`, `.txt`, `.json`, `.toml`**. Возвращает `false`, если файл отсутствует.
-- `api.instances.auditMods(instanceId)` *(требует `fs.instances`)* -> `ModCompatibilityReport | null`. Сканирует включённые `.jar` в `mods/` через `ModCompatibilityAuditService`, различая поломку отдельных модов и несовпадение версии/лоадера всей сборки (`dominantLoader`, `dominantLoaderShare`, `dominantMinecraftVersion`, `dominantVersionShare`, `isWholeModpackMismatch`, `issues[]`).
+- `api.instances.auditMods(instanceId)` *(требует `fs.instances`; также доступно через алиас `api.profiles.auditMods(instanceId)`)* -> `ModCompatibilityReport | null`. Сканирует включённые `.jar` в `mods/` через `ModCompatibilityAuditService`, различая поломку отдельных модов и несовпадение версии/лоадера всей сборки (`dominantLoader`, `dominantLoaderShare`, `dominantMinecraftVersion`, `dominantVersionShare`, `isWholeModpackMismatch`, `issues[]`).
+  - Каждый элемент `issues[]` имеет поля: `fileName`, `conflictingFileName` *(nullable `string` — имя `.jar`-файла конфликтующего целевого мода при `kind === "IncompatibleModConflict"`, например при `fabric.mod.json` `"breaks"`)*, `modId`, `modName`, `installedVersion`, `kind`, `reason`, `detectedLoaders[]`, `expectedMinecraftRanges[]`, `requiredModId`, `requiredVersionRange`.
 
 ### 3.4. `api.launch` — запуск и остановка сборок
 Полноценный запуск через `LaunchViewModel` / `LaunchService` с сохранением всех проверок и приоритета выбранной пользователем Java:
@@ -912,6 +913,9 @@ public interface IPluginModAuditService
 {
     PluginModCompatibilityReport? AnalyzeInstance(string instanceId);
 }
+// Каждая запись PluginModCompatibilityReport.Issues (PluginModCompatibilityIssue) содержит:
+// FileName, ConflictingFileName (имя .jar целевого конфликтующего мода при IncompatibleModConflict), ModId, ModName,
+// InstalledVersion, Kind, Reason, DetectedLoaders, ExpectedMinecraftRanges, RequiredModId, RequiredVersionRange.
 
 public interface ICustomSettingsViewPlugin
 {

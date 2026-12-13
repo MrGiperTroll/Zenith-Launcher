@@ -1,73 +1,122 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
-using System.Timers;
+using System.Threading;
 
 namespace ZenithLauncher.Services.Launch;
 
-/// <summary>
-/// Thread-safe buffered per-instance log writer. Keeps child process stdout/stderr
-/// reader threads non-blocking by batching disk appends on a background timer.
-/// </summary>
+/// <summary>Readers only hold the queue gate. One consumer owns all disk operations and retries.</summary>
 internal static class LaunchLogWriter
 {
-    private static readonly object LogWriteGate = new();
-    private static readonly ConcurrentDictionary<string, ConcurrentQueue<string>> LogQueues = new();
-    private static readonly Timer LogFlushTimer = InitLogFlushTimer();
-
-    private static Timer InitLogFlushTimer()
+    private sealed class Pending
     {
-        var timer = new Timer(200) { AutoReset = true, Enabled = true };
-        timer.Elapsed += (_, _) => FlushAll();
-        return timer;
+        internal readonly Queue<string> Lines = new();
+        internal string? Header;
+        internal string? Retry;
+        internal int Dropped;
+        internal bool Reported;
     }
+
+    private const int Capacity = 5000;
+    private static readonly object QueueGate = new();
+    private static readonly object WriteGate = new();
+    private static readonly Dictionary<string, Pending> Queues = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Timer FlushTimer = new(_ => FlushAll(), null, 200, 200);
 
     public static void FlushAll()
     {
-        foreach (var kvp in LogQueues)
+        if (!Monitor.TryEnter(WriteGate)) return;
+        try
         {
-            if (kvp.Value.IsEmpty) continue;
-            var lines = new List<string>();
-            while (kvp.Value.TryDequeue(out var line)) lines.Add(line);
-            if (lines.Count == 0) continue;
-            lock (LogWriteGate)
-            {
-                try { File.AppendAllText(kvp.Key, string.Concat(lines)); }
-                catch { /* transient file lock is non-fatal */ }
-            }
+            string[] paths;
+            lock (QueueGate) paths = [.. Queues.Keys];
+            foreach (var path in paths) FlushLocked(path);
         }
+        finally { Monitor.Exit(WriteGate); }
     }
 
     public static void FlushQueue(string path)
     {
-        if (LogQueues.TryRemove(path, out var queue))
+        lock (WriteGate) FlushLocked(path);
+    }
+
+    private static void FlushLocked(string path)
+    {
+        Pending pending;
+        lock (QueueGate)
         {
-            var lines = new List<string>();
-            while (queue.TryDequeue(out var line)) lines.Add(line);
-            if (lines.Count == 0) return;
-            lock (LogWriteGate)
+            if (!Queues.TryGetValue(path, out var queue)) return;
+            pending = queue;
+        }
+        try
+        {
+            if (pending.Header != null)
             {
-                try { File.AppendAllText(path, string.Concat(lines)); }
-                catch { /* transient file lock is non-fatal */ }
+                File.WriteAllText(path, pending.Header);
+                pending.Header = null;
             }
+            // A failed batch stays ahead of later arrivals and outside the flood cap.
+            if (pending.Retry != null)
+            {
+                File.AppendAllText(path, pending.Retry);
+                pending.Retry = null;
+            }
+            string[] batch;
+            int dropped;
+            lock (QueueGate)
+            {
+                batch = pending.Lines.ToArray();
+                pending.Lines.Clear();
+                dropped = pending.Dropped;
+                pending.Dropped = 0;
+            }
+            if (batch.Length > 0)
+            {
+                var prefix = dropped == 0 ? "" : $"[WARN] Dropped {dropped} log lines during overflow.\n";
+                pending.Retry = prefix + string.Concat(batch);
+                File.AppendAllText(path, pending.Retry);
+                pending.Retry = null;
+            }
+            pending.Reported = false;
+            lock (QueueGate)
+            {
+                // No producer can still hold this queue after removal.
+                if (pending.Lines.Count == 0) Queues.Remove(path);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!pending.Reported) LauncherLog.Warn($"Retrying game log write '{path}': {ex.Message}");
+            pending.Reported = true;
         }
     }
 
     public static void SafeAppend(string path, string text)
     {
-        var queue = LogQueues.GetOrAdd(path, _ => new ConcurrentQueue<string>());
-        queue.Enqueue(text);
-        // Bound flood bursts: drop oldest beyond cap instead of growing forever.
-        while (queue.Count > 5000 && queue.TryDequeue(out _)) { }
+        lock (QueueGate)
+        {
+            if (!Queues.TryGetValue(path, out var queue)) Queues[path] = queue = new();
+            if (queue.Lines.Count >= Capacity)
+            {
+                queue.Lines.Dequeue();
+                queue.Dropped++;
+            }
+            queue.Lines.Enqueue(text);
+        }
     }
 
     public static void SafeWrite(string path, string text)
     {
-        lock (LogWriteGate)
+        lock (WriteGate)
         {
-            try { File.WriteAllText(path, text); }
-            catch { }
+            FlushLocked(path);
+            lock (QueueGate)
+            {
+                // If the preceding session is still locked, append a boundary instead of losing its tail.
+                if (Queues.ContainsKey(path)) SafeAppend(path, text);
+                else Queues[path] = new Pending { Header = text };
+            }
+            FlushLocked(path);
         }
     }
 }

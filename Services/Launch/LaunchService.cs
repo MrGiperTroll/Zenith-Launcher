@@ -363,8 +363,8 @@ public partial class LaunchService : ILaunchService
             {
                 try
                 {
-                    LogReceived?.Invoke(e.Data);
                     LaunchLogWriter.SafeAppend(logFilePath, e.Data + "\n");
+                    LogReceived?.Invoke(e.Data);
                 }
                 catch { }
             }
@@ -375,8 +375,8 @@ public partial class LaunchService : ILaunchService
             {
                 try
                 {
-                    LogReceived?.Invoke(e.Data);
                     LaunchLogWriter.SafeAppend(logFilePath, "[STDERR] " + e.Data + "\n");
+                    LogReceived?.Invoke(e.Data);
                 }
                 catch { }
             }

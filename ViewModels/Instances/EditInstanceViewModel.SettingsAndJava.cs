@@ -1,20 +1,17 @@
 using System;
 using System.Collections.ObjectModel;
-using System.IO;
-using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Platform.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using ZenithLauncher.Models;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Instances;
 
 namespace ZenithLauncher.ViewModels;
 
 /// <summary>
-/// Per-instance Java resolution, JVM flags validation, RAM/Window overrides,
-/// dirty/inheritance tracking, and settings persistence.
+/// Editor inputs, inheritance indicators and Java lookup feedback.
 /// </summary>
 public partial class EditInstanceViewModel
 {
@@ -26,9 +23,7 @@ public partial class EditInstanceViewModel
     private bool _memoryDirty;
     private bool _windowDirty;
     private bool _isInitializing;
-    private bool _hasPendingSettingsSave;
-    private readonly object _settingsSaveGate = new();
-    private CancellationTokenSource? _settingsSaveCts;
+    private readonly InstanceSettingsSession _settings;
 
     public bool CanResetJava => _javaDirty;
     public bool IsJavaInherited => !_javaDirty;
@@ -74,7 +69,7 @@ public partial class EditInstanceViewModel
     private void ResetMemory()
     {
         _memoryDirty = false;
-        RamMb = EffectiveGlobalRamMb(_globalConfig);
+        RamMb = _settings.EffectiveGlobalRamMb(_globalConfig);
         NotifyResetState(nameof(CanResetMemory), nameof(IsMemoryInherited));
         ScheduleSettingsSave();
     }
@@ -110,8 +105,7 @@ public partial class EditInstanceViewModel
 
     public void ValidateJvmArgs()
     {
-        var targetMajor = JavaVersionHelper.InferRequiredJavaMajor(Instance.Version);
-        var res = JvmArgsValidator.Validate(JvmArgs, targetMajor);
+        var res = JvmArgsValidator.Validate(JvmArgs, RequiredJavaMajor);
         HasJvmArgsWarning = res.HasIncompatibleFlags;
         JvmArgsWarningMessage = res.WarningMessage;
         CleanedJvmArgs = res.CleanedArgs;
@@ -219,23 +213,13 @@ public partial class EditInstanceViewModel
 
             default: // Recommended - resolve synchronously from config/disk first, then refine asynchronously
                 JavaDisplayPath = JavaVersionHelper.RecommendedDisplay(Instance.Version);
-                var immediate = ResolveLocalJavaSync();
+                var immediate = _settings.ResolveLocalJava(_globalConfig, RequiredJavaMajor);
                 if (!string.IsNullOrEmpty(immediate))
                     JavaDisplayPath = immediate;
                 SyncEffectiveJavaPath(immediate);
                 _ = ResolveJavaPathAsync();
                 break;
         }
-    }
-
-    private string? ResolveLocalJavaSync()
-    {
-        var configured = ZenithLauncher.Services.Launch.JavaRuntimeService.GetConfiguredJavaSlot(_globalConfig, RequiredJavaMajor);
-        if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured))
-            return configured;
-
-        return JavaVersionHelper.FindJavaForVersion(RequiredJavaMajor)
-            ?? JavaVersionHelper.FindSystemJavaPath();
     }
 
     /// <summary>
@@ -255,14 +239,6 @@ public partial class EditInstanceViewModel
             }
         }
         catch { /* display-only lookup - keep the hint on failure */ }
-    }
-
-    private int EffectiveGlobalRamMb(LauncherConfigData config)
-    {
-        // The only RAM setting the launcher UI exposes is the global slider (RamMb),
-        // so an instance without an override must inherit exactly that number.
-        if (config.RamMb > 0) return config.RamMb;
-        return Instance.Version.StartsWith("1.7") || Instance.Version.StartsWith("1.8") ? 2048 : 4096;
     }
 
     [ObservableProperty]
@@ -294,128 +270,16 @@ public partial class EditInstanceViewModel
         }
     }
 
+    private InstanceSettingsSnapshot CaptureSettings() => new(
+        _javaDirty, SelectedJavaMode, CustomJavaPath, _jvmArgsDirty, JvmArgs, _memoryDirty, RamMb,
+        _windowDirty, GameWidth, GameHeight, IsFullscreen,
+        LogsFollowOutput, LogsWrapLines, LogsShowSystemMessages, LogsFullJava);
+
     private void ScheduleSettingsSave()
     {
-        if (_isInitializing || _disposed) return;
-
-        CancellationToken token;
-        lock (_settingsSaveGate)
-        {
-            _hasPendingSettingsSave = true;
-            if (_settingsSaveCts != null)
-            {
-                try { _settingsSaveCts.Cancel(); _settingsSaveCts.Dispose(); } catch { }
-            }
-            _settingsSaveCts = new CancellationTokenSource();
-            token = _settingsSaveCts.Token;
-        }
-
-        _ = DebouncedSaveSettingsAsync(token);
+        if (!_isInitializing && !_disposed) _settings.Schedule();
     }
 
-    private async Task DebouncedSaveSettingsAsync(CancellationToken token)
-    {
-        try
-        {
-            await Task.Delay(250, token);
-            if (token.IsCancellationRequested || _disposed) return;
-            await SaveSettingsAsync();
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            LauncherLog.Error("Failed during debounced instance settings save", ex);
-        }
-    }
-
-    public void FlushSettings(bool syncToDisk = true)
-    {
-        bool hadPending;
-        lock (_settingsSaveGate)
-        {
-            hadPending = _hasPendingSettingsSave;
-            _hasPendingSettingsSave = false;
-            if (_settingsSaveCts != null)
-            {
-                try { _settingsSaveCts.Cancel(); _settingsSaveCts.Dispose(); } catch { }
-                _settingsSaveCts = null;
-            }
-        }
-
-        if (!hadPending) return;
-
-        ApplySettingsToInstance();
-        if (syncToDisk)
-        {
-            try { _instanceService.SaveInstance(Instance); }
-            catch (Exception ex) { LauncherLog.Error("Failed to save instance settings", ex); }
-        }
-        else
-        {
-            _ = SaveSettingsAsync();
-        }
-    }
-
-    private void ApplySettingsToInstance()
-    {
-        // Only store an override if the user explicitly enabled it for that block;
-        // otherwise keep null so the launcher inherits the global setting.
-        if (_javaDirty)
-        {
-            if (string.Equals(SelectedJavaMode, "Custom", StringComparison.Ordinal))
-            {
-                Instance.CustomJavaPath = !string.IsNullOrWhiteSpace(CustomJavaPath)
-                    ? CustomJavaPath.Trim()
-                    : null;
-                Instance.JavaMode = "Custom";
-            }
-            else
-            {
-                Instance.CustomJavaPath = null;
-                Instance.JavaMode = SelectedJavaMode;
-            }
-        }
-        else
-        {
-            Instance.CustomJavaPath = null;
-            Instance.JavaMode = null;
-        }
-
-        Instance.JvmArgs = _jvmArgsDirty ? (string.IsNullOrWhiteSpace(JvmArgs) ? null : JvmArgs) : null;
-        Instance.RamMb = _memoryDirty ? RamMb : null;
-        Instance.GameWidth = _windowDirty ? GameWidth : null;
-        Instance.GameHeight = _windowDirty ? GameHeight : null;
-        Instance.IsFullscreen = _windowDirty ? IsFullscreen : null;
-
-        Instance.LogsFollowOutput = LogsFollowOutput;
-        Instance.LogsWrapLines = LogsWrapLines;
-        Instance.LogsShowSystemMessages = LogsShowSystemMessages;
-        Instance.LogsFullJava = LogsFullJava;
-    }
-
-    private void SaveSettings()
-    {
-        lock (_settingsSaveGate)
-        {
-            _hasPendingSettingsSave = true;
-        }
-        FlushSettings(syncToDisk: true);
-    }
-
-    private async Task SaveSettingsAsync()
-    {
-        try
-        {
-            lock (_settingsSaveGate)
-            {
-                _hasPendingSettingsSave = false;
-            }
-            ApplySettingsToInstance();
-            await _instanceService.SaveInstanceAsync(Instance);
-        }
-        catch (Exception ex)
-        {
-            LauncherLog.Error("Failed to save instance settings", ex);
-        }
-    }
+    public void FlushSettings(bool syncToDisk = true) => _settings.FlushSettings(syncToDisk);
+    private void SaveSettings() => _settings.SaveSettings();
 }

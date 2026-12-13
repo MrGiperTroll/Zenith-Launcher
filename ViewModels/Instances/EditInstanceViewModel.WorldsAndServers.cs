@@ -1,8 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Diagnostics;
-using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Threading;
@@ -10,6 +7,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Instances;
 
 namespace ZenithLauncher.ViewModels;
 
@@ -78,36 +76,7 @@ public partial class EditInstanceViewModel
 
     private void RefreshAvailableWorlds()
     {
-        var saves = Path.Combine(Instance.Path, "saves");
-        var worldEntries = new List<InstanceFileEntry>();
-        if (Directory.Exists(saves))
-        {
-            foreach (var dir in Directory.GetDirectories(saves))
-            {
-                var levelDat = Path.Combine(dir, "level.dat");
-                var dpDir = Path.Combine(dir, "datapacks");
-                if (!File.Exists(levelDat) && !Directory.Exists(dpDir))
-                    continue;
-
-                var entry = new InstanceFileEntry
-                {
-                    Name = Path.GetFileName(dir),
-                    FullPath = dir,
-                    IsDirectory = true,
-                    IsEnabled = true,
-                    Kind = InstanceFileKind.World,
-                    Title = Path.GetFileName(dir),
-                    ModifiedAt = SafeGetWriteTime(levelDat, dir)
-                };
-                try { ContentMetadataReader.Enrich(entry); } catch { }
-                worldEntries.Add(entry);
-            }
-        }
-
-        worldEntries = worldEntries
-            .OrderByDescending(w => w.ModifiedAt)
-            .ThenBy(w => w.Title, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var worldEntries = InstanceWorldContent.ReadWorlds(Instance.Path);
 
         var prev = SelectedWorld;
         AvailableWorlds.Clear();
@@ -129,138 +98,23 @@ public partial class EditInstanceViewModel
         NotifyDataPackStates();
     }
 
-    private static DateTime SafeGetWriteTime(string primaryFile, string fallbackDir)
-    {
-        try
-        {
-            if (File.Exists(primaryFile)) return File.GetLastWriteTime(primaryFile);
-            if (Directory.Exists(fallbackDir)) return Directory.GetLastWriteTime(fallbackDir);
-        }
-        catch { }
-        return DateTime.MinValue;
-    }
-
     private void RefreshDataPacks()
     {
         DataPacks.Clear();
-        if (string.IsNullOrWhiteSpace(SelectedWorld)) return;
-        var dpFolder = Path.Combine(Instance.Path, "saves", SelectedWorld, "datapacks");
-        if (!Directory.Exists(dpFolder)) return;
-        try
-        {
-            foreach (var f in Directory.GetFiles(dpFolder))
-            {
-                var ext = Path.GetExtension(f);
-                var isDisabled = ext.Equals(".disabled", StringComparison.OrdinalIgnoreCase);
-                var effectiveExt = Path.GetExtension(isDisabled ? f[..^9] : f);
-                if (!effectiveExt.Equals(".zip", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                var entry = new InstanceFileEntry
-                {
-                    Name = Path.GetFileName(f),
-                    FullPath = f,
-                    IsDirectory = false,
-                    IsEnabled = !isDisabled,
-                    Kind = InstanceFileKind.DataPack,
-                    Title = Path.GetFileNameWithoutExtension(isDisabled ? f[..^9] : f),
-                    ModifiedAt = File.GetLastWriteTime(f)
-                };
-                try { ContentMetadataReader.Enrich(entry); } catch { }
-                DataPacks.Add(entry);
-            }
-            foreach (var d in Directory.GetDirectories(dpFolder))
-            {
-                var entry = new InstanceFileEntry
-                {
-                    Name = Path.GetFileName(d),
-                    FullPath = d,
-                    IsDirectory = true,
-                    IsEnabled = true,
-                    Kind = InstanceFileKind.DataPack,
-                    Title = Path.GetFileName(d),
-                    ModifiedAt = Directory.GetLastWriteTime(d)
-                };
-                try { ContentMetadataReader.Enrich(entry); } catch { }
-                DataPacks.Add(entry);
-            }
-        }
-        catch (Exception ex)
-        {
-            LauncherLog.Error("Failed to read datapacks", ex);
-        }
-        finally
-        {
+        if (InstanceWorldContent.ReadPacks(Instance.Path, SelectedWorld, DataPacks.Add))
             NotifyDataPackStates();
-        }
     }
 
     public void RefreshServers()
     {
         Servers.Clear();
-        var file = Path.Combine(Instance.Path, "servers.dat");
-        if (!File.Exists(file)) return;
-
-        try
-        {
-            foreach (var s in ServersDatService.Read(file))
-            {
-                var entry = new InstanceFileEntry
-                {
-                    Name = string.IsNullOrWhiteSpace(s.Name) ? s.Ip : s.Name,
-                    FullPath = file,
-                    IsDirectory = false,
-                    IsEnabled = true,
-                    Kind = InstanceFileKind.Server,
-                    Title = string.IsNullOrWhiteSpace(s.Name) ? s.Ip : s.Name,
-                    Subtitle = s.Ip,
-                    Meta = s.HideAddress ? "hidden address" : (s.AcceptTextures ? "accepts resource packs" : ""),
-                    Description = s.Motd
-                };
-                if (!string.IsNullOrWhiteSpace(s.Ip)) entry.Subtitle = s.Ip;
-                entry.SetPreview(s.IconBytes, 64);
-                Servers.Add(entry);
-                PingServerEntry(entry, s.Ip);
-            }
-        }
-        catch (Exception ex)
-        {
-            LauncherLog.Error("Failed to read servers.dat", ex);
-        }
-    }
-
-    /// <summary>Queries the server for its real name / MOTD / player count and patches the card asynchronously.</summary>
-    private void PingServerEntry(InstanceFileEntry entry, string host)
-    {
-        _ = Task.Run(async () =>
-        {
-            var result = await MinecraftServerPinger.PingAsync(host);
-            if (result == null) return;
-
-            var lines = (result.Motd ?? "")
-                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            var title = lines.FirstOrDefault(l => !string.IsNullOrWhiteSpace(l));
-
-            void Apply()
-            {
-                if (!string.IsNullOrWhiteSpace(title)) entry.Title = title;
-                if (lines.Length > 1) entry.Description = string.Join('\n', lines.Skip(1));
-                if (result.Online > 0 || result.Max > 0)
-                    entry.Meta = result.LatencyMs > 0
-                        ? $"{result.Online}/{result.Max} online • {result.LatencyMs} ms"
-                        : $"{result.Online}/{result.Max} online";
-                if (!entry.HasPreview && result.IconBytes is { Length: > 0 })
-                    entry.SetPreview(result.IconBytes, 64);
-            }
-
-            try { Dispatcher.UIThread.Post(Apply); }
-            catch { Apply(); }
-        });
+        InstanceServerList.Read(Instance.Path, Servers.Add, action => Dispatcher.UIThread.Post(action));
     }
 
     [RelayCommand]
     private void OpenServerManager()
     {
-        var path = Path.Combine(Instance.Path, "servers.dat");
+        var path = InstanceServerList.FilePath(Instance.Path);
         var vm = new ServerManagerViewModel(path);
         _host.NavigateToServerManager(vm, Instance, this);
     }
@@ -275,14 +129,8 @@ public partial class EditInstanceViewModel
                 ReportError("Select a world first.");
                 return;
             }
-            var baseDir = FolderOpener.ResolveInstanceFolderPath(Instance);
-            if (string.IsNullOrWhiteSpace(baseDir))
-            {
+            if (!InstanceWorldContent.OpenPackFolder(Instance, SelectedWorld))
                 ReportError("Instance folder path is not set.");
-                return;
-            }
-            var folder = Path.Combine(baseDir, "saves", SelectedWorld, "datapacks");
-            FolderOpener.EnsureAndOpen(folder);
         }
         catch (Exception ex)
         {
@@ -296,8 +144,7 @@ public partial class EditInstanceViewModel
         if (entry == null) return;
         try
         {
-            if (Directory.Exists(entry.FullPath)) Directory.Delete(entry.FullPath, true);
-            else if (File.Exists(entry.FullPath)) File.Delete(entry.FullPath);
+            InstanceWorldContent.DeletePack(entry);
         }
         catch (Exception ex)
         {
@@ -312,7 +159,7 @@ public partial class EditInstanceViewModel
         if (entry == null || string.IsNullOrEmpty(entry.FullPath)) return;
         try
         {
-            Process.Start(new ProcessStartInfo { FileName = entry.FullPath, UseShellExecute = true });
+            InstanceWorldContent.OpenPack(entry.FullPath);
         }
         catch (Exception ex)
         {
@@ -371,18 +218,7 @@ public partial class EditInstanceViewModel
         PendingDeleteWorld = null;
         if (world == null) return;
 
-        await Task.Run(() =>
-        {
-            try
-            {
-                if (Directory.Exists(world.FullPath))
-                    Directory.Delete(world.FullPath, true);
-            }
-            catch (Exception ex)
-            {
-                LauncherLog.Error($"Failed to delete world '{world.Name}'", ex);
-            }
-        });
+        await InstanceWorldContent.DeleteWorldAsync(world);
 
         _ = WorldList.RefreshAsync();
         RefreshAvailableWorlds();
@@ -443,32 +279,12 @@ public partial class EditInstanceViewModel
         await _host.CreateDesktopShortcutCommand.ExecuteAsync(Instance);
     }
 
-    private static bool IsModernQuickPlaySupported(string? version)
-    {
-        if (string.IsNullOrWhiteSpace(version)) return true;
-        var parts = version.Split('.');
-        if (int.TryParse(parts[0], out var major))
-        {
-            if (major >= 2) return true;
-            if (major == 1 && parts.Length > 1 && int.TryParse(parts[1], out var minor))
-            {
-                return minor >= 20;
-            }
-        }
-        return false;
-    }
-
     [RelayCommand]
     public async Task LaunchWorldAsync(InstanceFileEntry? world)
     {
         if (world == null) return;
         SaveSettings();
-        var worldFolder = !string.IsNullOrWhiteSpace(world.Name) ? world.Name : world.Title;
-        string? quickPlayArg = null;
-        if (IsModernQuickPlaySupported(Instance.Version))
-        {
-            quickPlayArg = $"--quickPlaySingleplayer \"{worldFolder}\"";
-        }
+        var quickPlayArg = InstanceWorldContent.QuickPlayArgument(Instance.Version, world);
         await _host.LaunchSpecificInstanceWithArgsAsync(Instance, quickPlayArg);
     }
 
@@ -517,24 +333,7 @@ public partial class EditInstanceViewModel
         PendingDeleteServer = null;
         if (server == null) return;
 
-        var file = Path.Combine(Instance.Path, "servers.dat");
-        if (File.Exists(file))
-        {
-            try
-            {
-                var existing = ServersDatService.Read(file);
-                var toRemove = existing.FirstOrDefault(s => s.Ip == server.Subtitle || s.Name == server.Title);
-                if (toRemove != null)
-                {
-                    existing.Remove(toRemove);
-                    ServersDatService.Write(file, existing);
-                }
-            }
-            catch (Exception ex)
-            {
-                LauncherLog.Error("Failed to delete server from servers.dat", ex);
-            }
-        }
+        InstanceServerList.Remove(Instance.Path, server);
 
         RefreshServers();
     }
@@ -559,21 +358,7 @@ public partial class EditInstanceViewModel
     public void SaveAddServer()
     {
         if (string.IsNullOrWhiteSpace(NewServerIp)) return;
-        var name = string.IsNullOrWhiteSpace(NewServerName) ? NewServerIp.Trim() : NewServerName.Trim();
-        var ip = NewServerIp.Trim();
-
-        var file = Path.Combine(Instance.Path, "servers.dat");
-        try
-        {
-            var list = ServersDatService.Read(file);
-            list.Add(new ServerEntry { Name = name, Ip = ip });
-            ServersDatService.Write(file, list);
-        }
-        catch (Exception ex)
-        {
-            LauncherLog.Error("Failed to add server to servers.dat", ex);
-            return;
-        }
+        if (!InstanceServerList.TryAdd(Instance.Path, NewServerName, NewServerIp)) return;
 
         IsAddServerOpen = false;
         NewServerName = "";

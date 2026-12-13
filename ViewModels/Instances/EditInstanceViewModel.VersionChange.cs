@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,9 +20,7 @@ namespace ZenithLauncher.ViewModels;
 /// </summary>
 public partial class EditInstanceViewModel
 {
-    private readonly List<CachedVersionEntry> _allChangeVersions = new();
-    private CancellationTokenSource? _versionChangeLoaderCts;
-    private CancellationTokenSource? _versionChangeAuditCts;
+    private readonly InstanceVersionSession _versions;
     private bool _isInitializingVersionChange;
     private bool _isUpdatingVersionChangeCollections;
     private bool _userTouchedMigrateModsToggle;
@@ -208,54 +205,11 @@ public partial class EditInstanceViewModel
     [NotifyCanExecuteChangedFor(nameof(ApplyVersionChangeCommand))]
     private bool _createAsNewInstanceOnVersionChange;
 
-    /// <summary>
-    /// Informational warning when the user has explicitly configured a Custom Java path
-    /// and the target Minecraft version requires a different Java major version.
-    /// CustomJavaPath is NEVER automatically overwritten or reset.
-    /// </summary>
-    public bool HasCustomJavaMismatchWarning
-    {
-        get
-        {
-            if (string.IsNullOrWhiteSpace(CustomJavaPath))
-                return false;
+    private VersionTarget ChangeTarget => VersionTarget.From(
+        SelectedChangeMcVersion, SelectedChangeLoaderType, SelectedChangeLoaderVersion);
 
-            var targetVersion = SelectedChangeMcVersion?.Trim();
-            if (string.IsNullOrWhiteSpace(targetVersion))
-                return false;
-
-            var currentMajor = JavaVersionHelper.InferRequiredJavaMajor(Instance.Version);
-            var targetMajor = JavaVersionHelper.InferRequiredJavaMajor(targetVersion);
-            return currentMajor != targetMajor;
-        }
-    }
-
-    public bool HasVersionChangeDiff
-    {
-        get
-        {
-            var newVersion = SelectedChangeMcVersion?.Trim() ?? string.Empty;
-            var newLoader = string.IsNullOrWhiteSpace(SelectedChangeLoaderType) ? "Vanilla" : SelectedChangeLoaderType.Trim();
-            var isVanilla = newLoader.Equals("Vanilla", StringComparison.OrdinalIgnoreCase);
-            var newLoaderVer = isVanilla ? string.Empty : (SelectedChangeLoaderVersion?.Trim() ?? string.Empty);
-
-            if (string.IsNullOrWhiteSpace(newVersion))
-                return false;
-
-            if (!isVanilla && (IsLoadingChangeLoaderVersions || string.IsNullOrWhiteSpace(newLoaderVer)))
-                return false;
-
-            var curVersion = Instance.Version?.Trim() ?? string.Empty;
-            var curLoader = string.IsNullOrWhiteSpace(Instance.LoaderType) ? "Vanilla" : Instance.LoaderType.Trim();
-            var curLoaderVer = curLoader.Equals("Vanilla", StringComparison.OrdinalIgnoreCase)
-                ? string.Empty
-                : (Instance.LoaderVersion?.Trim() ?? string.Empty);
-
-            return !string.Equals(newVersion, curVersion, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(newLoader, curLoader, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(newLoaderVer, curLoaderVer, StringComparison.OrdinalIgnoreCase);
-        }
-    }
+    public bool HasCustomJavaMismatchWarning => ChangeTarget.HasJavaMismatch(Instance.Version, CustomJavaPath);
+    public bool HasVersionChangeDiff => ChangeTarget.CanChange(Instance, IsLoadingChangeLoaderVersions);
 
     [RelayCommand]
     public async Task OpenChangeVersionDialogAsync(CancellationToken cancellationToken = default)
@@ -320,10 +274,7 @@ public partial class EditInstanceViewModel
         IsLoadingVersionChangeData = true;
         try
         {
-            var loaderFunc = VersionCatalogLoaderOverride ?? MinecraftVersionCatalogHelper.LoadVersionsAsync;
-            var loaded = await loaderFunc(cancellationToken);
-            _allChangeVersions.Clear();
-            _allChangeVersions.AddRange(loaded);
+            await _versions.LoadAsync(VersionCatalogLoaderOverride, cancellationToken);
             RebuildFilteredChangeVersions(preferredVersion: Instance.Version?.Trim());
         }
         catch (OperationCanceledException)
@@ -347,73 +298,32 @@ public partial class EditInstanceViewModel
     [RelayCommand]
     public void CancelChangeVersionDialog()
     {
-        CancelVersionChangeCts();
+        _versions.Cancel();
         IsChangeVersionDialogOpen = false;
     }
 
     public async Task RefreshChangeLoaderVersionsAsync(CancellationToken cancellationToken = default)
     {
-        var cts = ReplaceCts(ref _versionChangeLoaderCts, cancellationToken);
-        var token = cts.Token;
+        var token = _versions.BeginLoaderQuery(cancellationToken);
 
         var loader = SelectedChangeLoaderType?.Trim() ?? "Vanilla";
         var mcVersion = SelectedChangeMcVersion?.Trim() ?? string.Empty;
 
         if (loader.Equals("Vanilla", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(mcVersion))
         {
-            _isUpdatingVersionChangeCollections = true;
-            try
-            {
-                AvailableChangeLoaderVersions.Clear();
-                SelectedChangeLoaderVersion = string.Empty;
-            }
-            finally
-            {
-                _isUpdatingVersionChangeCollections = false;
-            }
-
-            IsLoadingChangeLoaderVersions = false;
-            OnPropertyChanged(nameof(IsLoaderVersionPickerEnabled));
-            OnPropertyChanged(nameof(LoaderVersionPlaceholderText));
-            OnPropertyChanged(nameof(SelectedChangeLoaderVersionDisplay));
-            OnPropertyChanged(nameof(HasVersionChangeDiff));
-            ApplyVersionChangeCommand.NotifyCanExecuteChanged();
+            SetLoaderChoices();
+            FinishLoaderQuery();
             return;
         }
 
         IsLoadingChangeLoaderVersions = true;
         try
         {
-            var builds = LoaderBuildsProviderOverride != null
-                ? await LoaderBuildsProviderOverride(mcVersion, loader)
-                : await _host.ModLoaderService.GetLoaderBuildsAsync(mcVersion, loader);
+            var (builds, preferred) = await _versions.GetBuildsAsync(mcVersion, loader,
+                LoaderBuildsProviderOverride ?? _host.ModLoaderService.GetLoaderBuildsAsync, token);
+            if (token.IsCancellationRequested) return;
 
-            if (token.IsCancellationRequested)
-                return;
-
-            var preferred = string.Equals(Instance.LoaderType, loader, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(Instance.Version, mcVersion, StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrWhiteSpace(Instance.LoaderVersion)
-                && builds.Contains(Instance.LoaderVersion, StringComparer.OrdinalIgnoreCase)
-                    ? builds.First(b => string.Equals(b, Instance.LoaderVersion, StringComparison.OrdinalIgnoreCase))
-                    : builds.FirstOrDefault() ?? string.Empty;
-
-            _isUpdatingVersionChangeCollections = true;
-            try
-            {
-                AvailableChangeLoaderVersions.Clear();
-                foreach (var b in builds)
-                    AvailableChangeLoaderVersions.Add(b);
-
-                // Flush BindingExpression cache with an empty value first so Avalonia ComboBox
-                // always receives a fresh SelectedItem push even if the previous value matched.
-                SelectedChangeLoaderVersion = string.Empty;
-                SelectedChangeLoaderVersion = preferred;
-            }
-            finally
-            {
-                _isUpdatingVersionChangeCollections = false;
-            }
+            SetLoaderChoices(builds, preferred);
         }
         catch (OperationCanceledException)
         {
@@ -422,48 +332,50 @@ public partial class EditInstanceViewModel
         catch (Exception ex)
         {
             LauncherLog.Error($"[VersionChange] Failed to load {loader} builds for {mcVersion}", ex);
-            if (!token.IsCancellationRequested)
-            {
-                _isUpdatingVersionChangeCollections = true;
-                try
-                {
-                    AvailableChangeLoaderVersions.Clear();
-                    SelectedChangeLoaderVersion = string.Empty;
-                }
-                finally
-                {
-                    _isUpdatingVersionChangeCollections = false;
-                }
-            }
+            if (!token.IsCancellationRequested) SetLoaderChoices();
         }
         finally
         {
-            if (ReferenceEquals(_versionChangeLoaderCts, cts))
-            {
-                IsLoadingChangeLoaderVersions = false;
-                OnPropertyChanged(nameof(IsLoaderVersionPickerEnabled));
-                OnPropertyChanged(nameof(LoaderVersionPlaceholderText));
-                OnPropertyChanged(nameof(SelectedChangeLoaderVersionDisplay));
-                OnPropertyChanged(nameof(HasVersionChangeDiff));
-                ApplyVersionChangeCommand.NotifyCanExecuteChanged();
-            }
+            if (_versions.IsCurrent(token)) FinishLoaderQuery();
         }
+    }
+
+    private void SetLoaderChoices(List<string>? builds = null, string? preferred = null)
+    {
+        _isUpdatingVersionChangeCollections = true;
+        try
+        {
+            AvailableChangeLoaderVersions.Clear();
+            if (builds != null)
+                foreach (var build in builds) AvailableChangeLoaderVersions.Add(build);
+
+            // Clear first to invalidate the ComboBox selection even if the preferred build is unchanged.
+            SelectedChangeLoaderVersion = string.Empty;
+            if (preferred != null) SelectedChangeLoaderVersion = preferred;
+        }
+        finally
+        {
+            _isUpdatingVersionChangeCollections = false;
+        }
+    }
+
+    private void FinishLoaderQuery()
+    {
+        IsLoadingChangeLoaderVersions = false;
+        OnPropertyChanged(nameof(IsLoaderVersionPickerEnabled));
+        OnPropertyChanged(nameof(LoaderVersionPlaceholderText));
+        OnPropertyChanged(nameof(SelectedChangeLoaderVersionDisplay));
+        OnPropertyChanged(nameof(HasVersionChangeDiff));
+        ApplyVersionChangeCommand.NotifyCanExecuteChanged();
     }
 
     public async Task RefreshVersionChangeModAuditAsync(CancellationToken cancellationToken = default)
     {
-        var cts = ReplaceCts(ref _versionChangeAuditCts, cancellationToken);
-        var token = cts.Token;
-
-        var targetVersion = SelectedChangeMcVersion?.Trim() ?? string.Empty;
-        var targetLoader = string.IsNullOrWhiteSpace(SelectedChangeLoaderType) ? "Vanilla" : SelectedChangeLoaderType.Trim();
-        var modsDir = Path.Combine(Instance.Path ?? string.Empty, "mods");
-
+        var token = _versions.BeginAudit(cancellationToken);
+        var modsDir = _versions.ModsDirectory;
         try
         {
-            var (totalCount, incompatiblePaths) = await Task.Run(
-                () => InstanceVersionMigrationService.EvaluateModCompatibility(modsDir, targetVersion, targetLoader, token),
-                token);
+            var (totalCount, incompatiblePaths) = await _versions.AuditAsync(ChangeTarget, token);
 
             if (token.IsCancellationRequested)
                 return;
@@ -507,24 +419,10 @@ public partial class EditInstanceViewModel
         IsApplyingVersionChange = true;
         try
         {
-            var migrationService = new InstanceVersionMigrationService(
-                _instanceService,
-                ContentUpdateServiceOverride ?? _contentUpdateService);
-
-            var request = new InstanceVersionChangeRequest(
-                SourceInstance: Instance,
-                NewVersion: SelectedChangeMcVersion.Trim(),
-                NewLoaderType: string.IsNullOrWhiteSpace(SelectedChangeLoaderType) ? "Vanilla" : SelectedChangeLoaderType.Trim(),
-                NewLoaderVersion: SelectedChangeLoaderVersion?.Trim() ?? string.Empty,
-                MigrateMods: MigrateModsOnVersionChange,
-                DisableIncompatibleMods: DisableIncompatibleModsOnVersionChange,
-                CreateAsNewInstance: CreateAsNewInstanceOnVersionChange);
-
-            var result = await migrationService.ApplyAsync(
-                request,
-                beginSuppressWatcher: () => ModList.BeginSuppressWatcher(),
-                endSuppressWatcher: () => ModList.EndSuppressWatcher(),
-                cancellationToken: cancellationToken);
+            var result = await _versions.ApplyAsync(ChangeTarget, MigrateModsOnVersionChange,
+                DisableIncompatibleModsOnVersionChange, CreateAsNewInstanceOnVersionChange,
+                ContentUpdateServiceOverride ?? _contentUpdateService,
+                ModList.BeginSuppressWatcher, ModList.EndSuppressWatcher, cancellationToken);
 
             IsChangeVersionDialogOpen = false;
 
@@ -603,19 +501,8 @@ public partial class EditInstanceViewModel
 
     private void RebuildFilteredChangeVersions(string? preferredVersion = null)
     {
-        var desired = !string.IsNullOrWhiteSpace(preferredVersion)
-            ? preferredVersion.Trim()
-            : (!string.IsNullOrWhiteSpace(SelectedChangeMcVersion)
-                ? SelectedChangeMcVersion.Trim()
-                : Instance.Version?.Trim() ?? string.Empty);
-
-        var filtered = MinecraftVersionCatalogHelper.FilterVersions(
-            _allChangeVersions,
-            VersionChangeShowSnapshots,
-            VersionChangeSearchText,
-            alwaysIncludeVersion: string.IsNullOrWhiteSpace(VersionChangeSearchText) ? desired : null);
-
-        var match = filtered.FirstOrDefault(v => string.Equals(v, desired, StringComparison.OrdinalIgnoreCase));
+        var (filtered, match) = _versions.Filter(preferredVersion, SelectedChangeMcVersion,
+            VersionChangeShowSnapshots, VersionChangeSearchText);
 
         _isUpdatingVersionChangeCollections = true;
         try
@@ -633,47 +520,4 @@ public partial class EditInstanceViewModel
             _isUpdatingVersionChangeCollections = false;
         }
     }
-
-    private static CancellationTokenSource ReplaceCts(ref CancellationTokenSource? slot, CancellationToken externalToken)
-    {
-        var previous = slot;
-        if (previous != null)
-        {
-            try
-            {
-                previous.Cancel();
-                previous.Dispose();
-            }
-            catch (ObjectDisposedException) { }
-        }
-
-        var next = externalToken.CanBeCanceled
-            ? CancellationTokenSource.CreateLinkedTokenSource(externalToken)
-            : new CancellationTokenSource();
-        slot = next;
-        return next;
-    }
-
-    private void CancelVersionChangeCts()
-    {
-        DisposeCts(ref _versionChangeLoaderCts);
-        DisposeCts(ref _versionChangeAuditCts);
-    }
-
-    private static void DisposeCts(ref CancellationTokenSource? slot)
-    {
-        var current = slot;
-        slot = null;
-        if (current == null)
-            return;
-
-        try
-        {
-            current.Cancel();
-            current.Dispose();
-        }
-        catch (ObjectDisposedException) { }
-    }
-
-    private void DisposeVersionChange() => CancelVersionChangeCts();
 }

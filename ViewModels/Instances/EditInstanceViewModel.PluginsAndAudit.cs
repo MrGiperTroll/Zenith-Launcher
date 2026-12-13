@@ -9,6 +9,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.PluginApi;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Instances;
 using ZenithLauncher.Services.Plugins;
 
 namespace ZenithLauncher.ViewModels;
@@ -28,9 +29,9 @@ public sealed partial class DuplicateModFileItem : ObservableObject
         FileName = Path.GetFileName(fullPath);
         try
         {
-            var fi = new FileInfo(fullPath);
-            FileSizeDisplay = $"{fi.Length / 1024.0 / 1024.0:F2} MB";
-            ModifiedDisplay = fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm");
+            var (bytes, modified) = InstanceEditorFiles.Stat(fullPath);
+            FileSizeDisplay = $"{bytes / 1024.0 / 1024.0:F2} MB";
+            ModifiedDisplay = modified.ToString("yyyy-MM-dd HH:mm");
         }
         catch
         {
@@ -174,8 +175,7 @@ public partial class EditInstanceViewModel
 
     public async Task CheckDuplicatesAsync(bool showModalIfFound = true)
     {
-        var dir = Path.Combine(Instance.Path, "mods");
-        var conflicts = await Task.Run(() => ModConflictAudit.AnalyzeDirectory(dir));
+        var (dir, conflicts) = await _files.AuditAsync();
         DuplicateConflicts.Clear();
         if (conflicts.Count == 0)
         {
@@ -203,8 +203,7 @@ public partial class EditInstanceViewModel
     {
         try
         {
-            if (File.Exists(item.FullPath))
-                File.Delete(item.FullPath);
+            InstanceEditorFiles.DeleteMod(item.FullPath);
 
             foreach (var grp in DuplicateConflicts.ToList())
             {

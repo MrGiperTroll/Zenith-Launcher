@@ -4,7 +4,7 @@ Zenith Launcher is 100% open source. You can inspect every line of code in this 
 
 ## Verifying Downloads (SHA-256)
 
-Every release from `v1.1.5` onward ships with a `SHA256SUMS.txt` file alongside the Windows installer.
+Every release from `v1.2.0` onward ships with a `SHA256SUMS.txt` file alongside the Windows installer.
 
 To verify a downloaded installer in PowerShell:
 

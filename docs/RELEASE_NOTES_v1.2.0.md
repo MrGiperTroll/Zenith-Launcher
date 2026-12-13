@@ -1,10 +1,10 @@
 <p>
-  <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/download/v1.1.5/ZenithLauncher-Setup-1.1.5.exe">
-    <img src="https://raw.githubusercontent.com/MrGiperTroll/Zenith-Launcher/main/docs/assets/download-windows.svg" width="320" alt="Download Zenith Launcher for Windows"/>
+  <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/download/v1.2.0/ZenithLauncher-Setup-1.2.0.exe">
+    <img src="https://raw.githubusercontent.com/MrGiperTroll/Zenith-Launcher/main/docs/assets/download-windows.svg" width="360" alt="Download Zenith Launcher for Windows"/>
   </a>
 </p>
 
-> **Verify integrity (SHA-256):** Run `Get-FileHash .\ZenithLauncher-Setup-1.1.5.exe -Algorithm SHA256` in PowerShell and compare the result with `SHA256SUMS.txt` attached below. Windows SmartScreen may warn on unsigned open-source installers — see [SECURITY.md](https://github.com/MrGiperTroll/Zenith-Launcher/blob/main/SECURITY.md) for details.
+> **Verify integrity (SHA-256):** Run `Get-FileHash .\ZenithLauncher-Setup-1.2.0.exe -Algorithm SHA256` in PowerShell and compare the result with `SHA256SUMS.txt` attached below. Windows SmartScreen may warn on unsigned open-source installers — see [SECURITY.md](https://github.com/MrGiperTroll/Zenith-Launcher/blob/main/SECURITY.md) for details.
 
 ### What's New
 
@@ -29,4 +29,4 @@
 - Fixed multiplayer server list (`servers.dat`) deletion matching and added NBT icon size validation to prevent corrupting server entries.
 - Fixed cache cleanup reporting inaccurate freed-space totals and fixed account sign-in concurrency issues.
 
-**Full Changelog**: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.1.4...v1.1.5
+**Full Changelog**: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.1.4...v1.2.0

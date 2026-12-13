@@ -5,7 +5,7 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] — Preparing 1.1.5
+## [Unreleased] — Preparing 1.2.0
 
 ### Added
 - **Unified Modrinth + CurseForge Catalog:** Merged the legacy per-instance Content Browser into a single unified catalog supporting both global browsing and profile-targeted installs for mods, modpacks, resource packs, shaders, and world-scoped datapacks.

@@ -1,20 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 264 72" width="264" height="72" role="img" aria-label="Download for Windows">
-  <rect x="1" y="1" width="262" height="70" rx="12" fill="#16161A" stroke="#2A2A32" stroke-width="1.5"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 104" width="300" height="104" role="img" aria-label="Download for Windows">
+  <rect x="1" y="1" width="298" height="102" rx="14" fill="#7C3AED" stroke="#9F75FF" stroke-width="1.5"/>
 
-  <!-- Windows 4-pane mark -->
-  <rect x="16" y="18" width="36" height="36" rx="8" fill="#1F1F26"/>
-  <g fill="#8B5CF6">
-    <rect x="25" y="27" width="8" height="8" rx="1"/>
-    <rect x="35" y="27" width="8" height="8" rx="1"/>
-    <rect x="25" y="37" width="8" height="8" rx="1"/>
-    <rect x="35" y="37" width="8" height="8" rx="1"/>
+  <!-- Icon tile -->
+  <rect x="20" y="26" width="52" height="52" rx="12" fill="#8B5CF6" stroke="#A78BFA" stroke-width="1"/>
+  <g fill="#FFFFFF">
+    <rect x="33" y="39" width="11" height="11" rx="1.5"/>
+    <rect x="48" y="39" width="11" height="11" rx="1.5"/>
+    <rect x="33" y="54" width="11" height="11" rx="1.5"/>
+    <rect x="48" y="54" width="11" height="11" rx="1.5"/>
   </g>
 
-  <!-- Title & subtitle -->
-  <text x="66" y="33" fill="#FAFAFA" font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="15" font-weight="600" letter-spacing="-0.2">
+  <!-- Typography -->
+  <text x="86" y="48" fill="#FFFFFF" font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="17" font-weight="700" letter-spacing="-0.3">
     Download for Windows
   </text>
-  <text x="66" y="51" fill="#8E929B" font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12" font-weight="400">
-    Windows 10 &amp; 11 · 64-bit
+  <text x="86" y="69" fill="#EDE9FE" font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" font-weight="500">
+    Windows 10 &amp; 11 · 64-bit (.exe)
   </text>
 </svg>

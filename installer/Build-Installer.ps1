@@ -1,14 +1,14 @@
 # =============================================================================
 #  Zenith Launcher - Release installer build script
 #  Steps:
-#    1. Read <Version> from ZenithLauncher.csproj
+#    1. Validate version and run the external Release test suite
 #    2. Publish clean self-contained single-file win-x64 Release
 #    3. Compile the Inno Setup installer -> Output\ZenithLauncher_Setup_v<Version>.exe
 #
 #  Usage:
-#     powershell -ExecutionPolicy Bypass -File installer\Build-Installer.ps1 [-Version 1.2.0]
+#     powershell -ExecutionPolicy Bypass -File installer\Build-Installer.ps1 [-Version 1.2.0] [-SkipTests]
 # =============================================================================
-param([string]$Version = "")
+param([string]$Version = "", [switch]$SkipTests)
 $ErrorActionPreference = 'Stop'
 
 $root       = Split-Path -Parent $PSScriptRoot
@@ -22,7 +22,27 @@ if (-not $Version) {
     $Version = ($projXml.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
 }
 if (-not $Version) { throw "Version not found in ZenithLauncher.csproj and -Version was not specified." }
-$Version = $Version.Trim().TrimStart('v', 'V')
+$Version = $Version.Trim() -replace '^[vV]', ''
+if ($Version -notmatch '^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$') {
+    throw 'Expected a numeric major.minor.patch version.'
+}
+foreach ($part in $Version.Split('.')) {
+    if ([int]$part -gt 65534) { throw 'Version component exceeds the assembly limit (65534).' }
+}
+$binaryVersion = "${Version}.0"
+
+if ($SkipTests) {
+    Write-Warning 'Release tests explicitly skipped (-SkipTests).'
+} else {
+    $tests = Join-Path (Split-Path -Parent $root) 'ZenithLauncher.Tests\ZenithLauncher.Tests.csproj'
+    if (-not (Test-Path -LiteralPath $tests -PathType Leaf)) { throw "Missing test project: $tests" }
+    Write-Host 'Running Release tests...' -ForegroundColor Cyan
+    Push-Location (Split-Path -Parent $tests)
+    try {
+        dotnet.exe test $tests -c Release "-p:Version=$Version" "-p:AssemblyVersion=$binaryVersion" "-p:FileVersion=$binaryVersion"
+        if ($LASTEXITCODE -ne 0) { throw "Release tests failed (exit $LASTEXITCODE)" }
+    } finally { Pop-Location }
+}
 
 # --- 0. Locate ISCC.exe ------------------------------------------------------
 $iscc = @(
@@ -46,9 +66,15 @@ if (Test-Path -LiteralPath $publishDir) {
 }
 Push-Location $root
 try {
-    dotnet publish -c Release -p:PublishProfile=win-x64-singlefile
+    dotnet.exe publish $csproj -c Release -p:PublishProfile=win-x64-singlefile `
+        "-p:Version=$Version" "-p:AssemblyVersion=$binaryVersion" "-p:FileVersion=$binaryVersion"
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed (exit $LASTEXITCODE)" }
 } finally { Pop-Location }
+
+$appExe = Join-Path $publishDir 'Zenith Launcher.exe'
+$info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($appExe)
+$actual = '{0}.{1}.{2}.{3}' -f $info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart
+if ($actual -ne $binaryVersion) { throw "Published file version mismatch: $actual (expected $binaryVersion)" }
 
 # Ensure PLUGINS_AI_GUIDE.md and ZenithLauncher.PluginApi.dll ship alongside the app binary
 $guideSrc = Join-Path $root 'PLUGINS_AI_GUIDE.md'
@@ -56,8 +82,11 @@ if (-not (Test-Path -LiteralPath $guideSrc)) { throw "Missing PLUGINS_AI_GUIDE.m
 Copy-Item -LiteralPath $guideSrc -Destination (Join-Path $publishDir 'PLUGINS_AI_GUIDE.md') -Force
 
 $pluginApiDll = Join-Path $root 'PluginApi\bin\Release\net10.0\ZenithLauncher.PluginApi.dll'
-if (Test-Path -LiteralPath $pluginApiDll) {
-    Copy-Item -LiteralPath $pluginApiDll -Destination (Join-Path $publishDir 'ZenithLauncher.PluginApi.dll') -Force
+if (-not (Test-Path -LiteralPath $pluginApiDll -PathType Leaf)) { throw "Missing Plugin API: $pluginApiDll" }
+$stagedApi = Join-Path $publishDir 'ZenithLauncher.PluginApi.dll'
+Copy-Item -LiteralPath $pluginApiDll -Destination $stagedApi -Force
+if (-not (Test-Path -LiteralPath $stagedApi -PathType Leaf) -or (Get-Item -LiteralPath $stagedApi).Length -eq 0) {
+    throw "Missing or empty staged Plugin API: $stagedApi"
 }
 
 # Ensure built-in Crash Doctor plugin ships in BundledPlugins\
@@ -70,7 +99,7 @@ Copy-Item -Path (Join-Path $bundledSrc '*') -Destination $bundledDest -Recurse -
 
 foreach ($requiredBundled in @('crash-doctor.js')) {
     $checkPath = Join-Path $bundledDest $requiredBundled
-    if (-not (Test-Path -LiteralPath $checkPath)) {
+    if (-not (Test-Path -LiteralPath $checkPath -PathType Leaf)) {
         throw "Missing staged bundled plugin asset: $checkPath"
     }
 }
@@ -81,7 +110,7 @@ Write-Host "`n[2/2] Compiling installer -> Output\ZenithLauncher_Setup_v$Version
 # Source paths in setup.iss resolve against the installer\ directory.
 Push-Location $PSScriptRoot
 try {
-    & $iscc $iss "/DMyAppVersion=$Version"
+    & $iscc "/DMyAppVersion=$Version" $iss
     if ($LASTEXITCODE -ne 0) { throw "ISCC compilation failed (exit $LASTEXITCODE)" }
 } finally { Pop-Location }
 

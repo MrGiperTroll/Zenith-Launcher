@@ -36,6 +36,8 @@ SetupIconFile=..\Assets\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
 VersionInfoVersion={#MyAppVersion}.0
+VersionInfoProductVersion={#MyAppVersion}.0
+VersionInfoProductTextVersion={#MyAppVersion}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Setup
 Compression=lzma2/max
@@ -60,7 +62,8 @@ Name: "startmenu";  Description: "Create a &Start Menu shortcut"
 ; Includes single-file binary, ZenithLauncher.PluginApi.dll, PLUGINS_AI_GUIDE.md, and BundledPlugins\*.
 ; BundledPlugins stay in {app}\BundledPlugins and are seeded once into %AppData%\.zenith\plugins by PluginManager.SeedBundledPlugins()
 ; so deleted built-in plugins are never resurrected across installer upgrades.
-Source: "..\publish\win-x64-singlefile\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\publish\win-x64-singlefile\*"; DestDir: "{app}"; Excludes: "*.pdb,ZenithLauncher.PluginApi.dll"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\publish\win-x64-singlefile\ZenithLauncher.PluginApi.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\PLUGINS_AI_GUIDE.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\PLUGINS_AI_GUIDE.md"; DestDir: "{userappdata}\.zenith\plugins"; Flags: ignoreversion
 

@@ -68,4 +68,4 @@ All user state lives under `%AppData%\.zenith` (overridable via `ZenithPaths.App
 - **Debug build**: `dotnet build ZenithLauncher\ZenithLauncher.csproj -c Debug`
 - **Release build**: `dotnet build ZenithLauncher\ZenithLauncher.csproj -c Release`
 - **Test suite**: `dotnet test ZenithLauncher.Tests\ZenithLauncher.Tests.csproj`
-- **Release installer (Inno Setup 6)**: `powershell -ExecutionPolicy Bypass -File ZenithLauncher\installer\Build-Installer.ps1` -> `ZenithLauncher\Output\ZenithLauncher_Setup_v<Version>.exe`
+- **Release installer (Inno Setup 6)**: `powershell -ExecutionPolicy Bypass -File ZenithLauncher\installer\Build-Installer.ps1` -> `ZenithLauncher\Output\ZenithLauncher_Setup_v<Version>.exe`. Release tests run before publish (manual `-SkipTests` only). `-Version X.Y.Z` sets assembly/file versions X.Y.Z.0; verify executable metadata, Plugin API and bundled Crash Doctor before ISCC.

@@ -287,21 +287,6 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         catch { return new(StringComparer.OrdinalIgnoreCase); }
     }
 
-    private string FindProjectIdByFileName(string fileName)
-    {
-        var map = LoadInstalledMap();
-        foreach (var kvp in map)
-        {
-            if (string.Equals(kvp.Value, fileName, StringComparison.OrdinalIgnoreCase))
-                return kvp.Key;
-            // Also check without .disabled extension
-            if (fileName.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(kvp.Value, fileName[..^9], StringComparison.OrdinalIgnoreCase))
-                return kvp.Key;
-        }
-        return "";
-    }
-
     private static DateTime SafeModified(string path)
     {
         try { return File.GetLastWriteTime(path); }

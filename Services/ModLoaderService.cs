@@ -201,21 +201,6 @@ public class ModLoaderService
         return (major, minor, patch);
     }
 
-    private static bool AtLeast((int Major, int Minor, int Patch) v, int major, int minor, int patch)
-        => v.Major > major ||
-           (v.Major == major && (v.Minor > minor || (v.Minor == minor && v.Patch >= patch)));
-
-    private static bool AtMost((int Major, int Minor, int Patch) v, int major, int minor, int patch)
-        => v.Major < major ||
-           (v.Major == major && (v.Minor < minor || (v.Minor == minor && v.Patch <= patch)));
-
-    private static bool DbHas(List<(HashSet<string> Set, DateTime FetchedAt)> cache, string version)
-    {
-        foreach (var (set, _) in cache)
-            if (set.Contains(version)) return true;
-        return false;
-    }
-
     public async Task<List<string>> GetLoaderBuildsAsync(string gameVersion, string loaderType)
     {
         switch (loaderType)

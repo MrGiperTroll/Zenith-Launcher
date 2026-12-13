@@ -106,15 +106,16 @@ public partial class InstancesViewModel
         if (inst == null) return;
 
         var existingNames = _instanceService.GetInstances().Select(i => i.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        string copyName = $"{inst.Name} (Copy)";
+        var suffix = L10n.T("inst_copy_suffix");
+        string copyName = $"{inst.Name} ({suffix})";
         int counter = 2;
         while (existingNames.Contains(copyName))
         {
-            copyName = $"{inst.Name} (Copy {counter})";
+            copyName = $"{inst.Name} ({suffix} {counter})";
             counter++;
         }
 
-        OnStatusChanged?.Invoke($"Cloning {inst.Name}...");
+        OnStatusChanged?.Invoke(string.Format(L10n.T("mw_status_cloning"), inst.Name));
         var created = await _instanceService.CreateInstanceAsync(copyName, inst.Version, inst.LoaderType);
         if (created == null) return;
         created.Group = inst.Group;
@@ -136,7 +137,7 @@ public partial class InstancesViewModel
         Instances.Add(created);
         RefreshGroupsAndFilter();
         SelectedInstance = created;
-        OnStatusChanged?.Invoke($"Profile '{copyName}' cloned successfully.");
+        OnStatusChanged?.Invoke(string.Format(L10n.T("mw_status_cloned"), copyName));
     }
 
     private static void CopyTree(string sourceDir, string destinationDir)

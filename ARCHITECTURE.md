@@ -24,7 +24,7 @@ All user state lives under `%AppData%\.zenith` (overridable via `ZenithPaths.App
 
 - `launcher_config.json` — `LauncherConfigData` (RAM, Java slots, theme/accent, particles, motion, language, scale, hardware acceleration).
 - `instances.json` + `instances/<name>/` (or `families/`, `shared_game/`) — `ProfileStage` publishes packs, imports and clones as dedicated folders outside shared game trees after `RequiredPackFiles` validation. In-place migrations prepare mods separately and commit version metadata last with rollback. Authoritative index by ID in `InstanceService`; explicit saves supersede reloaded metadata at the same path. Only exclusive folders get `instance.json` discovery mirrors or physical deletion. Deletion moves owned folders out of discovery, commits the index, then removes staged data; failures trigger rollback before any success event. `InstanceExportService` replaces archives only after closing a complete sibling ZIP. Discovered copies receive independent IDs and paths.
-- `accounts.json` — DPAPI-protected accounts (`AccountService`, `MicrosoftAuthService`, `ElyAuthService`).
+- `accounts.json` — DPAPI-protected accounts (`AccountService`, `MicrosoftAuthService`, `ElyAuthService`). Startup silently renews saved sessions via `RefreshAllSessionsAsync`; explicit Microsoft additions always use the browser account chooser. `AccountsViewModel` serializes user actions until completion or cancellation.
 - `plugins/` + `plugins_state.json` — user `.js` and `.dll` plugins, per-plugin `<id>/config.json`, and synced `PLUGINS_AI_GUIDE.md`.
 - `launcher.log` (+ `.old`), `crash.log`, `weather_accumulation.json`, `versions_cache.json`.
 

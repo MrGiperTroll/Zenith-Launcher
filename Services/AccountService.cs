@@ -11,19 +11,28 @@ using ZenithLauncher.Models;
 
 namespace ZenithLauncher.Services;
 
+internal interface IMicrosoftSignIn
+{
+    Task<MicrosoftAuthService.MsAuthResult> AuthenticateAsync(CancellationToken ct);
+    Task<MicrosoftAuthService.MsAuthResult> RefreshAsync(string refreshToken, CancellationToken ct);
+}
+
 public class AccountService : IAccountService
 {
     private readonly string _accountsFilePath;
     private readonly ElyAuthService _elyAuth = new();
-    private readonly MicrosoftAuthService _msAuth = new();
+    private readonly IMicrosoftSignIn _msAuth;
     private readonly object _lock = new();
     private List<AccountModel> _accounts = new();
     private string? _activeAccountId;
 
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("ZenithLauncher_v1");
 
-    public AccountService()
+    public AccountService() : this(new MicrosoftAuthService()) { }
+
+    internal AccountService(IMicrosoftSignIn signIn)
     {
+        _msAuth = signIn;
         var baseDir = ZenithPaths.AppDataDir;
         Directory.CreateDirectory(baseDir);
         _accountsFilePath = ZenithPaths.AccountsFilePath;
@@ -78,39 +87,11 @@ public class AccountService : IAccountService
 
     public async Task<AccountModel> AuthenticateMicrosoftAsync(CancellationToken ct = default)
     {
-        MicrosoftAuthService.MsAuthResult result;
-
-        // Silent path: refresh the stored token without any UI. This is the
-        // common path for returning users and avoids a browser popup each time.
-        string? existingUsername = null;
-        string? existingRefreshToken = null;
-        lock (_lock)
-        {
-            var existing = _accounts.LastOrDefault(a => a.Type == AccountType.Microsoft && !string.IsNullOrEmpty(a.RefreshToken));
-            if (existing != null)
-            {
-                existingUsername = existing.Username;
-                existingRefreshToken = existing.RefreshToken;
-            }
-        }
-
-        if (!string.IsNullOrEmpty(existingRefreshToken))
-        {
-            try
-            {
-                LauncherLog.Info($"MS auth: refreshing session for '{existingUsername}'...");
-                result = await _msAuth.RefreshAsync(existingRefreshToken, ct).ConfigureAwait(false);
-                return ReplaceAccount(result.Username, AccountType.Microsoft, result);
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
-            {
-                LauncherLog.Info($"MS auth: refresh failed ({ex.GetType().Name}: {ex.Message}); falling back to browser login.");
-            }
-        }
-
+        // Startup renewal belongs exclusively to RefreshAllSessionsAsync.
+        ct.ThrowIfCancellationRequested();
         LauncherLog.Info("MS auth: starting interactive system-browser login...");
-        result = await _msAuth.AuthenticateAsync(ct).ConfigureAwait(false);
+        var result = await _msAuth.AuthenticateAsync(ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
         LauncherLog.Info($"MS auth: signed in as {result.Username}.");
         return ReplaceAccount(result.Username, AccountType.Microsoft, result);
     }
@@ -139,6 +120,7 @@ public class AccountService : IAccountService
     public async Task<AccountModel> AuthenticateElyByOAuthAsync(CancellationToken ct = default)
     {
         var result = await _elyAuth.AuthenticateAsync(ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
 
         var account = new AccountModel
         {

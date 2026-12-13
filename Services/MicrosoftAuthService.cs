@@ -21,7 +21,7 @@ namespace ZenithLauncher.Services;
 ///
 /// The XBL request MUST carry the access token as RpsTicket with the "d=" prefix.
 /// </summary>
-public class MicrosoftAuthService
+public class MicrosoftAuthService : IMicrosoftSignIn
 {
     private const string ClientId = "a332a5f6-c4dc-45b6-9fe3-d881490252b2";
 

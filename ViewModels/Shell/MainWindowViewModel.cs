@@ -379,16 +379,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(CurrentWeatherContextKey));
     }
 
-    private async Task InitializeModLoadersAsync()
-    {
-        await Task.Delay(2000).ConfigureAwait(false);
-        await _modLoaderService.InitializeDatabaseAsync().ConfigureAwait(false);
-        await Dispatcher.UIThread.InvokeAsync(async () =>
-        {
-            await UpdateAvailableLoadersAsync(SelectedVersion);
-        });
-    }
-
     private void OnInstanceServiceChanged()
     {
         if (_isDisposed)
@@ -557,6 +547,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         _isDisposed = true;
         UnwireGameEvents();
+        AccountsVm.Dispose();
         PluginsManager.Dispose();
         _instanceService.InstancesChanged -= OnInstanceServiceChanged;
         ModpacksBrowser?.Dispose();

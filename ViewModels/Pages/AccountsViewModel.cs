@@ -16,6 +16,7 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
 {
     private readonly IAccountService _accountService;
     private CancellationTokenSource? _authCts;
+    private bool _disposed;
 
     public event Action? AccountStateChanged;
     public Action<string>? OnStatusMessage;
@@ -66,6 +67,7 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
 
     public void ReorderAccount(string sourceId, string targetId, bool dropAfter, bool save = true)
     {
+        if (IsAccountsBusy || _disposed) return;
         var row = AccountRows.FirstOrDefault(r => r.Model.Id == sourceId);
         var targetRow = AccountRows.FirstOrDefault(r => r.Model.Id == targetId);
         if (row != null && targetRow != null && row != targetRow)
@@ -128,17 +130,15 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     public void SwitchAccount(AccountModel? account)
     {
-        if (account == null) return;
-        _accountService.SetActiveAccount(account.Id);
-        RefreshAccounts();
+        if (account == null || IsAccountsBusy || _disposed) return;
+        UpdateAccounts(() => _accountService.SetActiveAccount(account.Id));
     }
 
     [RelayCommand]
     public void DeleteAccount(AccountModel? account)
     {
-        if (account == null) return;
-        _accountService.RemoveAccount(account.Id);
-        RefreshAccounts();
+        if (account == null || IsAccountsBusy || _disposed) return;
+        UpdateAccounts(() => _accountService.RemoveAccount(account.Id));
     }
 
     [RelayCommand]
@@ -150,14 +150,19 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     public async Task AddOfflineAccountAsync()
     {
-        if (!string.IsNullOrWhiteSpace(NewOfflineUsername))
+        if (IsAccountsBusy || _disposed || string.IsNullOrWhiteSpace(NewOfflineUsername)) return;
+        IsAccountsBusy = true;
+        try
         {
+            AuthErrorText = "";
             var acc = await _accountService.AddOfflineAccountAsync(NewOfflineUsername.Trim());
+            if (_disposed) return;
             _accountService.SetActiveAccount(acc.Id);
             NewOfflineUsername = "";
             IsOfflinePanelOpen = false;
             RefreshAccounts();
         }
+        finally { IsAccountsBusy = false; }
     }
 
     [ObservableProperty] private bool _isDeleteConfirmOpen;
@@ -167,7 +172,7 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     public void RequestDeleteAccount(AccountModel? account)
     {
-        if (account == null) return;
+        if (account == null || IsAccountsBusy || _disposed) return;
         PendingDeleteAccount = account;
         OnPropertyChanged(nameof(PendingDeleteAccountName));
         IsDeleteConfirmOpen = true;
@@ -186,9 +191,7 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
     {
         if (PendingDeleteAccount != null)
         {
-            var acc = PendingDeleteAccount;
-            _accountService.RemoveAccount(acc.Id);
-            RefreshAccounts();
+            DeleteAccount(PendingDeleteAccount);
         }
         IsDeleteConfirmOpen = false;
         PendingDeleteAccount = null;
@@ -198,9 +201,7 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     public void CancelAuth()
     {
-        try { _authCts?.Cancel(); } catch { }
-        _authCts = null;
-        IsAccountsBusy = false;
+        _authCts?.Cancel();
         AuthErrorText = "";
     }
 
@@ -209,94 +210,65 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
         CancelAuth();
     }
 
-    [RelayCommand(AllowConcurrentExecutions = true)]
-    public async Task LoginElyByAsync()
+    private void UpdateAccounts(Action change)
     {
-        try { _authCts?.Cancel(); } catch { }
-        AuthErrorText = "";
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        _authCts = cts;
+        IsAccountsBusy = true;
         try
         {
-            OnStatusMessage?.Invoke(L10n.T("acc_status_ely_browser"));
-            await _accountService.AuthenticateElyByOAuthAsync(cts.Token);
+            change();
             RefreshAccounts();
-            OnStatusMessage?.Invoke(L10n.T("acc_status_ely_added"));
         }
-        catch (OperationCanceledException)
-        {
-            // Canceled by new login attempt or user
-        }
-        catch (InvalidOperationException ex)
-        {
-            LauncherLog.Error("Ely.by login failed", ex);
-            OnStatusMessage?.Invoke(ex.Message);
-            AuthErrorText = ex.Message;
-        }
-        catch (HttpRequestException ex)
-        {
-            LauncherLog.Error("Ely.by login failed", ex);
-            var msg = L10n.T("acc_status_conn_unreachable");
-            OnStatusMessage?.Invoke(msg);
-            AuthErrorText = msg;
-        }
-        catch (Exception ex)
-        {
-            LauncherLog.Error("Ely.by login failed", ex);
-            var msg = $"Ely.by login failed ({ex.GetType().Name}). See launcher.log for details.";
-            OnStatusMessage?.Invoke(msg);
-            AuthErrorText = msg;
-        }
-        finally
-        {
-            if (ReferenceEquals(_authCts, cts)) _authCts = null;
-            IsAccountsBusy = false;
-        }
+        finally { IsAccountsBusy = false; }
     }
 
-    [RelayCommand(AllowConcurrentExecutions = true)]
-    public async Task LoginMicrosoftAsync()
+    [RelayCommand]
+    public Task LoginElyByAsync() => SignInAsync(AccountType.ElyBy);
+
+    [RelayCommand]
+    public Task LoginMicrosoftAsync() => SignInAsync(AccountType.Microsoft);
+
+    private async Task SignInAsync(AccountType provider)
     {
-        try { _authCts?.Cancel(); } catch { }
-        AuthErrorText = "";
+        if (IsAccountsBusy || _disposed) return;
+        bool microsoft = provider == AccountType.Microsoft;
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         _authCts = cts;
+        IsAccountsBusy = true;
         try
         {
-            OnStatusMessage?.Invoke("Signing in with Microsoft...");
-            var acc = await _accountService.AuthenticateMicrosoftAsync(cts.Token);
-            _accountService.SetActiveAccount(acc.Id);
+            AuthErrorText = "";
+            OnStatusMessage?.Invoke(microsoft ? L10n.T("acc_status_ms_signing") : L10n.T("acc_status_ely_browser"));
+            var account = microsoft
+                ? await _accountService.AuthenticateMicrosoftAsync(cts.Token)
+                : await _accountService.AuthenticateElyByOAuthAsync(cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
+            if (microsoft) _accountService.SetActiveAccount(account.Id);
             RefreshAccounts();
-            OnStatusMessage?.Invoke(L10n.T("acc_status_ms_added"));
+            OnStatusMessage?.Invoke(microsoft ? L10n.T("acc_status_ms_added") : L10n.T("acc_status_ely_added"));
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
-            // Canceled by new login attempt or user
-        }
-        catch (InvalidOperationException ex)
-        {
-            LauncherLog.Error("Microsoft login failed", ex);
-            OnStatusMessage?.Invoke(ex.Message);
-            AuthErrorText = ex.Message;
+            if (!_disposed) OnStatusMessage?.Invoke(L10n.T("acc_status_cancelled"));
         }
         catch (Exception ex)
         {
-            LauncherLog.Error("Microsoft login failed", ex);
-            var msg = string.Format(L10n.T("acc_status_ms_failed"), ex.GetType().Name);
-            OnStatusMessage?.Invoke(msg);
-            AuthErrorText = msg;
+            LauncherLog.Error(microsoft ? "Microsoft login failed" : "Ely.by login failed", ex);
+            if (_disposed || cts.IsCancellationRequested) return;
+            AuthErrorText = ex is HttpRequestException ? L10n.T("acc_status_conn_unreachable")
+                : string.Format(microsoft ? L10n.T("acc_status_ms_failed") : L10n.T("acc_status_ely_failed"), ex.GetType().Name);
+            OnStatusMessage?.Invoke(AuthErrorText);
         }
         finally
         {
-            if (ReferenceEquals(_authCts, cts)) _authCts = null;
+            _authCts = null;
             IsAccountsBusy = false;
         }
     }
 
     public void Dispose()
     {
-        try { _authCts?.Cancel(); _authCts?.Dispose(); } catch { }
-        _authCts = null;
+        _disposed = true;
+        CancelAuth();
         foreach (var r in AccountRows)
             r.Dispose();
         AccountRows.Clear();

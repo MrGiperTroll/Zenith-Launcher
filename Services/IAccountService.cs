@@ -13,7 +13,7 @@ public interface IAccountService
     void SetActiveAccount(string accountId);
     AccountModel AddOfflineAccount(string username);
     Task<AccountModel> AddOfflineAccountAsync(string username);
-    /// <summary>Silent refresh first; falls back to the system-browser login.</summary>
+    /// <summary>Explicit browser sign-in with the Microsoft account chooser. Never performs silent refresh.</summary>
     Task<AccountModel> AuthenticateMicrosoftAsync(CancellationToken ct = default);
     /// <summary>Ely.by OAuth2 sign-in through the system browser.</summary>
     Task<AccountModel> AuthenticateElyByOAuthAsync(CancellationToken ct = default);

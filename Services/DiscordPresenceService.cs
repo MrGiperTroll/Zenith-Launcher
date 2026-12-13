@@ -625,8 +625,6 @@ public static class DiscordPresenceService
         { IsBackground = true, Name = "DiscordRPC-EventPump" }.Start();
     }
 
-    private static void ReapplyPresenceInternal() => RenderAndPushInternal();
-
     private static void PushPresenceInternal(string details, string state, DateTime? startUtc)
     {
         // Never push an empty payload - Discord rejects it and may drop the

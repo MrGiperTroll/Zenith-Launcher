@@ -682,6 +682,7 @@ internal static class LocaleRu
         ["cb_download_failed"] = "Не удалось скачать {0}.",
         ["cb_installed_file"] = "Установлено {0} — {1}",
         ["cb_installing_deps"] = "Установка {0} обязательных зависимостей…",
+        ["cb_required_missing"] = "Не найдена обязательная зависимость: {0}",
         ["cb_installed_deps"] = "Установлено {0} + зависимостей: {1}",
         ["cb_delete_confirm"] = "Удалить {0}?",
         ["cb_delete_title"] = "Удалить",

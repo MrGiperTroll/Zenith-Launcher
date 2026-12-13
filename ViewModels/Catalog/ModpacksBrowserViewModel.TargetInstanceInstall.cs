@@ -45,6 +45,11 @@ public partial class ModpacksBrowserViewModel
         var token = cts.Token;
         try
         {
+            if (itemType == ContentType.Mod)
+            {
+                await InstallModGraphAsync(project, target, null, token);
+                return;
+            }
             var gameVersion = ResolveInstallGameVersion(target);
             if (itemType == ContentType.World)
             {
@@ -94,9 +99,6 @@ public partial class ModpacksBrowserViewModel
             project.InstalledVersion = version.VersionNumber;
             StatusText = string.Format(L10n.T("cb_installed_file"), project.Title, version.FileName);
 
-            if (itemType == ContentType.Mod && version.Dependencies.Count > 0)
-                await InstallRequiredModrinthDependenciesAsync(target, project.Title, version.Dependencies, targetFolder, token);
-
             UpdateInstalledFlags();
             _onInstanceContentChanged?.Invoke();
             FlashInstalledFeedback();
@@ -133,7 +135,11 @@ public partial class ModpacksBrowserViewModel
         }
 
         var file = version.Files.FirstOrDefault(f => f.IsPrimary) ?? version.Files.FirstOrDefault();
-        if (file == null || string.IsNullOrWhiteSpace(file.Url)) return;
+        if (file == null || string.IsNullOrWhiteSpace(file.Url))
+        {
+            StatusText = string.Format(L10n.T("cb_no_download_file"), project.Title);
+            return;
+        }
 
         var cts = new CancellationTokenSource();
         _installCts[project.ProjectId] = cts;
@@ -143,6 +149,15 @@ public partial class ModpacksBrowserViewModel
             project.IsInstalling = true;
             OnPropertyChanged(nameof(ReinstallText));
             StatusText = L10n.T("mi_installing");
+            if (itemType == ContentType.Mod)
+            {
+                await InstallModGraphAsync(project, target, new ModrinthVersionDownload
+                {
+                    Id = version.Id, VersionNumber = version.VersionNumber, FileName = file.Filename, FileUrl = file.Url,
+                    GameVersions = version.GameVersions, Loaders = version.Loaders, Dependencies = version.Dependencies
+                }, token);
+                return;
+            }
 
             var targetFolder = itemType.InstallFolder(target.Path, world);
             Directory.CreateDirectory(targetFolder);
@@ -164,9 +179,6 @@ public partial class ModpacksBrowserViewModel
             project.IsInstalled = true;
             project.InstalledVersion = version.VersionNumber;
             StatusText = string.Format(L10n.T("cb_installed_file"), project.Title, file.Filename);
-
-            if (itemType == ContentType.Mod && version.Dependencies.Count > 0)
-                await InstallRequiredModrinthDependenciesAsync(target, project.Title, version.Dependencies, targetFolder, token);
 
             UpdateInstalledFlags();
             _onInstanceContentChanged?.Invoke();
@@ -312,66 +324,43 @@ public partial class ModpacksBrowserViewModel
         _onInstanceContentChanged?.Invoke();
     }
 
-    private async Task InstallRequiredModrinthDependenciesAsync(
-        InstanceModel target,
-        string parentTitle,
-        IReadOnlyList<ModrinthDependency> dependencies,
-        string targetFolder,
-        CancellationToken token)
+    private async Task InstallModGraphAsync(ModrinthProjectItemViewModel project, InstanceModel target,
+        ModrinthVersionDownload? selected, CancellationToken token)
     {
-        var required = dependencies
-            .Where(d => d.DependencyType.Equals("required", StringComparison.OrdinalIgnoreCase) &&
-                        !string.IsNullOrWhiteSpace(d.ProjectId))
-            .GroupBy(d => d.ProjectId, StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.First())
-            .ToList();
+        var game = target.Version ?? "";
+        var loaders = CatalogMergeHelper.MapLoaders(target.LoaderType);
+        var provider = project.Source;
+        var key = provider == ContentSource.CurseForge ? GetCurseForgeApiKey?.Invoke() : null;
+        Task<ModrinthVersionDownload?> Resolve(ModrinthDependency dependency, CancellationToken ct) =>
+            provider == ContentSource.CurseForge
+                ? CurseForgeApiService.GetCompatibleModAsync(dependency.ProjectId, game, target.LoaderType, key, ct)
+                : ModrinthApiService.GetLatestVersionAsync(dependency.ProjectId, game, loaders, ct, dependency.VersionId);
 
-        if (required.Count == 0)
-            return;
-
-        var gameVersion = ResolveInstallGameVersion(target);
-        var loaders = ResolveInstallLoaders(target, ContentType.Mod);
-        int installedCount = 0;
-
-        StatusText = string.Format(L10n.T("cb_installing_deps"), required.Count);
-        foreach (var dep in required)
+        project.IsInstalling = true;
+        OnPropertyChanged(nameof(ReinstallText));
+        DiscordPresenceService.SetInstallingContent(project.Title);
+        StatusText = string.Format(L10n.T("cb_resolving_for"), project.Title);
+        var version = selected ?? await Resolve(new ModrinthDependency { ProjectId = project.ProjectId }, token);
+        token.ThrowIfCancellationRequested();
+        var result = version == null
+            ? new ModInstallResult(ModInstallStatus.Incompatible, project.ProjectId)
+            : await RequiredModInstaller.InstallAsync(target.Path, provider, project.ProjectId, version, game, loaders,
+                Resolve, (file, path, ct) => StreamDownloadAsync([file.FileUrl], path, file.FileName, ct), token);
+        StatusText = result.Status switch
         {
-            token.ThrowIfCancellationRequested();
-            if (ContentInstalledRegistry.IsMarkedInstalled(target.Path, ContentType.Mod, "", dep.ProjectId))
-                continue;
-
-            try
-            {
-                var depVersion = await ModrinthApiService.GetLatestVersionAsync(dep.ProjectId, gameVersion, loaders, token);
-                if (depVersion == null || string.IsNullOrWhiteSpace(depVersion.FileUrl))
-                    continue;
-
-                var depFileName = CatalogDownloadHelper.SanitizeFileName(depVersion.FileName);
-                var depDest = Path.Combine(targetFolder, depFileName);
-                if (File.Exists(depDest))
-                {
-                    ContentInstalledRegistry.MarkInstalled(target.Path, dep.ProjectId, depFileName);
-                    continue;
-                }
-
-                if (await StreamDownloadAsync(new[] { depVersion.FileUrl }, depDest, depVersion.FileName, token))
-                {
-                    ContentInstalledRegistry.MarkInstalled(target.Path, dep.ProjectId, depFileName);
-                    installedCount++;
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                LauncherLog.Error($"Failed to install required dependency {dep.ProjectId}", ex);
-            }
-        }
-
-        if (installedCount > 0)
-            StatusText = string.Format(L10n.T("cb_installed_deps"), parentTitle, installedCount);
+            ModInstallStatus.Cancelled => L10n.T("install_cancelled"),
+            ModInstallStatus.MissingRequiredDependency => string.Format(L10n.T("cb_required_missing"), result.ProjectId),
+            ModInstallStatus.Incompatible => string.Format(L10n.T("mp_no_compat_ver"), result.ProjectId),
+            ModInstallStatus.Installed when result.Dependencies > 0 => string.Format(L10n.T("cb_installed_deps"), project.Title, result.Dependencies),
+            ModInstallStatus.Installed => string.Format(L10n.T("cb_installed_item"), project.Title),
+            _ => string.Format(L10n.T("cb_download_failed"), result.ProjectId)
+        };
+        if (result.Status != ModInstallStatus.Installed) return;
+        project.IsInstalled = true;
+        project.InstalledVersion = version!.VersionNumber;
+        UpdateInstalledFlags();
+        _onInstanceContentChanged?.Invoke();
+        FlashInstalledFeedback();
     }
 
     private Task DeleteFromTargetInstanceAsync(ModrinthProjectItemViewModel project)

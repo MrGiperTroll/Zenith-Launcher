@@ -253,12 +253,41 @@ public static class CurseForgeApiService
         return file;
     }
 
+    private static List<ModrinthDependency> RequiredDependencies(JsonElement file)
+    {
+        var result = new List<ModrinthDependency>();
+        if (!file.TryGetProperty("dependencies", out var entries)) return result;
+        foreach (var entry in entries.EnumerateArray())
+        {
+            if (entry.GetProperty("relationType").GetInt32() != 3) continue;
+            result.Add(new ModrinthDependency
+            {
+                ProjectId = entry.TryGetProperty("modId", out var id) ? id.ToString() : "",
+                DependencyType = "required"
+            });
+        }
+        return result;
+    }
+
+    internal static async Task<ModrinthVersionDownload?> GetCompatibleModAsync(string id, string game, string loader,
+        string? key, CancellationToken token)
+    {
+        // Unlike catalog previews, installations may not fall back to another loader or game.
+        var file = await FetchLatestFileInternalAsync(id, game, loader, key, token, strict: true);
+        if (file == null) return null;
+        return new ModrinthVersionDownload
+        {
+            Id = file.FileId.ToString(), FileName = file.FileName, FileUrl = file.DownloadUrl,
+            VersionNumber = file.FileName, Dependencies = file.Dependencies
+        };
+    }
+
     private static async Task<CurseForgeFileInfo?> FetchLatestFileInternalAsync(
         string projectId,
         string? gameVersion,
         string? loader,
         string? apiKey,
-        CancellationToken token)
+        CancellationToken token, bool strict = false)
     {
         var path = $"mods/{projectId}/files?pageSize=20";
         if (!string.IsNullOrWhiteSpace(gameVersion) && !gameVersion.Equals("All versions", StringComparison.OrdinalIgnoreCase))
@@ -283,6 +312,7 @@ public static class CurseForgeApiService
 
         using var request = CreateRequest(HttpMethod.Get, path, apiKey);
         using var response = await Http.SendAsync(request, token).ConfigureAwait(false);
+        if (strict && response.StatusCode != System.Net.HttpStatusCode.NotFound) response.EnsureSuccessStatusCode();
         if (!response.IsSuccessStatusCode) return null;
 
         using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
@@ -301,7 +331,15 @@ public static class CurseForgeApiService
                 }
                 if (!string.IsNullOrWhiteSpace(dlUrl))
                 {
-                    return new CurseForgeFileInfo(fileId, fileName, dlUrl);
+                    var versions = f.TryGetProperty("gameVersions", out var array) && array.ValueKind == JsonValueKind.Array
+                        ? array.EnumerateArray().Select(v => v.GetString() ?? "").ToArray() : Array.Empty<string>();
+                    var platforms = new[] { "Forge", "NeoForge", "Fabric", "Quilt", "LiteLoader" };
+                    var loaders = versions.Intersect(platforms, StringComparer.OrdinalIgnoreCase).ToArray();
+                    if (strict && ((!string.IsNullOrWhiteSpace(gameVersion) && versions.Any(v => v.Length > 0 && char.IsDigit(v[0])) &&
+                        !versions.Contains(gameVersion, StringComparer.OrdinalIgnoreCase)) ||
+                        (loaders.Length > 0 && !string.IsNullOrWhiteSpace(loader) && !loaders.Contains(loader, StringComparer.OrdinalIgnoreCase))))
+                        continue;
+                    return new CurseForgeFileInfo(fileId, fileName, dlUrl) { Dependencies = RequiredDependencies(f) };
                 }
             }
         }
@@ -493,6 +531,7 @@ public static class CurseForgeApiService
                     Downloads = downloads,
                     GameVersions = gameVers.Distinct().ToArray(),
                     Loaders = loaders.Distinct().ToArray(),
+                    Dependencies = RequiredDependencies(f),
                     Files = files
                 });
             }
@@ -614,7 +653,10 @@ public record CurseForgeSearchResult(
     int Consumed = 0
 );
 
-public record CurseForgeFileInfo(long FileId, string FileName, string DownloadUrl);
+public record CurseForgeFileInfo(long FileId, string FileName, string DownloadUrl)
+{
+    public List<ModrinthDependency> Dependencies { get; init; } = new();
+}
 
 public record CurseForgeProjectFileOption(
     long FileId,

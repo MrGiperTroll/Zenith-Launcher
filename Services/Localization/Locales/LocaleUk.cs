@@ -644,6 +644,7 @@ internal static class LocaleUk
         ["cb_download_failed"] = "Не вдалося завантажити {0}.",
         ["cb_installed_file"] = "Встановлено {0} — {1}",
         ["cb_installing_deps"] = "Встановлення {0} обов'язкових залежностей…",
+        ["cb_required_missing"] = "Не знайдено обов’язкову залежність: {0}",
         ["cb_installed_deps"] = "Встановлено {0} + залежностей: {1}",
         ["cb_delete_confirm"] = "Видалити {0}?",
         ["cb_delete_title"] = "Видалити",

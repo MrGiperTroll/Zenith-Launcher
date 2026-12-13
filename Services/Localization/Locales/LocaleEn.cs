@@ -688,6 +688,7 @@ internal static class LocaleEn
         ["cb_download_failed"] = "Download of {0} failed.",
         ["cb_installed_file"] = "Installed {0} — {1}",
         ["cb_installing_deps"] = "Installing {0} required dependencies…",
+        ["cb_required_missing"] = "Missing required dependency: {0}",
         ["cb_installed_deps"] = "Installed {0} + {1} dependencies",
         ["cb_delete_confirm"] = "Delete {0}?",
         ["cb_delete_title"] = "Delete",

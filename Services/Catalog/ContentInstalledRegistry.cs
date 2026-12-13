@@ -96,6 +96,22 @@ public static class ContentInstalledRegistry
         }
     }
 
+    internal static void MarkModsInstalled(string root, ContentSource source,
+        IEnumerable<(string Id, ModrinthVersionDownload Version)> plan)
+    {
+        lock (Gate)
+        {
+            var map = LoadMap(root);
+            foreach (var (id, version) in plan)
+            {
+                var key = Key(id, source, "");
+                if (source == ContentSource.CurseForge && key[3..].All(char.IsDigit)) map.Remove(key[3..]);
+                map[key] = version.FileName;
+            }
+            SaveMap(root, map);
+        }
+    }
+
     public static bool IsMarkedInstalled(string instancePath, ContentType contentType, string selectedWorld, string projectId,
         ContentSource source = ContentSource.Modrinth)
     {

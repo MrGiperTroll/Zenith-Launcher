@@ -286,9 +286,19 @@ public static class ModrinthApiService
         };
     }
 
+    internal static async Task<string> ResolveVersionProjectAsync(string versionId, CancellationToken token)
+    {
+        using var response = await Http.GetAsync($"{ApiBase}/version/{Uri.EscapeDataString(versionId)}", token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
+        return GetString(doc.RootElement, "project_id") ?? "";
+    }
+
     /// <summary>Finds the newest version of a project that matches the exact game version and loader(s).</summary>
     public static async Task<ModrinthVersionDownload?> GetLatestVersionAsync(
-        string projectId, string gameVersion, IReadOnlyList<string> loaderFacets, CancellationToken token = default)
+        string projectId, string gameVersion, IReadOnlyList<string> loaderFacets, CancellationToken token = default,
+        string? requiredVersionId = null)
     {
         var url = $"{ApiBase}/project/{Uri.EscapeDataString(projectId)}/version";
         var queryParts = new List<string>();
@@ -307,6 +317,7 @@ public static class ModrinthApiService
 
         foreach (var v in doc.RootElement.EnumerateArray())
         {
+            if (!string.IsNullOrWhiteSpace(requiredVersionId) && GetString(v, "id") != requiredVersionId) continue;
             if (!v.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array) continue;
 
             JsonElement chosen = default;
@@ -343,7 +354,7 @@ public static class ModrinthApiService
                     var type = GetString(d, "dependency_type") ?? "";
                     var pid = GetString(d, "project_id") ?? "";
                     var vid = GetString(d, "version_id") ?? "";
-                    if (!string.IsNullOrWhiteSpace(pid))
+                    if (!string.IsNullOrWhiteSpace(pid) || type == "required")
                         deps.Add(new ModrinthDependency { ProjectId = pid, VersionId = vid, DependencyType = type });
                 }
             }
@@ -621,7 +632,7 @@ public static class ModrinthApiService
                     {
                         var depProjectId = GetString(d, "project_id") ?? "";
                         var depType = GetString(d, "dependency_type") ?? "";
-                        if (!string.IsNullOrWhiteSpace(depProjectId) && !string.IsNullOrWhiteSpace(depType))
+                        if (!string.IsNullOrWhiteSpace(depType))
                         {
                             dependencies.Add(new ModrinthDependency
                             {

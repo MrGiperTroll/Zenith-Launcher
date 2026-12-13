@@ -621,6 +621,7 @@ internal static class LocaleTr
         ["cb_download_failed"] = "{0} indirilemedi.",
         ["cb_installed_file"] = "Kuruldu: {0} — {1}",
         ["cb_installing_deps"] = "{0} zorunlu bağımlılık kuruluyor…",
+        ["cb_required_missing"] = "Gerekli bağımlılık bulunamadı: {0}",
         ["cb_installed_deps"] = "{0} + {1} bağımlılık kuruldu",
         ["cb_delete_confirm"] = "{0} silinsin mi?",
         ["cb_delete_title"] = "Sil",

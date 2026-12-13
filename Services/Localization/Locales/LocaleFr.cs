@@ -621,6 +621,7 @@ internal static class LocaleFr
         ["cb_download_failed"] = "Le téléchargement de {0} a échoué.",
         ["cb_installed_file"] = "Installé : {0} — {1}",
         ["cb_installing_deps"] = "Installation de {0} dépendances requises…",
+        ["cb_required_missing"] = "Dépendance requise introuvable : {0}",
         ["cb_installed_deps"] = "{0} + {1} dépendances installées",
         ["cb_delete_confirm"] = "Supprimer {0} ?",
         ["cb_delete_title"] = "Supprimer",

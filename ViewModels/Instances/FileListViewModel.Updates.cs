@@ -128,6 +128,8 @@ public partial class FileListViewModel
             return;
 
         IsCheckingUpdates = true;
+        _showToast?.Invoke(L10n.T("fl_checking_updates"), "info");
+        LauncherLog.Info($"[ContentUpdates] Checking updates for '{_folder}' (type={_updateContentType}, loader={_updateInstance.LoaderType}, mc={_updateInstance.Version})");
         CancellationTokenSource? linkedCts = null;
         try
         {
@@ -152,6 +154,7 @@ public partial class FileListViewModel
             }
 
             ReapplyPendingUpdates();
+            LauncherLog.Info($"[ContentUpdates] Check finished for '{_folder}': {AvailableUpdatesCount} update(s) available.");
 
             if (AvailableUpdatesCount == 0)
                 _showToast?.Invoke(L10n.T("fl_updates_none"), "success");

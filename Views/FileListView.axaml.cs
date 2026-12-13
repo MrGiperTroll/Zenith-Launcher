@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using ZenithLauncher.UI.Animations;
 using ZenithLauncher.ViewModels;
 
@@ -121,6 +122,9 @@ public partial class FileListView : UserControl
 
     private void OnMoreActionClicked(object? sender, RoutedEventArgs e)
     {
-        MoreActionsBtn.Flyout?.Hide();
+        // Defer hiding the Flyout until after Button.OnClick() finishes invoking Command.Execute().
+        // Calling Flyout.Hide() synchronously inside Click detaches the Flyout content from the visual tree,
+        // clearing inherited DataContext (and therefore Command) before Command.Execute() runs.
+        Dispatcher.UIThread.Post(() => MoreActionsBtn.Flyout?.Hide(), DispatcherPriority.Background);
     }
 }

@@ -318,8 +318,9 @@ public sealed class ContentUpdateService
             using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                LauncherLog.Warn($"[ContentUpdate] Modrinth update batch returned HTTP {(int)response.StatusCode}");
-                return new(StringComparer.OrdinalIgnoreCase);
+                var statusCode = (int)response.StatusCode;
+                LauncherLog.Error($"[ContentUpdate] Modrinth update batch returned HTTP {statusCode}");
+                throw new HttpRequestException($"Modrinth API returned HTTP {statusCode}.", null, response.StatusCode);
             }
 
             var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
@@ -335,10 +336,14 @@ public sealed class ContentUpdateService
         {
             throw;
         }
+        catch (HttpRequestException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
-            LauncherLog.Warn($"[ContentUpdate] Modrinth batch query failed: {ex.Message}");
-            return new(StringComparer.OrdinalIgnoreCase);
+            LauncherLog.Error($"[ContentUpdate] Modrinth batch query failed: {ex.Message}", ex);
+            throw new HttpRequestException($"Modrinth API request failed: {ex.Message}", ex);
         }
     }
 

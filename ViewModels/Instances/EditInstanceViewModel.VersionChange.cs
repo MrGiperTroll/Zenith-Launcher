@@ -10,13 +10,14 @@ using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services;
 using ZenithLauncher.Services.Catalog;
+using ZenithLauncher.Services.Instances;
 
 namespace ZenithLauncher.ViewModels;
 
 /// <summary>
-/// Instance Minecraft version, loader, and loader-build switching with
-/// asynchronous mod compatibility preview, optional mod migration via
-/// <see cref="ContentUpdateService"/>, and safe persistence.
+/// Dialog state, version/loader selection, compatibility preview, and command
+/// orchestration for changing an instance's Minecraft version/loader (in-place
+/// or cloned as a new profile via <see cref="InstanceVersionMigrationService"/>).
 /// </summary>
 public partial class EditInstanceViewModel
 {
@@ -35,6 +36,9 @@ public partial class EditInstanceViewModel
 
     /// <summary>Optional test hook to override mod migration service.</summary>
     internal ContentUpdateService? ContentUpdateServiceOverride { get; set; }
+
+    /// <summary>Most recently created profile when applying in "Create as new profile" mode.</summary>
+    public InstanceModel? LastCreatedVersionChangeInstance { get; private set; }
 
     public IReadOnlyList<string> AvailableChangeLoaders { get; } =
         new[] { "Vanilla", "Fabric", "Forge", "NeoForge", "Quilt", "OptiFine" };
@@ -59,9 +63,8 @@ public partial class EditInstanceViewModel
 
     partial void OnVersionChangeSearchTextChanged(string value)
     {
-        if (_isInitializingVersionChange)
-            return;
-        RebuildFilteredChangeVersions();
+        if (!_isInitializingVersionChange)
+            RebuildFilteredChangeVersions();
     }
 
     [ObservableProperty]
@@ -69,9 +72,8 @@ public partial class EditInstanceViewModel
 
     partial void OnVersionChangeShowSnapshotsChanged(bool value)
     {
-        if (_isInitializingVersionChange)
-            return;
-        RebuildFilteredChangeVersions();
+        if (!_isInitializingVersionChange)
+            RebuildFilteredChangeVersions();
     }
 
     [ObservableProperty]
@@ -85,10 +87,7 @@ public partial class EditInstanceViewModel
 
     partial void OnSelectedChangeMcVersionChanged(string value)
     {
-        if (_isInitializingVersionChange || _isUpdatingVersionChangeCollections)
-            return;
-
-        if (string.IsNullOrWhiteSpace(value))
+        if (_isInitializingVersionChange || _isUpdatingVersionChangeCollections || string.IsNullOrWhiteSpace(value))
             return;
 
         _ = RefreshChangeLoaderVersionsAsync();
@@ -107,10 +106,7 @@ public partial class EditInstanceViewModel
 
     partial void OnSelectedChangeLoaderTypeChanged(string value)
     {
-        if (_isInitializingVersionChange || _isUpdatingVersionChangeCollections)
-            return;
-
-        if (string.IsNullOrWhiteSpace(value))
+        if (_isInitializingVersionChange || _isUpdatingVersionChangeCollections || string.IsNullOrWhiteSpace(value))
             return;
 
         _ = RefreshChangeLoaderVersionsAsync();
@@ -199,6 +195,11 @@ public partial class EditInstanceViewModel
     [ObservableProperty]
     private bool _disableIncompatibleModsOnVersionChange;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasVersionChangeDiff))]
+    [NotifyCanExecuteChangedFor(nameof(ApplyVersionChangeCommand))]
+    private bool _createAsNewInstanceOnVersionChange;
+
     /// <summary>
     /// Informational warning when the user has explicitly configured a Custom Java path
     /// and the target Minecraft version requires a different Java major version.
@@ -262,6 +263,7 @@ public partial class EditInstanceViewModel
             VersionChangeShowSnapshots = false;
             MigrateModsOnVersionChange = false;
             DisableIncompatibleModsOnVersionChange = false;
+            CreateAsNewInstanceOnVersionChange = false;
             VersionChangeTotalModsCount = 0;
             VersionChangeIncompatibleModsCount = 0;
             VersionChangeIncompatibleModPaths = Array.Empty<string>();
@@ -273,7 +275,6 @@ public partial class EditInstanceViewModel
                 ? string.Empty
                 : (Instance.LoaderVersion?.Trim() ?? string.Empty);
 
-            // Seed current version immediately so the list highlights it before catalog finishes loading.
             if (!string.IsNullOrWhiteSpace(currentVersion) && !FilteredChangeVersions.Contains(currentVersion, StringComparer.OrdinalIgnoreCase))
             {
                 _isUpdatingVersionChangeCollections = true;
@@ -450,7 +451,7 @@ public partial class EditInstanceViewModel
         try
         {
             var (totalCount, incompatiblePaths) = await Task.Run(
-                () => EvaluateModCompatibility(modsDir, targetVersion, targetLoader, token),
+                () => InstanceVersionMigrationService.EvaluateModCompatibility(modsDir, targetVersion, targetLoader, token),
                 token);
 
             if (token.IsCancellationRequested)
@@ -460,7 +461,6 @@ public partial class EditInstanceViewModel
             VersionChangeIncompatibleModPaths = incompatiblePaths;
             VersionChangeIncompatibleModsCount = incompatiblePaths.Count;
 
-            // Default MigrateModsOnVersionChange to true when incompatible mods exist on a mod-capable loader.
             if (!_userTouchedMigrateModsToggle)
             {
                 var prevInit = _isInitializingVersionChange;
@@ -485,40 +485,6 @@ public partial class EditInstanceViewModel
         }
     }
 
-    private static (int TotalMods, IReadOnlyList<string> IncompatiblePaths) EvaluateModCompatibility(
-        string modsDir,
-        string targetVersion,
-        string targetLoader,
-        CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (string.IsNullOrWhiteSpace(modsDir) || !Directory.Exists(modsDir))
-            return (0, Array.Empty<string>());
-
-        var activeJars = Directory.GetFiles(modsDir, "*.jar")
-            .Where(f => !f.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase))
-            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        if (activeJars.Count == 0)
-            return (0, Array.Empty<string>());
-
-        if (targetLoader.Equals("Vanilla", StringComparison.OrdinalIgnoreCase))
-            return (activeJars.Count, activeJars);
-
-        cancellationToken.ThrowIfCancellationRequested();
-        var report = ModCompatibilityAuditService.AnalyzeDirectory(modsDir, targetVersion, targetLoader);
-        var incompatiblePaths = report.Issues
-            .Where(i => i.Kind is CompatibilityIssueKind.WrongLoader or CompatibilityIssueKind.IncompatibleMinecraftVersion)
-            .Select(i => Path.Combine(modsDir, i.FileName))
-            .Where(File.Exists)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        return (report.TotalEnabledMods > 0 ? report.TotalEnabledMods : activeJars.Count, incompatiblePaths);
-    }
-
     private bool CanApplyVersionChange() => !IsRunning && !IsApplyingVersionChange && HasVersionChangeDiff;
 
     [RelayCommand(CanExecute = nameof(CanApplyVersionChange))]
@@ -527,91 +493,38 @@ public partial class EditInstanceViewModel
         if (!CanApplyVersionChange())
             return;
 
-        var newVersion = SelectedChangeMcVersion.Trim();
-        var newLoader = string.IsNullOrWhiteSpace(SelectedChangeLoaderType) ? "Vanilla" : SelectedChangeLoaderType.Trim();
-        var isVanilla = newLoader.Equals("Vanilla", StringComparison.OrdinalIgnoreCase);
-        var newLoaderVersion = isVanilla ? string.Empty : SelectedChangeLoaderVersion.Trim();
-
         IsApplyingVersionChange = true;
         try
         {
-            // 1. Update ONLY version/loader fields — CustomJavaPath and JavaMode are strictly preserved.
-            Instance.Version = newVersion;
-            Instance.LoaderType = newLoader;
-            Instance.LoaderVersion = newLoaderVersion;
-            _instanceService.SaveInstance(Instance);
+            var migrationService = new InstanceVersionMigrationService(
+                _instanceService,
+                ContentUpdateServiceOverride ?? _contentUpdateService);
 
-            var modsDir = Path.Combine(Instance.Path ?? string.Empty, "mods");
-            var migratedCount = 0;
-            var disabledCount = 0;
+            var request = new InstanceVersionChangeRequest(
+                SourceInstance: Instance,
+                NewVersion: SelectedChangeMcVersion.Trim(),
+                NewLoaderType: string.IsNullOrWhiteSpace(SelectedChangeLoaderType) ? "Vanilla" : SelectedChangeLoaderType.Trim(),
+                NewLoaderVersion: SelectedChangeLoaderVersion?.Trim() ?? string.Empty,
+                MigrateMods: MigrateModsOnVersionChange,
+                DisableIncompatibleMods: DisableIncompatibleModsOnVersionChange,
+                CreateAsNewInstance: CreateAsNewInstanceOnVersionChange);
 
-            // 2. Optionally migrate/update compatible mods for the new MC version + loader via ContentUpdateService.
-            if (MigrateModsOnVersionChange && !isVanilla && Directory.Exists(modsDir) &&
-                Directory.EnumerateFiles(modsDir, "*.jar").Any())
+            var result = await migrationService.ApplyAsync(
+                request,
+                beginSuppressWatcher: () => ModList.BeginSuppressWatcher(),
+                endSuppressWatcher: () => ModList.EndSuppressWatcher(),
+                cancellationToken: cancellationToken);
+
+            IsChangeVersionDialogOpen = false;
+
+            if (result.CreatedAsNew)
             {
-                ModList.BeginSuppressWatcher();
-                try
-                {
-                    var updateService = ContentUpdateServiceOverride ?? _contentUpdateService;
-                    var candidates = await updateService.CheckUpdatesAsync(Instance, "mod", null, cancellationToken);
-                    if (candidates.Count > 0)
-                    {
-                        var results = await updateService.ApplyUpdatesAsync(Instance, "mod", candidates, null, cancellationToken);
-                        migratedCount = results.Count(r => r.Success);
-                    }
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    LauncherLog.Warn($"[VersionChange] Mod migration skipped due to error: {ex.Message}");
-                }
-                finally
-                {
-                    ModList.EndSuppressWatcher();
-                }
-            }
-
-            // 3. Re-audit mods AFTER migration so only remaining incompatible mods are disabled (never deleted).
-            if (DisableIncompatibleModsOnVersionChange)
-            {
-                var (_, incompatiblePaths) = await Task.Run(
-                    () => EvaluateModCompatibility(modsDir, newVersion, newLoader, cancellationToken),
-                    cancellationToken);
-
-                if (incompatiblePaths.Count > 0)
-                {
-                    ModList.BeginSuppressWatcher();
-                    try
-                    {
-                        foreach (var jarPath in incompatiblePaths)
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-                            if (!File.Exists(jarPath))
-                                continue;
-
-                            var disabledPath = jarPath + ".disabled";
-                            if (File.Exists(disabledPath))
-                                continue;
-
-                            try
-                            {
-                                File.Move(jarPath, disabledPath);
-                                disabledCount++;
-                            }
-                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                            {
-                                LauncherLog.Warn($"[VersionChange] Could not disable '{jarPath}': {ex.Message}");
-                            }
-                        }
-                    }
-                    finally
-                    {
-                        ModList.EndSuppressWatcher();
-                    }
-                }
+                LastCreatedVersionChangeInstance = result.TargetInstance;
+                _instanceService.SetSelectedInstance(result.TargetInstance.Id);
+                _host.NavigateToEditInstance(result.TargetInstance, "Overview");
+                _host.ShowToast(FormatCreatedNewToast(result), "success");
+                LauncherLog.Info($"[VersionChange] Cloned '{Instance.Name}' -> '{result.TargetInstance.Name}' ({result.TargetInstance.DisplayVersion}), migratedMods={result.MigratedModsCount}, disabledMods={result.DisabledModsCount}");
+                return;
             }
 
             OnPropertyChanged(nameof(HasModsSupport));
@@ -637,22 +550,12 @@ public partial class EditInstanceViewModel
             ResourcePackList.ClearPendingUpdates();
             ShaderList.ClearPendingUpdates();
 
-            if (migratedCount > 0 || disabledCount > 0)
+            if (result.MigratedModsCount > 0 || result.DisabledModsCount > 0)
                 await ModList.RefreshAsync();
 
-            IsChangeVersionDialogOpen = false;
             OnPropertyChanged(nameof(HasVersionChangeDiff));
-
-            var toastMsg = (migratedCount, disabledCount) switch
-            {
-                ( > 0, > 0) => string.Format(L10n.T("vc_applied_toast_migrated_disabled"), Instance.DisplayVersion, migratedCount, disabledCount),
-                ( > 0, 0) => string.Format(L10n.T("vc_applied_toast_migrated"), Instance.DisplayVersion, migratedCount),
-                (0, > 0) => string.Format(L10n.T("vc_applied_toast_disabled"), Instance.DisplayVersion, disabledCount),
-                _ => string.Format(L10n.T("vc_applied_toast"), Instance.DisplayVersion)
-            };
-            _host.ShowToast(toastMsg, "success");
-
-            LauncherLog.Info($"[VersionChange] Profile '{Instance.Name}' updated to {Instance.Version} ({Instance.LoaderType} {Instance.LoaderVersion}), migratedMods={migratedCount}, disabledMods={disabledCount}");
+            _host.ShowToast(FormatInPlaceToast(result), "success");
+            LauncherLog.Info($"[VersionChange] Profile '{Instance.Name}' updated to {Instance.DisplayVersion}, migratedMods={result.MigratedModsCount}, disabledMods={result.DisabledModsCount}");
         }
         catch (OperationCanceledException)
         {
@@ -669,6 +572,22 @@ public partial class EditInstanceViewModel
             ApplyVersionChangeCommand.NotifyCanExecuteChanged();
         }
     }
+
+    private static string FormatInPlaceToast(InstanceVersionChangeResult r) => (r.MigratedModsCount, r.DisabledModsCount) switch
+    {
+        ( > 0, > 0) => string.Format(L10n.T("vc_applied_toast_migrated_disabled"), r.TargetInstance.DisplayVersion, r.MigratedModsCount, r.DisabledModsCount),
+        ( > 0, 0) => string.Format(L10n.T("vc_applied_toast_migrated"), r.TargetInstance.DisplayVersion, r.MigratedModsCount),
+        (0, > 0) => string.Format(L10n.T("vc_applied_toast_disabled"), r.TargetInstance.DisplayVersion, r.DisabledModsCount),
+        _ => string.Format(L10n.T("vc_applied_toast"), r.TargetInstance.DisplayVersion)
+    };
+
+    private static string FormatCreatedNewToast(InstanceVersionChangeResult r) => (r.MigratedModsCount, r.DisabledModsCount) switch
+    {
+        ( > 0, > 0) => string.Format(L10n.T("vc_created_new_toast_migrated_disabled"), r.TargetInstance.Name, r.MigratedModsCount, r.DisabledModsCount),
+        ( > 0, 0) => string.Format(L10n.T("vc_created_new_toast_migrated"), r.TargetInstance.Name, r.MigratedModsCount),
+        (0, > 0) => string.Format(L10n.T("vc_created_new_toast_disabled"), r.TargetInstance.Name, r.DisabledModsCount),
+        _ => string.Format(L10n.T("vc_created_new_toast"), r.TargetInstance.Name)
+    };
 
     private void RebuildFilteredChangeVersions(string? preferredVersion = null)
     {
@@ -693,7 +612,6 @@ public partial class EditInstanceViewModel
             foreach (var v in filtered)
                 FilteredChangeVersions.Add(v);
 
-            // Flush BindingExpression cache so Avalonia ListBox always re-selects the matching version.
             SelectedChangeMcVersion = string.Empty;
             if (!string.IsNullOrWhiteSpace(match))
                 SelectedChangeMcVersion = match;
@@ -745,8 +663,5 @@ public partial class EditInstanceViewModel
         catch (ObjectDisposedException) { }
     }
 
-    private void DisposeVersionChange()
-    {
-        CancelVersionChangeCts();
-    }
+    private void DisposeVersionChange() => CancelVersionChangeCts();
 }

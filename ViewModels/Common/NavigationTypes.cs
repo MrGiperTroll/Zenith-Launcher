@@ -14,7 +14,6 @@ public enum LauncherNavPage
     ServerManager,
     Accounts,
     CreateProfile,
-    CreateServer,
     PluginPage,
 }
 
@@ -49,6 +48,5 @@ public class HistoryEntry
     public EditInstanceViewModel? EditInstanceVm { get; set; }
     public ServerManagerViewModel? ServerManagerVm { get; set; }
     public CreateProfileViewModel? CreateProfileVm { get; set; }
-    public CreateServerViewModel? CreateServerVm { get; set; }
     public string? PluginPageId { get; set; }
 }

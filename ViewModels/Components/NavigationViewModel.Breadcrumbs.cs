@@ -138,64 +138,6 @@ public partial class NavigationViewModel
                 });
                 break;
 
-            case LauncherNavPage.CreateServer:
-                Breadcrumbs.Add(new BreadcrumbItem
-                {
-                    Title = L10n.T("nav_create_server"),
-                    IsLast = false,
-                    OnClick = () =>
-                    {
-                        if (CreateServerVm != null && CreateServerVm.ExistingServers.Count > 0)
-                        {
-                            CreateServerVm.IsDashboardMode = true;
-                            CreateServerVm.IsCreatingNewServer = false;
-                        }
-                        RebuildBreadcrumbs(entry);
-                    }
-                });
-
-                if (CreateServerVm != null && CreateServerVm.IsDashboardMode && !CreateServerVm.IsCreatingNewServer && !string.IsNullOrWhiteSpace(CreateServerVm.SelectedServerName))
-                {
-                    Breadcrumbs.Add(new BreadcrumbItem
-                    {
-                        Title = CreateServerVm.SelectedServerName,
-                        IsLast = false,
-                        OnClick = () =>
-                        {
-                            CreateServerVm.SelectedTab = 0;
-                            RebuildBreadcrumbs(entry);
-                        }
-                    });
-
-                    string tabTitle = CreateServerVm.SelectedTab switch
-                    {
-                        0 => L10n.T("cs_tab_overview"),
-                        1 => L10n.T("cs_tab_properties"),
-                        2 => CreateServerVm.PluginsTabTitle,
-                        3 => L10n.T("cs_tab_settings"),
-                        4 => L10n.T("cs_tab_players"),
-                        5 => L10n.T("cs_tab_files"),
-                        6 => L10n.T("cs_tab_console"),
-                        7 => L10n.T("cs_tab_world"),
-                        _ => L10n.T("nav_create_server")
-                    };
-
-                    Breadcrumbs.Add(new BreadcrumbItem
-                    {
-                        Title = tabTitle,
-                        IsLast = true
-                    });
-                }
-                else
-                {
-                    Breadcrumbs.Add(new BreadcrumbItem
-                    {
-                        Title = L10n.T("cs_title"),
-                        IsLast = true
-                    });
-                }
-                break;
-
             case LauncherNavPage.ServerManager:
                 if (entry.Instance != null)
                 {

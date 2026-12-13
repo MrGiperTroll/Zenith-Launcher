@@ -845,7 +845,7 @@ public enum LauncherScreenId
     [Obsolete("Unified into LauncherScreenId.Modpacks")]
     ContentBrowser, // Routed to ModpacksPane (LauncherScreenId.Modpacks) for backwards compatibility
     Settings, ServerManager, Accounts,
-    CreateProfile, CreateServer, PluginPage
+    CreateProfile, PluginPage = 12
 }
 
 public sealed class ScreenPatchContext

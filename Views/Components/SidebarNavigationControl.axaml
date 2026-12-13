@@ -33,16 +33,6 @@
                                     </Grid>
                                 </Button>
 
-                                <Button Classes="discordNavBtn" Command="{Binding NavigateToCreateServerCommand}" ToolTip.Tip="{l10n:Tr Key=nav_create_server}" IsVisible="{Binding HasExistingServers}"
-                                        controls:SnowCollider.IsEnabled="True" controls:SnowCollider.OnlyWhenActive="True" controls:SnowCollider.SurfaceId="sidebar_create_server">
-                                    <Grid ColumnDefinitions="30,*" VerticalAlignment="Center">
-                                        <PathIcon Grid.Column="0" Data="M20 13H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1v-6c0-.55-.45-1-1-1zM7 19c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zM20 3H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1V4c0-.55-.45-1-1-1zM7 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z" Width="18" Height="18" HorizontalAlignment="Left" VerticalAlignment="Center"/>
-                                        <TextBlock Grid.Column="1" Text="{l10n:Tr Key=nav_create_server}" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                    </Grid>
-                                </Button>
-
-
-
                                 <Border Height="1" Background="{DynamicResource BorderDarkBrush}" Margin="2,8,2,8"/>
 
                                 <Button Classes="discordNavBtn" Command="{Binding OpenRootDirectoryCommand}" ToolTip.Tip="{l10n:Tr Key=nav_dir}">

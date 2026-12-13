@@ -271,7 +271,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         L10n.LanguageChanged += () =>
         {
             Navigation.RebuildActiveBreadcrumbs();
-            CreateServerVm?.UpdatePluginsTabTitle();
             foreach (var p in PluginsManager.Plugins)
                 p.RefreshSettingsUiState();
         };

@@ -68,7 +68,6 @@ public partial class MainWindow : Window
         ServerManagerPane,
         AccountsPane,
         CreateProfilePane,
-        CreateServerPane,
         PluginPagePane
     ];
 
@@ -177,8 +176,7 @@ public partial class MainWindow : Window
         if (e.PropertyName is nameof(MainWindowViewModel.CurrentPage)
             or nameof(MainWindowViewModel.CurrentEditInstanceVm)
             or nameof(MainWindowViewModel.CurrentServerManagerVm)
-            or nameof(MainWindowViewModel.CreateProfileVm)
-            or nameof(MainWindowViewModel.CreateServerVm))
+            or nameof(MainWindowViewModel.CreateProfileVm))
         {
             SyncSecondaryPanes(vm);
         }
@@ -195,7 +193,6 @@ public partial class MainWindow : Window
         SyncPane<ServerManagerView>(ServerManagerPane, LauncherScreenId.ServerManager, page == LauncherNavPage.ServerManager, vm.CurrentServerManagerVm, hasExplicitDc: true, patches);
         SyncPane<AccountsView>(AccountsPane, LauncherScreenId.Accounts, page == LauncherNavPage.Accounts, vm.AccountsVm, hasExplicitDc: true, patches);
         SyncPane<CreateProfileView>(CreateProfilePane, LauncherScreenId.CreateProfile, page == LauncherNavPage.CreateProfile, vm.CreateProfileVm, hasExplicitDc: true, patches);
-        SyncPane<CreateServerView>(CreateServerPane, LauncherScreenId.CreateServer, page == LauncherNavPage.CreateServer, vm.CreateServerVm, hasExplicitDc: true, patches);
 
         object? activeSubVm = GetPageSubVm(vm, page);
         if (_isPageMotionReady && _lastAnimatedPage == page && !ReferenceEquals(_lastPageVmInstance, activeSubVm))
@@ -236,7 +233,6 @@ public partial class MainWindow : Window
         LauncherNavPage.EditInstance => vm.CurrentEditInstanceVm,
         LauncherNavPage.ServerManager => vm.CurrentServerManagerVm,
         LauncherNavPage.CreateProfile => vm.CreateProfileVm,
-        LauncherNavPage.CreateServer => vm.CreateServerVm,
         _ => null
     };
 
@@ -249,7 +245,6 @@ public partial class MainWindow : Window
         LauncherNavPage.ServerManager => ServerManagerPane,
         LauncherNavPage.Accounts => AccountsPane,
         LauncherNavPage.CreateProfile => CreateProfilePane,
-        LauncherNavPage.CreateServer => CreateServerPane,
         LauncherNavPage.PluginPage => PluginPagePane,
         _ => null
     };

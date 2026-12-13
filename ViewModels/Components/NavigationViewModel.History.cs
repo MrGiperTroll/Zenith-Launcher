@@ -135,8 +135,6 @@ public partial class NavigationViewModel
     {
         try { (entry.EditInstanceVm as IDisposable)?.Dispose(); } catch { }
         entry.EditInstanceVm = null;
-        try { (entry.CreateServerVm as IDisposable)?.Dispose(); } catch { }
-        entry.CreateServerVm = null;
         try { (entry.CreateProfileVm as IDisposable)?.Dispose(); } catch { }
         entry.CreateProfileVm = null;
         try { (entry.ServerManagerVm as IDisposable)?.Dispose(); } catch { }
@@ -206,14 +204,14 @@ public partial class NavigationViewModel
         bool fromInstanceCatalog = from == LauncherNavPage.Modpacks && fromEntry?.Instance != null;
 
         if (toInstanceCatalog
-            || to is LauncherNavPage.EditInstance or LauncherNavPage.CreateProfile or LauncherNavPage.CreateServer
+            || to is LauncherNavPage.EditInstance or LauncherNavPage.CreateProfile
                 or LauncherNavPage.ServerManager)
         {
             LastNavigationKind = NavTransitionKind.DrillIn;
             LastNavigationOrderDelta = 1;
         }
         else if (fromInstanceCatalog
-            || from is LauncherNavPage.EditInstance or LauncherNavPage.CreateProfile or LauncherNavPage.CreateServer
+            || from is LauncherNavPage.EditInstance or LauncherNavPage.CreateProfile
                 or LauncherNavPage.ServerManager)
         {
             LastNavigationKind = NavTransitionKind.DrillOut;
@@ -242,7 +240,6 @@ public partial class NavigationViewModel
         IDisposable? leavingServerVm = null;
         ModpacksBrowserViewModel? leavingModpacks = null;
         IDisposable? leavingEditVm = null;
-        IDisposable? leavingCreateServerVm = null;
         IDisposable? leavingCreateProfileVm = null;
 
         if (prevPage != entry.Page)
@@ -268,11 +265,6 @@ public partial class NavigationViewModel
             else if (prevPage == LauncherNavPage.EditInstance)
             {
                 leavingEditVm = CurrentEditInstanceVm;
-            }
-            else if (prevPage == LauncherNavPage.CreateServer)
-            {
-                leavingCreateServerVm = CreateServerVm;
-                CreateServerVm = null;
             }
             else if (prevPage == LauncherNavPage.CreateProfile)
             {
@@ -395,7 +387,6 @@ public partial class NavigationViewModel
         CurrentEditInstanceVm = entry.EditInstanceVm;
         CurrentServerManagerVm = entry.ServerManagerVm;
         CreateProfileVm = entry.CreateProfileVm;
-        CreateServerVm = entry.CreateServerVm;
 
         OnPropertyChanged(nameof(IsProfilesView));
         OnPropertyChanged(nameof(IsModpacksView));
@@ -404,7 +395,6 @@ public partial class NavigationViewModel
         OnPropertyChanged(nameof(IsServerManagerView));
         OnPropertyChanged(nameof(IsAccountsView));
         OnPropertyChanged(nameof(IsCreateProfileView));
-        OnPropertyChanged(nameof(IsCreateServerView));
         OnPropertyChanged(nameof(IsPluginPageView));
         OnPropertyChanged(nameof(IsLaunchBarVisible));
 
@@ -434,9 +424,6 @@ public partial class NavigationViewModel
             case LauncherNavPage.CreateProfile:
                 DiscordPresenceService.SetEditingInstance("Creating Profile");
                 break;
-            case LauncherNavPage.CreateServer:
-                DiscordPresenceService.SetEditingInstance("Creating Server");
-                break;
             case LauncherNavPage.ServerManager:
                 if (entry.EditInstanceVm != null)
                     DiscordPresenceService.SetEditingInstance(entry.EditInstanceVm.Instance.Name);
@@ -444,7 +431,7 @@ public partial class NavigationViewModel
         }
 
         if (leavingServerVm != null || leavingModpacks != null ||
-            leavingEditVm != null || leavingCreateServerVm != null || leavingCreateProfileVm != null)
+            leavingEditVm != null || leavingCreateProfileVm != null)
         {
             Dispatcher.UIThread.Post(() =>
             {
@@ -455,7 +442,6 @@ public partial class NavigationViewModel
                     catch (Exception ex) { LauncherLog.Error($"Failed to dispose ModpacksBrowser: {ex.Message}"); }
                 }
                 try { leavingEditVm?.Dispose(); } catch { }
-                try { leavingCreateServerVm?.Dispose(); } catch { }
                 try { leavingCreateProfileVm?.Dispose(); } catch { }
                 try { Converters.BytesToBitmapConverter.ClearCache(); } catch { }
                 try { Converters.IconPathToBitmapConverter.ClearCache(); } catch { }

@@ -169,7 +169,6 @@
 
                     <Panel x:Name="CreateProfilePane" Classes="viewPane" IsVisible="{Binding IsCreateProfileView}" Margin="24,16,16,0"/>
 
-                    <Panel x:Name="CreateServerPane" Classes="viewPane" IsVisible="{Binding IsCreateServerView}" Margin="24,16,16,0"/>
 
                     <Panel x:Name="PluginPagePane" Classes="viewPane" IsVisible="{Binding IsPluginPageView}" Margin="0" UseLayoutRounding="True">
                         <ScrollViewer x:Name="PluginPageScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="24,16,16,16">

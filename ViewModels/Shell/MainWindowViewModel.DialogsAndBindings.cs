@@ -140,7 +140,6 @@ public partial class MainWindowViewModel
     public bool IsServerManagerView => Navigation.IsServerManagerView;
     public bool IsAccountsView => Navigation.IsAccountsView;
     public bool IsCreateProfileView => Navigation.IsCreateProfileView;
-    public bool IsCreateServerView => Navigation.IsCreateServerView;
     public bool IsPluginPageView => Navigation.IsPluginPageView;
     public bool IsLaunchBarVisible => Navigation.IsLaunchBarVisible;
     public bool IsSidebarExpanded
@@ -155,15 +154,12 @@ public partial class MainWindowViewModel
     public EditInstanceViewModel? CurrentEditInstanceVm { get => Navigation.CurrentEditInstanceVm; set => Navigation.CurrentEditInstanceVm = value; }
     public ServerManagerViewModel? CurrentServerManagerVm { get => Navigation.CurrentServerManagerVm; set => Navigation.CurrentServerManagerVm = value; }
     public CreateProfileViewModel? CreateProfileVm { get => Navigation.CreateProfileVm; set => Navigation.CreateProfileVm = value; }
-    public CreateServerViewModel? CreateServerVm { get => Navigation.CreateServerVm; set => Navigation.CreateServerVm = value; }
     public string CurrentSettingsTab { get => Navigation.CurrentSettingsTab; set => Navigation.CurrentSettingsTab = value; }
     public bool IsSettingsTabGame => Navigation.IsSettingsTabGame;
     public bool IsSettingsTabGeneral => Navigation.IsSettingsTabGeneral;
     public bool IsSettingsTabAppearance => Navigation.IsSettingsTabAppearance;
     public bool IsSettingsTabTheme => Navigation.IsSettingsTabTheme;
     public bool IsSettingsTabLauncher => Navigation.IsSettingsTabLauncher;
-    public bool IsServerUnderDevDialogOpen { get => Navigation.IsServerUnderDevDialogOpen; set => Navigation.IsServerUnderDevDialogOpen = value; }
-    public bool HasExistingServers => Navigation.HasExistingServers;
     public IRelayCommand GoBackCommand => Navigation.GoBackCommand;
     public IRelayCommand GoForwardCommand => Navigation.GoForwardCommand;
     public IRelayCommand ToggleSidebarCommand => Navigation.ToggleSidebarCommand;
@@ -171,8 +167,6 @@ public partial class MainWindowViewModel
     public IRelayCommand ShowModpacksCommand => Navigation.ShowModpacksCommand;
     public IRelayCommand SwitchSettingsTabCommand => Navigation.SwitchSettingsTabCommand;
     public void SwitchSettingsTab(string tab) => Navigation.SwitchSettingsTab(tab);
-    public IRelayCommand NavigateToCreateServerCommand => Navigation.NavigateToCreateServerCommand;
-    public IRelayCommand OpenServersDirectoryCommand => Navigation.OpenServersDirectoryCommand;
     public IRelayCommand NavigateToBreadcrumbCommand => Navigation.NavigateToBreadcrumbCommand;
     public void NavigateToProfiles() => Navigation.NavigateToProfiles();
     public void NavigateToModpacks() => Navigation.NavigateToModpacks();
@@ -181,7 +175,6 @@ public partial class MainWindowViewModel
     public void NavigateToSettings() => Navigation.NavigateToSettings();
     public void NavigateToAccounts() => Navigation.NavigateToAccounts();
     public void NavigateToCreateProfile() => Navigation.NavigateToCreateProfile();
-    public void NavigateToCreateServer() => Navigation.NavigateToCreateServer();
     public void NavigateToEditInstance(InstanceModel i, string? tab = "Overview") => Navigation.NavigateToEditInstance(i, tab);
     public void NavigateToServerManager(ServerManagerViewModel vm, InstanceModel? instance, EditInstanceViewModel? editVm) => Navigation.NavigateToServerManager(vm, instance, editVm);
     public void UpdateActiveInstanceTab(string n, string t) => Navigation.UpdateActiveInstanceTab(n, t);
@@ -205,7 +198,6 @@ public partial class MainWindowViewModel
                 OnPropertyChanged(nameof(IsServerManagerView));
                 OnPropertyChanged(nameof(IsAccountsView));
                 OnPropertyChanged(nameof(IsCreateProfileView));
-                OnPropertyChanged(nameof(IsCreateServerView));
                 OnPropertyChanged(nameof(IsPluginPageView));
                 OnPropertyChanged(nameof(IsLaunchBarVisible));
                 SyncActivePluginSidebarPage();
@@ -232,8 +224,6 @@ public partial class MainWindowViewModel
                 OnPropertyChanged(nameof(CurrentServerManagerVm));
             else if (e.PropertyName == nameof(Navigation.CreateProfileVm))
                 OnPropertyChanged(nameof(CreateProfileVm));
-            else if (e.PropertyName == nameof(Navigation.CreateServerVm))
-                OnPropertyChanged(nameof(CreateServerVm));
             else if (e.PropertyName == nameof(Navigation.CurrentSettingsTab))
             {
                 OnPropertyChanged(nameof(CurrentSettingsTab));
@@ -615,7 +605,6 @@ public partial class MainWindowViewModel
         if (IsPluginDetailsModalOpen)
             ClosePluginDetails();
         IsCloneDialogOpen = false;
-        IsServerUnderDevDialogOpen = false;
         InstancesManager.IsGroupDialogOpen = false;
         PendingDeleteInstance = null;
         FilterVersions();

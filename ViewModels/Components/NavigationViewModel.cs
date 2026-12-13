@@ -77,34 +77,6 @@ public partial class NavigationViewModel : ViewModelBase
     [ObservableProperty]
     private CreateProfileViewModel? _createProfileVm;
 
-    [ObservableProperty]
-    private CreateServerViewModel? _createServerVm;
-
-    partial void OnCreateServerVmChanged(CreateServerViewModel? oldValue, CreateServerViewModel? newValue)
-    {
-        if (oldValue != null)
-        {
-            oldValue.StateChanged -= OnCreateServerStateChanged;
-        }
-        if (newValue != null)
-        {
-            newValue.StateChanged += OnCreateServerStateChanged;
-        }
-    }
-
-    private void OnCreateServerStateChanged()
-    {
-        if (CurrentPage == LauncherNavPage.CreateServer)
-        {
-            if (_historyIndex >= 0 && _historyIndex < _navHistory.Count)
-            {
-                var cur = _navHistory[_historyIndex];
-                if (cur.Page == LauncherNavPage.CreateServer)
-                    RebuildBreadcrumbs(cur);
-            }
-        }
-    }
-
     public bool IsProfilesView => CurrentPage == LauncherNavPage.Profiles;
     public bool IsModpacksView => CurrentPage == LauncherNavPage.Modpacks;
     public bool IsEditInstanceView => CurrentPage == LauncherNavPage.EditInstance;
@@ -112,7 +84,6 @@ public partial class NavigationViewModel : ViewModelBase
     public bool IsServerManagerView => CurrentPage == LauncherNavPage.ServerManager;
     public bool IsAccountsView => CurrentPage == LauncherNavPage.Accounts;
     public bool IsCreateProfileView => CurrentPage == LauncherNavPage.CreateProfile;
-    public bool IsCreateServerView => CurrentPage == LauncherNavPage.CreateServer;
     public bool IsPluginPageView => CurrentPage == LauncherNavPage.PluginPage;
 
     [ObservableProperty]
@@ -150,25 +121,6 @@ public partial class NavigationViewModel : ViewModelBase
 
     [ObservableProperty]
     private bool _canGoForward;
-
-    [ObservableProperty]
-    private bool _isServerUnderDevDialogOpen;
-
-    public bool HasExistingServers
-    {
-        get
-        {
-            try
-            {
-                var dir = ServerCreatorService.DefaultServersDirectory;
-                return Directory.Exists(dir) && Directory.GetDirectories(dir).Length > 0;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-    }
 
     public NavigationViewModel(
         Func<MainWindowViewModel> getHost,
@@ -298,25 +250,6 @@ public partial class NavigationViewModel : ViewModelBase
             Title = L10n.T("cp_title"),
             CreateProfileVm = vm
         });
-    }
-
-    [RelayCommand]
-    public void NavigateToCreateServer()
-    {
-        IsServerUnderDevDialogOpen = true;
-    }
-
-    [RelayCommand]
-    public void OpenServersDirectory()
-    {
-        try
-        {
-            FolderOpener.EnsureAndOpen(ServerCreatorService.DefaultServersDirectory);
-        }
-        catch (Exception ex)
-        {
-            LauncherLog.Error("Failed to open servers directory", ex);
-        }
     }
 
     public void NavigateToServerManager(ServerManagerViewModel vm, InstanceModel? instance, EditInstanceViewModel? editVm)

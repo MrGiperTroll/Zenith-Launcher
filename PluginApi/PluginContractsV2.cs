@@ -118,8 +118,7 @@ public enum LauncherScreenId
     ServerManager,
     Accounts,
     CreateProfile,
-    CreateServer,
-    PluginPage
+    PluginPage = 12 // 11 reserved for the retired local server screen.
 }
 
 public sealed class ScreenPatchContext

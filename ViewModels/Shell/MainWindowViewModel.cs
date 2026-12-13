@@ -30,6 +30,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     private readonly bool _ownsInstanceService;
     private readonly ILaunchService _launchService;
     private readonly ModLoaderService _modLoaderService;
+    internal ModLoaderService ModLoaderService => _modLoaderService;
     private long _lastDiskSyncTicks;
     private volatile bool _isDisposed;
 

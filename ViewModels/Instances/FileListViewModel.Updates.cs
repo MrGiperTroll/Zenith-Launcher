@@ -314,6 +314,17 @@ public partial class FileListViewModel
         }
     }
 
+    internal void ClearPendingUpdates()
+    {
+        _pendingUpdatesByPath.Clear();
+        foreach (var entry in _all)
+        {
+            if (entry.AvailableUpdate != null)
+                entry.AvailableUpdate = null;
+        }
+        AvailableUpdatesCount = 0;
+    }
+
     private void ReapplyPendingUpdates()
     {
         var activeKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

@@ -154,6 +154,8 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(IsRunning));
             OnPropertyChanged(nameof(CanLaunch));
             OnPropertyChanged(nameof(CanEdit));
+            OnPropertyChanged(nameof(CanOpenChangeVersionDialog));
+            ApplyVersionChangeCommand.NotifyCanExecuteChanged();
         }
     }
 
@@ -172,6 +174,7 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
             _host.PluginsManager.UiSlotsChanged -= OnPluginUiSlotsChanged;
 
         DisposeContentWatchers();
+        DisposeVersionChange();
         try { ModList?.Dispose(); } catch (Exception ex) { LauncherLog.Warn($"ModList dispose warning: {ex.Message}"); }
         try { ResourcePackList?.Dispose(); } catch (Exception ex) { LauncherLog.Warn($"ResourcePackList dispose warning: {ex.Message}"); }
         try { ShaderList?.Dispose(); } catch (Exception ex) { LauncherLog.Warn($"ShaderList dispose warning: {ex.Message}"); }

@@ -116,13 +116,13 @@ public partial class FileListViewModel
         }
     }
 
-    private void BeginSuppressWatcher()
+    internal void BeginSuppressWatcher()
     {
         Interlocked.Increment(ref _suppressWatcherCount);
         Interlocked.Exchange(ref _suppressWatcherUntilTicks, Environment.TickCount64 + SuppressTailMs);
     }
 
-    private void EndSuppressWatcher()
+    internal void EndSuppressWatcher()
     {
         Interlocked.Exchange(ref _suppressWatcherUntilTicks, Environment.TickCount64 + SuppressTailMs);
         var remaining = Interlocked.Decrement(ref _suppressWatcherCount);

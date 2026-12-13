@@ -65,6 +65,7 @@ public sealed class PluginProfileActionDescriptor
 
 public sealed class PluginInstanceInfo
 {
+    public string LaunchSessionId { get; init; } = string.Empty;
     public string Id { get; init; } = string.Empty;
     public string Name { get; init; } = string.Empty;
     public string Version { get; init; } = string.Empty;
@@ -130,6 +131,8 @@ public sealed class PluginHttpResponse
     public string Body { get; init; } = string.Empty;
     public string? Error { get; init; }
 }
+
+public sealed record PluginLogEntry(string LaunchSessionId, string InstanceId, DateTimeOffset Timestamp, string Stream, string Message);
 
 public sealed class PluginGameExitInfo
 {
@@ -345,6 +348,7 @@ public interface IZenithPlugin : IDisposable
     Task OnGameExitedAsync(PluginInstanceInfo instance, int exitCode) => Task.CompletedTask;
     Task OnGameExitedAsync(PluginGameExitInfo exitInfo) => OnGameExitedAsync(exitInfo.Instance, exitInfo.ExitCode);
     void OnLogReceived(string line) { }
+    void OnGameLog(PluginLogEntry entry) => OnLogReceived(entry.Message);
     Task OnInstanceCreatedAsync(PluginInstanceInfo instance) => Task.CompletedTask;
     Task OnInstanceDeletedAsync(string instanceId) => Task.CompletedTask;
     Task OnInstanceSelectedAsync(PluginInstanceInfo? instance) => Task.CompletedTask;

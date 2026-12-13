@@ -305,10 +305,11 @@ export function register(api) {
 
 | Хук | Сигнатура колбэка и детали |
 |---|---|
-| `onBeforeGameLaunch(cb)` | `cb(ctx)` (выполняется последовательно перед запуском). Поля `ctx`: <br>- `ctx.instance` (`InstanceObject`) <br>- `ctx.extraJvmArgs` (`string[]`) и `ctx.addJvmArg(arg)` <br>- `ctx.envVars` (`{ [key]: string }`) и `ctx.setEnv(key, value)` <br>- `ctx.gameArgs` (`string[]`) и `ctx.addGameArg(arg)` <br>- `ctx.cancel` (`boolean`), `ctx.cancelReason` (`string`) — установите `ctx.cancel = true; ctx.cancelReason = "...";`, чтобы отменить запуск. |
-| `onGameLaunched(cb)` | `cb(instance)` |
-| `onGameExited(cb)` | `cb(instance, exitCode, details)` <br>Объект `details`: <br>- `details.tailLogs`: `string[]` — до **120 последних строк** из лога инстанса (`logs\instance_<id>.log`, при наличии) <br>- `details.crashReportPath`: `string \| null` — полный путь к свежему файлу в `<instance.path>\crash-reports\`, появившемуся после старта сессии (включая отчёты `crash-*-fml.txt`, при которых экран ошибки загрузчика закрыли с кодом `0`) <br>- `details.latestLogPath`: `string \| null` — путь к `<instance.path>\logs\latest.log`, если файл существует (`api.fs.readText` открывает файлы с `FileShare.ReadWrite \| FileShare.Delete` для чтения логов на лету) <br>- `details.jvmErrorLogPath`: `string \| null` — путь к свежему `hs_err_pid*.log` в `<instance.path>` текущей сессии. |
-| `onLogReceived(cb)` | `cb(line)` — строка лога запущенной игры в реальном времени. |
+| `onBeforeGameLaunch(cb)` | `cb(ctx)` выполняется последовательно перед запуском. Если обработчик возвращает Promise, лаунчер ждёт его выполнения до 5 секунд, не удерживая блокировку JS. Изменения после `await` применяются до следующего обработчика; при отказе или таймауте ошибка регистрируется, изменения этого обработчика не применяются. Отмена запуска прерывает ожидание. Возвращайте Promise, а не запускайте работу без ожидания. Поля `ctx`: <br>- `ctx.instance` (`InstanceObject`) <br>- `ctx.extraJvmArgs` (`string[]`) и `ctx.addJvmArg(arg)` <br>- `ctx.envVars` (`{ [key]: string }`) и `ctx.setEnv(key, value)` <br>- `ctx.gameArgs` (`string[]`) и `ctx.addGameArg(arg)` <br>- `ctx.cancel` (`boolean`), `ctx.cancelReason` (`string`) — установите `ctx.cancel = true; ctx.cancelReason = "...";`, чтобы отменить запуск. |
+| `onGameLaunched(cb)` | `cb(instance)` — `instance.launchSessionId` уникален для процесса. |
+| `onGameExited(cb)` | `cb(instance, exitCode, details)` <br>Объект `details`: <br>- `details.tailLogs`: `string[]` — до **120 последних строк** текущего процесса (для старых источников — из лога профиля); `details.launchSessionId` совпадает с идентификатором запуска <br>- `details.crashReportPath`: `string \| null` — полный путь к свежему файлу в `<instance.path>\crash-reports\`, появившемуся после старта сессии (включая отчёты `crash-*-fml.txt`, при которых экран ошибки загрузчика закрыли с кодом `0`) <br>- `details.latestLogPath`: `string \| null` — путь к `<instance.path>\logs\latest.log`, если файл существует (`api.fs.readText` открывает файлы с `FileShare.ReadWrite \| FileShare.Delete` для чтения логов на лету) <br>- `details.jvmErrorLogPath`: `string \| null` — путь к свежему `hs_err_pid*.log` в `<instance.path>` текущей сессии. |
+| `onLogReceived(cb)` | `cb(line)` — строка лога, прежний контракт. |
+| `onGameLog(cb)` | `cb({launchSessionId, instanceId, timestamp, stream, message})`. `timestamp` — ISO 8601 UTC; `stream` — `stdout`, `stderr` или `launcher`. Для сообщений лаунчера и старых источников идентификаторы пусты. Не приписывайте их последнему профилю. |
 | `onInstanceCreated(cb)` | `cb(instance)` |
 | `onInstanceDeleted(cb)` | `cb(instanceId)` |
 | `onInstanceSelected(cb)` | `cb(instance \| null)` |
@@ -316,6 +317,8 @@ export function register(api) {
 | `onLanguageChanged(cb)` | `cb(languageCode)` (например `"ru"`, `"en"`) |
 | `onSettingChanged(cb)` | `cb(key, value)` — вызывается при изменении настройки пользователем или из `api.config.set`. |
 | `onSettingButton(key, cb)` | `cb()` — вызывается при нажатии кнопки настройки типа `"button"` с данным `key`. |
+
+Оба лог-хука вызываются в фоне, между событиями старта и выхода для соответствующего процесса. Очередь общая: при переполнении (2048 строк) отбрасывается самая старая ожидающая строка, но не события старта и выхода. Файловый лог ведётся отдельно. Для .NET переопределяйте `OnGameLog(PluginLogEntry)`; реализация по умолчанию вызывает `OnLogReceived(entry.Message)`.
 
 ### 3.13. UI-слоты (`api.ui` и `api.registerProfileAction`)
 Все слоты поддерживают удаление и динамическое обновление через возвращаемый `handle`:
@@ -527,6 +530,7 @@ public sealed class PluginProfileActionDescriptor
 
 public sealed class PluginInstanceInfo
 {
+    public string LaunchSessionId { get; init; } = string.Empty;
     public string Id { get; init; } = string.Empty;
     public string Name { get; init; } = string.Empty;
     public string Version { get; init; } = string.Empty;
@@ -592,6 +596,8 @@ public sealed class PluginHttpResponse
     public string Body { get; init; } = string.Empty;
     public string? Error { get; init; }
 }
+
+public sealed record PluginLogEntry(string LaunchSessionId, string InstanceId, DateTimeOffset Timestamp, string Stream, string Message);
 
 public sealed class PluginGameExitInfo
 {
@@ -934,6 +940,7 @@ public interface IZenithPlugin : IDisposable
     Task OnGameExitedAsync(PluginInstanceInfo instance, int exitCode) => Task.CompletedTask;
     Task OnGameExitedAsync(PluginGameExitInfo exitInfo) => OnGameExitedAsync(exitInfo.Instance, exitInfo.ExitCode);
     void OnLogReceived(string line) { }
+    void OnGameLog(PluginLogEntry entry) => OnLogReceived(entry.Message);
     Task OnInstanceCreatedAsync(PluginInstanceInfo instance) => Task.CompletedTask;
     Task OnInstanceDeletedAsync(string instanceId) => Task.CompletedTask;
     Task OnInstanceSelectedAsync(PluginInstanceInfo? instance) => Task.CompletedTask;

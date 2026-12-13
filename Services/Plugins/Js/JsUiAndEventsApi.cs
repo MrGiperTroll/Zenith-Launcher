@@ -38,6 +38,11 @@ internal static class JsUiAndEventsApi
             Subscribe(ctx.GameExitedHandlers, JsPluginInstance.ArgAt(args, 0));
             return JsValue.Undefined;
         });
+        var onGameLogFn = new ClrFunction(engine, "onGameLog", (_, args) =>
+        {
+            Subscribe(ctx.GameLogHandlers, JsPluginInstance.ArgAt(args, 0));
+            return JsValue.Undefined;
+        });
         var onLogReceivedFn = new ClrFunction(engine, "onLogReceived", (_, args) =>
         {
             Subscribe(ctx.LogReceivedHandlers, JsPluginInstance.ArgAt(args, 0));
@@ -86,6 +91,7 @@ internal static class JsUiAndEventsApi
         api.Set("onBeforeGameLaunch", onBeforeLaunchFn);
         api.Set("onGameLaunched", onGameLaunchedFn);
         api.Set("onGameExited", onGameExitedFn);
+        api.Set("onGameLog", onGameLogFn);
         api.Set("onLogReceived", onLogReceivedFn);
         api.Set("onInstanceCreated", onInstanceCreatedFn);
         api.Set("onInstanceDeleted", onInstanceDeletedFn);
@@ -99,6 +105,7 @@ internal static class JsUiAndEventsApi
         eventsObj.Set("onBeforeGameLaunch", onBeforeLaunchFn);
         eventsObj.Set("onGameLaunched", onGameLaunchedFn);
         eventsObj.Set("onGameExited", onGameExitedFn);
+        eventsObj.Set("onGameLog", onGameLogFn);
         eventsObj.Set("onLogReceived", onLogReceivedFn);
         eventsObj.Set("onInstanceCreated", onInstanceCreatedFn);
         eventsObj.Set("onInstanceDeleted", onInstanceDeletedFn);

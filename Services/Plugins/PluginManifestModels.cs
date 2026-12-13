@@ -90,8 +90,11 @@ public static class PluginPermissions
 
 public static class PluginInstanceMapper
 {
-    public static PluginInstanceInfo FromModel(InstanceModel model) => new()
+    public static PluginInstanceInfo FromModel(InstanceModel model) => FromModel(model, "");
+
+    internal static PluginInstanceInfo FromModel(InstanceModel model, string sessionId) => new()
     {
+        LaunchSessionId = sessionId,
         Id = model.Id ?? string.Empty,
         Name = model.Name ?? string.Empty,
         Version = model.Version ?? string.Empty,

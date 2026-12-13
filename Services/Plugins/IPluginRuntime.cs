@@ -44,6 +44,7 @@ public interface IPluginInstance : IDisposable
     Task InvokeGameExitedAsync(PluginInstanceInfo instance, int exitCode);
     Task InvokeGameExitedAsync(PluginGameExitInfo exitInfo) => InvokeGameExitedAsync(exitInfo.Instance, exitInfo.ExitCode);
     void InvokeLogReceived(string line);
+    void InvokeGameLog(PluginLogEntry entry) => InvokeLogReceived(entry.Message);
     Task InvokeInstanceCreatedAsync(PluginInstanceInfo instance);
     Task InvokeInstanceDeletedAsync(string instanceId);
     Task InvokeInstanceSelectedAsync(PluginInstanceInfo? instance) => Task.CompletedTask;

@@ -116,14 +116,18 @@ public partial class MainWindow : Window
         try { ParticleOverlay?.FlushSnowPersistence(); } catch { }
         if (_observedVm != null)
         {
-            _observedVm.PropertyChanged -= OnMainVmPropertyChanged;
-            _observedVm.VisualPatchService.PatchesChanged -= OnVisualPatchesChanged;
-            _observedVm.VisualPatchService.ClearMountedScreens();
-            _observedVm.RegisterMainWindowService(null);
-            if (_observedVm.LauncherSettingsVm != null)
-                _observedVm.LauncherSettingsVm.ClearSnowAccumulationRequested = null;
-            _observedVm.Dispose();
+            var closing = _observedVm;
             _observedVm = null;
+            try
+            {
+                closing.PropertyChanged -= OnMainVmPropertyChanged;
+                closing.VisualPatchService.PatchesChanged -= OnVisualPatchesChanged;
+                closing.VisualPatchService.ClearMountedScreens();
+                closing.RegisterMainWindowService(null);
+                if (closing.LauncherSettingsVm != null)
+                    closing.LauncherSettingsVm.ClearSnowAccumulationRequested = null;
+            }
+            finally { closing.Dispose(); }
         }
     }
 

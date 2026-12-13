@@ -181,37 +181,47 @@ public sealed partial class PluginManager
     private static bool IsSensitiveEnvVar(string key) =>
         SensitiveEnvVars.Any(s => string.Equals(s, key, StringComparison.OrdinalIgnoreCase));
 
-    public Task InvokeGameLaunchedAsync(InstanceModel instance)
+    public Task InvokeGameLaunchedAsync(InstanceModel instance) => InvokeGameLaunchedAsync(instance, "");
+
+    internal Task InvokeGameLaunchedAsync(InstanceModel instance, string sessionId)
     {
-        _launchTimestamps[instance.Id] = DateTime.UtcNow;
-        var info = PluginInstanceMapper.FromModel(instance);
-        return DispatchToActiveAsync(plugin => plugin.InvokeGameLaunchedAsync(info));
+        if (_isDisposed) return Task.CompletedTask;
+        _launchTimestamps[sessionId.Length == 0 ? instance.Id : sessionId] = DateTime.UtcNow;
+        var info = PluginInstanceMapper.FromModel(instance, sessionId);
+        return _delivery.Barrier(() => DispatchToActiveAsync(plugin => plugin.InvokeGameLaunchedAsync(info)));
     }
 
-    public Task InvokeGameExitedAsync(InstanceModel instance, int exitCode)
+    public Task InvokeGameExitedAsync(InstanceModel instance, int exitCode) => InvokeGameExitedAsync(instance, exitCode, "", null);
+
+    internal Task InvokeGameExitedAsync(InstanceModel instance, int exitCode, string sessionId, string[]? tail)
     {
-        var hadLaunchTimestamp = _launchTimestamps.TryRemove(instance.Id, out var sessionStartUtc);
+        var hadLaunchTimestamp = _launchTimestamps.TryRemove(sessionId.Length == 0 ? instance.Id : sessionId, out var sessionStartUtc);
         var effectiveStartUtc = hadLaunchTimestamp ? sessionStartUtc : DateTime.UtcNow.AddMinutes(-5);
         var scanSessionArtifacts = exitCode != 0 || hadLaunchTimestamp;
 
         if (SnapshotActiveInstances().Count == 0)
             return Task.CompletedTask;
 
-        var info = PluginInstanceMapper.FromModel(instance);
+        var info = PluginInstanceMapper.FromModel(instance, sessionId);
         var exitInfo = new PluginGameExitInfo
         {
             Instance = info,
             ExitCode = exitCode,
-            TailLogs = ReadInstanceTailLogs(instance.Id, 120),
+            TailLogs = tail ?? ReadInstanceTailLogs(instance.Id, 120),
             CrashReportPath = scanSessionArtifacts ? FindRecentCrashReportPath(instance.Path, effectiveStartUtc) : null,
             LatestLogPath = ResolveLatestLogPath(instance.Path),
             JvmErrorLogPath = scanSessionArtifacts ? FindRecentJvmErrorLogPath(instance.Path, effectiveStartUtc) : null
         };
 
-        return DispatchToActiveAsync(plugin => plugin.InvokeGameExitedAsync(exitInfo));
+        return _delivery.Barrier(() => DispatchToActiveAsync(plugin => plugin.InvokeGameExitedAsync(exitInfo)));
     }
 
-    public void InvokeLogReceived(string line)
+    public void InvokeLogReceived(string line) =>
+        InvokeGameLog(new PluginLogEntry("", "", DateTimeOffset.UtcNow, "launcher", line));
+
+    public void InvokeGameLog(PluginLogEntry entry) => _delivery.Post(entry);
+
+    private void DeliverLog(PluginLogEntry entry)
     {
         List<IPluginInstance> active;
         lock (_stateLock)
@@ -225,7 +235,7 @@ public sealed partial class PluginManager
         {
             try
             {
-                plugin.InvokeLogReceived(line);
+                plugin.InvokeGameLog(entry);
             }
             catch (Exception ex)
             {

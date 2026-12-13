@@ -301,24 +301,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             });
         }
 
-        _launchService.GameLaunched += (instance, accountType) =>
-        {
-            DiscordPresenceService.SetPlaying(instance.Name, instance.Version, accountType, DateTime.UtcNow);
-            _ = PluginsManager.InvokeGameLaunchedAsync(instance);
-        };
-
-        _launchService.GameExited += (instance, exitCode) =>
-        {
-            DiscordPresenceService.SetBrowsingProfiles();
-            _ = PluginsManager.InvokeGameExitedAsync(instance, exitCode);
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (!IsConsoleDialogOpen)
-                    Console.ClearLogs();
-            });
-        };
-
-        _launchService.LogReceived += line => PluginsManager.InvokeLogReceived(line);
+        WireGameEvents();
         _instanceService.InstancesChanged += OnInstanceServiceChanged;
         _instanceService.InstanceCreated += inst => _ = PluginsManager.InvokeInstanceCreatedAsync(inst);
         _instanceService.InstanceDeleted += id => _ = PluginsManager.InvokeInstanceDeletedAsync(id);
@@ -573,6 +556,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             return;
 
         _isDisposed = true;
+        UnwireGameEvents();
+        PluginsManager.Dispose();
         _instanceService.InstancesChanged -= OnInstanceServiceChanged;
         ModpacksBrowser?.Dispose();
         if (_ownsInstanceService && _instanceService is IDisposable disposable)

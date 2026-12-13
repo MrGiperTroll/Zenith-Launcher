@@ -25,6 +25,7 @@ internal sealed class JsPluginInstance : IPluginInstance
     internal readonly List<JsValue> GameLaunchedHandlers = new();
     internal readonly List<JsValue> GameExitedHandlers = new();
     internal readonly List<JsValue> LogReceivedHandlers = new();
+    internal readonly List<JsValue> GameLogHandlers = new();
     internal readonly List<JsValue> InstanceCreatedHandlers = new();
     internal readonly List<JsValue> InstanceDeletedHandlers = new();
     internal readonly List<JsValue> InstanceSelectedHandlers = new();
@@ -56,7 +57,7 @@ internal sealed class JsPluginInstance : IPluginInstance
     public PluginManifest Manifest { get; }
     public IReadOnlyList<PluginSettingSchema> SettingsSchema { get; }
     public IReadOnlyList<PluginProfileActionDefinition> ProfileActions => ProfileActionList;
-    public bool SubscribesToLogReceived => LogReceivedHandlers.Count > 0;
+    public bool SubscribesToLogReceived => LogReceivedHandlers.Count > 0 || GameLogHandlers.Count > 0;
 
     internal Engine Engine => _engine;
     internal object EngineLock => _engineLock;
@@ -124,27 +125,58 @@ internal sealed class JsPluginInstance : IPluginInstance
         return promise.Promise;
     }
 
+    // Subscribe under the engine lock, but never wait there: host timers and I/O need it to settle.
+    private Task? ObservePromise(JsValue result)
+    {
+        Task? awaitedPromise = null;
+        if (result is ObjectInstance obj && !IsNullOrUndef(obj.Get("then")))
+        {
+            var thenVal = obj.Get("then");
+            if (thenVal is Jint.Native.Function.Function)
+            {
+                var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var onResolve = new ClrFunction(_engine, "onFulfilled", (_, _) =>
+                {
+                    tcs.TrySetResult();
+                    return JsValue.Undefined;
+                });
+                var onReject = new ClrFunction(_engine, "onRejected", (_, errArgs) =>
+                {
+                    var msg = errArgs.Length > 0 && !IsNullOrUndef(errArgs[0])
+                        ? errArgs[0].ToString()
+                        : "JS Promise rejected.";
+                    tcs.TrySetException(new InvalidOperationException(msg));
+                    return JsValue.Undefined;
+                });
+                _engine.Invoke(thenVal, obj, new JsValue[] { onResolve, onReject });
+                awaitedPromise = tcs.Task;
+            }
+        }
+
+        _engine.Advanced.ProcessTasks();
+        return awaitedPromise;
+    }
+
     public Task<BeforeLaunchContext> InvokeBeforeGameLaunchAsync(BeforeLaunchContext context, CancellationToken ct = default)
     {
-        if (BeforeLaunchHandlers.Count == 0)
-            return Task.FromResult(context);
-
-        return Task.Run(() =>
+        if (BeforeLaunchHandlers.Count == 0) return Task.FromResult(context);
+        return Task.Run(async () =>
         {
-            ct.ThrowIfCancellationRequested();
-            lock (_engineLock)
+            JsValue[] handlers;
+            lock (_engineLock) handlers = BeforeLaunchHandlers.ToArray();
+            var info = context.Instance;
+            foreach (var cb in handlers)
             {
-                if (_disposed)
-                    return context;
-
-                var info = context.Instance;
-                foreach (var cb in BeforeLaunchHandlers)
+                ct.ThrowIfCancellationRequested();
+                try
                 {
-                    ct.ThrowIfCancellationRequested();
-                    try
+                    Task? pending;
+                    JsObject ctxObj;
+                    lock (_engineLock)
                     {
+                        if (_disposed) return context;
                         _engine.Constraints.Reset();
-                        var ctxObj = new JsObject(_engine);
+                        ctxObj = new JsObject(_engine);
                         var jvmArray = new JsArray(_engine, context.ExtraJvmArgs.Select(a => (JsValue)new JsString(a)).ToArray());
                         var envObj = new JsObject(_engine);
                         foreach (var kv in context.EnvVars)
@@ -183,8 +215,15 @@ internal sealed class JsPluginInstance : IPluginInstance
                             return JsValue.Undefined;
                         }));
 
-                        _engine.Call(cb, new JsValue[] { ctxObj });
-
+                        pending = ObservePromise(_engine.Call(cb, new JsValue[] { ctxObj }));
+                    }
+                    if (pending != null)
+                        await pending.WaitAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                    lock (_engineLock)
+                    {
+                        if (_disposed) return context;
+                        _engine.Constraints.Reset();
                         context.Cancel = TypeConverter.ToBoolean(ctxObj.Get("cancel"));
                         var reasonVal = ctxObj.Get("cancelReason");
                         if (!IsNullOrUndef(reasonVal))
@@ -236,16 +275,12 @@ internal sealed class JsPluginInstance : IPluginInstance
                             }
                         }
 
-                        if (context.Cancel)
-                            break;
-                    }
-                    catch (Exception ex)
-                    {
-                        _onRuntimeError(Manifest.Id, ex);
+                        if (context.Cancel) break;
                     }
                 }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex) { _onRuntimeError(Manifest.Id, ex); }
             }
-
             return context;
         }, ct);
     }
@@ -261,6 +296,7 @@ internal sealed class JsPluginInstance : IPluginInstance
         {
             var details = new JsObject(_engine);
             var tailArr = new JsArray(_engine, exitInfo.TailLogs.Select(l => (JsValue)new JsString(l ?? string.Empty)).ToArray());
+            details.Set("launchSessionId", exitInfo.Instance.LaunchSessionId);
             details.Set("tailLogs", tailArr);
             details.Set("crashReportPath", string.IsNullOrWhiteSpace(exitInfo.CrashReportPath)
                 ? JsValue.Null
@@ -280,25 +316,32 @@ internal sealed class JsPluginInstance : IPluginInstance
             };
         });
 
-    public void InvokeLogReceived(string line)
-    {
-        if (LogReceivedHandlers.Count == 0)
-            return;
+    public void InvokeLogReceived(string line) => InvokeGameLog(new("", "", DateTimeOffset.UtcNow, "launcher", line));
 
+    public void InvokeGameLog(PluginLogEntry entry)
+    {
         lock (_engineLock)
         {
             if (_disposed) return;
-            foreach (var cb in LogReceivedHandlers)
+            void Call(JsValue handler, JsValue argument)
             {
                 try
                 {
                     _engine.Constraints.Reset();
-                    _engine.Call(cb, new JsValue[] { new JsString(line) });
+                    _engine.Call(handler, new[] { argument });
                 }
-                catch (Exception ex)
-                {
-                    _onRuntimeError(Manifest.Id, ex);
-                }
+                catch (Exception ex) { _onRuntimeError(Manifest.Id, ex); }
+            }
+            foreach (var cb in LogReceivedHandlers.ToArray()) Call(cb, new JsString(entry.Message));
+            foreach (var cb in GameLogHandlers.ToArray())
+            {
+                var line = new JsObject(_engine);
+                line.Set("launchSessionId", entry.LaunchSessionId);
+                line.Set("instanceId", entry.InstanceId);
+                line.Set("timestamp", entry.Timestamp.ToString("O"));
+                line.Set("stream", entry.Stream);
+                line.Set("message", entry.Message);
+                Call(cb, line);
             }
         }
     }
@@ -386,31 +429,8 @@ internal sealed class JsPluginInstance : IPluginInstance
                 {
                     _engine.Constraints.Reset();
                     var result = _engine.Call(fn, args);
-                    if (result is ObjectInstance obj && !IsNullOrUndef(obj.Get("then")))
-                    {
-                        var thenVal = obj.Get("then");
-                        if (thenVal is Jint.Native.Function.Function)
-                        {
-                            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                            var onResolve = new ClrFunction(_engine, "onFulfilled", (_, _) =>
-                            {
-                                tcs.TrySetResult();
-                                return JsValue.Undefined;
-                            });
-                            var onReject = new ClrFunction(_engine, "onRejected", (_, errArgs) =>
-                            {
-                                var msg = errArgs.Length > 0 && !IsNullOrUndef(errArgs[0])
-                                    ? errArgs[0].ToString()
-                                    : "JS Promise rejected.";
-                                tcs.TrySetException(new InvalidOperationException(msg));
-                                return JsValue.Undefined;
-                            });
-                            _engine.Invoke(thenVal, obj, new JsValue[] { onResolve, onReject });
-                            awaitedPromise = tcs.Task;
-                        }
-                    }
+                    awaitedPromise = ObservePromise(result);
 
-                    _engine.Advanced.ProcessTasks();
                 }
                 catch (Exception ex)
                 {
@@ -455,6 +475,7 @@ internal sealed class JsPluginInstance : IPluginInstance
     {
         var obj = new JsObject(_engine);
         obj.Set("id", info.Id);
+        obj.Set("launchSessionId", info.LaunchSessionId);
         obj.Set("name", info.Name);
         obj.Set("version", info.Version);
         obj.Set("loaderType", info.LoaderType);
@@ -555,6 +576,7 @@ internal sealed class JsPluginInstance : IPluginInstance
             GameLaunchedHandlers.Clear();
             GameExitedHandlers.Clear();
             LogReceivedHandlers.Clear();
+            GameLogHandlers.Clear();
             InstanceCreatedHandlers.Clear();
             InstanceDeletedHandlers.Clear();
             InstanceSelectedHandlers.Clear();

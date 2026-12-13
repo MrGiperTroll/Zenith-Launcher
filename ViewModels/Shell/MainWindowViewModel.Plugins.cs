@@ -20,6 +20,54 @@ namespace ZenithLauncher.ViewModels;
 
 public partial class MainWindowViewModel
 {
+    private void WireGameEvents()
+    {
+        _launchService.GameLaunched += OnGameStarted;
+        _launchService.GameExited += OnGameStopped;
+        if (_launchService is IGameOutputSource source)
+        {
+            source.SessionStarted += OnSessionStarted;
+            source.GameLog += PluginsManager.InvokeGameLog;
+            source.SessionEnded += OnSessionEnded;
+        }
+        else _launchService.LogReceived += PluginsManager.InvokeLogReceived;
+    }
+
+    private void UnwireGameEvents()
+    {
+        _launchService.GameLaunched -= OnGameStarted;
+        _launchService.GameExited -= OnGameStopped;
+        if (_launchService is IGameOutputSource source)
+        {
+            source.SessionStarted -= OnSessionStarted;
+            source.GameLog -= PluginsManager.InvokeGameLog;
+            source.SessionEnded -= OnSessionEnded;
+        }
+        else _launchService.LogReceived -= PluginsManager.InvokeLogReceived;
+    }
+
+    private void OnSessionStarted(InstanceModel instance, string sessionId) =>
+        _ = PluginsManager.InvokeGameLaunchedAsync(instance, sessionId);
+
+    private void OnSessionEnded(InstanceModel instance, string sessionId, int code, string[] tail) =>
+        _ = PluginsManager.InvokeGameExitedAsync(instance, code, sessionId, tail);
+
+    private void OnGameStarted(InstanceModel instance, string accountType)
+    {
+        DiscordPresenceService.SetPlaying(instance.Name, instance.Version, accountType, DateTime.UtcNow);
+        if (_launchService is not IGameOutputSource) _ = PluginsManager.InvokeGameLaunchedAsync(instance);
+    }
+
+    private void OnGameStopped(InstanceModel instance, int code)
+    {
+        DiscordPresenceService.SetBrowsingProfiles();
+        if (_launchService is not IGameOutputSource) _ = PluginsManager.InvokeGameExitedAsync(instance, code);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_isDisposed && !IsConsoleDialogOpen) Console.ClearLogs();
+        });
+    }
+
     public PluginManager PluginsManager { get; } = new();
     public PluginModalCoordinator PluginModals { get; } = new();
     internal PluginServiceRegistry PluginServices { get; } = new();

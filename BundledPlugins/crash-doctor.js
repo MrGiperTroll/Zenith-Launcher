@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.2.3",
+  version: "2.3.0",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network"]
@@ -774,8 +774,6 @@ export function register(api) {
   const reportsByInstance = {};
   const activeSessions = {};
   const suppressRelaunchUntil = {};
-  let lastLaunchedInstanceId = null;
-  let preLaunchBuffer = [];
 
   const LIVE_CRASH_LOG_REGEX = /(?:\bnet\.minecraftforge\.fml\.ModLoadingException\b|\bnet\.neoforged\.fml\.ModLoadingException\b|ModLoadingException:|ModResolutionException:|Missing or unsupported mandatory dependencies:|Incompatible mods found!|Crash report saved to\b|Saved crash report to\b|MixinApplyError|UnsupportedClassVersionError|OutOfMemoryError|Cowardly refusing to send event\s+\S+\s+to a broken mod state|Minecraft has crashed!|Mod loading error has occurred|# A fatal error has been detected by the Java Runtime Environment)/i;
   const CRASH_REPORT_SAVED_REGEX = /(?:Crash report saved to|Saved crash report to)[:\s]+([^\r\n\]<>"]+?\.txt)(?=[\]\r\n<"]|$)/i;
@@ -2548,12 +2546,11 @@ export function register(api) {
     }
   }
 
-  function createSession(instance, autoCreatedFromLog) {
+  function createSession(instance) {
     return {
       instanceId: instance.id,
       instance: instance,
-      startedAt: Date.now(),
-      autoCreatedFromLog: Boolean(autoCreatedFromLog),
+      launchSessionId: instance.launchSessionId || "",
       lines: [],
       fatalDetected: false,
       modalShownLive: false,
@@ -2561,16 +2558,6 @@ export function register(api) {
       detectedCrashReportPath: null,
       liveTimerId: null
     };
-  }
-
-  function findRunningInstanceFallback() {
-    try {
-      const list = api.instances.list ? (api.instances.list() || []) : [];
-      for (let i = 0; i < list.length; i++) {
-        if (list[i] && list[i].isRunning) return list[i];
-      }
-    } catch (_) {}
-    return null;
   }
 
   function containsLiveCrashPattern(lines) {
@@ -2639,66 +2626,26 @@ export function register(api) {
     delete suppressRelaunchUntil[instance.id];
 
     const previous = activeSessions[instance.id];
-    if (previous && previous.autoCreatedFromLog && (Date.now() - previous.startedAt) < 5000) {
-      previous.instance = instance;
-      previous.autoCreatedFromLog = false;
-      lastLaunchedInstanceId = instance.id;
-      return;
-    }
-
     if (previous && previous.liveTimerId && api.timers && api.timers.clearTimeout) {
       try { api.timers.clearTimeout(previous.liveTimerId); } catch (_) {}
     }
 
-    const session = createSession(instance, false);
-    if (preLaunchBuffer.length > 0) {
-      session.lines = preLaunchBuffer.slice(-120);
-      preLaunchBuffer = [];
-    }
-    activeSessions[instance.id] = session;
-    lastLaunchedInstanceId = instance.id;
-
-    for (let i = 0; i < session.lines.length; i++) {
-      const m = CRASH_REPORT_SAVED_REGEX.exec(session.lines[i]);
-      if (m && m[1]) session.detectedCrashReportPath = String(m[1]).trim();
-      if (LIVE_CRASH_LOG_REGEX.test(session.lines[i])) session.fatalDetected = true;
-    }
-
-    if (session.fatalDetected && !session.suppressedByRelaunch) {
-      if (api.timers && api.timers.setTimeout) {
-        session.liveTimerId = api.timers.setTimeout(() => openLiveSessionModal(session), 750);
-      } else {
-        openLiveSessionModal(session);
-      }
-    }
+    activeSessions[instance.id] = createSession(instance);
   });
 
-  api.onLogReceived((rawLine) => {
-    const line = String(rawLine == null ? "" : rawLine);
-    if (!line) return;
-
-    let session = (lastLaunchedInstanceId && activeSessions[lastLaunchedInstanceId]) || null;
-    if (!session) {
-      const openKeys = Object.keys(activeSessions);
-      if (openKeys.length > 0) session = activeSessions[openKeys[openKeys.length - 1]];
+  api.onGameLog((entry) => {
+    if (!entry || !entry.message) return;
+    let session = activeSessions[entry.instanceId];
+    if (entry.launchSessionId) {
+      if (!session || session.launchSessionId !== entry.launchSessionId) return;
+    } else {
+      // Legacy launch providers do not identify lines. Never guess between games.
+      const ids = Object.keys(activeSessions);
+      if (ids.length !== 1) return;
+      session = activeSessions[ids[0]];
+      if (session.launchSessionId) return;
     }
-
-    if (!session) {
-      preLaunchBuffer.push(line);
-      if (preLaunchBuffer.length > 80) preLaunchBuffer.shift();
-      if (LIVE_CRASH_LOG_REGEX.test(line)) {
-        const runningInst = findRunningInstanceFallback();
-        if (runningInst && runningInst.id) {
-          session = createSession(runningInst, true);
-          session.lines = preLaunchBuffer.slice();
-          preLaunchBuffer = [];
-          activeSessions[runningInst.id] = session;
-          lastLaunchedInstanceId = runningInst.id;
-        }
-      }
-      if (!session) return;
-    }
-
+    const line = String(entry.message);
     session.lines.push(line);
     if (session.lines.length > 260) {
       session.lines.splice(0, session.lines.length - 260);
@@ -2712,7 +2659,7 @@ export function register(api) {
         if (session.modalShownLive && activeModal && activeModalInstanceId === session.instanceId) {
           if (api.timers && api.timers.setTimeout) {
             api.timers.setTimeout(() => {
-              if (activeModal && activeModalInstanceId === session.instanceId) {
+              if (activeSessions[session.instanceId] === session && activeModal && activeModalInstanceId === session.instanceId) {
                 refreshLiveModalWithCrashReport(session, savedPath);
               }
             }, 500);
@@ -2737,9 +2684,8 @@ export function register(api) {
 
   api.onGameExited((instance, exitCode, details) => {
     const d = details || {};
-    preLaunchBuffer = [];
-
     const session = (instance && instance.id && activeSessions[instance.id]) || null;
+    if (session && session.launchSessionId !== (d.launchSessionId || "")) return;
     if (instance && instance.id && session) {
       if (session.liveTimerId && api.timers && api.timers.clearTimeout) {
         try { api.timers.clearTimeout(session.liveTimerId); } catch (_) {}
@@ -2747,11 +2693,6 @@ export function register(api) {
       }
       delete activeSessions[instance.id];
     }
-    if (instance && instance.id && lastLaunchedInstanceId === instance.id) {
-      const remaining = Object.keys(activeSessions);
-      lastLaunchedInstanceId = remaining.length > 0 ? remaining[remaining.length - 1] : null;
-    }
-
     const suppressUntil = instance && instance.id ? suppressRelaunchUntil[instance.id] : 0;
     if ((session && session.suppressedByRelaunch) || (suppressUntil && Date.now() < suppressUntil && exitCode !== 0)) {
       if (instance && instance.id) delete suppressRelaunchUntil[instance.id];

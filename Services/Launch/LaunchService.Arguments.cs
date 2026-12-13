@@ -205,10 +205,10 @@ public partial class LaunchService
     {
         if (JavaVersionHelper.IsVulnerableToJava4Shell(javaPath, out _, out var currVer, out var minSafeVer))
         {
-            LogReceived?.Invoke($"[SECURITY WARN] Java runtime ({currVer}) is vulnerable to CVE-2026-114938 (Java4Shell). Minimum safe version: {minSafeVer}.");
+            EmitLauncherLine($"[SECURITY WARN] Java runtime ({currVer}) is vulnerable to CVE-2026-114938 (Java4Shell). Minimum safe version: {minSafeVer}.");
             if (Environment.Is64BitOperatingSystem)
             {
-                LogReceived?.Invoke("[SECURITY] Applying HotSpot Base64 intrinsics mitigation: -XX:-UseBASE64Intrinsics");
+                EmitLauncherLine("[SECURITY] Applying HotSpot Base64 intrinsics mitigation: -XX:-UseBASE64Intrinsics");
                 jvmArgs.Add(new MArgument("-XX:-UseBASE64Intrinsics"));
             }
         }

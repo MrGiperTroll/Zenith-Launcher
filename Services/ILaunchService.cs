@@ -6,6 +6,13 @@ using ZenithLauncher.Models;
 
 namespace ZenithLauncher.Services;
 
+internal interface IGameOutputSource
+{
+    event Action<InstanceModel, string>? SessionStarted;
+    event Action<PluginApi.PluginLogEntry>? GameLog;
+    event Action<InstanceModel, string, int, string[]>? SessionEnded;
+}
+
 public interface ILaunchService
 {
     event Action<int>? ProgressChanged;

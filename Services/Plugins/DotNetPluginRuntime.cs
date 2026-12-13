@@ -626,13 +626,16 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
             }
         }
 
-        public void InvokeLogReceived(string line)
+        public void InvokeLogReceived(string line) =>
+            InvokeGameLog(new PluginLogEntry("", "", DateTimeOffset.UtcNow, "launcher", line));
+
+        public void InvokeGameLog(PluginLogEntry entry)
         {
             var plugin = _plugin;
             if (_disposed || plugin == null) return;
             try
             {
-                plugin.OnLogReceived(line);
+                plugin.OnGameLog(entry);
             }
             catch (Exception ex)
             {

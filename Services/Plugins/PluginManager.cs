@@ -33,10 +33,14 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
     private IPluginHost? _host;
     private PluginsStateStore _stateStore = new();
     private bool _eventsHooked;
-    private bool _isDisposed;
+    private volatile bool _isDisposed;
+    internal bool IsDisposed => _isDisposed;
+    private readonly PluginLogDelivery _delivery;
+    public long DroppedLogLines => _delivery.Dropped;
 
     public PluginManager(IReadOnlyList<IPluginRuntime>? runtimes = null)
     {
+        _delivery = new PluginLogDelivery(DeliverLog);
         _runtimes = runtimes ?? new IPluginRuntime[]
         {
             new JsPluginRuntime(),
@@ -344,6 +348,8 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
     {
         if (_isDisposed) return;
         _isDisposed = true;
+        _delivery.Dispose();
+        _launchTimestamps.Clear();
         StopPluginsWatcher();
         if (_eventsHooked)
         {

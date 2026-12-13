@@ -17,10 +17,24 @@ using ZenithLauncher.Services.Launch;
 
 namespace ZenithLauncher.Services;
 
-public partial class LaunchService : ILaunchService
+public partial class LaunchService : ILaunchService, IGameOutputSource
 {
     private readonly IInstanceService _instanceService;
-    private sealed record RunningGame(Process Process, TaskCompletionSource Exit);
+    private sealed record RunningGame(Process Process, TaskCompletionSource Exit)
+    {
+        internal string SessionId { get; } = Guid.NewGuid().ToString("N");
+        internal Queue<string> Tail { get; } = new(120);
+    }
+
+    public event Action<InstanceModel, string>? SessionStarted;
+    public event Action<PluginApi.PluginLogEntry>? GameLog;
+    public event Action<InstanceModel, string, int, string[]>? SessionEnded;
+
+    private void EmitLauncherLine(string message)
+    {
+        GameLog?.Invoke(new("", "", DateTimeOffset.UtcNow, "launcher", message));
+        LogReceived?.Invoke(message);
+    }
     private readonly Dictionary<string, RunningGame> _runningProcesses = new();
     private readonly object _processGate = new();
 
@@ -130,7 +144,7 @@ public partial class LaunchService : ILaunchService
     }
 
     public Task<bool> DownloadJavaRuntimeAsync(int major, string zenithRoot, bool forceRedownload = false, IProgress<double>? progress = null) =>
-        JavaRuntimeService.DownloadJavaRuntimeAsync(major, zenithRoot, msg => LogReceived?.Invoke(msg), forceRedownload, progress);
+        JavaRuntimeService.DownloadJavaRuntimeAsync(major, zenithRoot, msg => EmitLauncherLine(msg), forceRedownload, progress);
 
     public Task<string?> ResolveJavaForDisplayAsync(string? instanceVersion) =>
         JavaRuntimeService.ResolveJavaForDisplayAsync(instanceVersion);
@@ -160,7 +174,7 @@ public partial class LaunchService : ILaunchService
         var mcPath = new MinecraftPath(zenithRoot) { BasePath = basePath };
         var launcher = CreateTrackedLauncher(mcPath);
 
-        LogReceived?.Invoke($"Preparing {instance.Name} ({instance.LoaderType} {instance.Version})...");
+        EmitLauncherLine($"Preparing {instance.Name} ({instance.LoaderType} {instance.Version})...");
 
         var (targetVersion, version) = await InstallVersionAndLoaderAsync(
             instance, config, zenithRoot, launcher, logFilePath, cancellationToken).ConfigureAwait(false);
@@ -193,7 +207,7 @@ public partial class LaunchService : ILaunchService
 
         var requiredJava = ResolveRequiredJavaMajor(instance, version);
         launchOption.JavaPath = await JavaRuntimeService.ResolveLaunchJavaAsync(
-            instance, config, requiredJava, zenithRoot, msg => LogReceived?.Invoke(msg), cancellationToken).ConfigureAwait(false);
+            instance, config, requiredJava, zenithRoot, msg => EmitLauncherLine(msg), cancellationToken).ConfigureAwait(false);
 
         var actualJavaMajor = JavaVersionHelper.GetJavaMajor(launchOption.JavaPath);
         var targetJavaMajor = actualJavaMajor > 0 ? actualJavaMajor : requiredJava;
@@ -205,7 +219,7 @@ public partial class LaunchService : ILaunchService
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        NativesExtractor.EnsureNativesExtracted(version, zenithRoot, nativesDir, targetVersion, instance.Version, msg => LogReceived?.Invoke(msg));
+        NativesExtractor.EnsureNativesExtracted(version, zenithRoot, nativesDir, targetVersion, instance.Version, msg => EmitLauncherLine(msg));
 
         cancellationToken.ThrowIfCancellationRequested();
         var process = await launcher.BuildProcessAsync(targetVersion, launchOption, cancellationToken).ConfigureAwait(false);
@@ -272,7 +286,7 @@ public partial class LaunchService : ILaunchService
             if (!instance.LoaderType.Equals("Vanilla", StringComparison.OrdinalIgnoreCase))
             {
                 var reqJavaForInstaller = JavaVersionHelper.InferRequiredJavaMajor(instance.Version);
-                Action<string> log = msg => LogReceived?.Invoke(msg);
+                Action<string> log = msg => EmitLauncherLine(msg);
                 var resolvedInstallerJava = await JavaRuntimeService.ResolveInstallerJavaAsync(
                     instance, config, reqJavaForInstaller, zenithRoot, log, cancellationToken).ConfigureAwait(false);
                 var javaExeToUse = "java";
@@ -284,7 +298,7 @@ public partial class LaunchService : ILaunchService
 
                 if (string.IsNullOrWhiteSpace(resolvedInstallerJava) && !await JavaRuntimeService.TryFindJavaAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    LogReceived?.Invoke("[ERROR] Java not found on PATH or runtime. Cannot install mod loader.");
+                    EmitLauncherLine("[ERROR] Java not found on PATH or runtime. Cannot install mod loader.");
                     throw new InvalidOperationException($"Java {reqJavaForInstaller} is required but was not found on PATH or runtime.");
                 }
 
@@ -318,15 +332,15 @@ public partial class LaunchService : ILaunchService
         }
         catch (OperationCanceledException)
         {
-            LogReceived?.Invoke("Launch cancelled.");
+            EmitLauncherLine("Launch cancelled.");
             LaunchLogWriter.SafeAppend(logFilePath, "[INFO] Launch cancelled by user.\n");
             LaunchLogWriter.FlushQueue(logFilePath);
             throw;
         }
         catch (Exception ex)
         {
-            LogReceived?.Invoke($"[FATAL] Loader installation failed: {ex.Message}");
-            LogReceived?.Invoke($"[FATAL] Stack trace: {ex}");
+            EmitLauncherLine($"[FATAL] Loader installation failed: {ex.Message}");
+            EmitLauncherLine($"[FATAL] Stack trace: {ex}");
             LaunchLogWriter.SafeAppend(logFilePath, $"[FATAL] Loader installation failed: {ex}\n");
             throw;
         }
@@ -341,8 +355,8 @@ public partial class LaunchService : ILaunchService
         var fullCommandLine = $"\"{process.StartInfo.FileName}\" {process.StartInfo.Arguments}";
         var safeCommandLine = Regex.Replace(
             fullCommandLine, @"--accessToken\s+\S+", "--accessToken [REDACTED]");
-        LogReceived?.Invoke("[DEBUG] Full command line:");
-        LogReceived?.Invoke($"[DEBUG] {safeCommandLine}");
+        EmitLauncherLine("[DEBUG] Full command line:");
+        EmitLauncherLine($"[DEBUG] {safeCommandLine}");
         LaunchLogWriter.SafeAppend(logFilePath, $"[DEBUG] Full command line:\n[DEBUG] {safeCommandLine}\n");
     }
 
@@ -357,32 +371,27 @@ public partial class LaunchService : ILaunchService
         process.StartInfo.RedirectStandardOutput = true;
         process.StartInfo.RedirectStandardError = true;
 
-        process.OutputDataReceived += (_, e) =>
-        {
-            if (e.Data != null)
-            {
-                try
-                {
-                    LaunchLogWriter.SafeAppend(logFilePath, e.Data + "\n");
-                    LogReceived?.Invoke(e.Data);
-                }
-                catch { }
-            }
-        };
-        process.ErrorDataReceived += (_, e) =>
-        {
-            if (e.Data != null)
-            {
-                try
-                {
-                    LaunchLogWriter.SafeAppend(logFilePath, "[STDERR] " + e.Data + "\n");
-                    LogReceived?.Invoke(e.Data);
-                }
-                catch { }
-            }
-        };
-
         var game = new RunningGame(process, new(TaskCreationOptions.RunContinuationsAsynchronously));
+        void Receive(string stream, string? message)
+        {
+            if (message == null) return;
+            try
+            {
+                var line = stream == "stderr" ? "[STDERR] " + message : message;
+                lock (game.Tail)
+                {
+                    if (game.Tail.Count == 120) game.Tail.Dequeue();
+                    game.Tail.Enqueue(line);
+                    LaunchLogWriter.SafeAppend(logFilePath, line + "\n");
+                    GameLog?.Invoke(new(game.SessionId, instance.Id, DateTimeOffset.UtcNow, stream, message));
+                }
+                LogReceived?.Invoke(message);
+            }
+            catch (Exception ex) { LauncherLog.Error("Game output listener failed", ex); }
+        }
+        process.OutputDataReceived += (_, e) => Receive("stdout", e.Data);
+        process.ErrorDataReceived += (_, e) => Receive("stderr", e.Data);
+
         var startedAt = DateTime.UtcNow;
         try
         {
@@ -398,6 +407,7 @@ public partial class LaunchService : ILaunchService
 
         try
         {
+            SessionStarted?.Invoke(instance, game.SessionId);
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             Dispatcher.UIThread.Post(() =>
@@ -455,8 +465,9 @@ public partial class LaunchService : ILaunchService
             }
             LaunchLogWriter.SafeAppend(logFilePath, $"[DEBUG] Process exited with code {code}\n");
             LaunchLogWriter.FlushQueue(logFilePath);
+            SessionEnded?.Invoke(instance, game.SessionId, code, game.Tail.ToArray());
             GameExited?.Invoke(instance, code);
-            LogReceived?.Invoke($"Game {instance.Name} exited with code {code}.");
+            EmitLauncherLine($"Game {instance.Name} exited with code {code}.");
         }
         catch (Exception ex) { LauncherLog.Error("Game exit notification failed", ex); }
         finally

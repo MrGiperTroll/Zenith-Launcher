@@ -49,9 +49,9 @@
             <Setter Property="RenderTransform" Value="none"/>
         </Style>
         <Style Selector="Button.updateAllBtn">
-            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
-            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource FieldBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderDarkBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="Height" Value="32"/>
@@ -60,14 +60,35 @@
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}"/>
             <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Transitions" Value="{DynamicResource MotionCtrlBgBorderTransitions}"/>
+        </Style>
+        <Style Selector="Button.updateAllBtn PathIcon">
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
         </Style>
         <Style Selector="Button.updateAllBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
-            <Setter Property="TextElement.Foreground" Value="{DynamicResource OnAccentBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
         </Style>
         <Style Selector="Button.updateAllBtn:pressed">
             <Setter Property="RenderTransform" Value="none"/>
+        </Style>
+        <Style Selector="Button.updateAllBtn:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource ChipBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+        </Style>
+        <Style Selector="Button.updateAllBtn:disabled">
+            <Setter Property="Cursor" Value="Arrow"/>
+        </Style>
+        <Style Selector="Button.updateAllBtn:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource ChipBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderDarkBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+        </Style>
+        <Style Selector="Button.updateAllBtn:disabled PathIcon">
+            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
         </Style>
         <Style Selector="Button.rowUpdateBtn">
             <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
@@ -224,9 +245,17 @@
                         </Button.Flyout>
                     </Button>
                     <Button Classes="updateAllBtn" Command="{Binding UpdateAllCommand}"
-                            Content="{Binding UpdateAllButtonText}"
                             IsVisible="{Binding HasAvailableUpdates}"
-                            VerticalAlignment="Center"/>
+                            VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <PathIcon Data="M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z"
+                                      Width="12" Height="12" VerticalAlignment="Center"/>
+                            <TextBlock Text="{Binding UpdateAllButtonText}"
+                                       FontSize="12" FontWeight="SemiBold"
+                                       FontFamily="{DynamicResource AppFontFamily}"
+                                       VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                     <Button Classes="primaryBtn" Command="{Binding PrimaryActionCommand}" CommandParameter="{Binding PrimaryActionCommandParameter}"
                             Content="{Binding PrimaryActionText}" FontSize="12" FontWeight="Bold" Height="32" Padding="14,0" VerticalAlignment="Center"
                             IsVisible="{Binding HasPrimaryAction}"/>

@@ -90,6 +90,7 @@ public class LauncherConfigData
     public bool IsSetupCompleted { get; set; }
 
     private static LauncherConfigData? _cached;
+    private static string? _cachedPath;
     private static System.DateTime _cachedWriteUtc;
     private static readonly object CacheGate = new();
 
@@ -98,19 +99,23 @@ public class LauncherConfigData
         lock (CacheGate)
         {
             _cached = null;
+            _cachedPath = null;
             _cachedWriteUtc = default;
         }
     }
 
-    public static void UpdateCache(LauncherConfigData config)
+    public static void UpdateCache(LauncherConfigData config) =>
+        UpdateCache(config, ZenithLauncher.Services.ZenithPaths.ConfigFilePath);
+
+    internal static void UpdateCache(LauncherConfigData config, string path)
     {
         try
         {
-            var path = ZenithLauncher.Services.ZenithPaths.ConfigFilePath;
             var writeUtc = System.IO.File.Exists(path) ? System.IO.File.GetLastWriteTimeUtc(path) : System.DateTime.UtcNow;
             lock (CacheGate)
             {
                 _cached = config;
+                _cachedPath = path;
                 _cachedWriteUtc = writeUtc;
             }
         }
@@ -127,7 +132,7 @@ public class LauncherConfigData
                 var writeUtc = System.IO.File.GetLastWriteTimeUtc(path);
                 lock (CacheGate)
                 {
-                    if (_cached != null && _cachedWriteUtc == writeUtc)
+                    if (_cached != null && _cachedPath == path && _cachedWriteUtc == writeUtc)
                         return _cached;
                 }
 
@@ -136,6 +141,7 @@ public class LauncherConfigData
                 lock (CacheGate)
                 {
                     _cached = parsed;
+                    _cachedPath = path;
                     _cachedWriteUtc = writeUtc;
                 }
                 return parsed;

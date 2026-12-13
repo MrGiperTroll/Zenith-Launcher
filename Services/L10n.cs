@@ -93,7 +93,14 @@ public sealed class L10n : System.ComponentModel.INotifyPropertyChanged
         _currentCode = code;
 
         // Refresh every live {l10n:Tr} label, then notify plain indexer bindings.
-        try { LanguageChanged?.Invoke(); } catch { }
+        if (LanguageChanged is { } listeners)
+        {
+            foreach (Action refresh in listeners.GetInvocationList())
+            {
+                try { refresh(); }
+                catch (Exception ex) { LauncherLog.Error("Language refresh failed", ex); }
+            }
+        }
         Instance.PropertyChanged?.Invoke(Instance, new System.ComponentModel.PropertyChangedEventArgs(null));
         if (changed)
             LauncherLog.Info($"UI language set to '{displayName}' ({code}).");

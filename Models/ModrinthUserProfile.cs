@@ -61,9 +61,11 @@ public partial class ModrinthUserProfile : ObservableObject, IDisposable
         }
     }
 
+    private volatile bool _disposed;
+
     public void LoadAvatar()
     {
-        if (string.IsNullOrWhiteSpace(AvatarUrl) || AvatarBitmap != null) return;
+        if (_disposed || string.IsNullOrWhiteSpace(AvatarUrl) || AvatarBitmap != null) return;
         Task.Run(async () =>
         {
             try
@@ -73,21 +75,27 @@ public partial class ModrinthUserProfile : ObservableObject, IDisposable
                 {
                     using var ms = new MemoryStream(bytes);
                     var bmp = Bitmap.DecodeToWidth(ms, 96, BitmapInterpolationMode.MediumQuality);
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        var old = AvatarBitmap;
-                        AvatarBitmap = bmp;
-                        try { old?.Dispose(); } catch { }
-                        OnPropertyChanged(nameof(HasAvatar));
-                    });
+                    Dispatcher.UIThread.Post(() => PublishAvatar(bmp));
                 }
             }
             catch { }
         });
     }
 
+    internal void PublishAvatar(Bitmap bitmap)
+    {
+        if (_disposed || AvatarBitmap != null)
+        {
+            bitmap.Dispose();
+            return;
+        }
+        AvatarBitmap = bitmap;
+        OnPropertyChanged(nameof(HasAvatar));
+    }
+
     public void Dispose()
     {
+        _disposed = true;
         try { AvatarBitmap?.Dispose(); } catch { }
         AvatarBitmap = null;
         OnPropertyChanged(nameof(HasAvatar));

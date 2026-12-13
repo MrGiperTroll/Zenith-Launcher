@@ -267,13 +267,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     private void WireRuntimeLifecycleAndStartup(bool initializeDiscordRpc)
     {
         // Re-translate computed UI strings when the language changes.
-        L10n.LanguageChanged += () => OnPropertyChanged(nameof(LaunchButtonText));
-        L10n.LanguageChanged += () =>
-        {
-            Navigation.RebuildActiveBreadcrumbs();
-            foreach (var p in PluginsManager.Plugins)
-                p.RefreshSettingsUiState();
-        };
+        L10n.LanguageChanged += RefreshLanguage;
 
         // Console log lines are enqueued cheaply from any (reader) thread and flushed
         // to the UI in batches every 250 ms. Posting every single line to the UI thread
@@ -282,7 +276,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         // and the pipe drained so the game never blocks waiting on the launcher.
         Console.HasActiveProcesses = () => Instances.Any(i => i.IsRunning || i.IsLaunching || Launch.IsInstanceLaunching(i.Id));
 
-        ModLoaderService.Diagnostic += msg => Console.AppendLog($"[ModLoader] {msg}");
+        ModLoaderService.Diagnostic += OnLoaderDiagnostic;
 
         // Discord Rich Presence lifecycle - initialize in background to avoid UI thread pipe blocking
         if (initializeDiscordRpc)
@@ -303,8 +297,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         WireGameEvents();
         _instanceService.InstancesChanged += OnInstanceServiceChanged;
-        _instanceService.InstanceCreated += inst => _ = PluginsManager.InvokeInstanceCreatedAsync(inst);
-        _instanceService.InstanceDeleted += id => _ = PluginsManager.InvokeInstanceDeletedAsync(id);
+        _instanceService.InstanceCreated += OnInstanceCreated;
+        _instanceService.InstanceDeleted += OnInstanceDeleted;
 
         RefreshState();
 
@@ -361,7 +355,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         // Final guarantee: re-apply the saved theme after all startup loading,
         // so no intermediate default state can stick.
-        try { ZenithTheme.Apply(GetLauncherConfigSnapshot()); } catch { }
+        try { ZenithTheme.Apply(GetLauncherConfigSnapshot()); }
+        catch (Exception ex) { LauncherLog.Error("Failed to apply startup theme", ex); }
     }
 
     private void HookActiveEditInstanceContext()
@@ -540,16 +535,40 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         target.CreatedAt = source.CreatedAt;
     }
 
+    private void RefreshLanguage()
+    {
+        LauncherSettingsVm.RefreshLanguage();
+        OnPropertyChanged(nameof(LaunchButtonText));
+        Navigation.RebuildActiveBreadcrumbs();
+        foreach (var plugin in PluginsManager.Plugins)
+            plugin.RefreshSettingsUiState();
+    }
+
+    private void OnLoaderDiagnostic(string message) => Console.AppendLog($"[ModLoader] {message}");
+    private void OnInstanceCreated(InstanceModel instance) => _ = PluginsManager.InvokeInstanceCreatedAsync(instance);
+    private void OnInstanceDeleted(string id) => _ = PluginsManager.InvokeInstanceDeletedAsync(id);
+
     public void Dispose()
     {
         if (_isDisposed)
             return;
 
         _isDisposed = true;
+        FlushPendingConfigSave();
+        CancelPendingConfigDebounce();
+        L10n.LanguageChanged -= RefreshLanguage;
+        ModLoaderService.Diagnostic -= OnLoaderDiagnostic;
+        _instanceService.InstanceCreated -= OnInstanceCreated;
+        _instanceService.InstanceDeleted -= OnInstanceDeleted;
+        _instanceService.InstancesChanged -= OnInstanceServiceChanged;
         UnwireGameEvents();
+        Launch.DetachServiceEvents();
+        Console.ClearLogs();
+        Navigation.ReleasePages();
+        InstancesManager.DetachSelectedInstance();
+        InstancesManager.ClearImportIcon();
         AccountsVm.Dispose();
         PluginsManager.Dispose();
-        _instanceService.InstancesChanged -= OnInstanceServiceChanged;
         ModpacksBrowser?.Dispose();
         if (_ownsInstanceService && _instanceService is IDisposable disposable)
             disposable.Dispose();

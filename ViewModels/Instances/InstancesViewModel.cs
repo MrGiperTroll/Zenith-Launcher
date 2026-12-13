@@ -298,6 +298,13 @@ public partial class InstancesViewModel : ViewModelBase
         PendingGroupInstance = null;
     }
 
+    internal void DetachSelectedInstance()
+    {
+        if (_prevSelectedInstance != null)
+            _prevSelectedInstance.PropertyChanged -= OnInstancePropertyChanged;
+        _prevSelectedInstance = null;
+    }
+
     partial void OnSelectedInstanceChanged(InstanceModel? value)
     {
         var launch = _getLaunch();
@@ -308,8 +315,7 @@ public partial class InstancesViewModel : ViewModelBase
 
         if (!ReferenceEquals(_prevSelectedInstance, value))
         {
-            if (_prevSelectedInstance != null)
-                _prevSelectedInstance.PropertyChanged -= OnInstancePropertyChanged;
+            DetachSelectedInstance();
             _prevSelectedInstance = value;
             if (value != null)
                 value.PropertyChanged += OnInstancePropertyChanged;

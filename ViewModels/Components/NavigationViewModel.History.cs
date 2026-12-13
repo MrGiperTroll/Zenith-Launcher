@@ -131,6 +131,13 @@ public partial class NavigationViewModel
         }
     }
 
+    internal void ReleasePages()
+    {
+        foreach (var entry in _navHistory) DisposeHistoryEntry(entry);
+        _navHistory.Clear();
+        _historyIndex = -1;
+    }
+
     private static void DisposeHistoryEntry(HistoryEntry entry)
     {
         try { (entry.EditInstanceVm as IDisposable)?.Dispose(); } catch { }
@@ -177,7 +184,12 @@ public partial class NavigationViewModel
         ApplyHistoryEntry(entry);
         if (prevActiveEntry != null)
         {
-            Dispatcher.UIThread.Post(() => DisposeHistoryEntry(prevActiveEntry), DispatcherPriority.Background);
+            Dispatcher.UIThread.Post(() =>
+            {
+                // Back may have restored this entry before the dispatcher ran.
+                if (_historyIndex < 0 || !ReferenceEquals(_navHistory[_historyIndex], prevActiveEntry))
+                    DisposeHistoryEntry(prevActiveEntry);
+            }, DispatcherPriority.Background);
         }
         UpdateHistoryButtons();
     }
@@ -435,14 +447,14 @@ public partial class NavigationViewModel
         {
             Dispatcher.UIThread.Post(() =>
             {
-                try { leavingServerVm?.Dispose(); } catch { }
+                try { if (!ReferenceEquals(leavingServerVm, CurrentServerManagerVm)) leavingServerVm?.Dispose(); } catch { }
                 if (leavingModpacks != null && CurrentPage != LauncherNavPage.Modpacks)
                 {
-                    try { leavingModpacks.Dispose(); }
-                    catch (Exception ex) { LauncherLog.Error($"Failed to dispose ModpacksBrowser: {ex.Message}"); }
+                    try { leavingModpacks.ReleasePage(); }
+                    catch (Exception ex) { LauncherLog.Error($"Failed to release catalog page: {ex.Message}"); }
                 }
-                try { leavingEditVm?.Dispose(); } catch { }
-                try { leavingCreateProfileVm?.Dispose(); } catch { }
+                try { if (!ReferenceEquals(leavingEditVm, CurrentEditInstanceVm)) leavingEditVm?.Dispose(); } catch { }
+                try { if (!ReferenceEquals(leavingCreateProfileVm, CreateProfileVm)) leavingCreateProfileVm?.Dispose(); } catch { }
                 try { Converters.BytesToBitmapConverter.ClearCache(); } catch { }
                 try { Converters.IconPathToBitmapConverter.ClearCache(); } catch { }
                 try { ModrinthApiService.ClearMemoryCache(); } catch { }

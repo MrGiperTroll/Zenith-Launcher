@@ -138,6 +138,16 @@ public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         L10n.LanguageChanged -= RefreshLanguage;
+        GameVersionFilter.Dispose();
+        BrowserVersionFilter.Dispose();
+        BrowserLoaderFilter.Dispose();
+        BrowserSortFilter.Dispose();
+        ReleasePage();
+    }
+
+    // The shell reuses the browser and its localized filters across visits.
+    internal void ReleasePage()
+    {
         InvalidatePages();
         try { _searchCts?.Cancel(); _searchCts?.Dispose(); _searchCts = null; } catch { }
         try { _reinstallCts?.Cancel(); _reinstallCts?.Dispose(); _reinstallCts = null; } catch { }
@@ -149,10 +159,7 @@ public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
         try { FullProject?.Dispose(); FullProject = null; } catch { }
         try { HeaderImage?.Dispose(); HeaderImage = null; } catch { }
         SelectedProject = null;
-        ProjectForAddToInstance = null;
-        SelectedTargetInstanceForWorld = null;
-        AvailableAddVersions.Clear();
-        TargetInstances.Clear();
+        CloseAddToInstance();
         SelectedDetailVersion = null;
         SelectedVersionForDetails = null;
         SelectedVersionToInstall = null;
@@ -165,7 +172,6 @@ public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
             try { r.Dispose(); } catch { }
         }
         Results.Clear();
-        ClearTargetWorlds();
         ModrinthApiService.ClearMemoryCache();
     }
 }

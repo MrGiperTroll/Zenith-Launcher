@@ -230,25 +230,11 @@ public partial class CreateProfileViewModel
         SelectedIconOption = icon;
         if (!string.IsNullOrWhiteSpace(icon.FilePath) && File.Exists(icon.FilePath))
         {
-            _pickedIconPath = icon.FilePath;
-            IconPath = icon.FilePath;
-            try { var old = IconPreview; IconPreview = DecodePreviewBitmap(icon.FilePath); old?.Dispose(); } catch { }
+            LoadIconPreview(icon.FilePath);
         }
         else if (!string.IsNullOrWhiteSpace(icon.GeometryData))
         {
-            try
-            {
-                var bmp = RenderIconToBitmap(icon.GeometryData, icon.Color, 128);
-                var tmp = Path.Combine(Path.GetTempPath(), $"zenith_icon_{Guid.NewGuid():N}.png");
-#pragma warning disable CS0618 // Bitmap.Save(string) is obsolete in Avalonia 12 but still works
-                bmp.Save(tmp);
-#pragma warning restore CS0618
-                _pickedIconPath = tmp;
-                IconPath = tmp;
-                IconPreview?.Dispose();
-                IconPreview = bmp;
-            }
-            catch { }
+            SaveIconPreview(icon);
         }
     }
 
@@ -282,9 +268,7 @@ public partial class CreateProfileViewModel
             var newIcon = new IconOption { Name = Path.GetFileNameWithoutExtension(dest), Category = "Custom", FilePath = dest, IsCustom = true };
             AvailableIcons.Add(newIcon);
             SelectedIconOption = newIcon;
-            _pickedIconPath = dest;
-            IconPath = dest;
-            try { var old = IconPreview; IconPreview = DecodePreviewBitmap(dest); old?.Dispose(); } catch { }
+            LoadIconPreview(dest);
         }
     }
 
@@ -337,29 +321,51 @@ public partial class CreateProfileViewModel
         SelectedIconOption = option;
         if (option.IsCustom && !string.IsNullOrEmpty(option.FilePath) && File.Exists(option.FilePath))
         {
-            _pickedIconPath = option.FilePath;
-            IconPath = option.FilePath;
-            try { var old = IconPreview; IconPreview = DecodePreviewBitmap(option.FilePath); old?.Dispose(); } catch { }
+            LoadIconPreview(option.FilePath);
         }
         else if (!string.IsNullOrEmpty(option.GeometryData))
         {
-            try
-            {
-                var bmp = RenderIconToBitmap(option.GeometryData, option.Color, 128);
-                var cacheDir = Path.Combine(ZenithPaths.AppDataDir, "temp_icons");
-                Directory.CreateDirectory(cacheDir);
-                var safeName = Regex.Replace(option.Name, @"[^\w]", "_");
-                var outPath = Path.Combine(cacheDir, $"{safeName}.png");
-                using (var fs = File.Create(outPath)) bmp.Save(fs, PngBitmapEncoderOptions.Default);
-                _pickedIconPath = outPath;
-                IconPath = outPath;
-                IconPreview?.Dispose();
-                IconPreview = bmp;
-            }
-            catch (Exception ex)
-            {
-                LauncherLog.Error("Failed to select preset icon", ex);
-            }
+            SaveIconPreview(option);
         }
+    }
+
+    private void LoadIconPreview(string path)
+    {
+        try
+        {
+            var next = DecodePreviewBitmap(path);
+            SetIconPreview(path, next);
+        }
+        catch (Exception ex) { LauncherLog.Error("Failed to read profile icon", ex); }
+    }
+
+    private void SaveIconPreview(IconOption option)
+    {
+        if (string.IsNullOrWhiteSpace(option.GeometryData)) return;
+        Bitmap? pending = null;
+        try
+        {
+            var cacheDir = Path.Combine(ZenithPaths.AppDataDir, "temp_icons");
+            Directory.CreateDirectory(cacheDir);
+            var safeName = Regex.Replace(option.Name, @"[^\w]", "_");
+            var path = Path.Combine(cacheDir, $"{safeName}.png");
+            pending = RenderIconToBitmap(option.GeometryData, option.Color, 128);
+            using (var fs = File.Create(path)) pending.Save(fs, PngBitmapEncoderOptions.Default);
+            SetIconPreview(path, pending);
+        }
+        catch (Exception ex) { LauncherLog.Error("Failed to save profile icon", ex); }
+        finally
+        {
+            if (!ReferenceEquals(pending, IconPreview)) pending?.Dispose();
+        }
+    }
+
+    private void SetIconPreview(string path, Bitmap next)
+    {
+        var previous = IconPreview;
+        IconPreview = next;
+        previous?.Dispose();
+        _pickedIconPath = path;
+        IconPath = path;
     }
 }

@@ -188,6 +188,16 @@ public partial class LaunchViewModel : ViewModelBase
 
     partial void OnCustomJavaPathChanged(string value) => UpdateJavaDisplay();
 
+    private void OnProgress(int value) => Dispatcher.UIThread.Post(() => LaunchProgress = value);
+    private void OnCurrentFile(string file) => Dispatcher.UIThread.Post(() => CurrentDownloadFile = file);
+
+    internal void DetachServiceEvents()
+    {
+        _launchService.ProgressChanged -= OnProgress;
+        _launchService.CurrentFileChanged -= OnCurrentFile;
+        _launchService.LogReceived -= _console.AppendLog;
+    }
+
     public LaunchViewModel(
         ILaunchService launchService,
         IAccountService accountService,
@@ -199,9 +209,9 @@ public partial class LaunchViewModel : ViewModelBase
         _instanceService = instanceService;
         _console = console;
 
-        _launchService.ProgressChanged += p => Dispatcher.UIThread.Post(() => LaunchProgress = p);
-        _launchService.CurrentFileChanged += f => Dispatcher.UIThread.Post(() => CurrentDownloadFile = f);
-        _launchService.LogReceived += log => _console.AppendLog(log);
+        _launchService.ProgressChanged += OnProgress;
+        _launchService.CurrentFileChanged += OnCurrentFile;
+        _launchService.LogReceived += _console.AppendLog;
 
         try
         {

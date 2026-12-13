@@ -98,6 +98,8 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsSettingsTabLauncher));
     }
 
+    internal void RefreshLanguage() => OnPropertyChanged(nameof(ParticleCustomImageDisplayName));
+
     public LauncherSettingsViewModel(ThemeSettingsViewModel themeSettingsVm)
     {
         ThemeSettingsVm = themeSettingsVm;
@@ -116,7 +118,6 @@ public partial class LauncherSettingsViewModel : ViewModelBase
             }
             foreach (var c in ThemeCards) c.NotifyBrushesChanged();
         };
-        L10n.LanguageChanged += () => OnPropertyChanged(nameof(ParticleCustomImageDisplayName));
         InitAppearanceModels();
     }
 

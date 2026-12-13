@@ -171,6 +171,7 @@ public partial class MainWindowViewModel
         InstancesManager.ShowAlphas = LauncherSettingsVm.ShowAlphas;
     }
 
+    private readonly string _configPath = ZenithPaths.ConfigFilePath;
     private readonly object _configDiskGate = new();
     private readonly object _configDebounceGate = new();
     private CancellationTokenSource? _configDebounceCts;
@@ -180,7 +181,7 @@ public partial class MainWindowViewModel
 
     public void SaveLauncherConfig(bool flushSync = false)
     {
-        if (_isLoadingConfig || _isSavingConfig) return;
+        if (_isDisposed || _isLoadingConfig || _isSavingConfig) return;
 
         if (!flushSync)
         {
@@ -246,8 +247,6 @@ public partial class MainWindowViewModel
         _isSavingConfig = true;
         try
         {
-            var configPath = ZenithPaths.ConfigFilePath;
-
             var configData = new LauncherConfigData
             {
                 LauncherName = LauncherName,
@@ -273,7 +272,7 @@ public partial class MainWindowViewModel
 
             var json = JsonSerializer.Serialize(configData, LauncherJsonContext.Default.LauncherConfigData);
             lock (_configDiskGate)
-                _pendingConfig = new ConfigWrite(configPath, json, configData);
+                _pendingConfig = new ConfigWrite(_configPath, json, configData);
             return true;
         }
         catch (Exception ex)
@@ -319,7 +318,7 @@ public partial class MainWindowViewModel
             try
             {
                 AtomicFileWriter.WriteAllText(write.Path, write.Json, flushToDisk: syncToDisk);
-                LauncherConfigData.UpdateCache(write.Snapshot);
+                LauncherConfigData.UpdateCache(write.Snapshot, write.Path);
                 _pendingConfig = null;
                 return true;
             }
@@ -367,8 +366,7 @@ public partial class MainWindowViewModel
         _isLoadingConfig = true;
         try
         {
-            var configPath = ZenithPaths.ConfigFilePath;
-            if (File.Exists(configPath))
+            if (File.Exists(_configPath))
             {
                 var cfg = LauncherConfigData.Load();
                 if (cfg != null)

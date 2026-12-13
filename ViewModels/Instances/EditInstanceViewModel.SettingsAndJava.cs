@@ -230,14 +230,7 @@ public partial class EditInstanceViewModel
 
     private string? ResolveLocalJavaSync()
     {
-        var configured = RequiredJavaMajor switch
-        {
-            >= 25 => _globalConfig.Java25Path,
-            21 => _globalConfig.Java21Path,
-            >= 17 => _globalConfig.Java17Path,
-            <= 8 => _globalConfig.Java8Path,
-            _ => null
-        };
+        var configured = ZenithLauncher.Services.Launch.JavaRuntimeService.GetConfiguredJavaSlot(_globalConfig, RequiredJavaMajor);
         if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured))
             return configured;
 

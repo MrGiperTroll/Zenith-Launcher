@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.RegularExpressions;
+using System.Text;
 
 namespace ZenithLauncher.Services;
 
@@ -53,7 +53,7 @@ public static class JvmArgsValidator
             return new JvmValidationResult(false, Array.Empty<string>(), string.Empty, string.Empty);
         }
 
-        var tokens = SplitArgs(jvmArgs);
+        var tokens = SplitArgs(jvmArgs, preserveSyntax: true);
         var incompatible = new List<string>();
         var tokensToRemove = new HashSet<int>();
 
@@ -107,14 +107,37 @@ public static class JvmArgsValidator
         return new JvmValidationResult(true, incompatible, warning, cleaned);
     }
 
-    private static List<string> SplitArgs(string args)
+    // Windows quoting: only backslashes immediately before a quote are escapes.
+    internal static List<string> SplitArgs(string args, bool preserveSyntax = false)
     {
         var result = new List<string>();
-        var matches = Regex.Matches(args, @"[\""].+?[\""]|[^ ]+");
-        foreach (Match m in matches)
+        var value = new StringBuilder();
+        for (int i = 0; i < args.Length;)
         {
-            if (!string.IsNullOrWhiteSpace(m.Value))
-                result.Add(m.Value);
+            if (char.IsWhiteSpace(args[i])) { i++; continue; }
+            int start = i;
+            bool quoted = false;
+            value.Clear();
+            while (i < args.Length && (quoted || !char.IsWhiteSpace(args[i])))
+            {
+                int slashStart = i;
+                while (i < args.Length && args[i] == '\\') i++;
+                int slashes = i - slashStart;
+                if (i < args.Length && args[i] == '"')
+                {
+                    value.Append('\\', slashes / 2);
+                    if (slashes % 2 == 0) quoted = !quoted;
+                    else value.Append('"');
+                    i++;
+                }
+                else
+                {
+                    value.Append('\\', slashes);
+                    if (i < args.Length && (quoted || !char.IsWhiteSpace(args[i]))) value.Append(args[i++]);
+                }
+            }
+            if (quoted && !preserveSyntax) throw new FormatException(L10n.T("jvm_unclosed_quote"));
+            result.Add(preserveSyntax ? args[start..i] : value.ToString());
         }
         return result;
     }

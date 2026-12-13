@@ -222,7 +222,6 @@ public partial class CreateProfileViewModel : ObservableObject, IDisposable
         if (inst != null)
         {
             inst.RamMb = SelectedRamMb;
-            inst.MaxMemoryMb = SelectedRamMb;
             ParseResolution(SelectedResolution, out var w, out var h);
             inst.GameWidth = w;
             inst.GameHeight = h;

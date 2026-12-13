@@ -16,6 +16,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Launch;
 using ZenithLauncher.ViewModels.Common;
 
 namespace ZenithLauncher.ViewModels.Components;
@@ -262,10 +263,6 @@ public partial class LaunchViewModel : ViewModelBase
 
         FlushConfigRequested?.Invoke();
 
-        if (instance.MinRamMb == null || instance.MinRamMb <= 0)
-            instance.MinRamMb = MinRamMb;
-        instance.MaxMemoryMb = instance.RamMb ?? RamMb;
-
         using var launchCts = new CancellationTokenSource();
         if (!_launchCtsMap.TryAdd(instance.Id, launchCts)) return false;
         var ct = launchCts.Token;
@@ -281,11 +278,11 @@ public partial class LaunchViewModel : ViewModelBase
             var account = _accountService.GetActiveAccount() ?? await _accountService.AddOfflineAccountAsync(activeName);
 
             ct.ThrowIfCancellationRequested();
-            var javaMode = GetSelectedJavaMode?.Invoke() ?? "Recommended";
-            var customJava = CustomJavaPath;
-
-            if (javaMode == "Custom" && string.IsNullOrWhiteSpace(instance.CustomJavaPath) &&
-                (string.IsNullOrWhiteSpace(customJava) || !File.Exists(customJava)))
+            var javaMode = instance.JavaMode;
+            if (string.IsNullOrWhiteSpace(javaMode))
+                javaMode = string.IsNullOrWhiteSpace(instance.CustomJavaPath) ? GetSelectedJavaMode?.Invoke() : "Custom";
+            var customJava = string.IsNullOrWhiteSpace(instance.CustomJavaPath) ? CustomJavaPath : instance.CustomJavaPath;
+            if (string.Equals(javaMode, "Custom", StringComparison.OrdinalIgnoreCase) && !File.Exists(customJava))
             {
                 StatusText = L10n.T("mw_status_java_invalid");
                 return false;
@@ -426,22 +423,8 @@ public partial class LaunchViewModel : ViewModelBase
 
             if (ok)
             {
-                var detectedPath = JavaVersionHelper.FindJavaForVersion(major);
-                if (string.IsNullOrWhiteSpace(detectedPath))
-                {
-                    detectedPath = await _launchService.ResolveJavaForDisplayAsync(major == 8 ? "1.12.2" : major == 17 ? "1.18.2" : major == 21 ? "1.20.4" : "1.21.4");
-                }
-
-                if (!string.IsNullOrWhiteSpace(detectedPath))
-                {
-                    OnJavaLocationDetected?.Invoke(major, detectedPath);
-                    if (GetSelectedJavaMode?.Invoke() == "Custom" || string.IsNullOrWhiteSpace(CustomJavaPath))
-                    {
-                        CustomJavaPath = detectedPath;
-                    }
-                }
-
-                SetSelectedJavaMode?.Invoke("Recommended");
+                var detectedPath = await Task.Run(() => JavaRuntimeService.FindLocalJavaAsync(major, ZenithPaths.AppDataDir));
+                if (!string.IsNullOrWhiteSpace(detectedPath)) OnJavaLocationDetected?.Invoke(major, detectedPath);
                 SaveLauncherConfigRequested?.Invoke();
                 OnLauncherSettingsUpdateJavaDisplayRequested?.Invoke();
             }

@@ -73,7 +73,7 @@ public partial class LauncherSettingsViewModel
         SaveConfigRequested?.Invoke();
     }
 
-    // --- Java Installations (Versions 25, 21, 17, 8) ---
+    // --- Java Installations (Versions 25, 21, 17, 16, 11, 8) ---
     [ObservableProperty] private int _downloadingMajor;
     [ObservableProperty] private double _downloadProgress;
     [ObservableProperty] private string _downloadStatusText = string.Empty;
@@ -81,6 +81,8 @@ public partial class LauncherSettingsViewModel
     public bool IsJava25Downloading => DownloadingMajor == 25;
     public bool IsJava21Downloading => DownloadingMajor == 21;
     public bool IsJava17Downloading => DownloadingMajor == 17;
+    public bool IsJava16Downloading => DownloadingMajor == 16;
+    public bool IsJava11Downloading => DownloadingMajor == 11;
     public bool IsJava8Downloading => DownloadingMajor == 8;
 
     [ObservableProperty] private string _java25Location = string.Empty;
@@ -122,6 +124,18 @@ public partial class LauncherSettingsViewModel
     }
     partial void OnIsJava17ValidChanged(bool value) => OnPropertyChanged(nameof(Java17DownloadButtonText));
 
+    [ObservableProperty] private string _java16Location = string.Empty;
+    partial void OnJava16LocationChanged(string value)
+    {
+        if (!_isLoadingConfig) SaveConfigRequested?.Invoke();
+    }
+
+    [ObservableProperty] private string _java11Location = string.Empty;
+    partial void OnJava11LocationChanged(string value)
+    {
+        if (!_isLoadingConfig) SaveConfigRequested?.Invoke();
+    }
+
     [ObservableProperty] private string _java8Location = string.Empty;
     [ObservableProperty] private bool _isJava8Valid;
     public string Java8DownloadButtonText => IsJava8Downloading
@@ -140,6 +154,8 @@ public partial class LauncherSettingsViewModel
         OnPropertyChanged(nameof(IsJava25Downloading));
         OnPropertyChanged(nameof(IsJava21Downloading));
         OnPropertyChanged(nameof(IsJava17Downloading));
+        OnPropertyChanged(nameof(IsJava16Downloading));
+        OnPropertyChanged(nameof(IsJava11Downloading));
         OnPropertyChanged(nameof(IsJava8Downloading));
         OnPropertyChanged(nameof(Java25DownloadButtonText));
         OnPropertyChanged(nameof(Java21DownloadButtonText));
@@ -183,11 +199,6 @@ public partial class LauncherSettingsViewModel
             if (DownloadJavaRequested != null)
             {
                 await DownloadJavaRequested(major, progress);
-                var detected = JavaVersionHelper.FindJavaForVersion(major);
-                if (!string.IsNullOrWhiteSpace(detected))
-                {
-                    SetJavaLocation(major, detected);
-                }
             }
             else
             {
@@ -245,9 +256,11 @@ public partial class LauncherSettingsViewModel
             case 25: Java25Location = path; break;
             case 21: Java21Location = path; break;
             case 17: Java17Location = path; break;
+            case 16: Java16Location = path; break;
+            case 11: Java11Location = path; break;
             case 8: Java8Location = path; break;
         }
-        SaveConfigRequested?.Invoke();
+        UpdateJavaDisplay();
     }
 
     public void UpdateJavaDisplay()
@@ -271,7 +284,7 @@ public partial class LauncherSettingsViewModel
             default: // Recommended
                 var display = GetRecommendedJavaDisplay?.Invoke();
                 CurrentJavaDisplay = display ?? L10n.T("java_recommended_auto");
-                var recPath = new[] { Java25Location, Java21Location, Java17Location, Java8Location }
+                var recPath = new[] { Java25Location, Java21Location, Java17Location, Java16Location, Java11Location, Java8Location }
                     .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p) && File.Exists(p))
                     ?? JavaVersionHelper.FindJavaForVersion(21)
                     ?? JavaVersionHelper.FindSystemJavaPath()

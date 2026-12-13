@@ -263,7 +263,7 @@ public static class InstanceImportService
                         skipped++;
                         continue;
                     }
-                    if (f.MaxMemMb >= 512) inst.MaxMemoryMb = f.MaxMemMb;
+                    if (f.MaxMemMb >= 512) inst.RamMb = f.MaxMemMb;
                     if (!string.IsNullOrWhiteSpace(f.JavaPath)) inst.CustomJavaPath = f.JavaPath;
                     if (!string.IsNullOrWhiteSpace(f.JvmArgs)) inst.JvmArgs = f.JvmArgs;
                     if (!string.IsNullOrWhiteSpace(normalizedGroup)) inst.Group = normalizedGroup;

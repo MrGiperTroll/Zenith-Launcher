@@ -116,8 +116,7 @@ public partial class InstanceService : IInstanceService, IDisposable
             Version = version,
             LoaderType = loaderType,
             LoaderVersion = loaderBuild,
-            Path = folderPath,
-            MaxMemoryMb = 4096
+            Path = folderPath
         };
 
         lock (_lock)

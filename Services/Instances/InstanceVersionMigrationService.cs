@@ -362,7 +362,6 @@ public sealed class InstanceVersionMigrationService
     private static void CopyProfileSettings(InstanceModel source, InstanceModel dest)
     {
         dest.Group = source.Group;
-        dest.MaxMemoryMb = source.MaxMemoryMb;
         dest.MinRamMb = source.MinRamMb;
         dest.RamMb = source.RamMb;
         dest.GameWidth = source.GameWidth;

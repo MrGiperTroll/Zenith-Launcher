@@ -155,6 +155,8 @@ internal static partial class JavaRuntimeService
         return downloaded != null;
     }
 
+    private static readonly ConcurrentDictionary<int, SemaphoreSlim> InstallGates = new();
+
     private static async Task<string?> DownloadAdoptiumRuntimeAsync(
         int major,
         string zenithRoot,
@@ -169,78 +171,41 @@ internal static partial class JavaRuntimeService
         var javaDir = Path.Combine(zenithRoot, "runtime");
         Directory.CreateDirectory(javaDir);
 
-        log?.Invoke(forceRedownload ? $"Updating Java {major}..." : $"Java {major} not found locally. Downloading...");
+        var gate = InstallGates.GetOrAdd(major, static _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var staging = Path.Combine(javaDir, $".install-{Guid.NewGuid():N}");
         try
         {
-            var runtimeDir = Path.Combine(javaDir, GetRuntimeFolderName(major));
-            var existingPatterns = RuntimeDirPatterns(major);
-            var existingDirsBefore = forceRedownload
-                ? existingPatterns.SelectMany(p => Directory.GetDirectories(javaDir, p, SearchOption.TopDirectoryOnly)).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
-                : new List<string>();
-
-            if (forceRedownload ||
-                (!Directory.Exists(runtimeDir) &&
-                 !existingPatterns.Any(p => Directory.GetDirectories(javaDir, p, SearchOption.TopDirectoryOnly).Any())))
+            Directory.CreateDirectory(staging);
+            if (!forceRedownload)
             {
-                var release = prefetchedRelease ?? await GetLatestAdoptiumReleaseCachedAsync(major, bypassCache: true, cancellationToken).ConfigureAwait(false);
-                string? link = release?.DownloadUrl;
-                string? expectedSha256 = release?.Sha256;
-                string? releaseName = release?.ReleaseName;
-                string? comparableVer = release?.ComparableVersion;
-
-                if (string.IsNullOrEmpty(link))
-                    (link, expectedSha256) = await FindTemurinGitHubReleaseAsync(major, cancellationToken).ConfigureAwait(false);
-
-                if (string.IsNullOrEmpty(link))
-                    throw new Exception($"No Adoptium build found for Java {major}");
-
-                var temp = Path.Combine(Path.GetTempPath(), $"adoptium-jdk{major}.zip");
-                try
-                {
-                    log?.Invoke($"Downloading Java {major} from Adoptium...");
-                    await ResilientDownloadService.DownloadFileAsync(new[] { link! }, temp, expectedSha256, ct: cancellationToken, progress: progress).ConfigureAwait(false);
-
-                    cancellationToken.ThrowIfCancellationRequested();
-                    log?.Invoke($"Extracting Java {major}...");
-                    ZipHelper.SafeExtractZip(temp, javaDir, overwriteFiles: true);
-                }
-                finally
-                {
-                    try { if (File.Exists(temp)) File.Delete(temp); } catch { }
-                }
-
-                var extractedDirs = RuntimeDirPatterns(major)
-                    .SelectMany(p => Directory.GetDirectories(javaDir, p, SearchOption.TopDirectoryOnly))
-                    .ToList();
-
-                var newestDir = SelectBestRuntimeDir(extractedDirs, releaseName);
-
-                if (newestDir != null && JavaVersionHelper.IsValidJavaHome(newestDir))
-                {
-                    if (!string.IsNullOrEmpty(releaseName) && !string.IsNullOrEmpty(comparableVer))
-                    {
-                        WriteLocalReleaseMarker(newestDir, releaseName, comparableVer);
-                    }
-
-                    foreach (var oldDir in existingDirsBefore)
-                    {
-                        if (string.Equals(oldDir, newestDir, StringComparison.OrdinalIgnoreCase)) continue;
-                        try { Directory.Delete(oldDir, recursive: true); } catch { }
-                    }
-                }
+                var existing = SelectBestRuntimeDir(RuntimeDirPatterns(major)
+                    .SelectMany(pattern => Directory.EnumerateDirectories(javaDir, pattern))
+                    .Where(JavaVersionHelper.IsValidJavaHome));
+                if (existing != null && RuntimeExecutable(existing) is { } executable) return executable;
             }
 
-            var allMatchingDirs = RuntimeDirPatterns(major)
-                .SelectMany(p => Directory.GetDirectories(javaDir, p, SearchOption.TopDirectoryOnly));
-            var extracted = SelectBestRuntimeDir(allMatchingDirs) ?? runtimeDir;
+            var release = prefetchedRelease ?? await GetLatestAdoptiumReleaseCachedAsync(major, bypassCache: true, cancellationToken).ConfigureAwait(false);
+            string? link = release?.DownloadUrl;
+            string? expectedSha256 = release?.Sha256;
+            string? releaseName = release?.ReleaseName;
+            string? comparableVer = release?.ComparableVersion;
 
-            if (!JavaVersionHelper.IsValidJavaHome(extracted))
-                throw new Exception($"Downloaded Java {major} is incomplete (missing lib/jvm.cfg). Delete '{extracted}' and try again.");
+            if (string.IsNullOrEmpty(link))
+                (link, expectedSha256) = await FindTemurinGitHubReleaseAsync(major, cancellationToken).ConfigureAwait(false);
 
-            var javaw = Path.Combine(extracted, "bin", "javaw.exe");
-            if (File.Exists(javaw)) return javaw;
-            var javaExe = Path.Combine(extracted, "bin", "java.exe");
-            if (File.Exists(javaExe)) return javaExe;
+            if (string.IsNullOrEmpty(link))
+                throw new Exception($"No Adoptium build found for Java {major}");
+
+            var temp = Path.Combine(staging, "adoptium.zip");
+            log?.Invoke($"Downloading Java {major} from Adoptium...");
+            await ResilientDownloadService.DownloadFileAsync(new[] { link }, temp, expectedSha256,
+                ct: cancellationToken, progress: progress).ConfigureAwait(false);
+            log?.Invoke($"Extracting Java {major}...");
+            var installed = await InstallArchiveAsync(temp, major, javaDir, cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(releaseName) && !string.IsNullOrEmpty(comparableVer))
+                WriteLocalReleaseMarker(installed, releaseName, comparableVer);
+            return RuntimeExecutable(installed);
         }
         catch (OperationCanceledException)
         {
@@ -249,9 +214,47 @@ internal static partial class JavaRuntimeService
         catch (Exception ex)
         {
             log?.Invoke($"Failed to download Java {major}: {ex.Message}");
+            return null;
         }
+        finally
+        {
+            gate.Release();
+            CleanupStaging(staging);
+        }
+    }
 
-        return null;
+    private static string? RuntimeExecutable(string home) => new[] { "javaw.exe", "java.exe" }
+        .Select(name => Path.Combine(home, "bin", name)).FirstOrDefault(File.Exists);
+
+    private static void CleanupStaging(string path)
+    {
+        try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); }
+        catch (Exception ex) { LauncherLog.Warn($"Java staging cleanup failed: {ex.Message}"); }
+    }
+
+    internal static async Task<string> InstallArchiveAsync(string archive, int major, string javaDir, CancellationToken token)
+    {
+        var staging = Path.Combine(javaDir, $".extract-{Guid.NewGuid():N}");
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(staging);
+            ZipHelper.SafeExtractZip(archive, staging, overwriteFiles: false);
+            token.ThrowIfCancellationRequested();
+            var home = RuntimeDirPatterns(major).SelectMany(pattern => Directory.EnumerateDirectories(staging, pattern))
+                .Distinct(StringComparer.OrdinalIgnoreCase).SingleOrDefault();
+            if (home == null || !JavaVersionHelper.IsValidJavaHome(home) ||
+                !await CheckJavaVersionAsync(Path.Combine(home, "bin", "java.exe"), major, token).ConfigureAwait(false))
+                throw new InvalidDataException($"Incomplete Java {major} archive");
+
+            // Publish only complete directories. Never move a runtime in use by a game.
+            var destination = Path.Combine(javaDir, Path.GetFileName(home));
+            if (Directory.Exists(destination)) destination += $"-{Guid.NewGuid():N}";
+            token.ThrowIfCancellationRequested();
+            Directory.Move(home, destination);
+            return destination;
+        }
+        finally { CleanupStaging(staging); }
     }
 
     private static async Task<AdoptiumReleaseInfo?> GetLatestAdoptiumReleaseCachedAsync(int major, bool bypassCache = false, CancellationToken cancellationToken = default)

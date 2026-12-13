@@ -60,7 +60,8 @@ public static class JavaVersionHelper
                         return 21;
                     return 17;
                 }
-                if (minor >= 17) return 17;
+                if (minor >= 18) return 17;
+                if (minor == 17) return 16;
             }
         }
         else if (first >= 2)

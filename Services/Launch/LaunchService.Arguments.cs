@@ -149,7 +149,7 @@ public partial class LaunchService
             jvmArgs.Add(new MArgument("-Dminecraft.launcher.version=2.0"));
         }
 
-        var minRam = instance.MinRamMb ?? (config?.MinRamMb > 0 ? config.MinRamMb : 512);
+        var minRam = instance.MinRamMb is > 0 ? instance.MinRamMb.Value : (config?.MinRamMb > 0 ? config.MinRamMb : 512);
         var maxRam = instance.RamMb ?? ResolveDefaultRamMb(config, instance.Version);
         if (maxRam > 0 && minRam > maxRam)
             minRam = maxRam;
@@ -160,14 +160,14 @@ public partial class LaunchService
 
         if (!string.IsNullOrWhiteSpace(instance.JvmArgs))
         {
-            var args = instance.JvmArgs.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            var args = JvmArgsValidator.SplitArgs(instance.JvmArgs)
                 .Select(a => new MArgument(a))
                 .ToArray();
             jvmArgs.AddRange(args);
         }
         else if (config != null && !string.IsNullOrWhiteSpace(config.JvmArgs))
         {
-            var args = config.JvmArgs.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            var args = JvmArgsValidator.SplitArgs(config.JvmArgs)
                 .Select(a => new MArgument(a))
                 .ToArray();
             jvmArgs.AddRange(args);

@@ -36,13 +36,6 @@ internal static partial class JavaRuntimeService
             return found;
         }
 
-        var globalCustom = config?.CustomJavaPath;
-        if (!string.IsNullOrWhiteSpace(globalCustom) && File.Exists(globalCustom))
-        {
-            log?.Invoke($"Using global custom Java: {globalCustom}");
-            return globalCustom;
-        }
-
         throw new InvalidOperationException("No suitable Java runtime found. Please install Java or set a custom path in Settings.");
     }
 
@@ -68,7 +61,8 @@ internal static partial class JavaRuntimeService
         Action<string>? log)
     {
         // Java resolution: user-specified instance/global Java MUST be honored without overrides
-        if (!string.IsNullOrWhiteSpace(instance.CustomJavaPath))
+        if (!string.IsNullOrWhiteSpace(instance.CustomJavaPath) &&
+            (string.IsNullOrWhiteSpace(instance.JavaMode) || string.Equals(instance.JavaMode, "Custom", StringComparison.OrdinalIgnoreCase)))
         {
             if (!File.Exists(instance.CustomJavaPath))
                 throw new InvalidOperationException($"Custom Java path for instance '{instance.Name}' does not exist: {instance.CustomJavaPath}");
@@ -78,11 +72,10 @@ internal static partial class JavaRuntimeService
         }
 
         var effectiveJavaMode = !string.IsNullOrWhiteSpace(instance.JavaMode) ? instance.JavaMode : config?.JavaMode;
-        if (string.Equals(effectiveJavaMode, "Custom", StringComparison.OrdinalIgnoreCase)
-            && config != null
-            && !string.IsNullOrWhiteSpace(config.CustomJavaPath)
-            && File.Exists(config.CustomJavaPath))
+        if (string.Equals(effectiveJavaMode, "Custom", StringComparison.OrdinalIgnoreCase))
         {
+            if (config == null || !File.Exists(config.CustomJavaPath))
+                throw new InvalidOperationException(L10n.T("mw_status_java_invalid"));
             log?.Invoke($"Using global custom Java: {config.CustomJavaPath}");
             return config.CustomJavaPath;
         }
@@ -124,6 +117,8 @@ internal static partial class JavaRuntimeService
             25 => cfg.Java25Path,
             21 => cfg.Java21Path,
             17 => cfg.Java17Path,
+            16 => cfg.Java16Path,
+            11 => cfg.Java11Path,
             8 => cfg.Java8Path,
             _ => null
         };
@@ -237,7 +232,7 @@ internal static partial class JavaRuntimeService
             {
                 var output = await readTask.ConfigureAwait(false);
                 await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
-                return output;
+                return proc.ExitCode == 0 ? output : null;
             }
             catch (OperationCanceledException)
             {
@@ -257,7 +252,7 @@ internal static partial class JavaRuntimeService
         }
     }
 
-    private static async Task<string?> FindLocalJavaAsync(int major, string zenithRoot, CancellationToken cancellationToken = default)
+    internal static async Task<string?> FindLocalJavaAsync(int major, string zenithRoot, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -269,6 +264,7 @@ internal static partial class JavaRuntimeService
         {
             foreach (var dir in Directory.GetDirectories(javaDir, pattern, SearchOption.TopDirectoryOnly))
             {
+                if (!JavaVersionHelper.IsValidJavaHome(dir)) continue;
                 var javaw = Path.Combine(dir, "bin", "javaw.exe");
                 if (File.Exists(javaw) && !candidates.Contains(javaw)) candidates.Add(javaw);
                 var javaExe = Path.Combine(dir, "bin", "java.exe");
@@ -361,8 +357,6 @@ internal static partial class JavaRuntimeService
             : parts.FirstOrDefault();
         return int.TryParse(reported, out var actualMajor) && actualMajor == requiredMajor;
     }
-
-    private static string GetRuntimeFolderName(int major) => $"jdk-{major}";
 
     private static string[] RuntimeDirPatterns(int major) => new[]
     {

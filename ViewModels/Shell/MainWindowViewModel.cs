@@ -546,7 +546,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         target.LoaderType = source.LoaderType;
         target.LoaderVersion = source.LoaderVersion;
         target.Path = source.Path;
-        target.MaxMemoryMb = source.MaxMemoryMb;
         target.IconPath = source.IconPath;
         target.Group = source.Group;
         target.ModpackId = source.ModpackId;

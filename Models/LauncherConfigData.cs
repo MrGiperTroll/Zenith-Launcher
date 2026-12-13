@@ -15,6 +15,8 @@ public class LauncherConfigData
     public string Java25Path { get; set; } = string.Empty;
     public string Java21Path { get; set; } = string.Empty;
     public string Java17Path { get; set; } = string.Empty;
+    public string Java16Path { get; set; } = string.Empty;
+    public string Java11Path { get; set; } = string.Empty;
     public string Java8Path { get; set; } = string.Empty;
     public string AccentColor { get; set; } = "";
     public string SimpleAccentColor { get; set; } = "#3B82F6";

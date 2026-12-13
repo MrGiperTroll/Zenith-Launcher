@@ -5,7 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace ZenithLauncher.Models;
 
-public partial class InstanceModel : ObservableObject
+public partial class InstanceModel : ObservableObject, IJsonOnDeserialized
 {
     [JsonIgnore]
     public string DisplayVersion => string.IsNullOrEmpty(LoaderType) || LoaderType.Equals("Vanilla", StringComparison.OrdinalIgnoreCase)
@@ -45,8 +45,17 @@ public partial class InstanceModel : ObservableObject
     private string _path = "";
     public string Path { get => _path; set => SetProperty(ref _path, value); }
 
-    private int _maxMemoryMb = 4096;
-    public int MaxMemoryMb { get => _maxMemoryMb; set => SetProperty(ref _maxMemoryMb, value); }
+    // Read old imports without turning the historical 4096 placeholder into an override.
+    [JsonPropertyName("MaxMemoryMb")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? LegacyMaxMemoryMb { get; set; }
+
+    void IJsonOnDeserialized.OnDeserialized()
+    {
+        if (RamMb is not > 0)
+            RamMb = LegacyMaxMemoryMb is >= 512 and not 4096 ? LegacyMaxMemoryMb : null;
+        LegacyMaxMemoryMb = null;
+    }
 
     private string? _iconPath;
     public string? IconPath

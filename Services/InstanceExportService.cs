@@ -143,8 +143,8 @@ public static class InstanceExportService
             sw.WriteLine("iconKey=default");
             sw.WriteLine("InstanceType=OneSix");
             sw.WriteLine($"IntendedVersion={instance.Version}");
-            if (instance.MaxMemoryMb >= 512)
-                sw.WriteLine($"MaxMemAlloc={instance.MaxMemoryMb}");
+            if (instance.RamMb >= 512)
+                sw.WriteLine($"MaxMemAlloc={instance.RamMb}");
             if (!string.IsNullOrWhiteSpace(instance.CustomJavaPath))
                 sw.WriteLine($"JavaPath={instance.CustomJavaPath}");
             if (!string.IsNullOrWhiteSpace(instance.JvmArgs))

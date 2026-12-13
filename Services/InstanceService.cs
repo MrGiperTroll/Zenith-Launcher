@@ -462,6 +462,7 @@ public partial class InstanceService : IInstanceService, IDisposable
                         var current = _instances.FirstOrDefault(i => i.Id == instance.Id);
                         if (current == null || !OwnsDirectory(current) || current.Path != instance.Path)
                             return (false, L10n.T("rename_error"));
+                        Catalog.ContentInstalledRegistry.MigrateLegacy(current.Path, current.Path);
                         Directory.Move(current.Path, newFolderPath);
                         current.Path = newFolderPath;
                     }

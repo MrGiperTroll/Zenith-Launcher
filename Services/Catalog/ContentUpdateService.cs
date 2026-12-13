@@ -197,8 +197,13 @@ public sealed class ContentUpdateService
             return new ContentUpdateApplyResult(false, null, null, "Target path escapes the content directory.");
 
         var tmpPath = Path.Combine(targetDir, $".{sanitizedNewName}.{Guid.NewGuid():N}.tmp");
-        string? backupPath = null;
-        string? movedOriginalFrom = null;
+        var moves = new List<(string From, string To)>();
+        void Backup(string path, string directory) => moves.Add((path, MoveToBackup(path, directory)));
+        void Rollback()
+        {
+            for (int i = moves.Count - 1; i >= 0; i--)
+                RestoreBackupIfNeeded(moves[i].To, moves[i].From);
+        }
 
         try
         {
@@ -226,32 +231,34 @@ public sealed class ContentUpdateService
                 var currentFull = Path.GetFullPath(candidate.CurrentFilePath);
                 if (IsDirectChildOfDirectory(currentFull, targetDir))
                 {
-                    backupPath = MoveToBackup(currentFull, backupDir);
-                    movedOriginalFrom = currentFull;
+                    Backup(currentFull, backupDir);
                 }
             }
 
             if (File.Exists(destPath))
             {
-                var secondary = MoveToBackup(destPath, backupDir);
-                backupPath ??= secondary;
+                Backup(destPath, backupDir);
             }
 
-            File.Move(tmpPath, destPath, overwrite: true);
+            cancellationToken.ThrowIfCancellationRequested();
+            File.Move(tmpPath, destPath);
+            moves.Add((tmpPath, destPath));
+            cancellationToken.ThrowIfCancellationRequested();
 
             if (!string.IsNullOrWhiteSpace(candidate.ProjectId))
-                ContentInstalledRegistry.MarkInstalled(instanceRoot, candidate.ProjectId, sanitizedNewName);
+                ContentInstalledRegistry.MarkInstalled(instanceRoot, candidate.ProjectId, sanitizedNewName,
+                    string.Equals(candidate.Source, "CurseForge", StringComparison.OrdinalIgnoreCase) ? ContentSource.CurseForge : ContentSource.Modrinth);
 
-            return new ContentUpdateApplyResult(true, destPath, backupPath, null);
+            return new ContentUpdateApplyResult(true, destPath, moves.Count > 1 ? moves[0].To : null, null);
         }
         catch (OperationCanceledException)
         {
-            RestoreBackupIfNeeded(backupPath, movedOriginalFrom);
+            Rollback();
             throw;
         }
         catch (Exception ex)
         {
-            RestoreBackupIfNeeded(backupPath, movedOriginalFrom);
+            Rollback();
             LauncherLog.Error($"[ContentUpdate] Failed to apply update '{sanitizedNewName}'", ex);
             return new ContentUpdateApplyResult(false, null, null, ex.Message);
         }

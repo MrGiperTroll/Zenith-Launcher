@@ -11,56 +11,100 @@ using ZenithLauncher.ViewModels.Items;
 namespace ZenithLauncher.Services.Catalog;
 
 /// <summary>
-/// Persists and queries per-instance installed content mappings (%AppData%\.zenith\cache\installed\{hash}.json)
+/// Persists and queries per-instance installed content mappings in a portable profile-local file
 /// and resolves installed/deleted artifacts inside an instance folder.
 /// </summary>
 public static class ContentInstalledRegistry
 {
-    public static string GetRegistryPath(string instancePath)
+    private static readonly object Gate = new();
+    internal const string FileName = ".zenith-installed.json";
+    public static string GetRegistryPath(string instancePath) => Path.Combine(instancePath, FileName);
+
+    private static string LegacyPath(string instancePath)
     {
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(instancePath)))[..12];
         return Path.Combine(ZenithPaths.AppDataDir, "cache", "installed", $"{hash}.json");
     }
 
+    internal static void MigrateLegacy(string oldRoot, string newRoot)
+    {
+        lock (Gate)
+        {
+            var legacy = LegacyPath(oldRoot);
+            var path = GetRegistryPath(newRoot);
+            if (!File.Exists(path) && File.Exists(legacy) && Directory.Exists(newRoot))
+            {
+                AtomicFileWriter.WriteAllText(path, File.ReadAllText(legacy));
+                File.Delete(legacy);
+            }
+        }
+    }
+
     public static Dictionary<string, string> LoadMap(string instancePath)
     {
-        var path = GetRegistryPath(instancePath);
-        if (!File.Exists(path)) return new(StringComparer.OrdinalIgnoreCase);
-        try
+        lock (Gate)
         {
-            var raw = JsonSerializer.Deserialize(File.ReadAllText(path), LauncherJsonContext.Default.DictionaryStringString);
-            return raw != null ? new Dictionary<string, string>(raw, StringComparer.OrdinalIgnoreCase) : new(StringComparer.OrdinalIgnoreCase);
-        }
-        catch
-        {
-            return new(StringComparer.OrdinalIgnoreCase);
+            MigrateLegacy(instancePath, instancePath);
+            var path = GetRegistryPath(instancePath);
+            if (!File.Exists(path)) return new(StringComparer.OrdinalIgnoreCase);
+            // A malformed registry is not empty. Never replace it during read-modify-write.
+            var raw = JsonSerializer.Deserialize(File.ReadAllText(path), LauncherJsonContext.Default.DictionaryStringString)
+                ?? throw new InvalidDataException(path);
+            return new(raw, StringComparer.OrdinalIgnoreCase);
         }
     }
 
     public static void SaveMap(string instancePath, Dictionary<string, string> map)
     {
-        var path = GetRegistryPath(instancePath);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        AtomicFileWriter.WriteAllText(path, JsonSerializer.Serialize(map, LauncherJsonContext.Default.DictionaryStringString));
+        lock (Gate)
+            AtomicFileWriter.WriteAllText(GetRegistryPath(instancePath), JsonSerializer.Serialize(map, LauncherJsonContext.Default.DictionaryStringString));
     }
 
-    public static void MarkInstalled(string instancePath, string projectId, string fileName)
+    // Unprefixed nonnumeric IDs remain the Modrinth namespace for legacy readers.
+    // Numeric legacy IDs belong to CurseForge; numeric Modrinth IDs need an explicit prefix.
+    private static string Key(string id, ContentSource source, string world)
     {
-        var map = LoadMap(instancePath);
-        map[projectId] = fileName;
-        SaveMap(instancePath, map);
+        var key = source == ContentSource.CurseForge
+            ? "cf-" + (id.StartsWith("cf-", StringComparison.OrdinalIgnoreCase) ? id[3..] : id)
+            : id.All(char.IsDigit) || id.StartsWith("cf-", StringComparison.OrdinalIgnoreCase) ? "mr:" + id : id;
+        return world.Length == 0 ? key : $"world:{Uri.EscapeDataString(world)}:{key}";
     }
 
-    public static bool IsMarkedInstalled(string instancePath, ContentType contentType, string selectedWorld, string projectId)
+    private static string Lookup(Dictionary<string, string> map, string id, ContentSource source, string world)
+    {
+        var key = Key(id, source, world);
+        if (map.ContainsKey(key)) return key;
+        var legacy = Key(id, source, "");
+        if (map.ContainsKey(legacy)) return legacy;
+        if (source == ContentSource.CurseForge && legacy[3..].All(char.IsDigit) && map.ContainsKey(legacy[3..])) return legacy[3..];
+        return key;
+    }
+
+    public static void MarkInstalled(string instancePath, string projectId, string fileName,
+        ContentSource source = ContentSource.All, string world = "")
+    {
+        lock (Gate)
+        {
+            var map = LoadMap(instancePath);
+            if (source == ContentSource.All)
+                source = projectId.All(char.IsDigit) || projectId.StartsWith("cf-", StringComparison.OrdinalIgnoreCase)
+                    ? ContentSource.CurseForge : ContentSource.Modrinth;
+            var key = Key(projectId, source, world);
+            if (source == ContentSource.CurseForge && world.Length == 0 && key[3..].All(char.IsDigit)) map.Remove(key[3..]);
+            map[key] = fileName;
+            SaveMap(instancePath, map);
+        }
+    }
+
+    public static bool IsMarkedInstalled(string instancePath, ContentType contentType, string selectedWorld, string projectId,
+        ContentSource source = ContentSource.Modrinth)
     {
         var map = LoadMap(instancePath);
-        if (!map.TryGetValue(projectId, out var savedFile)) return false;
-        var targetFolder = contentType.InstallFolder(instancePath, selectedWorld);
-        var fullPath = Path.Combine(targetFolder, savedFile);
-        if (File.Exists(fullPath) || Directory.Exists(fullPath)) return true;
-        if (File.Exists(fullPath + ".disabled") || Directory.Exists(fullPath + ".disabled")) return true;
-        // A missing or temporarily inaccessible file is not a successful uninstall.
-        return false;
+        var key = Lookup(map, projectId, source, contentType == ContentType.DataPack ? selectedWorld : "");
+        if (!map.TryGetValue(key, out var savedFile) || Path.GetFileName(savedFile) != savedFile ||
+            string.IsNullOrWhiteSpace(savedFile) || savedFile is "." or "..") return false;
+        var fullPath = Path.Combine(contentType.InstallFolder(instancePath, selectedWorld), savedFile);
+        return File.Exists(fullPath) || Directory.Exists(fullPath) || File.Exists(fullPath + ".disabled");
     }
 
     public static void UpdateInstalledFlags(
@@ -103,12 +147,17 @@ public static class ContentInstalledRegistry
     {
         if (type == ContentType.DataPack && (string.IsNullOrWhiteSpace(world) || world is "." or ".." ||
             Path.GetFileName(world) != world)) return null;
-        var tracked = map.TryGetValue(project.ProjectId, out var saved);
+        var scope = type == ContentType.DataPack ? world : "";
+        var key = Lookup(map, project.ProjectId, project.Source, scope);
+        var tracked = map.TryGetValue(key, out var saved);
         var name = tracked ? saved : InstanceContentService.ExactFileName(project);
         if (string.IsNullOrWhiteSpace(name) || name is "." or ".." || Path.GetFileName(name) != name)
             return null;
 
-        if (map.Any(entry => !string.Equals(entry.Key, project.ProjectId, StringComparison.OrdinalIgnoreCase) &&
+        var prefix = scope.Length == 0 ? "" : $"world:{Uri.EscapeDataString(scope)}:";
+        if (map.Any(entry => !string.Equals(entry.Key, key, StringComparison.OrdinalIgnoreCase) &&
+            (prefix.Length == 0 ? !entry.Key.StartsWith("world:", StringComparison.OrdinalIgnoreCase) :
+                entry.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) &&
             string.Equals(entry.Value, name, StringComparison.OrdinalIgnoreCase))) return null;
         var path = Path.Combine(folder, name);
         if (type == ContentType.World)
@@ -123,17 +172,22 @@ public static class ContentInstalledRegistry
         string selectedWorld,
         ModrinthProjectItemViewModel project)
     {
-        var folder = contentType.InstallFolder(instancePath, selectedWorld);
-        var map = LoadMap(instancePath);
-        var path = ResolveArtifact(map, folder, contentType, selectedWorld, project);
-        if (path == null) return false;
+        lock (Gate)
+        {
+            var folder = contentType.InstallFolder(instancePath, selectedWorld);
+            var map = LoadMap(instancePath);
+            var path = ResolveArtifact(map, folder, contentType, selectedWorld, project);
+            if (path == null) return false;
 
-        // File-system errors propagate to the command. Never forget a failed deletion.
-        if (contentType == ContentType.World)
-            Directory.Delete(path, recursive: true);
-        else
-            File.Delete(path);
-        if (map.Remove(project.ProjectId)) SaveMap(instancePath, map);
-        return true;
+            // File-system errors propagate to the command. Never forget a failed deletion.
+            if (contentType == ContentType.World)
+                Directory.Delete(path, recursive: true);
+            else
+                File.Delete(path);
+            var key = Lookup(map, project.ProjectId, project.Source, contentType == ContentType.DataPack ? selectedWorld : "");
+            if ((contentType != ContentType.DataPack || key.StartsWith("world:", StringComparison.OrdinalIgnoreCase)) &&
+                map.Remove(key)) SaveMap(instancePath, map);
+            return true;
+        }
     }
 }

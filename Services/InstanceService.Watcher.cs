@@ -219,6 +219,8 @@ public partial class InstanceService
 
             if (renamed != null)
             {
+                try { Catalog.ContentInstalledRegistry.MigrateLegacy(renamed.Path, e.FullPath); }
+                catch (Exception ex) { LauncherLog.Error("Failed to migrate legacy content registry", ex); }
                 renamed.Path = e.FullPath;
                 if (!string.IsNullOrWhiteSpace(e.Name) &&
                     string.Equals(renamed.Name, Path.GetFileName(e.OldFullPath), StringComparison.OrdinalIgnoreCase))

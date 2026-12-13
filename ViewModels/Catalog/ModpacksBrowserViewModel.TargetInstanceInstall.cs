@@ -33,7 +33,8 @@ public partial class ModpacksBrowserViewModel
         if (target == null || project == null || project.IsInstalling) return;
 
         var itemType = ResolveTargetContentType(string.IsNullOrWhiteSpace(project.ProjectType) ? SelectedProjectType : project.ProjectType);
-        if (itemType == ContentType.DataPack && string.IsNullOrWhiteSpace(SelectedTargetWorld))
+        var world = SelectedTargetWorld;
+        if (itemType == ContentType.DataPack && string.IsNullOrWhiteSpace(world))
         {
             StatusText = L10n.T("cb_select_world_first");
             return;
@@ -70,7 +71,7 @@ public partial class ModpacksBrowserViewModel
                 return;
             }
 
-            var targetFolder = itemType.InstallFolder(target.Path, SelectedTargetWorld);
+            var targetFolder = itemType.InstallFolder(target.Path, world);
             Directory.CreateDirectory(targetFolder);
             var fileName = CatalogDownloadHelper.SanitizeFileName(version.FileName);
             var dest = Path.Combine(targetFolder, fileName);
@@ -87,7 +88,8 @@ public partial class ModpacksBrowserViewModel
             if (itemType is ContentType.Shader or ContentType.DataPack)
                 await CatalogDownloadHelper.CacheProjectIconAsync(project.IconUrl, project.ProjectId, dest, includeFileNameKey: false, token);
 
-            ContentInstalledRegistry.MarkInstalled(target.Path, project.ProjectId, Path.GetFileName(dest));
+            ContentInstalledRegistry.MarkInstalled(target.Path, project.ProjectId, Path.GetFileName(dest), project.Source,
+                itemType == ContentType.DataPack ? world : "");
             project.IsInstalled = true;
             project.InstalledVersion = version.VersionNumber;
             StatusText = string.Format(L10n.T("cb_installed_file"), project.Title, version.FileName);
@@ -123,7 +125,8 @@ public partial class ModpacksBrowserViewModel
         if (target == null || project == null || project.IsInstalling) return;
 
         var itemType = ResolveTargetContentType(string.IsNullOrWhiteSpace(project.ProjectType) ? SelectedProjectType : project.ProjectType);
-        if (itemType == ContentType.DataPack && string.IsNullOrWhiteSpace(SelectedTargetWorld))
+        var world = SelectedTargetWorld;
+        if (itemType == ContentType.DataPack && string.IsNullOrWhiteSpace(world))
         {
             StatusText = L10n.T("cb_select_world_first");
             return;
@@ -141,7 +144,7 @@ public partial class ModpacksBrowserViewModel
             OnPropertyChanged(nameof(ReinstallText));
             StatusText = L10n.T("mi_installing");
 
-            var targetFolder = itemType.InstallFolder(target.Path, SelectedTargetWorld);
+            var targetFolder = itemType.InstallFolder(target.Path, world);
             Directory.CreateDirectory(targetFolder);
             var dest = Path.Combine(targetFolder, CatalogDownloadHelper.SanitizeFileName(file.Filename));
 
@@ -156,7 +159,8 @@ public partial class ModpacksBrowserViewModel
             if (itemType is ContentType.Shader or ContentType.DataPack)
                 await CatalogDownloadHelper.CacheProjectIconAsync(project.IconUrl, project.ProjectId, dest, includeFileNameKey: false, token);
 
-            ContentInstalledRegistry.MarkInstalled(target.Path, project.ProjectId, Path.GetFileName(dest));
+            ContentInstalledRegistry.MarkInstalled(target.Path, project.ProjectId, Path.GetFileName(dest), project.Source,
+                itemType == ContentType.DataPack ? world : "");
             project.IsInstalled = true;
             project.InstalledVersion = version.VersionNumber;
             StatusText = string.Format(L10n.T("cb_installed_file"), project.Title, file.Filename);
@@ -246,7 +250,7 @@ public partial class ModpacksBrowserViewModel
                 }
             }, token);
 
-            ContentInstalledRegistry.MarkInstalled(target.Path, project.ProjectId, Path.GetFileName(destMapDir));
+            ContentInstalledRegistry.MarkInstalled(target.Path, project.ProjectId, Path.GetFileName(destMapDir), project.Source);
         }
         finally
         {
@@ -275,6 +279,7 @@ public partial class ModpacksBrowserViewModel
         StatusText = string.Format(L10n.T("cb_fetching_details"), project.Title);
 
         var loader = itemType == ContentType.Mod ? target.LoaderType : null;
+        var world = SelectedTargetWorld;
         var fileInfo = await CurseForgeApiService.GetLatestProjectFileAsync(project.ProjectId, gameVersion, loader, apiKey, token);
         if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
         {
@@ -283,7 +288,7 @@ public partial class ModpacksBrowserViewModel
         }
 
         StatusText = L10n.T("mi_installing");
-        var targetDir = itemType.InstallFolder(target.Path, SelectedTargetWorld);
+        var targetDir = itemType.InstallFolder(target.Path, world);
         Directory.CreateDirectory(targetDir);
         var destPath = Path.Combine(targetDir, CatalogDownloadHelper.SanitizeFileName(fileInfo.FileName));
 
@@ -298,7 +303,8 @@ public partial class ModpacksBrowserViewModel
         if (itemType is ContentType.Shader or ContentType.DataPack)
             await CatalogDownloadHelper.CacheProjectIconAsync(project.IconUrl, project.ProjectId, destPath, includeFileNameKey: false, token);
 
-        ContentInstalledRegistry.MarkInstalled(target.Path, project.ProjectId, Path.GetFileName(destPath));
+        ContentInstalledRegistry.MarkInstalled(target.Path, project.ProjectId, Path.GetFileName(destPath), project.Source,
+                itemType == ContentType.DataPack ? world : "");
         project.IsInstalled = true;
         UpdateInstalledFlags();
         StatusText = string.Format(L10n.T("cb_installed_item"), project.Title);

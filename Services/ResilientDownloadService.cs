@@ -39,13 +39,16 @@ public static class ResilientDownloadService
     /// Throws the last observed exception after all rounds are exhausted.
     /// The ".part" file is kept on network failures so the next attempt resumes.
     /// </summary>
-    public static async Task DownloadFileAsync(
+    public static Task DownloadFileAsync(
         IReadOnlyList<string> urls,
         string destPath,
         string? sha256Hex = null,
         CancellationToken ct = default,
         IProgress<double>? progress = null,
-        int maxRounds = 3)
+        int maxRounds = 3) => DownloadCoreAsync(Http, urls, destPath, sha256Hex, ct, progress, maxRounds);
+
+    internal static async Task DownloadCoreAsync(HttpClient http, IReadOnlyList<string> urls, string destPath,
+        string? sha256Hex, CancellationToken ct, IProgress<double>? progress = null, int maxRounds = 3)
     {
         if (urls is null || urls.Count == 0)
             throw new ArgumentException("No download URLs supplied.", nameof(urls));
@@ -63,12 +66,16 @@ public static class ResilientDownloadService
                 ct.ThrowIfCancellationRequested();
                 try
                 {
-                    await DownloadOneAsync(url, partPath, ct, progress).ConfigureAwait(false);
+                    await DownloadOneAsync(http, url, partPath, ct, progress).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
                     VerifyOrThrow(partPath, sha256Hex);
                     File.Move(partPath, destPath, overwrite: true);
+                    try { File.Delete(partPath + ".validator"); }
+                    catch (IOException ex) { LauncherLog.Warn(ex.Message); }
+                    catch (UnauthorizedAccessException ex) { LauncherLog.Warn(ex.Message); }
                     return;
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     throw;
                 }
@@ -76,8 +83,7 @@ public static class ResilientDownloadService
                 {
                     lastError = ex;
                     LauncherLog.Error($"Download attempt failed ({url}): {ex.Message}");
-                    // A corrupted payload must not be resumed next round.
-                    try { File.Delete(partPath); } catch { }
+                    // Keep partial data on transport errors; checksum failures invalidate it in VerifyOrThrow.
                 }
             }
 
@@ -88,23 +94,38 @@ public static class ResilientDownloadService
         throw lastError ?? new InvalidOperationException("Download failed for an unknown reason.");
     }
 
-    private static async Task DownloadOneAsync(string url, string partPath, CancellationToken ct, IProgress<double>? progress)
+    private static async Task DownloadOneAsync(HttpClient http, string url, string partPath, CancellationToken ct, IProgress<double>? progress, bool restart = false)
     {
-        long existing = File.Exists(partPath) ? new FileInfo(partPath).Length : 0;
+        long existing = !restart && File.Exists(partPath) ? new FileInfo(partPath).Length : 0;
 
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        var validatorPath = partPath + ".validator";
         if (existing > 0)
+        {
             request.Headers.Range = new RangeHeaderValue(existing, null);
+            if (File.Exists(validatorPath) && RangeConditionHeaderValue.TryParse(File.ReadAllText(validatorPath), out var previous))
+                request.Headers.IfRange = previous;
+        }
 
-        using var response = await Http
-            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
-            .ConfigureAwait(false);
-
-        // Server ignored the Range header and returned the whole body -> restart.
-        var resume = existing > 0 && response.StatusCode == HttpStatusCode.PartialContent;
-
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (existing > 0 && response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
+        {
+            response.Dispose();
+            await DownloadOneAsync(http, url, partPath, ct, progress, restart: true).ConfigureAwait(false);
+            return;
+        }
         response.EnsureSuccessStatusCode();
-        var totalLength = response.Content.Headers.ContentLength ?? -1;
+        var resume = response.StatusCode == HttpStatusCode.PartialContent;
+        var range = response.Content.Headers.ContentRange;
+        var tag = response.Headers.ETag;
+        var previousTag = request.Headers.IfRange?.EntityTag;
+        if (resume && (range?.From != existing || range.Unit != "bytes" || range.To == null || range.Length == null ||
+            (previousTag != null && tag != null && !previousTag.Equals(tag))))
+            throw new HttpRequestException("Unexpected range or entity tag");
+        if (!resume && response.StatusCode != HttpStatusCode.OK)
+            throw new HttpRequestException("Unexpected download status");
+        if (!resume) existing = 0;
+        var totalLength = resume ? range!.Length!.Value : response.Content.Headers.ContentLength ?? -1;
 
         await using var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         await using var target = new FileStream(
@@ -115,16 +136,26 @@ public static class ResilientDownloadService
             bufferSize: 81920,
             useAsync: true);
 
+        if (!resume)
+        {
+            var validator = tag is { IsWeak: false } ? tag.ToString() : response.Content.Headers.LastModified?.ToString("R");
+            if (validator != null) AtomicFileWriter.WriteAllText(validatorPath, validator);
+            else File.Delete(validatorPath);
+        }
         var buffer = new byte[81920];
         long written = 0;
         int read;
         while ((read = await source.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
         {
+            if (totalLength >= 0 && existing + written + read > totalLength)
+                throw new HttpRequestException("Download exceeds advertised size");
             await target.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
             written += read;
             if (progress != null && totalLength > 0)
-                progress.Report(Math.Min(1.0, (existing + written) / (double)(existing + totalLength)));
+                progress.Report(Math.Min(1.0, (existing + written) / (double)totalLength));
         }
+        if (totalLength >= 0 && existing + written != totalLength)
+            throw new EndOfStreamException("Incomplete HTTP download");
     }
 
     private static void VerifyOrThrow(string path, string? sha256Hex)

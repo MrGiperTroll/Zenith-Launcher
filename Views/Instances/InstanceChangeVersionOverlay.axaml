@@ -263,8 +263,7 @@
                                           IsChecked="{Binding VersionChangeShowSnapshots, Mode=TwoWay}"
                                           OnContent="{x:Null}"
                                           OffContent="{x:Null}"
-                                          MinWidth="0"
-                                          Padding="0"
+                                          HorizontalAlignment="Right"
                                           VerticalAlignment="Center"/>
                         </StackPanel>
                     </Grid>
@@ -323,8 +322,6 @@
                                       IsChecked="{Binding CreateAsNewInstanceOnVersionChange, Mode=TwoWay}"
                                       OnContent="{x:Null}"
                                       OffContent="{x:Null}"
-                                      MinWidth="0"
-                                      Padding="0"
                                       HorizontalAlignment="Right"
                                       VerticalAlignment="Center"/>
                     </Grid>
@@ -363,8 +360,6 @@
                                               IsChecked="{Binding MigrateModsOnVersionChange, Mode=TwoWay}"
                                               OnContent="{x:Null}"
                                               OffContent="{x:Null}"
-                                              MinWidth="0"
-                                              Padding="0"
                                               HorizontalAlignment="Right"
                                               VerticalAlignment="Center"/>
                             </Grid>
@@ -382,8 +377,6 @@
                                               IsChecked="{Binding DisableIncompatibleModsOnVersionChange, Mode=TwoWay}"
                                               OnContent="{x:Null}"
                                               OffContent="{x:Null}"
-                                              MinWidth="0"
-                                              Padding="0"
                                               HorizontalAlignment="Right"
                                               VerticalAlignment="Center"/>
                             </Grid>

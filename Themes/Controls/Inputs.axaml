@@ -263,100 +263,20 @@
             <Setter Property="Transitions" Value="{DynamicResource MotionBorderBgBorderTransitions}"/>
         </Style>
 
-        <!-- Modern ToggleSwitch: unified smooth sliding knob via KnobTransitions (0:0:0.18 CubicEaseOut),
-             colors via theme resources (ToggleSwitchFill*, ToggleSwitchStroke*, ToggleSwitchKnobFill*),
-             harmonized in ZenithTheme.Apply -->
+        <!-- Modern ToggleSwitch: colors via theme resources (ToggleSwitchFill*,
+             ToggleSwitchStroke*, ToggleSwitchKnobFill*), harmonized in ZenithTheme.Apply -->
         <Style Selector="ToggleSwitch">
             <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-            <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}"/>
             <Setter Property="FontSize" Value="12.5"/>
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="FocusAdorner" Value="{x:Null}"/>
-            <Setter Property="MinWidth" Value="0"/>
-            <Setter Property="MinHeight" Value="0"/>
-            <Setter Property="Padding" Value="0"/>
             <Setter Property="OffContent" Value="{x:Null}"/>
             <Setter Property="OnContent" Value="{x:Null}"/>
-            <Setter Property="KnobTransitions">
-                <Transitions>
-                    <DoubleTransition Property="Canvas.Left"
-                                      Duration="0:0:0.18"
-                                      Easing="CubicEaseOut"/>
-                </Transitions>
-            </Setter>
-            <Setter Property="Template">
-                <ControlTemplate>
-                    <Grid ColumnDefinitions="Auto,Auto" VerticalAlignment="Center" Background="Transparent">
-                        <Border x:Name="SwitchTrack"
-                                Grid.Column="0"
-                                Width="40"
-                                Height="20"
-                                CornerRadius="10"
-                                BorderThickness="1"
-                                Background="{DynamicResource ToggleSwitchFillOff}"
-                                BorderBrush="{DynamicResource ToggleSwitchStrokeOff}"
-                                Transitions="{DynamicResource MotionBorderBgBorderTransitions}"
-                                VerticalAlignment="Center">
-                            <Canvas x:Name="PART_SwitchKnob"
-                                    Width="34"
-                                    Height="14"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Center">
-                                <Panel x:Name="PART_MovingKnobs"
-                                       Width="14"
-                                       Height="14">
-                                    <Border x:Name="SwitchKnob"
-                                            Width="14"
-                                            Height="14"
-                                            CornerRadius="7"
-                                            Background="{DynamicResource ToggleSwitchKnobFillOff}"
-                                            IsHitTestVisible="False">
-                                        <Border.Transitions>
-                                            <Transitions>
-                                                <BrushTransition Property="Background" Duration="0:0:0.15"/>
-                                            </Transitions>
-                                        </Border.Transitions>
-                                    </Border>
-                                </Panel>
-                            </Canvas>
-                        </Border>
-                        <ContentPresenter Grid.Column="1"
-                                          Margin="8,0,0,0"
-                                          VerticalAlignment="Center"
-                                          Content="{TemplateBinding Content}"
-                                          ContentTemplate="{TemplateBinding ContentTemplate}"
-                                          IsVisible="{TemplateBinding Content, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-                    </Grid>
-                </ControlTemplate>
-            </Setter>
         </Style>
-        <Style Selector="ToggleSwitch:pointerover /template/ Border#SwitchTrack">
-            <Setter Property="Background" Value="{DynamicResource ToggleSwitchFillOffPointerOver}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource ToggleSwitchStrokeOffPointerOver}"/>
+        <Style Selector="ToggleSwitch /template/ Border#OuterBorder">
+            <Setter Property="Transitions" Value="{DynamicResource MotionBorderBgBorderTransitions}"/>
         </Style>
-        <Style Selector="ToggleSwitch:pointerover /template/ Border#SwitchKnob">
-            <Setter Property="Background" Value="{DynamicResource ToggleSwitchKnobFillOffPointerOver}"/>
-        </Style>
-        <Style Selector="ToggleSwitch:checked /template/ Border#SwitchTrack">
-            <Setter Property="Background" Value="{DynamicResource ToggleSwitchFillOn}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource ToggleSwitchStrokeOn}"/>
-        </Style>
-        <Style Selector="ToggleSwitch:checked /template/ Border#SwitchKnob">
-            <Setter Property="Background" Value="{DynamicResource ToggleSwitchKnobFillOn}"/>
-        </Style>
-        <Style Selector="ToggleSwitch:checked:pointerover /template/ Border#SwitchTrack">
-            <Setter Property="Background" Value="{DynamicResource ToggleSwitchFillOnPointerOver}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource ToggleSwitchStrokeOnPointerOver}"/>
-        </Style>
-        <Style Selector="ToggleSwitch:checked:pointerover /template/ Border#SwitchKnob">
-            <Setter Property="Background" Value="{DynamicResource ToggleSwitchKnobFillOnPointerOver}"/>
-        </Style>
-        <Style Selector="ToggleSwitch:pressed">
-            <Setter Property="RenderTransform" Value="none"/>
-        </Style>
-        <Style Selector="ToggleSwitch:disabled">
-            <Setter Property="Opacity" Value="0.45"/>
+        <Style Selector="ToggleSwitch /template/ Border#SwitchKnobBounds">
+            <Setter Property="Transitions" Value="{DynamicResource MotionBorderBgBorderTransitions}"/>
         </Style>
 
         <!-- Unified ComboBox base (убирает дубли из каждого View) -->

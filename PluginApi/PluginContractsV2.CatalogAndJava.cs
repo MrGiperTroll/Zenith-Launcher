@@ -121,6 +121,7 @@ public interface IPluginJavaService
 public sealed class PluginModCompatibilityIssue
 {
     public string FileName { get; init; } = string.Empty;
+    public string? ConflictingFileName { get; init; }
     public string ModId { get; init; } = string.Empty;
     public string ModName { get; init; } = string.Empty;
     public string InstalledVersion { get; init; } = string.Empty;

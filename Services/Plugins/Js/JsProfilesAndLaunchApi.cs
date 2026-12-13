@@ -1,5 +1,8 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.ExceptionServices;
+using System.Threading;
 using Jint;
 using Jint.Native;
 using Jint.Native.Object;
@@ -142,7 +145,7 @@ internal static class JsProfilesAndLaunchApi
         {
             var idArg = JsPluginInstance.ArgAt(args, 0);
             var id = JsPluginInstance.IsNullOrUndef(idArg) ? string.Empty : idArg.ToString();
-            var mods = ctx.Host.GetInstanceMods(id);
+            var mods = RunOffJintThread(() => ctx.Host.GetInstanceMods(id));
             var arr = new JsValue[mods.Count];
             for (int i = 0; i < mods.Count; i++)
             {
@@ -266,7 +269,7 @@ internal static class JsProfilesAndLaunchApi
         {
             var id = JsPluginInstance.ReadJsString(JsPluginInstance.ArgAt(args, 0)) ?? string.Empty;
             var auditService = ctx.Host.GetRequiredService<IPluginModAuditService>();
-            var report = auditService.AnalyzeInstance(id);
+            var report = RunOffJintThread(() => auditService.AnalyzeInstance(id));
             return report == null ? JsValue.Null : ToJsModAuditReport(engine, report);
         }));
         profilesObj.Set("setModEnabled", ctx.HostFn("setModEnabled", (_, args) =>
@@ -369,6 +372,7 @@ internal static class JsProfilesAndLaunchApi
             var issue = report.Issues[i];
             var io = new JsObject(engine);
             io.Set("fileName", issue.FileName);
+            io.Set("conflictingFileName", issue.ConflictingFileName == null ? JsValue.Null : new JsString(issue.ConflictingFileName));
             io.Set("modId", issue.ModId);
             io.Set("modName", issue.ModName);
             io.Set("installedVersion", issue.InstalledVersion);
@@ -382,5 +386,38 @@ internal static class JsProfilesAndLaunchApi
         }
         obj.Set("issues", new JsArray(engine, issuesArr));
         return obj;
+    }
+
+    /// <summary>
+    /// Runs heavy host disk/ZipArchive operations on a dedicated worker thread so their
+    /// managed allocations are not charged against Jint's per-thread MemoryLimit
+    /// (GC.GetAllocatedBytesForCurrentThread).
+    /// </summary>
+    private static T RunOffJintThread<T>(Func<T> work)
+    {
+        T result = default!;
+        Exception? captured = null;
+        var worker = new Thread(() =>
+        {
+            try
+            {
+                result = work();
+            }
+            catch (Exception ex)
+            {
+                captured = ex;
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "ZenithJsHostWorker"
+        };
+        worker.Start();
+        worker.Join();
+
+        if (captured != null)
+            ExceptionDispatchInfo.Capture(captured).Throw();
+
+        return result;
     }
 }

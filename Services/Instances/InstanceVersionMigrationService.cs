@@ -75,8 +75,17 @@ public sealed class InstanceVersionMigrationService
         cancellationToken.ThrowIfCancellationRequested();
         var report = ModCompatibilityAuditService.AnalyzeDirectory(modsDir, targetVersion, targetLoader);
         var incompatiblePaths = report.Issues
-            .Where(i => i.Kind is CompatibilityIssueKind.WrongLoader or CompatibilityIssueKind.IncompatibleMinecraftVersion)
-            .Select(i => Path.Combine(modsDir, i.FileName))
+            .Where(i => i.Kind is CompatibilityIssueKind.WrongLoader
+                or CompatibilityIssueKind.IncompatibleMinecraftVersion
+                or CompatibilityIssueKind.IncompatibleModConflict)
+            .Select(i =>
+            {
+                var targetFile = i.Kind == CompatibilityIssueKind.IncompatibleModConflict &&
+                                 !string.IsNullOrWhiteSpace(i.ConflictingFileName)
+                    ? i.ConflictingFileName
+                    : i.FileName;
+                return Path.Combine(modsDir, targetFile);
+            })
             .Where(File.Exists)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)

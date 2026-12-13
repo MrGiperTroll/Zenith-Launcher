@@ -18,6 +18,7 @@ public enum CompatibilityIssueKind
 public sealed class ModCompatibilityIssue
 {
     public string FileName { get; init; } = string.Empty;
+    public string? ConflictingFileName { get; init; }
     public string ModId { get; init; } = string.Empty;
     public string ModName { get; init; } = string.Empty;
     public string InstalledVersion { get; init; } = string.Empty;
@@ -127,10 +128,12 @@ public static class ModCompatibilityAuditService
 
         // Index installed enabled mod IDs and aliases ("provides" + Fabric/Quilt JiJ submodules) for dependency validation
         var installedVersions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var installedFilesByModId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var e in entries)
         {
             var ver = e.Metadata.Version ?? string.Empty;
             installedVersions.TryAdd(e.Metadata.ModId, ver);
+            installedFilesByModId.TryAdd(e.Metadata.ModId, e.FileName);
             foreach (var alias in e.Metadata.Provides)
             {
                 var aliasVer = e.Metadata.ProvidedVersions.TryGetValue(alias, out var providedVer) &&
@@ -138,6 +141,7 @@ public static class ModCompatibilityAuditService
                     ? providedVer
                     : ver;
                 installedVersions.TryAdd(alias, aliasVer);
+                installedFilesByModId.TryAdd(alias, e.FileName);
             }
         }
 
@@ -185,26 +189,32 @@ public static class ModCompatibilityAuditService
                 continue;
             }
 
-            var conflict = m.Dependencies.FirstOrDefault(d =>
-                d.Kind == "conflicts" &&
-                installedVersions.TryGetValue(d.ModId, out var installedConfVer) &&
-                ModVersionConstraintEvaluator.IsFabricRangeSatisfied(installedConfVer, d.VersionRange));
-            if (conflict != null)
+            foreach (var conflict in m.Dependencies.Where(d => d.Kind == "conflicts"))
             {
-                incompatibleFiles.Add(e.FileName);
+                if (!installedVersions.TryGetValue(conflict.ModId, out var installedConfVer))
+                    continue;
+
+                if (!ModVersionConstraintEvaluator.IsFabricRangeSatisfied(installedConfVer, conflict.VersionRange))
+                    continue;
+
+                installedFilesByModId.TryGetValue(conflict.ModId, out var conflictingFileName);
+                var targetFileToMark = !string.IsNullOrWhiteSpace(conflictingFileName)
+                    ? conflictingFileName
+                    : e.FileName;
+                incompatibleFiles.Add(targetFileToMark);
                 issues.Add(new ModCompatibilityIssue
                 {
                     FileName = e.FileName,
+                    ConflictingFileName = conflictingFileName,
                     ModId = m.ModId,
                     ModName = displayName,
                     InstalledVersion = m.Version ?? string.Empty,
                     Kind = CompatibilityIssueKind.IncompatibleModConflict,
-                    Reason = $"Mod '{displayName}' conflicts with installed mod '{conflict.ModId}' ({conflict.VersionRange}).",
+                    Reason = $"Mod '{displayName}' conflicts with installed mod '{conflict.ModId}' ({conflict.VersionRange}; installed '{installedConfVer}').",
                     DetectedLoaders = m.DetectedLoaders,
                     RequiredModId = conflict.ModId,
                     RequiredVersionRange = conflict.VersionRange
                 });
-                continue;
             }
 
             foreach (var dep in m.Dependencies.Where(d => d.IsMandatory && d.Kind == "depends"))

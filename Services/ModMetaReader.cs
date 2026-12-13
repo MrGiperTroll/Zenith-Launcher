@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Buffers;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -34,6 +36,14 @@ public sealed class ModDetailedMetadata
 /// </summary>
 public static class ModMetaReader
 {
+    private readonly record struct ModMetadataCacheKey(string NormalizedPath, long LastWriteTicksUtc, long FileLength);
+    private sealed record ModMetadataCacheEntry(bool Found, ModDetailedMetadata? Metadata);
+
+    private const int MaxCacheEntries = 512;
+    private static readonly ConcurrentDictionary<ModMetadataCacheKey, ModMetadataCacheEntry> MetadataCache = new();
+
+    public static void ClearCache() => MetadataCache.Clear();
+
     public static bool TryGetModId(string jarPath, out string modId, out string? version) =>
         TryReadModInfo(jarPath, out modId, out _, out version);
 
@@ -56,44 +66,65 @@ public static class ModMetaReader
     public static bool TryReadDetailedMetadata(string jarPath, out ModDetailedMetadata metadata)
     {
         metadata = new ModDetailedMetadata();
+        if (string.IsNullOrWhiteSpace(jarPath))
+            return false;
+
+        ModMetadataCacheKey cacheKey;
         try
         {
-            if (string.IsNullOrWhiteSpace(jarPath) || !File.Exists(jarPath))
+            var fullPath = Path.GetFullPath(jarPath);
+            var fi = new FileInfo(fullPath);
+            if (!fi.Exists)
                 return false;
 
+            cacheKey = new ModMetadataCacheKey(fullPath.ToLowerInvariant(), fi.LastWriteTimeUtc.Ticks, fi.Length);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+
+        if (MetadataCache.TryGetValue(cacheKey, out var cached))
+        {
+            if (cached.Found && cached.Metadata != null)
+            {
+                metadata = cached.Metadata;
+                return true;
+            }
+            return false;
+        }
+
+        bool parsed = false;
+        try
+        {
             using var zip = ZipFile.OpenRead(jarPath);
             int? bytecodeJava = TryReadJarClassJavaMajor(zip);
 
             var fabric = FindEntry(zip, "fabric.mod.json");
             if (fabric != null && TryParseFabricModJson(zip, fabric, bytecodeJava, out metadata))
-                return true;
-
-            var quilt = FindEntry(zip, "quilt.mod.json");
-            if (quilt != null && TryParseQuiltModJson(zip, quilt, bytecodeJava, out metadata))
-                return true;
-
-            var neoToml = FindEntry(zip, "META-INF/neoforge.mods.toml");
-            if (neoToml != null && TryParseModsToml(neoToml, forceNeoForge: true, bytecodeJava, out metadata))
-                return true;
-
-            var forgeToml = FindEntry(zip, "META-INF/mods.toml");
-            if (forgeToml != null && TryParseModsToml(forgeToml, forceNeoForge: false, bytecodeJava, out metadata))
-                return true;
-
-            var mcmod = FindEntry(zip, "mcmod.info");
-            if (mcmod != null && TryParseMcmodInfo(mcmod, bytecodeJava, out metadata))
-                return true;
-
-            var pluginYml = FindEntry(zip, "plugin.yml") ?? FindEntry(zip, "paper-plugin.yml");
-            if (pluginYml != null && TryParseBukkitPluginYml(pluginYml, bytecodeJava, out metadata))
-                return true;
+                parsed = true;
+            else if (FindEntry(zip, "quilt.mod.json") is { } quilt && TryParseQuiltModJson(zip, quilt, bytecodeJava, out metadata))
+                parsed = true;
+            else if (FindEntry(zip, "META-INF/neoforge.mods.toml") is { } neoToml && TryParseModsToml(neoToml, forceNeoForge: true, bytecodeJava, out metadata))
+                parsed = true;
+            else if (FindEntry(zip, "META-INF/mods.toml") is { } forgeToml && TryParseModsToml(forgeToml, forceNeoForge: false, bytecodeJava, out metadata))
+                parsed = true;
+            else if (FindEntry(zip, "mcmod.info") is { } mcmod && TryParseMcmodInfo(mcmod, bytecodeJava, out metadata))
+                parsed = true;
+            else if ((FindEntry(zip, "plugin.yml") ?? FindEntry(zip, "paper-plugin.yml")) is { } pluginYml && TryParseBukkitPluginYml(pluginYml, bytecodeJava, out metadata))
+                parsed = true;
         }
-        catch
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or JsonException)
         {
             // Malformed or unreadable zip archive
+            parsed = false;
         }
 
-        return false;
+        if (MetadataCache.Count >= MaxCacheEntries)
+            MetadataCache.Clear();
+
+        MetadataCache[cacheKey] = new ModMetadataCacheEntry(parsed, parsed ? metadata : null);
+        return parsed;
     }
 
     private static bool TryParseFabricModJson(ZipArchive zip, ZipArchiveEntry entry, int? bytecodeJava, out ModDetailedMetadata metadata)
@@ -538,8 +569,8 @@ public static class ModMetaReader
         try
         {
             using var stream = entry.Open();
-            var header = new byte[8];
-            if (stream.Read(header, 0, 8) == 8 &&
+            Span<byte> header = stackalloc byte[8];
+            if (stream.Read(header) == 8 &&
                 header[0] == 0xCA && header[1] == 0xFE && header[2] == 0xBA && header[3] == 0xBE)
             {
                 int classMajor = (header[6] << 8) | header[7];
@@ -628,21 +659,54 @@ public static class ModMetaReader
         {
             if (jarEntry.Length <= 0 || jarEntry.Length > maxNestedJarBytes)
                 continue;
+
+            byte[]? rented = null;
             try
             {
-                using var rawStream = jarEntry.Open();
-                using var ms = new MemoryStream((int)Math.Min(jarEntry.Length, 256 * 1024));
-                rawStream.CopyTo(ms);
-                if (ms.Length > maxNestedJarBytes)
-                    continue;
-                ms.Position = 0;
+                int expectedLen = (int)jarEntry.Length;
+                rented = ArrayPool<byte>.Shared.Rent(expectedLen);
+                int totalRead = 0;
 
+                using (var rawStream = jarEntry.Open())
+                {
+                    while (true)
+                    {
+                        if (totalRead == rented.Length)
+                        {
+                            if (totalRead >= maxNestedJarBytes)
+                            {
+                                totalRead = -1;
+                                break;
+                            }
+                            int nextSize = (int)Math.Min(maxNestedJarBytes, (long)rented.Length * 2);
+                            var bigger = ArrayPool<byte>.Shared.Rent(nextSize);
+                            Buffer.BlockCopy(rented, 0, bigger, 0, totalRead);
+                            ArrayPool<byte>.Shared.Return(rented);
+                            rented = bigger;
+                        }
+
+                        int read = rawStream.Read(rented, totalRead, rented.Length - totalRead);
+                        if (read <= 0)
+                            break;
+                        totalRead += read;
+                    }
+                }
+
+                if (totalRead <= 0)
+                    continue;
+
+                using var ms = new MemoryStream(rented, 0, totalRead, writable: false);
                 using var nestedZip = new ZipArchive(ms, ZipArchiveMode.Read, leaveOpen: false);
                 ExtractNestedModIds(nestedZip, parentModId, provides, seenProvides, providedVersions);
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or JsonException)
             {
                 // Skip unreadable or non-mod nested jar entry safely.
+            }
+            finally
+            {
+                if (rented != null)
+                    ArrayPool<byte>.Shared.Return(rented);
             }
         }
     }

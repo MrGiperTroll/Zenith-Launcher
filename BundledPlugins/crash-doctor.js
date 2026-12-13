@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.2.2",
+  version: "2.2.3",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network"]
@@ -1282,15 +1282,15 @@ export function register(api) {
           const modLabel = issue.modName || issue.fileName;
           pushMissingDependencyCause(modLabel, issue.fileName, issue.modId || "", issue.requiredModId, issue.requiredVersionRange || "");
         } else if (issue.kind === "IncompatibleModConflict" && issue.requiredModId && !SYSTEM_IDS[cleanId(issue.requiredModId)]) {
-          const conflictMod = matchMod(issue.requiredModId, enabledMods);
-          const fixes = [
-            { id: "disable:" + issue.fileName, kind: "disable_mod", modFileName: issue.fileName, modName: issue.modName || issue.fileName, style: "primary", labelKey: "fix_disable_mod", labelArgs: [issue.modName || issue.fileName] }
-          ];
+          const conflictMod = (issue.conflictingFileName && enabledMods.find(m => m.fileName === issue.conflictingFileName))
+            || matchMod(issue.requiredModId, enabledMods);
+          const fixes = [];
           if (conflictMod) {
-            fixes.push({ id: "disable:" + conflictMod.fileName, kind: "disable_mod", modFileName: conflictMod.fileName, modName: conflictMod.name, style: "sub", labelKey: "fix_disable_mod", labelArgs: [conflictMod.name] });
+            fixes.push({ id: "disable:" + conflictMod.fileName, kind: "disable_mod", modFileName: conflictMod.fileName, modName: conflictMod.name, style: "primary", labelKey: "fix_disable_mod", labelArgs: [conflictMod.name] });
           }
+          fixes.push({ id: "disable:" + issue.fileName, kind: "disable_mod", modFileName: issue.fileName, modName: issue.modName || issue.fileName, style: conflictMod ? "sub" : "primary", labelKey: "fix_disable_mod", labelArgs: [issue.modName || issue.fileName] });
           pushCause({
-            ruleId: "mod_conflict:" + issue.fileName,
+            ruleId: "mod_conflict:" + issue.fileName + ":" + cleanId(issue.requiredModId),
             titleKey: "r_mod_conflict_t",
             titleArgs: [issue.modName || issue.fileName, conflictMod ? conflictMod.name : issue.requiredModId],
             descKey: "r_mod_conflict_d",

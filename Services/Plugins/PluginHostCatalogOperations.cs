@@ -200,6 +200,7 @@ internal sealed class PluginHostCatalogOperations
                 Issues = report.Issues.Select(i => new PluginModCompatibilityIssue
                 {
                     FileName = i.FileName,
+                    ConflictingFileName = i.ConflictingFileName,
                     ModId = i.ModId,
                     ModName = i.ModName,
                     InstalledVersion = i.InstalledVersion,

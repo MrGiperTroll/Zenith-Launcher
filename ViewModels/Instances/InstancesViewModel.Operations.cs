@@ -116,24 +116,24 @@ public partial class InstancesViewModel
         }
 
         OnStatusChanged?.Invoke(string.Format(L10n.T("mw_status_cloning"), inst.Name));
-        var created = await _instanceService.CreateInstanceAsync(copyName, inst.Version, inst.LoaderType);
-        if (created == null) return;
-        created.Group = inst.Group;
-
+        InstanceModel created;
         try
         {
-            await Task.Run(() =>
-            {
-                if (Directory.Exists(inst.Path) && Directory.Exists(created.Path))
-                    CopyTree(inst.Path, created.Path);
-            });
+            using var stage = new ProfileStage(copyName, inst.Version, inst.LoaderType, inst.LoaderVersion);
+            stage.Profile.Group = inst.Group;
+            var source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(inst.Path)) + Path.DirectorySeparatorChar;
+            if (stage.Profile.Path.StartsWith(source, StringComparison.OrdinalIgnoreCase))
+                throw new IOException(source);
+            await Task.Run(() => CopyTree(source, stage.Profile.Path));
+            created = stage.Publish(_instanceService, default);
         }
         catch (Exception ex)
         {
-            LauncherLog.Error($"Failed to copy instance directory during clone: {inst.Name}", ex);
+            LauncherLog.Error($"Failed to clone profile '{inst.Name}'", ex);
+            OnStatusChanged?.Invoke(string.Format(L10n.T("mp_create_failed"), copyName));
+            return;
         }
 
-        await _instanceService.SaveInstanceAsync(created);
         Instances.Add(created);
         RefreshGroupsAndFilter();
         SelectedInstance = created;
@@ -143,13 +143,14 @@ public partial class InstancesViewModel
     private static void CopyTree(string sourceDir, string destinationDir)
     {
         var dir = new DirectoryInfo(sourceDir);
-        if (!dir.Exists) return;
+        if (!dir.Exists) throw new DirectoryNotFoundException(sourceDir);
+        if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException(sourceDir);
 
         Directory.CreateDirectory(destinationDir);
         foreach (var file in dir.GetFiles())
         {
             if (file.Name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase)) continue;
-            try { file.CopyTo(Path.Combine(destinationDir, file.Name), true); } catch { }
+            file.CopyTo(Path.Combine(destinationDir, file.Name), true);
         }
 
         foreach (var subDir in dir.GetDirectories())
@@ -159,7 +160,7 @@ public partial class InstancesViewModel
                 subDir.Name.Equals("crash-reports", StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            try { CopyTree(subDir.FullName, Path.Combine(destinationDir, subDir.Name)); } catch { }
+            CopyTree(subDir.FullName, Path.Combine(destinationDir, subDir.Name));
         }
     }
 

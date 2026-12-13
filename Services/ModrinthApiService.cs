@@ -769,7 +769,8 @@ public static class ModrinthApiService
                 result.Add(vm);
             }
         }
-        catch { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex) { LauncherLog.Error("Modrinth author projects request failed", ex); }
         return result;
     }
 

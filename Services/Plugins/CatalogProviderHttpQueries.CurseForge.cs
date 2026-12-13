@@ -87,7 +87,7 @@ internal sealed partial class CatalogProviderHttpQueries
             }
         }
         catch (OperationCanceledException) { throw; }
-        catch { }
+        catch (Exception ex) { LauncherLog.Warn($"CurseForge search failed: {ex.GetType().Name}"); }
     }
 
     public async Task<PluginCatalogVersionInfo?> QueryCurseForgeCompatibleVersionAsync(

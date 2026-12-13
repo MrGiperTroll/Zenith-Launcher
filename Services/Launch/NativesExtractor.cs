@@ -40,7 +40,8 @@ internal static class NativesExtractor
                         var dest = Path.Combine(nativesDir, Path.GetFileName(dll));
                         if (!File.Exists(dest) || new FileInfo(dest).Length == 0)
                         {
-                            try { File.Copy(dll, dest, overwrite: true); } catch { }
+                            try { File.Copy(dll, dest, overwrite: true); }
+                            catch (Exception ex) { LauncherLog.Error($"Failed to copy native library {dll}", ex); }
                         }
                     }
                 }
@@ -158,6 +159,6 @@ internal static class NativesExtractor
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { LauncherLog.Error($"Failed to extract native libraries from {jarPath}", ex); }
     }
 }

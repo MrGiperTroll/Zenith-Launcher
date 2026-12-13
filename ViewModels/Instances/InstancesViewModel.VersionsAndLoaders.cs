@@ -172,7 +172,7 @@ public partial class InstancesViewModel
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { LauncherLog.Error("Failed to read the version cache", ex); }
         }
 
         try
@@ -203,7 +203,7 @@ public partial class InstancesViewModel
                     var jsonOut = JsonSerializer.Serialize(fresh, LauncherJsonContext.Compact.ListCachedVersionEntry);
                     await File.WriteAllTextAsync(cachePath, jsonOut).ConfigureAwait(false);
                 }
-                catch { }
+                catch (Exception ex) { LauncherLog.Error("Failed to save the version cache", ex); }
             }
         }
         catch (Exception ex)

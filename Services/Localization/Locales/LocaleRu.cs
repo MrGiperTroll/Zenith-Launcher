@@ -891,6 +891,7 @@ internal static class LocaleRu
         ["sm_icon_selected"] = "Иконка выбрана (применится при сохранении).",
         ["sm_icon_too_large"] = "Иконка слишком большая — максимум 64 КБ.",
         ["sm_name_ip_required"] = "Укажите название и IP-адрес.",
+        ["sm_load_failed"] = "Не удалось прочитать servers.dat: {0}",
         ["sm_save_failed"] = "Не удалось сохранить servers.dat: {0}",
         ["sm_saved_count"] = "Сохранено серверов в servers.dat: {0}",
         ["sm_select_icon"] = "Выберите иконку сервера (PNG, 64×64)",

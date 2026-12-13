@@ -92,7 +92,8 @@ public partial class CreateProfileViewModel
 
     private void SaveVersionCache()
     {
-        try { File.WriteAllText(VersionCachePath, JsonSerializer.Serialize(_cachedVersions, LauncherJsonContext.Compact.ListCachedVersionEntry)); } catch { }
+        try { File.WriteAllText(VersionCachePath, JsonSerializer.Serialize(_cachedVersions, LauncherJsonContext.Compact.ListCachedVersionEntry)); }
+        catch (Exception ex) { LauncherLog.Error("Failed to save the version cache", ex); }
     }
 
     private void LoadVersionCache()
@@ -110,7 +111,7 @@ public partial class CreateProfileViewModel
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { LauncherLog.Error("Failed to read the version cache", ex); }
     }
 
     private static async Task<Dictionary<string, string>> FetchReleaseDatesAsync()

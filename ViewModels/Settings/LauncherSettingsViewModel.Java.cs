@@ -209,7 +209,7 @@ public partial class LauncherSettingsViewModel
                         UseShellExecute = true
                     });
                 }
-                catch { }
+                catch (Exception ex) { LauncherLog.Error("Failed to open the Java download page", ex); }
             }
         }
         finally

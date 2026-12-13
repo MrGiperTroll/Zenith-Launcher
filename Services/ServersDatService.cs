@@ -77,7 +77,8 @@ public static class ServersDatService
         try
         {
             using var fs = File.OpenRead(path);
-            return new NbtReader(OpenNbtStream(fs)).ReadCompound();
+            using var stream = OpenNbtStream(fs);
+            return new NbtReader(stream).ReadCompound();
         }
         catch (Exception ex)
         {
@@ -88,36 +89,25 @@ public static class ServersDatService
 
     public static List<ServerEntry> Read(string path)
     {
-        if (!File.Exists(path)) return new List<ServerEntry>();
-        try
-        {
-            var fileBytes = File.ReadAllBytes(path);
-            var data = IsGzipMagic(fileBytes) ? DecompressAll(fileBytes) : fileBytes;
-            return ParseServers(data);
-        }
-        catch { return new List<ServerEntry>(); }
+        // Only a missing file means an empty list. Callers must not save over a failed read.
+        byte[] fileBytes;
+        try { fileBytes = File.ReadAllBytes(path); }
+        catch (FileNotFoundException) { return new(); }
+        catch (DirectoryNotFoundException) { return new(); }
+        return ParseServers(IsGzipMagic(fileBytes) ? DecompressAll(fileBytes) : fileBytes);
     }
 
     public static void Write(string path, List<ServerEntry> servers)
     {
-        try { if (File.Exists(path)) File.Copy(path, path + ".bak", true); } catch { }
-
-        // Preserve the file's existing encoding: the modern game writes
-        // servers.dat uncompressed, older ones gzipped. New files default to
-        // uncompressed.
         bool useGzip = false;
-        try
+        bool replacing = File.Exists(path);
+        if (replacing)
         {
-            if (File.Exists(path))
-            {
-                var head = new byte[2];
-                using (var fs = File.OpenRead(path))
-                    if (fs.Read(head, 0, 2) == 2 && head[0] == 0x1F && head[1] == 0x8B)
-                        useGzip = true;
-            }
+            using var fs = File.OpenRead(path);
+            useGzip = fs.ReadByte() == 0x1F && fs.ReadByte() == 0x8B;
         }
-        catch { }
 
+        if (servers.Count > 10000) throw new InvalidDataException();
         var out_ = new List<byte>();
         out_.Add(TagCompound);
         WriteRawString(out_, "");
@@ -144,17 +134,25 @@ public static class ServersDatService
 
         var bytes = out_.ToArray();
         Directory.CreateDirectory(Path.GetDirectoryName(path) ?? "");
-        using (var fs = File.Create(path))
+        var temp = path + $".{Guid.NewGuid():N}.tmp";
+        try
         {
-            if (useGzip)
+            using (var fs = File.Create(temp))
             {
-                using var gz = new GZipStream(fs, CompressionLevel.Optimal);
-                gz.Write(bytes, 0, bytes.Length);
+                if (useGzip)
+                {
+                    using var gz = new GZipStream(fs, CompressionLevel.Optimal);
+                    gz.Write(bytes);
+                }
+                else fs.Write(bytes);
             }
-            else
-            {
-                fs.Write(bytes, 0, bytes.Length);
-            }
+            if (replacing) File.Replace(temp, path, path + ".bak");
+            else File.Move(temp, path);
+        }
+        finally
+        {
+            try { File.Delete(temp); }
+            catch (Exception ex) { LauncherLog.Warn($"Server list temp cleanup failed: {ex.Message}"); }
         }
     }
 
@@ -234,7 +232,7 @@ public static class ServersDatService
             }
         }
 
-        if (U8() != TagCompound) return servers;
+        if (U8() != TagCompound) throw new InvalidDataException();
         Str(); // root name
         while (true)
         {
@@ -244,8 +242,9 @@ public static class ServersDatService
             if (tag == TagList && name == "servers")
             {
                 var elemType = U8();
-                var count = Math.Max(0, Math.Min(I32(), 10000));
-                if (elemType != TagCompound) return servers;
+                var count = I32();
+                if (count is < 0 or > 10000 || (count > 0 && elemType != TagCompound))
+                    throw new InvalidDataException();
                 for (var i = 0; i < count; i++)
                 {
                     var entry = new ServerEntry();

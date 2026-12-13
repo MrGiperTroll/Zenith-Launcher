@@ -324,7 +324,7 @@ internal static partial class JavaRuntimeService
             {
                 throw;
             }
-            catch { }
+            catch (Exception ex) { LauncherLog.Error("Adoptium Java release lookup failed", ex); }
         }
 
         if (result != null)
@@ -350,7 +350,7 @@ internal static partial class JavaRuntimeService
                     return (lines[0].Trim(), "");
             }
         }
-        catch { }
+        catch (Exception ex) { LauncherLog.Error("Failed to read Java release marker", ex); }
         return ("", "");
     }
 
@@ -360,7 +360,7 @@ internal static partial class JavaRuntimeService
         {
             File.WriteAllLines(Path.Combine(javaHomeDir, ".zenith-release"), new[] { releaseName, comparableVer });
         }
-        catch { }
+        catch (Exception ex) { LauncherLog.Error("Failed to save Java release marker", ex); }
     }
 
     private static string ExtractComparableJavaVersion(int major, string javaExePath)
@@ -453,7 +453,7 @@ internal static partial class JavaRuntimeService
                     {
                         throw;
                     }
-                    catch { }
+                    catch (Exception ex) { LauncherLog.Error("Failed to retrieve Java archive checksum", ex); }
                 }
                 return (zipUrl, sha);
             }
@@ -462,7 +462,7 @@ internal static partial class JavaRuntimeService
         {
             throw;
         }
-        catch { }
+        catch (Exception ex) { LauncherLog.Error("Java release fallback lookup failed", ex); }
         return (null, null);
     }
 }

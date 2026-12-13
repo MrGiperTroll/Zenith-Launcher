@@ -73,7 +73,7 @@ internal static class MultiMcPrismImporter
                     using var doc = JsonDocument.Parse(File.ReadAllText(packPath));
                     ApplyMmcPackComponents(doc.RootElement, ref mcVersion, ref loaderType, ref loaderBuild);
                 }
-                catch { }
+                catch (Exception ex) { LauncherLog.Error("Failed to read mmc-pack.json", ex); }
             }
 
             var gameDir = VanillaAndGenericImporter.ResolveGameDirectory(dir);
@@ -134,7 +134,7 @@ internal static class MultiMcPrismImporter
                 d[line[..eq].Trim()] = line[(eq + 1)..].Trim();
             }
         }
-        catch { }
+        catch (Exception ex) { LauncherLog.Error("Failed to read instance.cfg", ex); }
         return d;
     }
 }

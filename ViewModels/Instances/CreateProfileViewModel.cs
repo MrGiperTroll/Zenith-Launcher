@@ -233,7 +233,8 @@ public partial class CreateProfileViewModel : ObservableObject, IDisposable
             if (!string.IsNullOrEmpty(_pickedIconPath) && File.Exists(_pickedIconPath))
             {
                 var dest = Path.Combine(inst.Path, $"icon{Path.GetExtension(_pickedIconPath)}");
-                try { File.Copy(_pickedIconPath, dest, true); inst.IconPath = dest; } catch { }
+                try { File.Copy(_pickedIconPath, dest, true); inst.IconPath = dest; }
+                catch (Exception ex) { LauncherLog.Error("Failed to persist profile icon", ex); }
             }
             await _instanceService.SaveInstanceAsync(inst);
             ProfileCreated?.Invoke(inst);

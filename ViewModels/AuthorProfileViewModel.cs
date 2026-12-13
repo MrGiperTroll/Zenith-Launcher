@@ -96,7 +96,7 @@ public partial class AuthorProfileViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(TotalDownloadsDisplay));
         }
         catch (OperationCanceledException) { }
-        catch { }
+        catch (Exception ex) { LauncherLog.Error("Failed to load catalog author", ex); }
         finally
         {
             if (!_disposed)
@@ -163,7 +163,7 @@ public partial class AuthorProfileViewModel : ViewModelBase, IDisposable
                     UseShellExecute = true
                 });
             }
-            catch { }
+            catch (Exception ex) { LauncherLog.Error("Failed to open author website", ex); }
         }
     }
 

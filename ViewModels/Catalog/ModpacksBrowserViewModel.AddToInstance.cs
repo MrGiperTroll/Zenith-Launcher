@@ -245,7 +245,8 @@ public partial class ModpacksBrowserViewModel
                 if (SelectedAddVersion == null && auto != null) SelectedAddVersion = auto;
             });
         }
-        catch { }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) { LauncherLog.Error("Failed to load catalog installation versions", ex); }
         finally
         {
             if (!ct.IsCancellationRequested)

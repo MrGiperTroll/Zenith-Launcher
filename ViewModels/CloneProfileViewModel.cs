@@ -73,22 +73,25 @@ public partial class CloneProfileViewModel : ObservableObject
         if (!CanClone) return;
 
         var name = ProfileName.Trim();
-        var created = await _instanceService.CreateInstanceAsync(name, _source.Version, _source.LoaderType);
-        if (created == null) return;
-
+        InstanceModel created;
         try
         {
-            if (Directory.Exists(_source.Path) && Directory.Exists(created.Path))
+            using var stage = new ProfileStage(name, _source.Version, _source.LoaderType, _source.LoaderVersion);
+            created = stage.Profile;
+            var selected = (CopyMods, CopyResourcePacks, CopyShaderPacks, CopyConfigs, CopyOptions,
+                CopyServers, CopyScreenshots, CopyLogs, CopyDataPacks, CopyWorlds);
+            await Task.Run(() =>
             {
-                                if (CopyMods) CopyDir(created, "mods");
-                if (CopyResourcePacks) CopyDir(created, "resourcepacks");
-                if (CopyShaderPacks) CopyDir(created, "shaderpacks");
-                if (CopyConfigs) CopyDir(created, "config");
-                if (CopyOptions) CopyFile(created, "options.txt");
-                if (CopyServers) CopyFile(created, "servers.dat");
-                if (CopyScreenshots) CopyDir(created, "screenshots");
-                if (CopyLogs) CopyDir(created, "logs");
-                if (CopyDataPacks)
+                if (!Directory.Exists(_source.Path)) throw new DirectoryNotFoundException(_source.Path);
+                if (selected.CopyMods) CopyDir(created, "mods");
+                if (selected.CopyResourcePacks) CopyDir(created, "resourcepacks");
+                if (selected.CopyShaderPacks) CopyDir(created, "shaderpacks");
+                if (selected.CopyConfigs) CopyDir(created, "config");
+                if (selected.CopyOptions) CopyFile(created, "options.txt");
+                if (selected.CopyServers) CopyFile(created, "servers.dat");
+                if (selected.CopyScreenshots) CopyDir(created, "screenshots");
+                if (selected.CopyLogs) CopyDir(created, "logs");
+                if (selected.CopyDataPacks)
                 {
                     var savesSrc = Path.Combine(_source.Path, "saves");
                     if (Directory.Exists(savesSrc))
@@ -96,24 +99,24 @@ public partial class CloneProfileViewModel : ObservableObject
                             CopyAbsolute(created, Path.Combine(world, "datapacks"));
                     CopyDir(created, "datapacks");
                 }
-                if (CopyWorlds) CopyDir(created, "saves");
+                if (selected.CopyWorlds) CopyDir(created, "saves");
 
                 // Carry over the profile icon when present
                 foreach (var iconFile in Directory.GetFiles(_source.Path, "icon.*"))
                 {
-                    try
-                    {
-                        var dest = Path.Combine(created.Path, Path.GetFileName(iconFile));
-                        File.Copy(iconFile, dest, true);
-                        created.IconPath = dest;
-                    }
-                    catch { }
+                    var dest = Path.Combine(created.Path, Path.GetFileName(iconFile));
+                    File.Copy(iconFile, dest, true);
+                    created.IconPath = dest;
                 }
-            }
+            });
+            stage.Publish(_instanceService, default);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LauncherLog.Error($"Failed to clone profile '{_source.Name}'", ex);
+            return;
+        }
 
-        await _instanceService.SaveInstanceAsync(created);
         Cloned?.Invoke(created);
         RequestClose?.Invoke();
     }
@@ -142,7 +145,7 @@ public partial class CloneProfileViewModel : ObservableObject
     private static void CopyTree(string sourceDir, string destinationDir)
     {
         var dir = new DirectoryInfo(sourceDir);
-        if (!dir.Exists) return;
+        if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException(sourceDir);
 
         Directory.CreateDirectory(destinationDir);
         foreach (var file in dir.GetFiles())

@@ -247,7 +247,7 @@ public partial class InstanceService : IInstanceService, IDisposable
             if (modeStr.Contains("Do not use", StringComparison.OrdinalIgnoreCase) || modeStr.Contains("shared", StringComparison.OrdinalIgnoreCase))
                 return DirectoryMode.Shared;
         }
-        catch { }
+        catch (Exception ex) { LauncherLog.Error("Failed to read profile directory mode; using separate directories", ex); }
         return DirectoryMode.Separate;
     }
 
@@ -325,7 +325,7 @@ public partial class InstanceService : IInstanceService, IDisposable
                             if (parsed != null && !string.IsNullOrWhiteSpace(parsed.Id))
                                 newInst = parsed;
                         }
-                        catch { }
+                        catch (Exception ex) { LauncherLog.Error($"Failed to read discovered profile metadata: {instJsonPath}", ex); }
                     }
 
                     if (newInst == null)

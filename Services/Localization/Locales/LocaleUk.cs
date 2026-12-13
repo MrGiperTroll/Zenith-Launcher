@@ -891,6 +891,7 @@ internal static class LocaleUk
         ["sm_icon_selected"] = "Іконку вибрано (застосується після збереження).",
         ["sm_icon_too_large"] = "Іконка завелика — максимум 64 КБ.",
         ["sm_name_ip_required"] = "Вкажіть назву та IP-адресу.",
+        ["sm_load_failed"] = "Не вдалося прочитати servers.dat: {0}",
         ["sm_save_failed"] = "Не вдалося зберегти servers.dat: {0}",
         ["sm_saved_count"] = "Збережено серверів у servers.dat: {0}",
         ["sm_select_icon"] = "Виберіть іконку сервера (PNG, 64×64)",

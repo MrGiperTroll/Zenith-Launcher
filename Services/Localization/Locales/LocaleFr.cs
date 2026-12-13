@@ -891,6 +891,7 @@ internal static class LocaleFr
         ["sm_icon_selected"] = "Icône sélectionnée (appliquée à l'enregistrement).",
         ["sm_icon_too_large"] = "Icône trop volumineuse — max 64 Ko.",
         ["sm_name_ip_required"] = "Le nom et l’adresse IP sont requis.",
+        ["sm_load_failed"] = "Échec de la lecture de servers.dat : {0}",
         ["sm_save_failed"] = "Échec de l'enregistrement de servers.dat : {0}",
         ["sm_saved_count"] = "{0} serveur(s) enregistré(s) dans servers.dat",
         ["sm_select_icon"] = "Sélectionner l’icône du serveur (PNG, 64×64)",

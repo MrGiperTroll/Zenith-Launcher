@@ -896,6 +896,7 @@ internal static class LocaleEn
         ["sm_icon_selected"] = "Icon selected (applied on save).",
         ["sm_icon_too_large"] = "Icon too large — max 64 KB.",
         ["sm_name_ip_required"] = "Name and IP address are required.",
+        ["sm_load_failed"] = "Failed to read servers.dat: {0}",
         ["sm_save_failed"] = "Failed to save servers.dat: {0}",
         ["sm_saved_count"] = "Saved {0} server(s) to servers.dat",
         ["sm_select_icon"] = "Select Server Icon (PNG, 64×64)",

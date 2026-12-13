@@ -143,7 +143,7 @@ internal sealed partial class CatalogProviderHttpQueries
                 }
             }
             catch (OperationCanceledException) { throw; }
-            catch { }
+            catch (Exception ex) { LauncherLog.Warn($"Modrinth hash lookup failed: {ex.GetType().Name}"); }
         }
         return hits;
     }
@@ -174,7 +174,7 @@ internal sealed partial class CatalogProviderHttpQueries
                 }
             }
             catch (OperationCanceledException) { throw; }
-            catch { }
+            catch (Exception ex) { LauncherLog.Warn($"Modrinth project batch failed: {ex.GetType().Name}"); }
         }
         return map;
     }
@@ -296,7 +296,7 @@ internal sealed partial class CatalogProviderHttpQueries
                 .Select(x => x.Hit));
         }
         catch (OperationCanceledException) { throw; }
-        catch { }
+        catch (Exception ex) { LauncherLog.Warn($"Modrinth search failed: {ex.GetType().Name}"); }
         return output;
     }
 

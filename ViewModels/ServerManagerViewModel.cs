@@ -32,6 +32,7 @@ public partial class ServerManagerViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private bool _editorHideAddress;
 
     private ServerEntry? _editing;
+    private bool _readFailed;
 
     public ServerManagerViewModel(string serversDatPath)
     {
@@ -42,8 +43,19 @@ public partial class ServerManagerViewModel : ViewModelBase, IDisposable
     private void Reload()
     {
         Servers.Clear();
-        foreach (var s in ServersDatService.Read(_serversDatPath))
-            Servers.Add(s);
+        try
+        {
+            foreach (var server in ServersDatService.Read(_serversDatPath))
+                Servers.Add(server);
+            _readFailed = false;
+        }
+        catch (Exception ex)
+        {
+            _readFailed = true;
+            LauncherLog.Error("Failed to read servers.dat", ex);
+            StatusText = string.Format(L10n.T("sm_load_failed"), ex.Message);
+            return;
+        }
         StatusText = Servers.Count == 0
             ? "No servers. Add your first server below."
             : $"{Servers.Count} server(s) in servers.dat";
@@ -62,6 +74,7 @@ public partial class ServerManagerViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void AddServer()
     {
+        if (_readFailed) return;
         _editing = null;
         EditorName = "";
         EditorIp = "";
@@ -151,6 +164,7 @@ public partial class ServerManagerViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void SaveEditor()
     {
+        if (_readFailed) return;
         if (string.IsNullOrWhiteSpace(EditorName) || string.IsNullOrWhiteSpace(EditorIp))
         {
             StatusText = L10n.T("sm_name_ip_required");
@@ -181,6 +195,7 @@ public partial class ServerManagerViewModel : ViewModelBase, IDisposable
 
     private void Save()
     {
+        if (_readFailed) return;
         try
         {
             ServersDatService.Write(_serversDatPath, Servers.ToList());
@@ -188,7 +203,10 @@ public partial class ServerManagerViewModel : ViewModelBase, IDisposable
         }
         catch (Exception ex)
         {
-            StatusText = string.Format(L10n.T("sm_save_failed"), ex.Message);
+            LauncherLog.Error("Failed to save servers.dat", ex);
+            Reload();
+            _editing = null;
+            if (!_readFailed) StatusText = string.Format(L10n.T("sm_save_failed"), ex.Message);
         }
     }
 

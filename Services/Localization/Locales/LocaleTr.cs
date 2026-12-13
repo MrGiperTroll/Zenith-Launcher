@@ -891,6 +891,7 @@ internal static class LocaleTr
         ["sm_icon_selected"] = "Simge seçildi (kaydedince uygulanır).",
         ["sm_icon_too_large"] = "Simge çok büyük — maks. 64 KB.",
         ["sm_name_ip_required"] = "Ad ve IP adresi gereklidir.",
+        ["sm_load_failed"] = "servers.dat okunamadı: {0}",
         ["sm_save_failed"] = "servers.dat kaydedilemedi: {0}",
         ["sm_saved_count"] = "servers.dat dosyasına {0} sunucu kaydedildi",
         ["sm_select_icon"] = "Sunucu Simgesi Seçin (PNG, 64×64)",

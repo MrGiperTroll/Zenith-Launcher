@@ -565,13 +565,14 @@ public partial class EditInstanceViewModel
         var file = Path.Combine(Instance.Path, "servers.dat");
         try
         {
-            var list = File.Exists(file) ? ServersDatService.Read(file) : new List<ServerEntry>();
+            var list = ServersDatService.Read(file);
             list.Add(new ServerEntry { Name = name, Ip = ip });
             ServersDatService.Write(file, list);
         }
         catch (Exception ex)
         {
             LauncherLog.Error("Failed to add server to servers.dat", ex);
+            return;
         }
 
         IsAddServerOpen = false;

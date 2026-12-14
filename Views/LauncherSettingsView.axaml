@@ -4,6 +4,7 @@
              xmlns:converters="using:ZenithLauncher.Converters"
              xmlns:controls="using:ZenithLauncher.Controls"
              xmlns:settings="using:ZenithLauncher.Views.Settings"
+             xmlns:ui="using:ZenithLauncher.Services.Plugins.Ui"
              xmlns:l10n="using:ZenithLauncher.Extensions"
              x:Name="RootSettingsControl"
              x:Class="ZenithLauncher.Views.LauncherSettingsView"
@@ -271,11 +272,11 @@
             <!-- Main Content Area -->
             <ScrollViewer x:Name="SettingsContentScroll" Grid.Column="1" Padding="32,24,36,28" VerticalScrollBarVisibility="Visible" UseLayoutRounding="True" Focusable="False">
                 <Panel ClipToBounds="True">
-                    <settings:SettingsGameTab x:Name="TabGamePanel" IsVisible="{Binding IsSettingsTabGame}"/>
-                    <settings:SettingsJavaTab x:Name="TabJavaPanel" IsVisible="{Binding IsSettingsTabJava}"/>
-                    <settings:SettingsSystemTab x:Name="TabGeneralPanel" IsVisible="{Binding IsSettingsTabGeneral}"/>
-                    <settings:SettingsAppearanceTab x:Name="TabAppearancePanel" IsVisible="{Binding IsSettingsTabAppearance}"/>
-                    <settings:SettingsPluginsTab x:Name="TabPluginsPanel" IsVisible="{Binding IsSettingsTabPlugins}"/>
+                    <Border x:Name="TabGamePanel" ui:PluginSurface.Target="settings/game" IsVisible="{Binding IsSettingsTabGame}"><settings:SettingsGameTab/></Border>
+                    <Border x:Name="TabJavaPanel" ui:PluginSurface.Target="settings/java" IsVisible="{Binding IsSettingsTabJava}"><settings:SettingsJavaTab/></Border>
+                    <Border x:Name="TabGeneralPanel" ui:PluginSurface.Target="settings/general" IsVisible="{Binding IsSettingsTabGeneral}"><settings:SettingsSystemTab/></Border>
+                    <Border x:Name="TabAppearancePanel" ui:PluginSurface.Target="settings/appearance" IsVisible="{Binding IsSettingsTabAppearance}"><settings:SettingsAppearanceTab/></Border>
+                    <Border x:Name="TabPluginsPanel" ui:PluginSurface.Target="settings/plugins" IsVisible="{Binding IsSettingsTabPlugins}"><settings:SettingsPluginsTab/></Border>
                 </Panel>
             </ScrollViewer>
         </Grid>

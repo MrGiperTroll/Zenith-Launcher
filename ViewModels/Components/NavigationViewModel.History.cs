@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using Avalonia.Controls;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
@@ -32,19 +33,7 @@ public partial class NavigationViewModel
         }
 
         if (_historyIndex > 0)
-        {
-            if (_historyIndex >= 0 && _historyIndex < _navHistory.Count)
-            {
-                SyncActiveCatalogEntryState(_navHistory[_historyIndex]);
-                DisposeHistoryEntry(_navHistory[_historyIndex]);
-            }
-            _historyIndex--;
-
-            LastNavigationKind = NavTransitionKind.HistoryBack;
-            LastNavigationOrderDelta = -1;
-            ApplyHistoryEntry(_navHistory[_historyIndex]);
-            UpdateHistoryButtons();
-        }
+            NavigateCore(_navHistory[_historyIndex - 1], NavTransitionKind.HistoryBack);
     }
 
     [RelayCommand]
@@ -57,19 +46,7 @@ public partial class NavigationViewModel
         }
 
         if (_historyIndex >= 0 && _historyIndex < _navHistory.Count - 1)
-        {
-            if (_historyIndex >= 0 && _historyIndex < _navHistory.Count)
-            {
-                SyncActiveCatalogEntryState(_navHistory[_historyIndex]);
-                DisposeHistoryEntry(_navHistory[_historyIndex]);
-            }
-            _historyIndex++;
-
-            LastNavigationKind = NavTransitionKind.HistoryForward;
-            LastNavigationOrderDelta = 1;
-            ApplyHistoryEntry(_navHistory[_historyIndex]);
-            UpdateHistoryButtons();
-        }
+            NavigateCore(_navHistory[_historyIndex + 1], NavTransitionKind.HistoryForward);
     }
 
     private void UpdateHistoryButtons()
@@ -92,20 +69,7 @@ public partial class NavigationViewModel
 
         if (foundIndex >= 0)
         {
-            if (_historyIndex >= 0 && _historyIndex < _navHistory.Count)
-                SyncActiveCatalogEntryState(_navHistory[_historyIndex]);
-            _historyIndex = foundIndex;
-            var hist = _navHistory[_historyIndex];
-            if (!string.IsNullOrEmpty(tab))
-                hist.SubTitle = tab;
-            if (!string.IsNullOrEmpty(tab) && hist.EditInstanceVm != null)
-            {
-                hist.EditInstanceVm.SelectTab(tab);
-            }
-            LastNavigationKind = NavTransitionKind.DrillOut;
-            LastNavigationOrderDelta = -1;
-            ApplyHistoryEntry(hist);
-            UpdateHistoryButtons();
+            NavigateCore(_navHistory[foundIndex], NavTransitionKind.DrillOut, tab);
         }
         else if (entry.EditInstanceVm != null)
         {
@@ -118,8 +82,6 @@ public partial class NavigationViewModel
                 Instance = entry.Instance,
                 EditInstanceVm = entry.EditInstanceVm
             });
-            entry.EditInstanceVm.SelectTab(targetTab);
-            entry.EditInstanceVm.RefreshFileLists();
         }
         else if (entry.Instance != null)
         {
@@ -136,6 +98,7 @@ public partial class NavigationViewModel
         foreach (var entry in _navHistory) DisposeHistoryEntry(entry);
         _navHistory.Clear();
         _historyIndex = -1;
+        RouteContent = null;
     }
 
     private static void DisposeHistoryEntry(HistoryEntry entry)
@@ -148,14 +111,10 @@ public partial class NavigationViewModel
         entry.ServerManagerVm = null;
     }
 
-    public void PushHistory(HistoryEntry entry)
-    {
-        if (CurrentPage == LauncherNavPage.Settings && IsSettingsTabTheme && entry.Page != LauncherNavPage.Settings && HasUnsavedThemeChanges?.Invoke() == true)
-        {
-            RequestThemeDiscardConfirmation?.Invoke(() => PushHistory(entry));
-            return;
-        }
+    public void PushHistory(HistoryEntry entry) => NavigateCore(entry);
 
+    private void CommitHistory(HistoryEntry entry, Control? content)
+    {
         if (_historyIndex >= 0 && _historyIndex < _navHistory.Count - 1)
         {
             var dropped = _navHistory.Skip(_historyIndex + 1).ToList();
@@ -181,7 +140,7 @@ public partial class NavigationViewModel
 
         _historyIndex = _navHistory.Count - 1;
         UpdateTransitionKind(prevActiveEntry, entry);
-        ApplyHistoryEntry(entry);
+        ApplyHistoryEntry(entry, content);
         if (prevActiveEntry != null)
         {
             Dispatcher.UIThread.Post(() =>
@@ -246,7 +205,7 @@ public partial class NavigationViewModel
         _ => 0
     };
 
-    private void ApplyHistoryEntry(HistoryEntry entry)
+    private void ApplyHistoryEntry(HistoryEntry entry, Control? content)
     {
         var prevPage = CurrentPage;
         IDisposable? leavingServerVm = null;
@@ -294,12 +253,15 @@ public partial class NavigationViewModel
             if (entry.EditInstanceVm == null && entry.Instance != null)
             {
                 entry.EditInstanceVm = new EditInstanceViewModel(entry.Instance, _getHost(), _instanceService);
-                if (!string.IsNullOrEmpty(entry.SubTitle))
-                    entry.EditInstanceVm.SelectTab(entry.SubTitle);
             }
             else if (entry.EditInstanceVm != null && prevPage == LauncherNavPage.Modpacks)
             {
                 entry.EditInstanceVm.RefreshFileLists();
+            }
+            if (entry.EditInstanceVm is { } editor && !string.IsNullOrEmpty(entry.SubTitle) && editor.SelectedTab != entry.SubTitle)
+            {
+                editor.SelectTab(entry.SubTitle);
+                entry.SubTitle = editor.SelectedTab;
             }
         }
         else if (entry.Page == LauncherNavPage.Modpacks)
@@ -392,6 +354,10 @@ public partial class NavigationViewModel
             }
         }
 
+        if (entry.Page == LauncherNavPage.Accounts) RefreshStateRequested?.Invoke();
+        if (entry.Page == LauncherNavPage.Settings && entry.Route?.Parameters.TryGetValue("tab", out var settingsTab) == true)
+            _getHost().LauncherSettingsVm.SwitchSettingsTab(settingsTab);
+        RouteContent = content;
         CurrentPage = entry.Page;
         ActivePluginPageId = entry.Page == LauncherNavPage.PluginPage ? entry.PluginPageId : null;
         if (leavingEditVm is EditInstanceViewModel leavingEdit)

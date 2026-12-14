@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
+using ZenithLauncher.Services.Plugins.Ui;
 using ZenithLauncher.UI.Animations;
 using ZenithLauncher.ViewModels;
 using ZenithLauncher.ViewModels.Items;
@@ -111,7 +112,8 @@ public partial class ModpacksView : UserControl
         {
             if (DetailsHost.Children.Count == 0)
             {
-                var view = new Views.ProjectDetailsView { DataContext = _boundBrowser };
+                var view = new Border { DataContext = _boundBrowser, Child = new Views.ProjectDetailsView() };
+                PluginSurface.SetTarget(view, "catalog/project");
                 DetailsHost.Children.Add(view);
                 ZenithMotion.AnimateEntrance(view, offsetX: 46, offsetY: 0, startScale: 0.975, startOpacity: 0.0, durationMs: 295);
             }

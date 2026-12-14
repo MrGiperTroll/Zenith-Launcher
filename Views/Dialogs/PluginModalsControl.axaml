@@ -5,6 +5,7 @@
              xmlns:vm="using:ZenithLauncher.ViewModels"
              xmlns:l10n="using:ZenithLauncher.Extensions"
              xmlns:anim="using:ZenithLauncher.UI.Animations"
+             xmlns:ui="using:ZenithLauncher.Services.Plugins.Ui"
              xmlns:plugins="using:ZenithLauncher.Services.Plugins"
              xmlns:dialogs="using:ZenithLauncher.ViewModels.Dialogs"
              mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="780"
@@ -15,6 +16,7 @@
         <!-- MODAL: Dynamic Plugin Modal v2 -->
         <Border IsVisible="False"
                 anim:ZenithMotion.ModalOpen="{Binding PluginModals.IsOpen}"
+                ui:PluginSurface.Target="modal/plugin"
                 Background="{DynamicResource OverlayBrush}"
                 HorizontalAlignment="Stretch"
                 VerticalAlignment="Stretch"
@@ -201,7 +203,7 @@
         </Border>
 
         <!-- MODAL: Plugin Details, Permissions & Audit -->
-        <Border IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsPluginDetailsModalOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1000">
+        <Border ui:PluginSurface.Target="modal/plugin-details" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsPluginDetailsModalOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1000">
             <Border Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1" CornerRadius="12" Width="540" MaxHeight="660" Padding="22" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <Grid RowDefinitions="Auto,*,Auto" RowSpacing="14">
                     <!-- Modal header -->

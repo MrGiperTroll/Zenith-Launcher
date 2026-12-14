@@ -37,6 +37,7 @@ public class BreadcrumbItem : ObservableObject
 
 public class HistoryEntry
 {
+    internal PluginApi.PluginRoute? Route { get; set; }
     public LauncherNavPage Page { get; set; }
     public string Title { get; set; } = string.Empty;
     public string? SubTitle { get; set; }

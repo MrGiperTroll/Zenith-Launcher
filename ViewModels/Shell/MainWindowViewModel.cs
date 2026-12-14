@@ -143,7 +143,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         };
 
         _modLoaderService = new ModLoaderService();
-        InitializePluginHostBridge(seedBundledPlugins);
 
         InstancesManager = CreateInstancesViewModel();
         WireInstancesManagerEvents();
@@ -173,7 +172,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         // is applied — LoadFromConfig above may have rendered them in the OS language.
         LauncherSettingsVm.UpdateJavaDisplay();
 
-        WireRuntimeLifecycleAndStartup(initializeDiscordRpc);
+        WireRuntimeLifecycleAndStartup(initializeDiscordRpc, seedBundledPlugins);
     }
 
     private AccountsViewModel CreateAccountsViewModel()
@@ -315,7 +314,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         SetSelectedInstanceId = id => SelectedInstanceId = id
     };
 
-    private void WireRuntimeLifecycleAndStartup(bool initializeDiscordRpc)
+    private void WireRuntimeLifecycleAndStartup(bool initializeDiscordRpc, bool seedBundledPlugins)
     {
         // Re-translate computed UI strings when the language changes.
         L10n.LanguageChanged += RefreshLanguage;
@@ -375,6 +374,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         };
 
         NavigateToProfiles();
+        InitializePluginHostBridge(seedBundledPlugins);
         _ = ShellUpdates.CheckInBackgroundAsync(release => Dispatcher.UIThread.Post(() => OpenUpdate(release)));
 
         // Final guarantee: re-apply the saved theme after all startup loading,

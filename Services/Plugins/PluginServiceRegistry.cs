@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Concurrent;
 using ZenithLauncher.PluginApi;
+using ZenithLauncher.Services.Plugins.Ui;
+using ZenithLauncher.ViewModels.Components;
 
 namespace ZenithLauncher.Services.Plugins;
 
@@ -131,6 +133,14 @@ internal sealed class PluginScopedServiceProvider : IServiceProvider
 
         if (!_isFullTrust || _rootRegistry == null)
             return null;
+
+        if (_scopedHost is PluginScopedHost { LifecycleScope: { } scope })
+        {
+            if (serviceType == typeof(IPluginNavigationService))
+                return _rootRegistry.TryGet<NavigationViewModel>()?.CreateScopedNavigation(scope);
+            if (serviceType == typeof(IPluginSurfaceService))
+                return _rootRegistry.TryGet<PluginVisualPatchService>()?.CreateScopedSurfaces(scope);
+        }
 
         return _rootRegistry.GetService(serviceType);
     }

@@ -153,6 +153,7 @@ public partial class MainWindowViewModel
         PluginServices.Register(PluginModals);
         PluginServices.Register(PluginThemeService);
         PluginServices.Register(VisualPatchService);
+        PluginServices.Register(Navigation);
         PluginServices.Register(pluginHost.CatalogResolver);
         PluginServices.Register(pluginHost.JavaInventory);
         PluginServices.Register<IPluginJavaService>(pluginHost.JavaInventory);
@@ -195,7 +196,7 @@ public partial class MainWindowViewModel
         {
             foreach (var p in PluginsManager.SidebarPages)
                 p.IsActive = false;
-            ActivePluginSidebarContent = null;
+            ActivePluginSidebarContent = Navigation?.IsPluginPageView == true ? Navigation.RouteContent : null;
             return;
         }
 

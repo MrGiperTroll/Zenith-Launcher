@@ -257,9 +257,11 @@ public sealed partial class PluginVisualPatchService
         PluginUiDispatch.Run(() =>
         {
             RevertAppliedPatchesForPluginOnUi(pluginId);
-            RefreshMountedScreensOnUi();
             if (hadRegistrations)
+            {
+                RefreshMountedScreensOnUi();
                 PatchesChanged?.Invoke();
+            }
         });
     }
 

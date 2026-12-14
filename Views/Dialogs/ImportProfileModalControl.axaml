@@ -5,6 +5,7 @@
              xmlns:vm="using:ZenithLauncher.ViewModels"
              xmlns:l10n="using:ZenithLauncher.Extensions"
              xmlns:anim="using:ZenithLauncher.UI.Animations"
+             xmlns:ui="using:ZenithLauncher.Services.Plugins.Ui"
              mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="780"
              x:Class="ZenithLauncher.Views.Dialogs.ImportProfileModalControl"
              x:DataType="vm:MainWindowViewModel">
@@ -55,7 +56,7 @@
 
     <Panel>
         <!-- Import Picker In-App Modal (Prism-inspired two-pane layout in Zenith UI) -->
-        <Border Background="{DynamicResource OverlayBrush}" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsImportPickerOpen}" ZIndex="1000"
+        <Border ui:PluginSurface.Target="modal/import" Background="{DynamicResource OverlayBrush}" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsImportPickerOpen}" ZIndex="1000"
                 HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
             <Border Background="{DynamicResource CardBrush}" CornerRadius="14" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1"
                     Width="690" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="22">
@@ -260,7 +261,7 @@
         </Border>
 
         <!-- Set Profile Group Modal -->
-        <Border Background="{DynamicResource OverlayBrush}" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding InstancesManager.IsGroupDialogOpen}" ZIndex="1050"
+        <Border ui:PluginSurface.Target="modal/group" Background="{DynamicResource OverlayBrush}" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding InstancesManager.IsGroupDialogOpen}" ZIndex="1050"
                 HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
             <Border Background="{DynamicResource CardBrush}" CornerRadius="12" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1"
                     Width="400" HorizontalAlignment="Center" VerticalAlignment="Center" BoxShadow="{DynamicResource ModalBoxShadow}" Padding="22">

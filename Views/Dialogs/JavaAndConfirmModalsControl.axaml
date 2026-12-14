@@ -6,13 +6,14 @@
              xmlns:converters="using:ZenithLauncher.Converters"
              xmlns:l10n="using:ZenithLauncher.Extensions"
              xmlns:anim="using:ZenithLauncher.UI.Animations"
+             xmlns:ui="using:ZenithLauncher.Services.Plugins.Ui"
              mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="780"
              x:Class="ZenithLauncher.Views.Dialogs.JavaAndConfirmModalsControl"
              x:DataType="vm:MainWindowViewModel">
 
     <Panel>
         <!-- MODAL: Create Profile -->
-        <Border IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsCreateDialogOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1000">
+        <Border ui:PluginSurface.Target="modal/create" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsCreateDialogOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1000">
             <Border Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1" CornerRadius="12" Width="440" Padding="20" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <StackPanel Spacing="12">
                     <TextBlock Text="{l10n:Tr Key=cp_title}" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
@@ -80,7 +81,7 @@
         </Border>
 
         <!-- MODAL: Delete Account Confirmation -->
-        <Border IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsDeleteAccountConfirmOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1000">
+        <Border ui:PluginSurface.Target="modal/delete-account" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsDeleteAccountConfirmOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1000">
             <Border Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1" CornerRadius="12" Width="380" Padding="20" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <StackPanel Spacing="14">
                     <TextBlock Text="{l10n:Tr Key=acc_delete_title}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource DangerBrush}"/>
@@ -94,7 +95,7 @@
         </Border>
 
         <!-- MODAL: Delete Confirmation -->
-        <Border IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsDeleteConfirmOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1000">
+        <Border ui:PluginSurface.Target="modal/delete-profile" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsDeleteConfirmOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1000">
             <Border Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1" CornerRadius="12" Width="380" Padding="20" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <StackPanel Spacing="14">
                     <TextBlock Text="{l10n:Tr Key=dialog_delete_title}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource DangerBrush}"/>
@@ -108,7 +109,7 @@
         </Border>
 
         <!-- MODAL: Restart Confirmation (GUI Hardware Acceleration) -->
-        <Border IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsHardwareAccelConfirmOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1000">
+        <Border ui:PluginSurface.Target="modal/hardware" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsHardwareAccelConfirmOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1000">
             <Border Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1" CornerRadius="12" Width="400" Padding="22" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <StackPanel Spacing="14">
                     <TextBlock Text="{l10n:Tr Key=dialog_restart_title}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
@@ -122,7 +123,7 @@
         </Border>
 
         <!-- MODAL: Discard Changes Confirmation (Theme Tab Switch) -->
-        <Border IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsThemeDiscardConfirmOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1000">
+        <Border ui:PluginSurface.Target="modal/discard-theme" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsThemeDiscardConfirmOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1000">
             <Border Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1" CornerRadius="12" Width="400" Padding="22" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <StackPanel Spacing="14">
                     <TextBlock Text="{l10n:Tr Key=dialog_discard_title}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
@@ -136,7 +137,7 @@
         </Border>
 
         <!-- MODAL: Modpack Delete Confirmation -->
-        <Border IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding ModpacksBrowser.IsDeleteConfirmOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1000">
+        <Border ui:PluginSurface.Target="modal/delete-pack" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding ModpacksBrowser.IsDeleteConfirmOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1000">
             <Border Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1"
                     CornerRadius="12" MaxWidth="360" Padding="20" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <StackPanel Spacing="12">
@@ -154,7 +155,7 @@
         </Border>
 
         <!-- MODAL: Ely.by Error -->
-        <Border IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsElyByErrorOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1000">
+        <Border ui:PluginSurface.Target="modal/ely-error" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsElyByErrorOpen}" Background="{DynamicResource OverlayBrush}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1000">
             <Border Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1" CornerRadius="12" Width="420" Padding="20" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <StackPanel Spacing="14">
                     <TextBlock Text="{l10n:Tr Key=dialog_connection}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource DangerBrush}"/>
@@ -168,7 +169,7 @@
         </Border>
 
         <!-- Java Runtime Installer In-App Modal -->
-        <Border Background="{DynamicResource OverlayBrush}" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsJavaInstallerOpen}" ZIndex="1000"
+        <Border ui:PluginSurface.Target="modal/java" Background="{DynamicResource OverlayBrush}" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsJavaInstallerOpen}" ZIndex="1000"
                 HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
             <Border x:Name="JavaInstallerCard" Background="{DynamicResource SurfaceBrush}" CornerRadius="14" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1"
                     Width="420" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24,20,24,18">

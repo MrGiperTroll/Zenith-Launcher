@@ -5,6 +5,7 @@
         xmlns:controls="using:ZenithLauncher.Controls"
         xmlns:views="using:ZenithLauncher.Views"
         xmlns:instances="using:ZenithLauncher.Views.Instances"
+        xmlns:ui="using:ZenithLauncher.Services.Plugins.Ui"
         xmlns:l10n="using:ZenithLauncher.Extensions"
         xmlns:plugins="using:ZenithLauncher.Services.Plugins"
         x:Class="ZenithLauncher.Views.EditInstanceView"
@@ -257,34 +258,34 @@
             <!-- Content -->
             <Border Grid.Column="1" Background="{DynamicResource LogSidebarBrush}" ClipToBounds="True">
                 <Grid x:Name="TabContentGrid" ClipToBounds="True">
-                    <instances:InstanceOverviewTab IsVisible="{Binding IsOverviewTab}"/>
-                    <instances:InstanceLogsTab IsVisible="{Binding IsLogsTab}"/>
+                    <Border ui:PluginSurface.Target="editor/overview" IsVisible="{Binding IsOverviewTab}"><instances:InstanceOverviewTab/></Border>
+                    <Border ui:PluginSurface.Target="editor/logs" IsVisible="{Binding IsLogsTab}"><instances:InstanceLogsTab/></Border>
 
                     <!-- Mods -->
-                    <Grid IsVisible="{Binding IsModsTab}" Margin="16">
+                    <Border ui:PluginSurface.Target="editor/mods" IsVisible="{Binding IsModsTab}" Margin="16">
                         <views:FileListView x:Name="ModView" DataContext="{Binding ModList}"/>
-                    </Grid>
+                    </Border>
 
                     <!-- Resource Packs -->
-                    <Grid IsVisible="{Binding IsResourcePacksTab}" Margin="16">
+                    <Border ui:PluginSurface.Target="editor/resourcepacks" IsVisible="{Binding IsResourcePacksTab}" Margin="16">
                         <views:FileListView x:Name="ResourceView" DataContext="{Binding ResourcePackList}"/>
-                    </Grid>
+                    </Border>
 
                     <!-- Shader Packs -->
-                    <Grid IsVisible="{Binding IsShaderPacksTab}" Margin="16">
+                    <Border ui:PluginSurface.Target="editor/shaders" IsVisible="{Binding IsShaderPacksTab}" Margin="16">
                         <views:FileListView x:Name="ShaderView" DataContext="{Binding ShaderList}"/>
-                    </Grid>
+                    </Border>
 
-                    <instances:InstanceDataPacksTab IsVisible="{Binding IsDataPacksTab}"/>
-                    <instances:InstanceWorldsTab IsVisible="{Binding IsWorldsTab}"/>
-                    <instances:InstanceServersTab IsVisible="{Binding IsServersTab}"/>
+                    <Border ui:PluginSurface.Target="editor/datapacks" IsVisible="{Binding IsDataPacksTab}"><instances:InstanceDataPacksTab/></Border>
+                    <Border ui:PluginSurface.Target="editor/worlds" IsVisible="{Binding IsWorldsTab}"><instances:InstanceWorldsTab/></Border>
+                    <Border ui:PluginSurface.Target="editor/servers" IsVisible="{Binding IsServersTab}"><instances:InstanceServersTab/></Border>
 
                     <!-- Screenshots -->
-                    <Grid IsVisible="{Binding IsScreenshotsTab}" Margin="16">
+                    <Border ui:PluginSurface.Target="editor/screenshots" IsVisible="{Binding IsScreenshotsTab}" Margin="16">
                         <views:FileListView x:Name="ScreenshotView" DataContext="{Binding ScreenshotList}"/>
-                    </Grid>
+                    </Border>
 
-                    <instances:InstanceSettingsTab IsVisible="{Binding IsSettingsTab}"/>
+                    <Border ui:PluginSurface.Target="editor/settings" IsVisible="{Binding IsSettingsTab}"><instances:InstanceSettingsTab/></Border>
 
                     <!-- Plugin Custom Instance Tab Content -->
                     <ScrollViewer x:Name="PluginInstanceTabScroll" IsVisible="{Binding IsPluginTabActive}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">

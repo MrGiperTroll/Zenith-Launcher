@@ -139,7 +139,6 @@ public partial class NavigationViewModel : ViewModelBase
             Page = LauncherNavPage.Profiles,
             Title = L10n.T("nav_home")
         });
-        _getHost()?.TriggerThrottledDiskSync();
     }
 
     public void NavigateToModpacks()
@@ -196,7 +195,6 @@ public partial class NavigationViewModel : ViewModelBase
 
     public void NavigateToAccounts()
     {
-        RefreshStateRequested?.Invoke();
         PushHistory(new HistoryEntry
         {
             Page = LauncherNavPage.Accounts,
@@ -206,49 +204,10 @@ public partial class NavigationViewModel : ViewModelBase
 
     public void NavigateToCreateProfile()
     {
-        var vm = new CreateProfileViewModel(
-            _instanceService,
-            _modLoaderService,
-            GetUseFlatVersionList?.Invoke() ?? false,
-            GetShowReleases?.Invoke() ?? true,
-            GetShowSnapshots?.Invoke() ?? false,
-            GetShowBetas?.Invoke() ?? false,
-            GetShowAlphas?.Invoke() ?? false,
-            GetDefaultRamMb);
-
-        var defaultRam = GetDefaultRamMb?.Invoke() ?? 4096;
-        if (defaultRam > 0)
-        {
-            vm.SelectedRamMb = defaultRam;
-        }
-
-        vm.ProfileCreated += inst =>
-        {
-            Dispatcher.UIThread.Post(() =>
-            {
-                _instanceService.SetSelectedInstance(inst.Id);
-                SetSelectedInstanceId?.Invoke(inst.Id);
-                RefreshStateRequested?.Invoke();
-                var match = GetInstances?.Invoke()?.FirstOrDefault(x => x.Id == inst.Id);
-                SetSelectedInstance?.Invoke(match);
-                NavigateToProfiles();
-            });
-        };
-
-        vm.RequestClose += () =>
-        {
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (CanGoBack) GoBack();
-                else NavigateToProfiles();
-            });
-        };
-
         PushHistory(new HistoryEntry
         {
             Page = LauncherNavPage.CreateProfile,
-            Title = L10n.T("cp_title"),
-            CreateProfileVm = vm
+            Title = L10n.T("cp_title")
         });
     }
 
@@ -267,17 +226,12 @@ public partial class NavigationViewModel : ViewModelBase
 
     public void NavigateToEditInstance(InstanceModel instance, string? tab = "Overview")
     {
-        var vm = new EditInstanceViewModel(instance, _getHost(), _instanceService);
-        if (!string.IsNullOrEmpty(tab))
-            vm.SelectTab(tab);
-
         PushHistory(new HistoryEntry
         {
             Page = LauncherNavPage.EditInstance,
             Title = instance.Name,
-            SubTitle = vm.SelectedTab,
-            Instance = instance,
-            EditInstanceVm = vm
+            SubTitle = string.IsNullOrEmpty(tab) ? "Overview" : tab,
+            Instance = instance
         });
     }
 

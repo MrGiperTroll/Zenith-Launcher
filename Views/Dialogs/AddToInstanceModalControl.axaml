@@ -7,6 +7,7 @@
              xmlns:dialogs="using:ZenithLauncher.ViewModels.Dialogs"
              xmlns:l10n="using:ZenithLauncher.Extensions"
              xmlns:anim="using:ZenithLauncher.UI.Animations"
+             xmlns:ui="using:ZenithLauncher.Services.Plugins.Ui"
              mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="780"
              x:Class="ZenithLauncher.Views.Dialogs.AddToInstanceModalControl"
              x:DataType="vm:MainWindowViewModel">
@@ -16,6 +17,7 @@
         <Border Background="{DynamicResource OverlayBrush}"
                 IsVisible="False"
                 anim:ZenithMotion.ModalOpen="{Binding ModpacksBrowser.IsAddToInstanceOpen}" ZIndex="1100"
+                ui:PluginSurface.Target="modal/add-to-instance"
                 HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
             <Border Background="{DynamicResource CardBrush}" CornerRadius="14" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1"
                     Width="690" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="22">

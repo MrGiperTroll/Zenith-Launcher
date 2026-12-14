@@ -73,6 +73,8 @@ All user state lives under `%AppData%\.zenith` (overridable via `ZenithPaths.App
 
 7. **Shell coordination** (`Services/Shell/`):
    - `MainWindowViewModel` composes services, binds child state and supplies UI callbacks. `ShellRuntime` connects game and profile events to plugins, handles Discord presence, plugin launch arguments and startup session renewal. Detach before disposing plugins.
+   - Managed Plugin API v3 (`PluginContractsV3.Navigation.cs`) starts after navigation and the catalog are ready. `NavigationViewModel.Routes` resolves internal `zenith://` links and runs scoped before/after hooks around pushes, history and breadcrumb jumps. Only route data enters history. Removing a route drops its entries and returns an active page to Profiles.
+   - `PluginSurfaces` binds named tab, project and modal hosts to `PluginVisualPatchService`. Each mount owns its original child and reverses layers on hide, detach or scope rollback. Failed managed initialization also rolls back before disposal and ALC unload.
    - `ProfileSyncCoordinator` throttles background disk reads. Reconciliation runs on the caller's UI thread, preserves live objects by ID, refreshes groups before resolving selection and copies persisted metadata only.
    - `LauncherConfigQueue` posts snapshot capture after 280 ms. A synchronous UI flush consumes pending edits before shutdown; disk-only flushes never read UI state. `ShellUpdates` handles delayed startup, manual checks and mock releases; dialogs and translated status stay in the shell.
 

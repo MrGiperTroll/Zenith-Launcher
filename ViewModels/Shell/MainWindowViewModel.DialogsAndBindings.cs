@@ -203,7 +203,7 @@ public partial class MainWindowViewModel
             }
             else if (e.PropertyName == nameof(Navigation.IsLaunchBarVisible))
                 OnPropertyChanged(nameof(IsLaunchBarVisible));
-            else if (e.PropertyName == nameof(Navigation.ActivePluginPageId))
+            else if (e.PropertyName is nameof(Navigation.ActivePluginPageId) or nameof(Navigation.RouteContent))
                 SyncActivePluginSidebarPage();
             else if (e.PropertyName == nameof(Navigation.SidebarWidth))
                 OnPropertyChanged(nameof(SidebarWidth));

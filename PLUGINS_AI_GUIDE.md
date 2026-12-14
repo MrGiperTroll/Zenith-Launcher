@@ -969,6 +969,40 @@ public interface IZenithPlugin : IDisposable
 
 ---
 
+### 4.5. Навигация и вложенные экраны v3 (.NET Full Trust)
+
+Регистрации привязаны к `host.LifetimeToken`. Каждый метод регистрации возвращает `IDisposable` для досрочного удаления. При отключении и при ошибке `Initialize` хост снимает их автоматически. Вызывайте навигацию и меняйте UI в потоке Avalonia.
+
+```csharp
+var nav = host.GetRequiredService<IPluginNavigationService>();
+nav.RegisterRoute("notes/show", "Заметки", route =>
+    new TextBlock { Text = route.Parameters.TryGetValue("text", out var text) ? text : "" });
+nav.OnBeforeNavigate(ctx => {
+    if (ctx.To.Path == "notes/show" && !ctx.To.Parameters.ContainsKey("text")) ctx.Cancel = true;
+    if (ctx.To.Path == "settings" && ctx.To.Parameters.ContainsKey("addons"))
+        ctx.RedirectTo = "settings?tab=Plugins";
+}, order: 20);
+nav.OnAfterNavigate(ctx => host.LogInfo("notes", $"{ctx.From.Path} -> {ctx.To.Path}"));
+bool opened = nav.Navigate("zenith://notes/show?text=Hello%20world");
+```
+
+`IPluginNavigationService.Current`, `BeforeNavigateContext.From/To` и `PluginNavigation.From/To` возвращают `PluginRoute` с `string Path` и `IReadOnlyDictionary<string,string> Parameters`. `Navigate(string link)` принимает внутреннюю ссылку с необязательным `zenith://`. Путь регистронезависимый, сегменты из латиницы, цифр, `-_.`. Повторная регистрация запрещена. `RegisterRoute(string path, string title, Func<PluginRoute,Control> factory)` создаёт новый свободный контрол при каждом входе, включая возврат по истории. `OnBeforeNavigate(Action<BeforeNavigateContext>, int order=100)` и `OnAfterNavigate(Action<PluginNavigation>, int order=100)` синхронны, идут по возрастанию `order`, затем в порядке регистрации. Перенаправление повторяет проверку, максимум 10 проходов. Вложенный вызов, отмена, неизвестный адрес или ошибка фабрики дают `false` без записи в историю. При удалении активного маршрута хост открывает профили без хуков.
+
+Встроены `profiles`, `accounts`, `createprofile`, `settings?tab=Game|Java|General|Appearance|Plugins`, `editinstance?id=…&tab=Logs`, `servermanager?id=…`, `modpacks` или `modpacks?id=…&type=mod&world=…` для профиля, `pluginpage?id=…` для полного ID боковой страницы. Вкладки редактора используют имена `Overview`, `Logs`, `Mods`, `Resource Packs`, `Shader Packs`, `Data Packs`, `Worlds`, `Servers`, `Screenshots`, `Settings`.
+
+```csharp
+var surfaces = host.GetRequiredService<IPluginSurfaceService>();
+surfaces.RegisterInterceptor("settings/java", ctx =>
+    ctx.WrapContent(child => new Border { Child = child }), order: 10);
+```
+
+`RegisterInterceptor(string target, Action<SurfacePatchContext> intercept, int order=100)` применяет слои по возрастанию порядка. Контекст содержит `Target`, `OriginalControl`, `CurrentControl`, `DataContext`. Используйте `WrapContent(Func<Control,Control>)` с переданным контейнером, `AddOverlay(Control)` или `ReplaceContent(Control)`. Для своих подписок добавьте `OnRevert(Action)` при каждом применении. При изменении слоёв, скрытии или демонтаже хост выполняет очистку в обратном порядке. Доступные цели перечислены ниже.
+
+- `catalog/project` для `ProjectDetailsView`.
+- `settings/` с `game`, `java`, `general`, `appearance`, `plugins`.
+- `editor/` с `overview`, `logs`, `mods`, `resourcepacks`, `shaders`, `datapacks`, `worlds`, `servers`, `screenshots`, `settings`.
+- `modal/` с `info`, `update`, `plugin` (включая v2), `plugin-details`, `import`, `group`, `add-to-instance`, `java`, `create`, `delete-account`, `delete-profile`, `delete-pack`, `hardware`, `discard-theme`, `ely-error`. При замене карточки сохраняйте возможность закрытия через команды её модели.
+
 ## 5. Частые ошибки и подводные камни (проверяйте перед сдачей)
 
 1. **Потеря фокуса в `input` при `handle.update()`**: при перерисовке формы с полем ввода всегда задавайте `id: "my-input"` на объекте `{ type: "input", id: "..." }` и не плодите вызовы `handle.update()` на каждый символ без надобности — лаунчер сохранит фокус и позицию каретки только по совпадающему `id` (или стабильной позиции).

@@ -32,6 +32,26 @@ public sealed class PluginLifecycleScope : IDisposable
     /// </summary>
     public CancellationToken LifetimeToken => _token;
 
+    internal IDisposable Track(Action remove)
+    {
+        var handle = new Registration(this, remove);
+        RegisterDisposable(handle);
+        return handle;
+    }
+
+    private sealed class Registration(PluginLifecycleScope scope, Action remove) : IDisposable
+    {
+        private Action? _remove = remove;
+
+        public void Dispose()
+        {
+            var action = Interlocked.Exchange(ref _remove, null);
+            if (action == null) return;
+            scope.UnregisterDisposable(this);
+            action();
+        }
+    }
+
     public bool IsRolledBack
     {
         get

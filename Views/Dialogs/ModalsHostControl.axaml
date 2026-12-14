@@ -7,6 +7,7 @@
              xmlns:dialogsViews="using:ZenithLauncher.Views.Dialogs"
              xmlns:l10n="using:ZenithLauncher.Extensions"
              xmlns:anim="using:ZenithLauncher.UI.Animations"
+             xmlns:ui="using:ZenithLauncher.Services.Plugins.Ui"
              mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="780"
              x:Class="ZenithLauncher.Views.Dialogs.ModalsHostControl"
              x:DataType="vm:MainWindowViewModel">
@@ -18,7 +19,7 @@
         <dialogsViews:AddToInstanceModalControl ZIndex="1100"/>
 
         <!-- Update In-App Modal -->
-        <Border x:Name="UpdateOverlay" Background="{DynamicResource OverlayBrush}" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsUpdateOpen}" ZIndex="2000"
+        <Border ui:PluginSurface.Target="modal/update" x:Name="UpdateOverlay" Background="{DynamicResource OverlayBrush}" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsUpdateOpen}" ZIndex="2000"
                 HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
             <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="16" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1"
                     HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24,20">
@@ -27,7 +28,7 @@
         </Border>
 
         <!-- Info Dialog Modal (Updates / Alerts) -->
-        <Border IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsInfoDialogOpen}" Background="{DynamicResource OverlayBrush}" ZIndex="2100"
+        <Border ui:PluginSurface.Target="modal/info" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsInfoDialogOpen}" Background="{DynamicResource OverlayBrush}" ZIndex="2100"
                 HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
             <Border Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderCardSoftBrush}" BorderThickness="1"
                     CornerRadius="12" Padding="24" Width="400" HorizontalAlignment="Center" VerticalAlignment="Center">

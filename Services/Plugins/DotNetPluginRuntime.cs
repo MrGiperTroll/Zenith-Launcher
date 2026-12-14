@@ -196,6 +196,7 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
         var fullPath = Path.GetFullPath(filePath);
         var probe = ProbeMetadata(fullPath);
         var alc = new PluginAssemblyLoadContext(fullPath);
+        IZenithPlugin? pluginObj = null;
 
         try
         {
@@ -233,7 +234,7 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
                 FileHash = fileHash
             };
 
-            var pluginObj = Activator.CreateInstance(pluginType) as IZenithPlugin
+            pluginObj = Activator.CreateInstance(pluginType) as IZenithPlugin
                 ?? throw new InvalidOperationException($"Failed to instantiate plugin type '{pluginType.FullName}'.");
 
             pluginObj.Initialize(host);
@@ -245,6 +246,8 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
         }
         catch
         {
+            (host as PluginScopedHost)?.Rollback();
+            try { pluginObj?.Dispose(); } catch (Exception ex) { LauncherLog.Warn($"[Plugins] Failed initialization cleanup: {ex.Message}"); }
             try { alc.Unload(); } catch { /* ignore unload error on failed load */ }
             throw;
         }

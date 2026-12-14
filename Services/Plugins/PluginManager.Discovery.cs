@@ -189,6 +189,9 @@ public sealed partial class PluginManager
         {
             var bridge = _host as PluginHostBridge;
             scope.ExecuteRollback(bridge?.ModalCoordinator, bridge?.VisualPatchService, bridge?.ThemeService, _slotRegistry);
+            try { activeInstance?.Dispose(); } catch (Exception error) { LauncherLog.Warn(error.Message); }
+            activeInstance = null;
+            activeScope = null;
             LauncherLog.Error($"[Plugin:{manifest.Id}] Failed to load '{manifest.FileName}': {ex}");
             RecordAudit(manifest.Id, "plugin.load", ex.Message, PluginAuditOutcome.Error);
             vm.Status = PluginLoadStatus.Error;

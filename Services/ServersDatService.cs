@@ -251,13 +251,16 @@ public static class ServersDatService
 
         if (U8() != TagCompound) throw new InvalidDataException();
         Str(); // root name
+        bool foundServers = false;
         while (true)
         {
             var tag = U8();
             if (tag == TagEnd) break;
             var name = Str();
-            if (tag == TagList && name == "servers")
+            if (name == "servers")
             {
+                if (foundServers || tag != TagList) throw new InvalidDataException();
+                foundServers = true;
                 var elemType = U8();
                 var count = I32();
                 if (count is < 0 or > 10000 || (count > 0 && elemType != TagCompound))
@@ -311,6 +314,8 @@ public static class ServersDatService
                 SkipPayload(tag);
             }
         }
+        // Only an explicit empty list represents zero servers in an existing file.
+        if (!foundServers || pos != data.Length) throw new InvalidDataException();
         return servers;
     }
 

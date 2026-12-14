@@ -1,24 +1,18 @@
 ﻿<p>
-  <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest"><img src="docs/assets/hero-banner.png" width="100%" alt="Zenith Launcher — Modpacks, plugins &amp; live themes built native for Windows"/></a>
+  <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest"><img src="docs/assets/hero-banner.png" width="100%" alt="Zenith Launcher — Fast, open-source Minecraft launcher for Windows"/></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest"><img src="docs/assets/download-windows.svg" width="35.5%" alt="Download for Windows"/></a>
-  <a href="PLUGINS_AI_GUIDE.md"><img src="docs/assets/card-plugins.svg" width="31.5%" alt="JS and .NET Plugins"/></a>
-  <a href="SECURITY.md"><img src="docs/assets/card-security.svg" width="31.5%" alt="Verified and Private"/></a>
+  <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest"><img src="docs/assets/download-windows.svg" width="264" alt="Download for Windows"/></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest"><img src="https://img.shields.io/github/v/release/MrGiperTroll/Zenith-Launcher?label=release&color=7C3AED" alt="Latest Release"/></a>
-  <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases"><img src="https://img.shields.io/github/downloads/MrGiperTroll/Zenith-Launcher/total?label=downloads&color=6D28D9" alt="Total Downloads"/></a>
-  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-282B40?logo=windows&logoColor=white" alt="Windows 10/11 x64"/>
-  <img src="https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white" alt=".NET 10"/>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/MrGiperTroll/Zenith-Launcher?color=282B40" alt="MIT License"/></a>
-  <img src="https://img.shields.io/badge/languages-6-7C3AED" alt="6 Languages"/>
-</p>
-
-<p>
-  <img src="docs/assets/trust-bento.svg" width="100%" alt="100% Open Source MIT, Local DPAPI Accounts, Verifiable SHA-256 Releases, 233 Automated Tests"/>
+  <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest"><img src="https://img.shields.io/github/v/release/MrGiperTroll/Zenith-Launcher?label=release&color=8B5CF6&labelColor=1C1E22" alt="Latest Release"/></a>
+  <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases"><img src="https://img.shields.io/github/downloads/MrGiperTroll/Zenith-Launcher/total?label=downloads&color=2E3139&labelColor=1C1E22" alt="Total Downloads"/></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-2E3139?labelColor=1C1E22" alt="Windows 10/11 x64"/>
+  <img src="https://img.shields.io/badge/.NET-10.0-2E3139?labelColor=1C1E22" alt=".NET 10"/>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/MrGiperTroll/Zenith-Launcher?color=2E3139&labelColor=1C1E22" alt="MIT License"/></a>
+  <img src="https://img.shields.io/badge/languages-6-2E3139?labelColor=1C1E22" alt="6 Languages"/>
 </p>
 
 ## Interface

@@ -348,16 +348,23 @@ public partial class InstanceService : IInstanceService, IDisposable
                     var instName = Path.GetFileName(dir);
                     var instJsonPath = Path.Combine(dir, "instance.json");
                     InstanceModel? newInst = null;
-                    if (File.Exists(instJsonPath))
+                    try
                     {
-                        try
-                        {
-                            var jsonText = File.ReadAllText(instJsonPath);
-                            var parsed = JsonSerializer.Deserialize(jsonText, LauncherJsonContext.Default.InstanceModel);
-                            if (parsed != null && !string.IsNullOrWhiteSpace(parsed.Id))
-                                newInst = parsed;
-                        }
-                        catch (Exception ex) { LauncherLog.Error($"Failed to read discovered profile metadata: {instJsonPath}", ex); }
+                        using var metadata = JsonDocument.Parse(File.ReadAllText(instJsonPath));
+                        // InstanceModel supplies defaults for absent fields, including a new ID and version.
+                        var root = metadata.RootElement;
+                        if (root.ValueKind != JsonValueKind.Object || !root.EnumerateObject().Any(p =>
+                            p.Name.Equals(nameof(InstanceModel.Version), StringComparison.OrdinalIgnoreCase)))
+                            throw new JsonException();
+                        newInst = root.Deserialize(LauncherJsonContext.Default.InstanceModel);
+                        if (newInst == null || string.IsNullOrWhiteSpace(newInst.Id) || string.IsNullOrWhiteSpace(newInst.Version))
+                            throw new JsonException();
+                    }
+                    catch (FileNotFoundException) { /* Plain folders without metadata still support discovery. */ }
+                    catch (Exception ex)
+                    {
+                        LauncherLog.Error($"Failed to read discovered profile metadata: {instJsonPath}", ex);
+                        continue;
                     }
 
                     if (newInst == null)

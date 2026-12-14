@@ -8,122 +8,130 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.0] - 2026-12-14
 
 ### Added
-- **Unified Modrinth + CurseForge Catalog:** Merged the legacy per-instance Content Browser into a single unified catalog supporting both global browsing and profile-targeted installs for mods, modpacks, resource packs, shaders, and world-scoped datapacks.
-- **1-Click Content Updates:** Check and update installed mods, resource packs, shader packs, and datapacks directly inside any profile with journaled rollback on failure.
-- **In-Place & Clone Version Migration:** Switch a profile's Minecraft version and mod loader in place or as a cloned profile ("Create as new profile"), with automatic mod compatibility checking and rollback.
-- **Live Profile Folder Sync:** Automatic background synchronization for active profile folders and content lists with in-place diffing.
-- **Virtualized Log Viewer:** Virtualized instance log viewer that preserves live game logs after the game exits.
+- Search Modrinth and CurseForge together in one catalog — browse globally or open the catalog straight from a profile to install mods, modpacks, resource packs, shaders, and datapacks directly into it.
+- 1-click updates for installed mods, resource packs, shaders, and datapacks inside any profile, with automatic rollback if an update fails.
+- Change a profile's Minecraft version and mod loader in place or on a copy (**Create as new profile**), with mod compatibility checking.
+- Automatic background sync when profile folders or mod files change on disk.
+- Faster game log viewer that handles large logs smoothly and keeps output visible after Minecraft closes or crashes.
 
 ### Changed
-- **Mod Dependency & Version Matching:** Unified mod installation graph resolves required dependencies recursively with cycle checks and enforces strict Minecraft version and loader matching when adding mods to a profile.
-- **Crash Doctor & Plugin Hardening:** Isolated parallel game log sessions, non-blocking plugin log delivery queue, and asynchronous `BeforeGameLaunch` Promise awaiting.
-- **Client Multiplayer Focus:** Streamlined the Servers section to focus cleanly on client `servers.dat` management with live pinging and NBT icon size validation.
-- **Performance & UI Polish:** Lazy-loaded project gallery images, smoother scrolling with reduced layout passes, dynamic shadow resources, and native `ToggleSwitch` animations.
-- **Automated Test Coverage:** Expanded automated verification to 233 unit and headless Avalonia UI tests and enforced Release test execution in `Build-Installer.ps1`.
+- Removed the old hidden local server hosting tab so the Servers section stays focused on your multiplayer server list.
+- Installing a mod now downloads all required dependencies automatically and matches your profile's exact Minecraft version and mod loader.
+- Large modpack and file downloads now resume after a network drop instead of restarting from scratch.
+- Improved smooth scrolling, lazy-loaded gallery images, theme-aware shadows, and native toggle switch animations.
+- Finished translating remaining status and operation messages across all 6 languages.
 
 ### Fixed
-- Hardened profile deletion, shared-profile preservation, world-swap rollback, and atomic profile/config writes to prevent data loss.
-- Prevented Jint out-of-memory errors during Fabric Jar-in-Jar scanning and improved Fabric compatibility diagnostics.
-- Fixed download resilience with HTTP Range resume, serialized game log disk flushing, and accurate cache cleanup byte reporting.
-- Fixed memory leaks from cancelled catalog pages, shell timers, and undisposed gallery bitmaps.
+- Deleting a Shared or Family profile no longer removes worlds used by other profiles, and shared profiles no longer disappear on reload.
+- Swapping or restoring worlds now rolls back cleanly if a file operation fails midway.
+- Uninstalling a modpack no longer touches another profile with a similar name, and removing a mod like `sodium` no longer affects `sodium-extra`.
+- Manually copying a profile folder on disk no longer causes edits to overwrite the original profile.
+- Interrupted modpack downloads and imports are no longer marked as installed before every file finishes cleanly.
+- Fixed multiplayer server list (`servers.dat`) deletion matching and prevented oversized server icons from corrupting entries.
+- Protected profile edits, settings changes, and ZIP exports against incomplete writes and fixed cache cleanup freed-space totals.
+- Fixed cancelling and immediately restarting a launch, and fixed the launcher staying stuck on "Running" when Minecraft exits immediately.
+- Added Java 11 and Java 16 slots, kept custom user Java paths intact, and fixed paths with spaces in JVM arguments.
+- Launching from a desktop shortcut now forwards cleanly to an already open launcher window.
+- Adding a second Microsoft account now opens the account picker instead of reusing the current account.
+- Fixed memory leaks in the catalog, project galleries, and page switching.
+- Pressing `Space` or `Enter` in Settings or modal dialogs no longer starts Minecraft.
+- Update checks now show an error when offline instead of reporting no updates available.
+- Isolated Crash Doctor logs per game session, fixed out-of-memory errors on large Fabric mods with bundled sub-mods, and prevented slow plugins from blocking log reading.
 
 ## [1.1.4] - 2026-12-12
 
 ### Added
-- **JS & .NET Plugin System:** Introduced extensible JavaScript (`Jint`) and collectible `.NET` (`.dll`) plugins with capability permissions, passive AST/PE inspection, trust confirmation dialogs, UI slots, and declarative modals.
-- **Bundled Crash Doctor v2:** Live game log monitoring, Forge and Fabric mod error diagnostics, exit-zero crash detection, and tiered dependency auto-fixes.
-- **Plugin API v2 & Guide:** Added mod compatibility audit, catalog resolution, and Java inventory APIs with automatic SHA-256 sync of `PLUGINS_AI_GUIDE.md`.
-- **Architecture Map:** Added `ARCHITECTURE.md` and modularized major subsystems across `Services/`, `ViewModels/`, and `Views/`.
+- Support for JavaScript and .NET plugins with permission prompts and trust checks before enabling.
+- Built-in Crash Doctor that reads game logs as you play, spots Forge and Fabric mod conflicts, and offers automatic dependency fixes.
+- Plugin API guide automatically synced to the plugins folder.
 
 ### Fixed
-- Persisted RAM slider changes reliably on detach and smoothed the bottom launch bar progress transition.
-- Fixed bundled plugin staging wildcard paths in the Windows installer build script.
+- RAM slider changes now save reliably when leaving settings, and the bottom launch bar progress transition is smoother.
+- Fixed bundled plugin paths in the Windows installer build script.
 
 ## [1.1.3] - 2026-11-28
 
 ### Added
-- **Live Theme Switching:** Completed migration of UI brushes to `{DynamicResource}` so themes and accent colors apply immediately without restarting.
-- **Launch Cancellation:** Added clean cancellation during pre-launch preparation and unified Java runtime selection.
+- Changing themes and accent colors now applies right away without restarting the launcher.
+- Added the ability to cancel a game launch while files are still preparing.
 
 ### Changed
-- Switched content downloads to streaming I/O and removed blocking garbage collection pauses.
-- Added atomic JSON writes and cross-service synchronization for instances and accounts.
+- Improved download speed and reduced stutters while downloading large mods and modpacks.
+- Made saving profiles and accounts safer against unexpected crashes.
 
 ### Fixed
-- Added Zip-Slip archive extraction protection during modpack and instance imports.
-- Fixed missing profile folder creation before opening in Windows Explorer and improved Java path display.
+- Blocked unsafe file paths when extracting modpacks and imported archives.
+- Fixed opening profile folders in Explorer when a folder had not been created yet, and improved how Java paths are displayed.
 
 ## [1.1.2] - 2026-11-26
 
 ### Added
-- **Interactive Weather & Particle Physics:** Added snow drift accumulation with cursor interaction and falling sakura leaf physics, plus collapsible particle controls in Settings.
-- **Full 6-Language Audit:** Completed localization parity across English, Ukrainian, Russian, Turkish, German, and French.
+- Interactive background snow drifts that react to your cursor, falling sakura leaves, and collapsible particle controls in Settings.
+- Completed translations across all 6 languages: English, Ukrainian, Russian, Turkish, German, and French.
 
 ### Fixed
-- Eliminated particle switching lag, tab transition flicker, and snow drift edge jitter.
+- Fixed lag when switching particle effects, tab flicker, and snow drift edge jitter.
 
 ## [1.1.1] - 2026-11-25
 
 ### Added
-- **Composite UI Animation System:** Added smooth GPU-composited transitions, catalog skeleton loaders, and Minecraft particle sprites.
-- **Tray & Appearance Controls:** Added system tray behavior options, UI scale percentage input in Appearance, and screenshot gallery lightbox.
+- Smoother page transitions, catalog loading placeholders, and Minecraft particle sprites.
+- System tray options, direct UI scale percentage input in Appearance, and a full-size screenshot viewer.
 
 ### Fixed
-- Fixed Minecraft 1.8.9 launch compatibility and added mitigation for CVE-2026-114938.
-- Preserved explicitly user-selected Java paths instead of overriding them automatically.
-- Fixed UTF-8 path handling and tray shutdown during auto-updates.
+- Fixed launching Minecraft 1.8.9 and added a security fix for CVE-2026-114938.
+- Kept custom user-selected Java paths instead of replacing them automatically.
+- Fixed non-ASCII file paths and clean exit from the system tray during auto-updates.
 
 ## [1.1.0] - 2026-11-24
 
 ### Changed
-- Rebranded and refactored the codebase into `ZenithLauncher` with modular ViewModels, Views, and localized language dictionaries.
-- Migrated legacy application paths cleanly to `%AppData%\.zenith\`.
+- Rebranded the launcher to Zenith Launcher and moved launcher data cleanly to `%AppData%\.zenith\`.
 
 ## [1.0.9] - 2026-11-10
 
 ### Changed
-- Replaced the category sidebar with a compact dropdown filter in the content browser toolbar.
-- Compacted the Add to Instance dialog layout and improved click targets.
-- Moved the Modrinth/CurseForge source badge to the right of the action button.
-- Optimized startup time with asynchronous Discord RPC initialization and deferred background checks.
+- Replaced the category sidebar with a compact dropdown filter in the catalog toolbar.
+- Made the Add to Instance dialog more compact and easier to click.
+- Faster startup by loading Discord Rich Presence and background checks after the window opens.
 
 ### Fixed
-- Fixed category filtering for resource packs, shaders, and mods across Modrinth and CurseForge.
-- Fixed vertical layout jitter during tab switching and content loading.
-- Fixed gray hover state regression on primary buttons and duplicate results when searching both providers simultaneously.
+- Fixed category filtering for resource packs, shaders, and mods on Modrinth and CurseForge.
+- Fixed layout jumps when switching tabs or loading catalog pages.
+- Fixed duplicate search results when browsing both Modrinth and CurseForge at the same time.
 
 ## [1.0.5] - 2026-10-11
 
 ### Added
-- Update dialog showing release notes, version jump, and live download progress.
-- Dark-themed installer with automatic restart after update.
+- Update dialog showing release notes, version changes, and download progress.
+- Dark-themed Windows installer with automatic restart after updating.
 
 ### Fixed
-- Fixed memory growth on the Servers page, background particle UI freezes, and saved theme flashing on startup.
+- Fixed memory growth on the Servers page, background particle freezes, and theme flashing on startup.
 
 ## [1.0.3] - 2025-08-25
 
 ### Changed
-- Launcher title bar displays the current version.
-- Improved silent installer flags for smoother background updates.
+- Launcher title bar now displays the current version.
+- Improved silent installer behavior for smoother updates.
 
 ## [1.0.2] - 2025-08-25
 
 ### Changed
-- Streamlined update notification window and silent installer update flow across all 6 languages.
+- Improved the update notification window and silent update flow across all 6 languages.
 
 ### Fixed
-- Fixed Discord Rich Presence release link and versioned update installer filename.
+- Fixed the Discord Rich Presence release link and installer filename during updates.
 
 ## [1.0.1] - 2025-08-25
 
 ### Fixed
-- Corrected repository clone URL and updated project metadata.
+- Updated repository URL and project metadata.
 
 ## [1.0.0] - 2025-08-25
 
 ### Added
-- Initial release of Zenith Launcher on .NET & Avalonia UI with multi-account authentication (Microsoft, Ely.by, Offline), DPAPI token encryption, Modrinth & CurseForge modpack browsing, Fabric/Forge/NeoForge/Quilt/OptiFine support, Java runtime management, Discord Rich Presence, crash analysis, auto-updates, 6-language localization, and an Inno Setup 6 dark-mode Windows installer.
+- Initial release of Zenith Launcher for Windows with Microsoft, Ely.by, and Offline accounts, Modrinth & CurseForge browsing, Fabric/Forge/NeoForge/Quilt/OptiFine support, automatic Java management, Discord Rich Presence, crash analysis, auto-updates, 6 languages, and a dark-mode Windows installer.
 
 [Unreleased]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.2.0...HEAD
 [1.2.0]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.1.4...v1.2.0

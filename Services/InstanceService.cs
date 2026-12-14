@@ -456,13 +456,16 @@ public partial class InstanceService : IInstanceService, IDisposable
         }
     }
 
-    public async Task<(bool ok, string? error)> RenameInstanceAsync(InstanceModel instance, string newName)
+    public Task<(bool ok, string? error)> RenameInstanceAsync(InstanceModel instance, string newName) =>
+        Task.FromResult(RenameInstance(instance, newName));
+
+    private (bool ok, string? error) RenameInstance(InstanceModel instance, string newName)
     {
         var trimmed = newName.Trim();
         if (string.IsNullOrWhiteSpace(trimmed))
             return (false, L10n.T("rename_empty"));
 
-        var safeName = Regex.Replace(trimmed, @"[\\/:*?""<>|]", "_");
+        var safeName = Regex.Replace(trimmed, @"[\\/:*?""<>|]", "_").TrimEnd('.', ' ');
         if (string.IsNullOrWhiteSpace(safeName))
             return (false, L10n.T("rename_empty"));
 
@@ -471,58 +474,57 @@ public partial class InstanceService : IInstanceService, IDisposable
             if (_instances.Any(i => i.Id != instance.Id &&
                 i.Name.Equals(trimmed, StringComparison.OrdinalIgnoreCase)))
                 return (false, L10n.T("rename_conflict"));
-        }
-
-        bool canMove;
-        lock (_lock)
-        {
-            var current = _instances.FirstOrDefault(i => i.Id == instance.Id);
-            if (current == null || !string.Equals(DirectoryKey(current.Path), DirectoryKey(instance.Path), StringComparison.OrdinalIgnoreCase))
-                return (false, L10n.T("rename_error"));
-            canMove = OwnsDirectory(current);
-        }
-        if (canMove)
-        {
-            var parentDir = Path.GetDirectoryName(instance.Path);
-            if (parentDir == null)
+            var index = _instances.FindIndex(i => i.Id == instance.Id);
+            if (index < 0 || !string.Equals(DirectoryKey(_instances[index].Path), DirectoryKey(instance.Path), StringComparison.OrdinalIgnoreCase))
                 return (false, L10n.T("rename_error"));
 
-            var newFolderPath = Path.Combine(parentDir, safeName);
-            if (Directory.Exists(newFolderPath) &&
-                !string.Equals(newFolderPath, instance.Path, StringComparison.OrdinalIgnoreCase))
-                return (false, L10n.T("rename_folder_exists"));
+            var current = _instances[index];
+            var oldPath = current.Path;
+            var dedicated = OwnsDirectory(current);
+            var destination = dedicated ? Path.Combine(_instancesDir, safeName) : oldPath;
+            var move = !string.Equals(DirectoryKey(destination), DirectoryKey(oldPath), StringComparison.OrdinalIgnoreCase);
+            if (move && Directory.Exists(destination)) return (false, L10n.T("rename_folder_exists"));
 
-            if (!string.Equals(newFolderPath, instance.Path, StringComparison.OrdinalIgnoreCase))
+            using var mutation = BeginExternalMutationScope();
+            var snapshot = JsonSerializer.Deserialize(JsonSerializer.Serialize(instance, LauncherJsonContext.Default.InstanceModel),
+                LauncherJsonContext.Default.InstanceModel)!;
+            snapshot.Path = destination;
+            snapshot.Name = trimmed;
+            var moved = false;
+            try
             {
-                BeginSuppressWatcher();
-                try
+                if (move)
                 {
-                    lock (_lock)
-                    {
-                        var current = _instances.FirstOrDefault(i => i.Id == instance.Id);
-                        if (current == null || !OwnsDirectory(current) || current.Path != instance.Path)
-                            return (false, L10n.T("rename_error"));
-                        Catalog.ContentInstalledRegistry.MigrateLegacy(current.Path, current.Path);
-                        Directory.Move(current.Path, newFolderPath);
-                        current.Path = newFolderPath;
-                    }
+                    Catalog.ContentInstalledRegistry.MigrateLegacy(oldPath, oldPath);
+                    Directory.Move(oldPath, destination);
+                    moved = true;
                 }
-                catch (Exception ex)
-                {
-                    LauncherLog.Error($"Failed to rename instance folder: {instance.Path} -> {newFolderPath}", ex);
-                    return (false, L10n.T("rename_error"));
-                }
-                finally
-                {
-                    EndSuppressWatcher();
-                }
-                instance.Path = newFolderPath;
+                _instances[index] = snapshot;
+                SaveInstances(requireSuccess: true);
             }
-        }
+            catch (Exception ex)
+            {
+                _instances[index] = current;
+                LauncherLog.Error($"Failed to rename profile '{oldPath}' to '{destination}'", ex);
+                if (moved)
+                {
+                    try { FileRetry.MoveDirectory(destination, oldPath); }
+                    catch (Exception rollback) { LauncherLog.Error($"Profile rollback failed; files remain at '{destination}'", rollback); }
+                }
+                return (false, L10n.T("rename_error"));
+            }
 
-        instance.Name = trimmed;
-        await SaveInstanceAsync(instance).ConfigureAwait(false);
-        return (true, null);
+            _instances[index] = instance;
+            instance.Path = destination;
+            instance.Name = trimmed;
+            if (dedicated)
+            {
+                try { AtomicFileWriter.WriteAllText(Path.Combine(destination, "instance.json"),
+                    JsonSerializer.Serialize(snapshot, LauncherJsonContext.Default.InstanceModel)); }
+                catch (Exception ex) { LauncherLog.Error($"Failed to update discovery mirror in '{destination}'", ex); }
+            }
+            return (true, null);
+        }
     }
 
     public void ReorderInstances(string movedId, string targetId, bool dropAfter, bool save = true)

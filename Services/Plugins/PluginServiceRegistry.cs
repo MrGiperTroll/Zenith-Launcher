@@ -16,6 +16,8 @@ namespace ZenithLauncher.Services.Plugins;
 /// </summary>
 public sealed partial class PluginServiceRegistry : IServiceProvider
 {
+    internal PluginExchange Exchange { get; } = new();
+    internal PluginOperations Operations { get; } = new();
     private readonly ConcurrentDictionary<Type, object> _instances = new();
     private readonly ConcurrentDictionary<Type, Func<object?>> _factories = new();
     private readonly ConcurrentDictionary<Type, Layer[]> _layers = new();
@@ -43,6 +45,8 @@ public sealed partial class PluginServiceRegistry : IServiceProvider
 
     internal T RegisterPipeline<T>(T service) where T : class
     {
+        if (service is InstanceService profiles) profiles.Operations = Operations;
+        if (service is AccountService accounts) accounts.Operations = Operations;
         var proxy = Wrap(service);
         Register(proxy);
         return proxy;
@@ -247,6 +251,13 @@ internal sealed class PluginScopedServiceProvider : IServiceProvider
 
         if (serviceType == typeof(IPluginModAuditService))
             return _modAuditService;
+
+        if (_rootRegistry != null && _scopedHost is PluginScopedHost { LifecycleScope: { } owner })
+        {
+            if (serviceType == typeof(IPluginEventBus) || serviceType == typeof(IPluginCommandRegistry))
+                return new PluginExchange.Endpoint(_rootRegistry.Exchange, owner);
+            if (serviceType == typeof(IPluginOperationHooks)) return new PluginOperations.Scoped(_rootRegistry.Operations, owner);
+        }
 
         if (!_isFullTrust || _rootRegistry == null)
             return null;

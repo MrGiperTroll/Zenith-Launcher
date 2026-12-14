@@ -35,7 +35,8 @@ internal sealed class JsPluginInstance : IPluginInstance
     internal readonly Dictionary<string, JsValue> SettingButtonHandlers = new(StringComparer.Ordinal);
     internal readonly List<PluginProfileActionDefinition> ProfileActionList = new();
     internal readonly JsTimerController Timers;
-    private bool _disposed;
+    private volatile bool _disposed;
+    private int _disposing;
 
     public JsPluginInstance(
         Engine engine,
@@ -85,6 +86,8 @@ internal sealed class JsPluginInstance : IPluginInstance
     internal ClrFunction HostFn(string name, Func<JsValue, JsValue[], JsValue> body) =>
         new(_engine, name, (thisObj, fnArgs) =>
         {
+            if (_disposed || _host.LifetimeToken.IsCancellationRequested)
+                throw new JavaScriptException(_engine.Intrinsics.Error, "Plugin unloaded.");
             try
             {
                 return body(thisObj, fnArgs);
@@ -568,26 +571,35 @@ internal sealed class JsPluginInstance : IPluginInstance
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposing, 1) != 0) return;
+        _disposed = true;
         Timers.CancelAll();
-
-        lock (_engineLock)
+        // A callback may be waiting for the manager's state lock during rollback.
+        // Never block that lock on the engine while a background invocation finishes.
+        if (!Monitor.TryEnter(_engineLock))
         {
-            if (_disposed) return;
-            _disposed = true;
-            BeforeLaunchHandlers.Clear();
-            GameLaunchedHandlers.Clear();
-            GameExitedHandlers.Clear();
-            LogReceivedHandlers.Clear();
-            GameLogHandlers.Clear();
-            InstanceCreatedHandlers.Clear();
-            InstanceDeletedHandlers.Clear();
-            InstanceSelectedHandlers.Clear();
-            ThemeChangedHandlers.Clear();
-            LanguageChangedHandlers.Clear();
-            SettingChangedHandlers.Clear();
-            SettingButtonHandlers.Clear();
-            ProfileActionList.Clear();
-            _engine.Dispose();
+            _ = Task.Run(() => { lock (_engineLock) ReleaseEngine(); });
+            return;
         }
+        try { ReleaseEngine(); }
+        finally { Monitor.Exit(_engineLock); }
+    }
+
+    private void ReleaseEngine()
+    {
+        BeforeLaunchHandlers.Clear();
+        GameLaunchedHandlers.Clear();
+        GameExitedHandlers.Clear();
+        LogReceivedHandlers.Clear();
+        GameLogHandlers.Clear();
+        InstanceCreatedHandlers.Clear();
+        InstanceDeletedHandlers.Clear();
+        InstanceSelectedHandlers.Clear();
+        ThemeChangedHandlers.Clear();
+        LanguageChangedHandlers.Clear();
+        SettingChangedHandlers.Clear();
+        SettingButtonHandlers.Clear();
+        ProfileActionList.Clear();
+        _engine.Dispose();
     }
 }

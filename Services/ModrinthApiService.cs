@@ -38,6 +38,11 @@ public sealed class ModrinthDependency
 
     public sealed class ModrinthVersionDownload
 {
+    internal ModrinthVersionDownload WithFileName(string name) => new()
+    {
+        Id = Id, Name = Name, VersionNumber = VersionNumber, FileName = name, FileUrl = FileUrl,
+        FileSize = FileSize, GameVersions = GameVersions, Loaders = Loaders, Dependencies = Dependencies
+    };
     public string Id { get; init; } = "";
     public string Name { get; init; } = "";
     public string VersionNumber { get; init; } = "";

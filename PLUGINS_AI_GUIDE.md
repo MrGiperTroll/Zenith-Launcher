@@ -447,6 +447,30 @@ rule.remove(); // досрочное снятие, в том числе с уж�
 
 ---
 
+### 3.18. Шина, команды и операции v3
+
+```js
+export function register(api) {
+  const sub = api.bus.subscribe('notes.saved', (data, sender, topic) => api.log.info(sender));
+  api.bus.export('notes.read', async data => api.config.get(data.key, ''));
+  api.commands.register('notes.show', async data => {
+    const text = await api.bus.request('notes.read', {key:'title'});
+    api.ui.showToast(text);
+    await api.bus.publish('notes.saved', {text});
+    return text;
+  }, 'Ctrl+Shift+N');
+  api.hooks.before('ProfileCreate', c => {
+    if (c.value === 'reserved') { c.cancel = true; c.cancelReason = 'Имя занято'; }
+  }, 10);
+  api.hooks.after('ProfileCreate', c => api.log.info(c.instanceId));
+  // sub.remove() снимает только эту подписку
+}
+```
+
+`api.bus.subscribe(topic, fn)`, `api.bus.export(topic, fn)`, `api.commands.register(id, fn, hotkey?)`, `api.hooks.before(kind, fn, order=100)` и `api.hooks.after(kind, fn, order=100)` возвращают `{remove()}`. `api.events` и `api.hooks` указывают на один объект. `api.bus.publish(topic, data?)` возвращает Promise завершения рассылки. `api.bus.request(topic, data?)` и `api.commands.execute(id, data?)` возвращают Promise результата или отклоняются при ошибке либо отсутствии обработчика. `api.commands.list()` возвращает массив `{id,owner,hotkey}`. Аргументы сообщений и команд — `(data, sender, topic)`. Допустимы синхронный ответ и Promise. Подробности общих лимитов и порядка в §4.8.
+
+Хуки операций синхронны. Поля контекста `kind`, `instanceId`, `subject`, `value` — строки. В `before` редактируйте `value` либо задайте `cancel=true` и необязательный `cancelReason`. В `after` передаётся копия. Для `AccountSwitch` требуется `accounts.manage` даже для чтения. Для изменения `value` профилей, модов и модпаков требуется `fs.instances`, для Java — `jvm.advanced`. Остальные наблюдения и отмена, изменение языка в снимке конфига, шина и команды доступны без дополнительных прав. Передавайте через шину только данные, предназначенные для других плагинов. Экспортируемые обработчики работают с правами своего владельца.
+
 ## 4. Управляемые .NET-плагины (`.dll`, Full Trust)
 
 ### 4.1. Общие правила и сборка вне репозитория лаунчера
@@ -1071,6 +1095,39 @@ public sealed record PluginContentVersion(string Id, string Version, string File
 `Id` источника — стабильное уникальное имя из 1–64 латинских букв, цифр, `-_.`, без учёта регистра. Зарезервированы `modrinth`, `curseforge`, `all`, `both`, `auto`. Источник доступен отдельно в фильтре и в общей выдаче для `mod` и `modpack`. Возвращайте стабильный ID проекта внутри источника и `Total` до разбиения на страницы. `Offset` увеличивается на число возвращённых проектов. Пустая страница завершает выдачу. Учитывайте фильтры и отмену `ct` при поиске и чтении версий.
 
 `GetVersionsAsync` вызывается для карточки, диалога выбора профиля и перед установкой. Указывайте совместимые версии игры и загрузчики. Хост выбирает закреплённый ID или последнюю совместимую версию по `Published`. Передавайте HTTP(S) URL и простое имя файла `.jar`, `.mrpack` либо `.zip` с поддерживаемым манифестом Modrinth или CurseForge. Необязательный `Sha256` содержит 64 шестнадцатеричных символа. Лаунчер загружает файл, проверяет хеш при наличии и устанавливает его штатным способом. Отключение источника отменяет запросы и убирает его из фильтра. Установленные файлы остаются у пользователя.
+
+### 4.8. Обмен, команды и pre/post-хуки v3 для .NET и JS
+
+Все три сервиса получаются через `host.GetRequiredService<T>()`. Каждая регистрация возвращает `IDisposable` и снимается автоматически при откате, включая ошибку `Initialize`. `JsonElement` — из `System.Text.Json`.
+
+```csharp
+var bus = host.GetRequiredService<IPluginEventBus>();
+bus.Subscribe("notes.saved", (m, ct) => { host.LogInfo("notes", m.Sender); return Task.CompletedTask; });
+bus.Export("notes.echo", (m, ct) => Task.FromResult(m.Data));
+var commands = host.GetRequiredService<IPluginCommandRegistry>();
+commands.Register("notes.send", (m, ct) => bus.RequestAsync("notes.echo", m.Data, ct), "Ctrl+Shift+N");
+var hooks = host.GetRequiredService<IPluginOperationHooks>();
+hooks.Before(PluginOperationKind.ProfileCreate, c => c.Value = c.Value.Trim(), order: 20);
+hooks.After(PluginOperationKind.ProfileCreate, op => host.LogInfo("notes", op.InstanceId));
+```
+
+- `PluginMessage(string Sender, string Topic, JsonElement Data)` содержит ID отправителя от хоста, тему или ID команды и копию JSON (по умолчанию `null`). У хоткея отправитель пустой. `PluginRequestHandler(PluginMessage message, CancellationToken ct)` возвращает `Task<JsonElement>`.
+- `IPluginEventBus.Subscribe(string topic, Func<PluginMessage,CancellationToken,Task> handler)` и `Export(string topic, PluginRequestHandler handler)`. `PublishAsync(string topic, JsonElement data=default, CancellationToken ct=default)` возвращает `Task`, вызывает подписчиков по очереди, изолирует ошибки. `RequestAsync` с теми же параметрами возвращает `Task<JsonElement>` единственного экспорта.
+- `IPluginCommandRegistry.Register(string id, PluginRequestHandler handler, string? hotkey=null)`, `List()` возвращает `IReadOnlyList<PluginCommand>` с `Id`, `Owner`, `Hotkey`. `ExecuteAsync(string id, JsonElement data=default, CancellationToken ct=default)` возвращает `Task<JsonElement>`. Горячие клавиши глобальны в активном главном окне, обрабатываются после дочерних контролов, пропускают ввод текста и подтверждение доверия. Синтаксис Avalonia `KeyGesture`, обязателен Ctrl, Alt или Meta, Alt+F4 зарезервирован. Совпадение сочетания, ID команды или имени экспорта вызывает исключение до изменения реестра.
+- Идентификаторы без учёта регистра, от 1 до 128 латинских букв, цифр и `-_. /:` без пробелов. На владельца до 256 регистраций шины и команд и до 128 хуков. На сообщение и результат по 64 КиБ UTF-8, до 16 вложенных вызовов. Хост отменяет ожидание через 5 секунд и при выгрузке любой стороны. Учитывайте токен в коде обработчика. Вызовы идут в потоке инициатора или продолжения, переходите в UI через диспетчер.
+- `IPluginOperationHooks.Before(PluginOperationKind kind, Action<BeforeOperationContext> handler, int order=100)` и `After(PluginOperationKind kind, Action<PluginOperation> handler, int order=100)`. Сначала меньший порядок, затем более ранняя регистрация. `BeforeOperationContext.Operation` — неизменяемый `PluginOperation(PluginOperationKind Kind, string InstanceId, string Subject, string Value)`. Меняйте строку `context.Value`, для отмены установите `Cancel` и при желании `CancelReason`. Изменения видны следующему обработчику. Недопустимые значения и исключения обработчика пропускаются. Отмена прерывает цепочку, ядро возвращает признак отказа либо `OperationCanceledException`. Post приходит только после успешной операции. Вложенный вызов того же вида из синхронного обработчика запрещён.
+
+| `PluginOperationKind` / имя в JS | `Subject` | Изменяемое `Value` |
+|---|---|---|
+| `ProfileCreate`, `ProfileClone` | версия игры или ID исходного профиля | имя нового профиля. При обычном создании `InstanceId` присваивается к post |
+| `ProfileEdit` | `name` при переименовании папки, `group` при сохранении метаданных | имя либо группа соответственно |
+| `ProfileDelete`, `ModpackDelete` | имя профиля или ID пакета | `delete` или `backup` для сохранения отдельной папки в `.zenith_backups/profiles`. Общие каталоги сохраняются |
+| `ModInstall`, `ModUpdate` | ID проекта, при ручном импорте пусто | простое имя `.jar`, до 200 символов. Нельзя перенаправить запись на существующий файл. Для графа зависимостей post следует за общей записью реестра |
+| `ModDelete` | ID проекта или имя файла | `delete` или `backup` для копирования в `.zenith_backups/mods` профиля |
+| `ModpackInstall`, `ModpackUpdate` | ID проекта | имя профиля. Установка ещё одной версии из того же источника считается обновлением в отдельном профиле. За pre пакета следует `ProfileCreate`, при удалении — `ProfileDelete` |
+| `AccountSwitch` | предыдущий ID | целевой ID аккаунта, без токенов. Учитывается автоматический выбор при добавлении и удалении |
+| `ConfigSave` | `language` | язык сохраняемого снимка (`Auto`, `English`, `Українська`, `Русский`, `Türkçe`, `Deutsch`, `Français`). Повтор дисковой записи использует тот же снимок |
+| `JavaSelect` | версия игры | номер слота `8`, `11`, `16`, `17`, `21`, `25` строкой при запуске. Явный путь пользователя имеет приоритет |
 
 ## 5. Частые ошибки и подводные камни (проверяйте перед сдачей)
 

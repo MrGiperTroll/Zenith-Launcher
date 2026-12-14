@@ -319,7 +319,8 @@ internal sealed class PluginHostInstanceOperations
         if (!changed)
             return false;
 
-        await _instanceService.SaveInstanceAsync(inst).ConfigureAwait(false);
+        try { await _instanceService.SaveInstanceAsync(inst).ConfigureAwait(false); }
+        catch (OperationCanceledException) { return false; }
         _onInstanceMutated?.Invoke(inst.Id);
         return true;
     }

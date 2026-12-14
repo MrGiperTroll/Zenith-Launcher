@@ -162,6 +162,7 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
             IsOfflinePanelOpen = false;
             RefreshAccounts();
         }
+        catch (OperationCanceledException) { RefreshAccounts(); }
         finally { IsAccountsBusy = false; }
     }
 
@@ -218,6 +219,7 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
             change();
             RefreshAccounts();
         }
+        catch (OperationCanceledException) { RefreshAccounts(); }
         finally { IsAccountsBusy = false; }
     }
 

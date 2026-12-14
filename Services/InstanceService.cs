@@ -6,6 +6,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using ZenithLauncher.Models;
+using ZenithLauncher.PluginApi;
+using static ZenithLauncher.PluginApi.PluginOperationKind;
 
 namespace ZenithLauncher.Services;
 
@@ -25,6 +27,18 @@ public partial class InstanceService : IInstanceService, IDisposable
     private string? _selectedInstanceId;
     private readonly object _lock = new();
     private bool _indexReadFailed;
+    internal Plugins.PluginOperations? Operations
+    {
+        get;
+        set
+        {
+            lock (_lock)
+            {
+                field = value;
+                foreach (var instance in _instances) instance.Operations = value;
+            }
+        }
+    }
 
     public InstanceService()
     {
@@ -72,7 +86,10 @@ public partial class InstanceService : IInstanceService, IDisposable
 
     public Task<InstanceModel?> CreateInstanceAsync(string name, string version, string loaderType = "Vanilla", string loaderBuild = "")
     {
-        var trimmedName = name.Trim();
+        PluginOperation? operation;
+        try { operation = Operations?.Begin(ProfileCreate, subject: version, value: name.Trim()); }
+        catch (OperationCanceledException) { return Task.FromResult<InstanceModel?>(null); }
+        var trimmedName = (operation?.Value ?? name).Trim();
 
         var zenithDir = ZenithPaths.AppDataDir;
         var dirMode = GetSelectedDirectoryMode();
@@ -101,6 +118,7 @@ public partial class InstanceService : IInstanceService, IDisposable
         var instance = new InstanceModel
         {
             Id = instanceId,
+            Operations = Operations,
             Name = trimmedName,
             Version = version,
             LoaderType = loaderType,
@@ -146,6 +164,7 @@ public partial class InstanceService : IInstanceService, IDisposable
             }
         }
 
+        if (operation != null) Operations?.Complete(operation with { InstanceId = instanceId, Value = trimmedName });
         InstanceCreated?.Invoke(instance);
         return Task.FromResult<InstanceModel?>(instance);
     }
@@ -178,6 +197,10 @@ public partial class InstanceService : IInstanceService, IDisposable
 
     public void DeleteInstance(string instanceId)
     {
+        var profile = GetInstances().FirstOrDefault(i => i.Id == instanceId);
+        if (profile == null) throw new InvalidOperationException(string.Format(L10n.T("cb_delete_not_found"), instanceId));
+        var pack = string.IsNullOrEmpty(profile.ModpackId) ? null : Operations?.Begin(ModpackDelete, instanceId, profile.ModpackId, "delete");
+        var operation = Operations?.Begin(ProfileDelete, instanceId, profile.Name, pack?.Value ?? "delete");
         Exception? cleanupFailure = null;
         lock (_lock)
         {
@@ -223,7 +246,12 @@ public partial class InstanceService : IInstanceService, IDisposable
             {
                 try
                 {
-                    Directory.Delete(staged, recursive: true);
+                    if (operation?.Value == "backup")
+                    {
+                        var backup = Directory.CreateDirectory(Path.Combine(ZenithPaths.AppDataDir, ".zenith_backups", "profiles"));
+                        Directory.Move(staged, Path.Combine(backup.FullName, Guid.NewGuid().ToString("N")));
+                    }
+                    else Directory.Delete(staged, recursive: true);
                 }
                 catch (Exception failure)
                 {
@@ -236,12 +264,31 @@ public partial class InstanceService : IInstanceService, IDisposable
         InstanceDeleted?.Invoke(instanceId);
         if (cleanupFailure != null)
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(cleanupFailure).Throw();
+        Operations?.Complete(operation);
+        if (pack != null) Operations?.Complete(pack with { Value = operation!.Value });
     }
 
     public Task DeleteInstanceAsync(string instanceId) => Task.Run(() => DeleteInstance(instanceId));
 
     public void SaveInstance(InstanceModel instance)
     {
+        PluginOperation? operation;
+        try { operation = Operations?.Begin(ProfileEdit, instance.Id, "group", instance.Group); }
+        catch (OperationCanceledException)
+        {
+            // The editor updates the live object before requesting persistence. Restore it
+            // so a later selection or reorder cannot silently commit a vetoed edit.
+            lock (_lock)
+            {
+                if (!_indexReadFailed && File.Exists(_instancesFilePath))
+                {
+                    var saved = JsonSerializer.Deserialize(File.ReadAllText(_instancesFilePath), LauncherJsonContext.Default.InstancesStore);
+                    if (saved?.Instances.FirstOrDefault(i => i.Id == instance.Id) is { } snapshot)
+                        Shell.ProfileSyncCoordinator.ApplyPersistedMetadata(instance, snapshot);
+                }
+            }
+            throw;
+        }
         lock (_lock)
         {
             // A watcher reload may have replaced the object still held by the editor.
@@ -252,6 +299,8 @@ public partial class InstanceService : IInstanceService, IDisposable
             if (!string.Equals(DirectoryKey(current.Path), DirectoryKey(instance.Path), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException(L10n.T("rename_error"));
 
+            if (operation != null) instance.Group = operation.Value;
+            instance.Operations = Operations;
             var json = JsonSerializer.Serialize(instance, LauncherJsonContext.Default.InstanceModel);
             var snapshot = JsonSerializer.Deserialize(json, LauncherJsonContext.Default.InstanceModel)!;
             _instances[index] = snapshot;
@@ -267,6 +316,7 @@ public partial class InstanceService : IInstanceService, IDisposable
             if (OwnsDirectory(snapshot))
                 AtomicFileWriter.WriteAllText(Path.Combine(snapshot.Path, "instance.json"), json);
         }
+        Operations?.Complete(operation);
     }
 
     public Task SaveInstanceAsync(InstanceModel instance) => Task.Run(() => SaveInstance(instance));
@@ -424,6 +474,7 @@ public partial class InstanceService : IInstanceService, IDisposable
             {
                 SaveInstances();
             }
+            foreach (var loaded in _instances) loaded.Operations = Operations;
             CaptureDiskSnapshotLocked();
         }
     }
@@ -457,8 +508,17 @@ public partial class InstanceService : IInstanceService, IDisposable
         }
     }
 
-    public Task<(bool ok, string? error)> RenameInstanceAsync(InstanceModel instance, string newName) =>
-        Task.FromResult(RenameInstance(instance, newName));
+    public Task<(bool ok, string? error)> RenameInstanceAsync(InstanceModel instance, string newName)
+    {
+        try
+        {
+            var edit = Operations?.Begin(ProfileEdit, instance.Id, "name", newName);
+            var result = RenameInstance(instance, edit?.Value ?? newName);
+            if (result.ok) Operations?.Complete(edit);
+            return Task.FromResult(result);
+        }
+        catch (OperationCanceledException ex) { return Task.FromResult<(bool, string?)>((false, ex.Message)); }
+    }
 
     private (bool ok, string? error) RenameInstance(InstanceModel instance, string newName)
     {

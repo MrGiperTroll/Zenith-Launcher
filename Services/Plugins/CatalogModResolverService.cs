@@ -145,6 +145,8 @@ public sealed partial class CatalogModResolverService
         var fileName = SanitizeJarFileName(rawFileName);
         if (fileName == null)
             return FailInstall(instance.Id, "Invalid target mod file name.");
+        var operation = PluginOperations.BeginMod(instance, projectId ?? "", fileName, !string.IsNullOrEmpty(request.ReplaceFileName));
+        fileName = operation?.Value ?? fileName;
 
         var instanceRoot = Path.GetFullPath(instance.Path);
         var modsDir = Path.GetFullPath(Path.Combine(instanceRoot, "mods"));
@@ -205,6 +207,7 @@ public sealed partial class CatalogModResolverService
                 ContentInstalledRegistry.MarkInstalled(instanceRoot, projectId, fileName);
 
             onInstanceMutated?.Invoke(instance.Id);
+            instance.Operations?.Complete(operation);
             return new PluginCatalogInstallResult
             {
                 Success = true,

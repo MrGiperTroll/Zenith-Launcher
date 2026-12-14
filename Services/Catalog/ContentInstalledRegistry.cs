@@ -189,7 +189,14 @@ public static class ContentInstalledRegistry
         ModrinthProjectItemViewModel project) =>
         DeleteArtifact(instancePath, contentType, selectedWorld, CatalogFirstPageCache.Snapshot(project));
 
-    internal static bool DeleteArtifact(string instancePath, ContentType contentType, string selectedWorld, CatalogHit project)
+    internal static bool HasMod(string root, string project, ContentSource source)
+    {
+        var map = LoadMap(root);
+        return map.ContainsKey(Lookup(map, project, source, ""));
+    }
+
+    internal static bool DeleteArtifact(string instancePath, ContentType contentType, string selectedWorld, CatalogHit project,
+        PluginApi.PluginOperation? operation = null)
     {
         lock (Gate)
         {
@@ -197,6 +204,7 @@ public static class ContentInstalledRegistry
             var map = LoadMap(instancePath);
             var path = ResolveArtifact(map, folder, contentType, selectedWorld, project);
             if (path == null) return false;
+            Plugins.PluginOperations.BackupIfRequested(operation, instancePath, path);
 
             // File-system errors propagate to the command. Never forget a failed deletion.
             if (contentType == ContentType.World)

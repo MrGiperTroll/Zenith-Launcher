@@ -440,6 +440,13 @@ private void OnTopBarDoubleTapped(object? sender, TappedEventArgs e)
 
     private void OnLaunchShortcut(object? sender, KeyEventArgs e)
     {
+        if (!e.Handled && IsActive && e.KeyModifiers != KeyModifiers.None && DataContext is MainWindowViewModel shell &&
+            !shell.IsPluginTrustModalOpen && FocusManager?.GetFocusedElement() is not TextBox &&
+            shell.PluginServices.Exchange.TryHotkey(e))
+        {
+            e.Handled = true;
+            return;
+        }
         // Bubble only: descendants keep ownership of keyboard activation, even if focus moved on keydown.
         if (!IsLaunchKey(e, FocusManager?.GetFocusedElement(), this) || !IsActive ||
             DataContext is not MainWindowViewModel vm || !vm.IsProfilesView || !vm.CanLaunch ||

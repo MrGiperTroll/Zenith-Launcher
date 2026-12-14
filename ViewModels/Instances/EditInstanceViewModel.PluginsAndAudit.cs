@@ -203,7 +203,7 @@ public partial class EditInstanceViewModel
     {
         try
         {
-            InstanceEditorFiles.DeleteMod(item.FullPath);
+            _files.DeleteMod(item.FullPath);
 
             foreach (var grp in DuplicateConflicts.ToList())
             {

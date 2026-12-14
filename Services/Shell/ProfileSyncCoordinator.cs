@@ -91,7 +91,7 @@ internal sealed class ProfileSyncCoordinator(IInstanceService instances, Func<bo
         return resolvedSelected;
     }
 
-    private static void ApplyPersistedMetadata(InstanceModel target, InstanceModel source)
+    internal static void ApplyPersistedMetadata(InstanceModel target, InstanceModel source)
     {
         target.Name = source.Name;
         target.Version = source.Version;

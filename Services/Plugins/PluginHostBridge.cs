@@ -227,7 +227,7 @@ public sealed class PluginHostBridge : IPluginHost
             Id = acc.Id,
             Username = acc.Username,
             AccountType = acc.Type.ToString(),
-            IsActive = true
+            IsActive = _accountService.GetActiveAccount()?.Id == acc.Id
         };
     }
 
@@ -240,7 +240,8 @@ public sealed class PluginHostBridge : IPluginHost
         if (target == null)
             return false;
 
-        _accountService.SetActiveAccount(target.Id);
+        try { _accountService.SetActiveAccount(target.Id); }
+        catch (OperationCanceledException) { return false; }
         PluginUiDispatch.Run(() => _onAccountsChanged?.Invoke());
         return true;
     }
@@ -257,7 +258,8 @@ public sealed class PluginHostBridge : IPluginHost
         if (target.Type != AccountType.Offline)
             throw new UnauthorizedAccessException("Only Offline accounts can be removed by plugins.");
 
-        _accountService.RemoveAccount(target.Id);
+        try { _accountService.RemoveAccount(target.Id); }
+        catch (OperationCanceledException) { return false; }
         PluginUiDispatch.Run(() => _onAccountsChanged?.Invoke());
         return true;
     }

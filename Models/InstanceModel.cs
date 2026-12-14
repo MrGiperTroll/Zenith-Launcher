@@ -7,6 +7,7 @@ namespace ZenithLauncher.Models;
 
 public partial class InstanceModel : ObservableObject, IJsonOnDeserialized
 {
+    internal Services.Plugins.PluginOperations? Operations { get; set; }
     [JsonIgnore]
     public string DisplayVersion => string.IsNullOrEmpty(LoaderType) || LoaderType.Equals("Vanilla", StringComparison.OrdinalIgnoreCase)
         ? Version

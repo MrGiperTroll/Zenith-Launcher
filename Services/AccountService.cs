@@ -19,6 +19,7 @@ internal interface IMicrosoftSignIn
 
 public class AccountService : IAccountService
 {
+    internal Plugins.PluginOperations? Operations { get; set; }
     private readonly string _accountsFilePath;
     private readonly ElyAuthService _elyAuth = new();
     private readonly IMicrosoftSignIn _msAuth;
@@ -57,11 +58,17 @@ public class AccountService : IAccountService
 
     public void SetActiveAccount(string accountId)
     {
+        var previous = GetActiveAccount()?.Id ?? "";
+        if (previous == accountId) return;
+        var op = Operations?.Begin(PluginApi.PluginOperationKind.AccountSwitch, subject: previous, value: accountId);
         lock (_lock)
         {
+            if (op != null && _accounts.Any(a => a.Id == op.Value)) accountId = op.Value;
+            if (op != null && !_accounts.Any(a => a.Id == accountId)) return;
             _activeAccountId = accountId;
             SaveAccountsLocked();
         }
+        if (op != null) Operations?.Complete(op with { Value = accountId });
     }
 
     public AccountModel AddOfflineAccount(string username)
@@ -73,13 +80,7 @@ public class AccountService : IAccountService
             Uuid = Guid.NewGuid().ToString("N"),
             AccessToken = "offline_token"
         };
-        lock (_lock)
-        {
-            _accounts.Add(account);
-            _activeAccountId = account.Id;
-            SaveAccountsLocked();
-        }
-        return account;
+        return AddAndActivate(account);
     }
 
     public Task<AccountModel> AddOfflineAccountAsync(string username) =>
@@ -107,14 +108,7 @@ public class AccountService : IAccountService
             Type = type
         };
 
-        lock (_lock)
-        {
-            _accounts.RemoveAll(a => a.Username == account.Username && a.Type == type);
-            _accounts.Add(account);
-            _activeAccountId = account.Id;
-            SaveAccountsLocked();
-        }
-        return account;
+        return AddAndActivate(account);
     }
 
     public async Task<AccountModel> AuthenticateElyByOAuthAsync(CancellationToken ct = default)
@@ -131,13 +125,22 @@ public class AccountService : IAccountService
             Type = AccountType.ElyBy
         };
 
+        return AddAndActivate(account);
+    }
+
+    private AccountModel AddAndActivate(AccountModel account)
+    {
+        var op = Operations?.Begin(PluginApi.PluginOperationKind.AccountSwitch, subject: GetActiveAccount()?.Id ?? "", value: account.Id);
+        string active;
         lock (_lock)
         {
-            _accounts.RemoveAll(a => a.Username == account.Username && a.Type == AccountType.ElyBy);
+            if (account.Type != AccountType.Offline)
+                _accounts.RemoveAll(a => a.Username == account.Username && a.Type == account.Type);
             _accounts.Add(account);
-            _activeAccountId = account.Id;
+            active = _activeAccountId = op != null && _accounts.Any(a => a.Id == op.Value) ? op.Value : account.Id;
             SaveAccountsLocked();
         }
+        if (op != null) Operations?.Complete(op with { Value = active });
         return account;
     }
 
@@ -212,6 +215,8 @@ public class AccountService : IAccountService
 
     public void RemoveAccount(string accountId)
     {
+        var op = GetActiveAccount()?.Id == accountId ? Operations?.Begin(PluginApi.PluginOperationKind.AccountSwitch,
+            subject: accountId, value: GetAccounts().FirstOrDefault(a => a.Id != accountId)?.Id ?? "") : null;
         lock (_lock)
         {
             var acc = _accounts.FirstOrDefault(a => a.Id == accountId);
@@ -219,10 +224,12 @@ public class AccountService : IAccountService
             {
                 _accounts.Remove(acc);
                 if (_activeAccountId == accountId)
-                    _activeAccountId = _accounts.FirstOrDefault()?.Id;
+                    _activeAccountId = op != null && _accounts.Any(a => a.Id == op.Value) ? op.Value : _accounts.FirstOrDefault()?.Id;
                 SaveAccountsLocked();
             }
+            else return;
         }
+        if (op != null) Operations?.Complete(op with { Value = GetActiveAccount()?.Id ?? "" });
     }
 
     public void ReorderAccounts(string sourceId, string targetId, bool dropAfter)

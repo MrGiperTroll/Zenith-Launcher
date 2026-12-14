@@ -26,9 +26,13 @@ internal sealed class InstanceEditorFiles(InstanceModel instance, IInstanceServi
         return (file.Length, file.LastWriteTime);
     }
 
-    public static void DeleteMod(string path)
+    public void DeleteMod(string path)
     {
-        if (File.Exists(path)) File.Delete(path);
+        if (!File.Exists(path)) return;
+        var op = instance.Operations?.Begin(PluginApi.PluginOperationKind.ModDelete, instance.Id, Path.GetFileName(path), "delete");
+        Plugins.PluginOperations.BackupIfRequested(op, instance.Path, path);
+        File.Delete(path);
+        instance.Operations?.Complete(op);
     }
 
     public bool OpenFolder()

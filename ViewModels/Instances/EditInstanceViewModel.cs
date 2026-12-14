@@ -363,7 +363,8 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
 
             if (files.Count > 0)
             {
-                await _files.ChangeIconAsync(files[0].Path.LocalPath);
+                try { await _files.ChangeIconAsync(files[0].Path.LocalPath); }
+                catch (OperationCanceledException) { return; }
             }
         }
     }

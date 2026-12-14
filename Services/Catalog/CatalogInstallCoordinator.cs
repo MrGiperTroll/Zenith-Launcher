@@ -249,6 +249,8 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             return;
         }
         var targetDir = InstanceContentService.ResolveProjectTargetDir(targetInstance, project.ProjectType, projectType());
+        var operation = Path.GetFileName(targetDir) == "mods" ? Plugins.PluginOperations.BeginMod(targetInstance, project.ProjectId, fileName) : null;
+        fileName = operation?.Value ?? fileName;
         Directory.CreateDirectory(targetDir);
         var destPath = Path.Combine(targetDir, fileName);
         var downloaded = await StreamDownloadAsync(new[] { downloadUrl }, destPath, fileName, token);
@@ -258,6 +260,7 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             status(L10n.T("mp_download_failed_plain"));
             return;
         }
+        targetInstance.Operations?.Complete(operation);
         if (cacheIcon)
         {
             await CatalogDownloadHelper.CacheProjectIconAsync(project.IconUrl, project.ProjectId, destPath, includeFileNameKey: true, token);
@@ -506,7 +509,8 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         var result = version == null
             ? new ModInstallResult(ModInstallStatus.Incompatible, project.ProjectId)
             : await RequiredModInstaller.InstallAsync(target.Path, provider, project.ProjectId, version, game, loaders,
-                Resolve, Download, token);
+                Resolve, Download, token, target);
+        version = result.Published ?? version;
         var message = result.Status switch
         {
             ModInstallStatus.Cancelled => L10n.T("install_cancelled"),

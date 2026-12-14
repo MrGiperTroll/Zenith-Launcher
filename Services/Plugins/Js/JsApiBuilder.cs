@@ -12,6 +12,7 @@ internal static class JsApiBuilder
         var api = new JsObject(engine);
 
         JsUiAndEventsApi.Attach(ctx, api);
+        JsExchangeApi.Attach(ctx, api);
         JsThemeApi.Attach(ctx, api);
         AttachConfigApi(ctx, api);
         JsProfilesAndLaunchApi.Attach(ctx, api);

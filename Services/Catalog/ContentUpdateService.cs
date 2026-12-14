@@ -187,6 +187,8 @@ public sealed class ContentUpdateService
         var sanitizedNewName = SanitizeFileName(StripDisabledSuffix(candidate.NewFileName));
         if (sanitizedNewName == null)
             return new ContentUpdateApplyResult(false, null, null, "Invalid target file name.");
+        var operation = normalizedType == "mod" ? Plugins.PluginOperations.BeginMod(instance, candidate.ProjectId ?? "", sanitizedNewName, true) : null;
+        sanitizedNewName = operation?.Value ?? sanitizedNewName;
 
         var instanceRoot = Path.GetFullPath(instance.Path);
         var targetDir = Path.GetFullPath(Path.Combine(instanceRoot, subfolder));
@@ -250,6 +252,7 @@ public sealed class ContentUpdateService
                 ContentInstalledRegistry.MarkInstalled(instanceRoot, candidate.ProjectId, sanitizedNewName,
                     string.Equals(candidate.Source, "CurseForge", StringComparison.OrdinalIgnoreCase) ? ContentSource.CurseForge : ContentSource.Modrinth);
 
+            instance.Operations?.Complete(operation);
             return new ContentUpdateApplyResult(true, destPath, moves.Count > 1 ? moves[0].To : null, null);
         }
         catch (OperationCanceledException)

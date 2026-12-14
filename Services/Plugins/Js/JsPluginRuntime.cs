@@ -132,6 +132,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
             }
             catch
             {
+                (host as PluginScopedHost)?.Rollback();
                 instance.Dispose();
                 throw;
             }

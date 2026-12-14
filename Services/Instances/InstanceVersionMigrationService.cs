@@ -242,7 +242,7 @@ public sealed class InstanceVersionMigrationService
                 beginSuppressWatcher: null,
                 endSuppressWatcher: null,
                 cancellationToken).ConfigureAwait(false);
-            stage.Publish(_instanceService, cancellationToken);
+            stage.Publish(_instanceService, cancellationToken, source.Id);
         }
 
         // Notify subscribers AFTER exiting BeginExternalMutationScope so UI lists sync immediately.

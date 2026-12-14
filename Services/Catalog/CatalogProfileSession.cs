@@ -132,7 +132,11 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
     internal static bool DeleteContent(InstanceModel target, CatalogHit project, string fallback, string world)
     {
         var type = string.IsNullOrWhiteSpace(project.ProjectType) ? fallback : project.ProjectType;
-        return ContentInstalledRegistry.DeleteArtifact(target.Path, CatalogProjectLookup.ResolveTargetContentType(type), world, project);
+        var content = CatalogProjectLookup.ResolveTargetContentType(type);
+        var op = content == ContentType.Mod ? target.Operations?.Begin(PluginApi.PluginOperationKind.ModDelete, target.Id, project.ProjectId, "delete") : null;
+        var deleted = ContentInstalledRegistry.DeleteArtifact(target.Path, content, world, project, op);
+        if (deleted) target.Operations?.Complete(op);
+        return deleted;
     }
 
     internal Task<bool[]> CheckCandidatesAsync(IReadOnlyList<InstanceModel> candidates, CatalogHit project,
@@ -222,20 +226,26 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
     {
         var targetFolder = Folder(instance, project, fallback, world);
         var tracked = GetTrackedFilesSnapshot(project.ProjectId, targetFolder);
+        var op = Path.GetFileName(targetFolder) == "mods" ? instance.Operations?.Begin(PluginApi.PluginOperationKind.ModDelete, instance.Id, project.ProjectId, "delete") : null;
 
         await Task.Run(() =>
         {
             if (project.Source == ContentSource.Plugin)
             {
-                if (!ContentInstalledRegistry.DeleteArtifact(instance.Path, ContentType.Mod, "", project))
+                if (!ContentInstalledRegistry.DeleteArtifact(instance.Path, ContentType.Mod, "", project, op))
                     throw new FileNotFoundException(string.Format(L10n.T("cb_delete_not_found"), project.Title));
                 return;
             }
             var matches = InstanceContentService.FindMatchingProjectFiles(targetFolder, project, tracked, modalVersionNames);
             if (matches.Count == 0)
                 throw new FileNotFoundException(string.Format(L10n.T("cb_delete_not_found"), project.Title));
-            foreach (var file in matches) File.Delete(file);
+            foreach (var file in matches)
+            {
+                Plugins.PluginOperations.BackupIfRequested(op, instance.Path, file);
+                File.Delete(file);
+            }
         });
+        instance.Operations?.Complete(op);
         UntrackInstalledFolder(targetFolder, project.ProjectId);
 
         var instancesSnapshot = instances.GetInstances().ToList();

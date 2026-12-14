@@ -78,6 +78,7 @@ internal sealed class PluginScopedHost : IPluginHost
     internal void Rollback() => _scope?.ExecuteRollback(_inner.ModalCoordinator, _inner.VisualPatchService,
         _inner.ThemeService, _slotRegistry);
     internal bool IsFullTrust => _isFullTrust;
+    internal bool HasPermission(string permission) => _isFullTrust || _hasPermission(_pluginId, permission);
 
     public string LauncherVersion => _inner.LauncherVersion;
     public string PluginsDirectory => _inner.PluginsDirectory;

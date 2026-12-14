@@ -124,7 +124,14 @@ public partial class FileListViewModel
                 try
                 {
                     if (Directory.Exists(entry.FullPath)) Directory.Delete(entry.FullPath, true);
-                    else if (File.Exists(entry.FullPath)) File.Delete(entry.FullPath);
+                    else if (File.Exists(entry.FullPath))
+                    {
+                        var instance = _updateContentType == "mod" ? _updateInstance : null;
+                        var op = instance?.Operations?.Begin(PluginApi.PluginOperationKind.ModDelete, instance.Id, entry.Name, "delete");
+                        if (instance != null) Services.Plugins.PluginOperations.BackupIfRequested(op, instance.Path, entry.FullPath);
+                        File.Delete(entry.FullPath);
+                        instance?.Operations?.Complete(op);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -448,7 +455,11 @@ public partial class FileListViewModel
                     }
 
                     if (File.Exists(target)) { ignored++; continue; }
+                    var instance = _updateContentType == "mod" ? _updateInstance : null;
+                    var op = instance == null ? null : Services.Plugins.PluginOperations.BeginMod(instance, "", Path.GetFileName(target));
+                    if (op != null) target = Path.Combine(_folder, op.Value);
                     File.Copy(path, target);
+                    instance?.Operations?.Complete(op);
                     imported++;
                 }
                 catch (Exception ex)

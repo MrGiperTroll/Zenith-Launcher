@@ -11,22 +11,33 @@ using ZenithLauncher.Models;
 namespace ZenithLauncher.Services.Catalog;
 
 internal enum ModInstallStatus { Installed, MissingRequiredDependency, Incompatible, DownloadFailed, Cancelled }
-internal sealed record ModInstallResult(ModInstallStatus Status, string ProjectId, int Dependencies = 0);
+internal sealed record ModInstallResult(ModInstallStatus Status, string ProjectId, int Dependencies = 0)
+{
+    internal ModrinthVersionDownload? Published { get; init; }
+}
 
 internal static class RequiredModInstaller
 {
     internal static async Task<ModInstallResult> InstallAsync(string root, ContentSource source, string id,
         ModrinthVersionDownload version, string game, string[] loaders,
         Func<ModrinthDependency, CancellationToken, Task<ModrinthVersionDownload?>> resolve,
-        Func<ModrinthVersionDownload, string, CancellationToken, Task<bool>> download, CancellationToken token)
+        Func<ModrinthVersionDownload, string, CancellationToken, Task<bool>> download, CancellationToken token, InstanceModel? target = null)
     {
         var selected = new Dictionary<string, string>(StringComparer.Ordinal);
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var plan = new List<(string Id, ModrinthVersionDownload Version)>();
+        var operations = new List<PluginApi.PluginOperation>();
         var current = id;
         async Task<ModInstallResult?> Visit(string project, ModrinthVersionDownload file)
         {
             token.ThrowIfCancellationRequested();
+            if (target?.Operations != null)
+            {
+                var op = Plugins.PluginOperations.BeginMod(target, project, file.FileName,
+                    ContentInstalledRegistry.HasMod(root, project, source))!;
+                operations.Add(op);
+                if (op.Value != file.FileName) file = file.WithFileName(op.Value);
+            }
             if ((game.Length > 0 && file.GameVersions.Length > 0 && !file.GameVersions.Contains(game, StringComparer.OrdinalIgnoreCase)) ||
                 (loaders.Length > 0 && file.Loaders.Length > 0 && !file.Loaders.Intersect(loaders, StringComparer.OrdinalIgnoreCase).Any()))
                 return new(ModInstallStatus.Incompatible, project);
@@ -112,9 +123,10 @@ internal static class RequiredModInstaller
                 }
                 throw;
             }
-            return new(ModInstallStatus.Installed, id, plan.Count - 1);
+            foreach (var op in operations) target?.Operations?.Complete(op);
+            return new(ModInstallStatus.Installed, id, plan.Count - 1) { Published = plan[^1].Version };
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { return new(ModInstallStatus.Cancelled, current); }
+        catch (OperationCanceledException) { return new(ModInstallStatus.Cancelled, current); }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound && current != id)
         {
             return new(ModInstallStatus.MissingRequiredDependency, current);

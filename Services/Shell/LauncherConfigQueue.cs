@@ -9,14 +9,14 @@ namespace ZenithLauncher.Services.Shell;
 
 internal sealed class LauncherConfigQueue(
     Func<LauncherConfigData> capture, Func<bool> canCapture, Action<Action> post,
-    Func<bool> checkAccess, Action<Exception> reportFailure)
+    Func<bool> checkAccess, Action<Exception> reportFailure, Plugins.PluginOperations? operations = null)
 {
     private readonly string _configPath = ZenithPaths.ConfigFilePath;
     private readonly object _configDiskGate = new();
     private readonly object _configDebounceGate = new();
     private CancellationTokenSource? _configDebounceCts;
     private bool _hasPendingDebouncedConfigSave;
-    private sealed record ConfigWrite(string Path, string Json, LauncherConfigData Snapshot);
+    private sealed record ConfigWrite(string Path, string Json, LauncherConfigData Snapshot, PluginApi.PluginOperation? Operation);
     private ConfigWrite? _pendingConfig;
     private Exception? _loadFailure;
 
@@ -125,11 +125,14 @@ internal sealed class LauncherConfigQueue(
         try
         {
             var configData = capture();
+            var op = operations?.Begin(PluginApi.PluginOperationKind.ConfigSave, subject: "language", value: configData.Language);
+            if (op != null) configData.Language = op.Value;
             var json = JsonSerializer.Serialize(configData, LauncherJsonContext.Default.LauncherConfigData);
             lock (_configDiskGate)
-                _pendingConfig = new ConfigWrite(_configPath, json, configData);
+                _pendingConfig = new ConfigWrite(_configPath, json, configData, op);
             return true;
         }
+        catch (OperationCanceledException) { return false; }
         catch (Exception ex)
         {
             reportFailure(ex);
@@ -167,6 +170,7 @@ internal sealed class LauncherConfigQueue(
 
     private bool TryWriteConfig(bool syncToDisk)
     {
+        PluginApi.PluginOperation? completed;
         lock (_configDiskGate)
         {
             if (_pendingConfig is not { } write) return true;
@@ -182,7 +186,7 @@ internal sealed class LauncherConfigQueue(
                 AtomicFileWriter.WriteAllText(write.Path, write.Json, flushToDisk: syncToDisk);
                 LauncherConfigData.UpdateCache(write.Snapshot, write.Path);
                 _pendingConfig = null;
-                return true;
+                completed = write.Operation;
             }
             catch (Exception ex)
             {
@@ -190,6 +194,8 @@ internal sealed class LauncherConfigQueue(
                 return false;
             }
         }
+        operations?.Complete(completed);
+        return true;
     }
 
     /// <summary>

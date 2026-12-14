@@ -2,8 +2,11 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using ZenithLauncher.PluginApi;
 using System.Threading;
 using ZenithLauncher.Models;
+using ZenithLauncher.Services.Plugins;
+using static ZenithLauncher.PluginApi.PluginOperationKind;
 
 namespace ZenithLauncher.Services;
 
@@ -12,6 +15,16 @@ internal sealed class ProfileStage : IDisposable
 {
     private readonly string _root = Path.Combine(ZenithPaths.AppDataDir, $".install-{Guid.NewGuid():N}");
     internal InstanceModel Profile { get; }
+    private PluginOperation? _pack;
+
+    internal void PreparePack(IInstanceService service)
+    {
+        var hooks = PluginOperations.For(service);
+        if (hooks == null) return;
+        var update = service.GetInstances().Any(i => i.ModpackId == Profile.ModpackId && i.ModpackSource == Profile.ModpackSource);
+        _pack = hooks.Begin(update ? ModpackUpdate : ModpackInstall, Profile.Id, Profile.ModpackId, Profile.Name);
+        Profile.Name = _pack.Value.Trim();
+    }
 
     internal ProfileStage(string name, string version, string loader, string build)
     {
@@ -22,10 +35,16 @@ internal sealed class ProfileStage : IDisposable
         Directory.CreateDirectory(_root);
     }
 
-    internal InstanceModel Publish(IInstanceService service, CancellationToken token)
+    internal InstanceModel Publish(IInstanceService service, CancellationToken token, string? cloneSource = null)
     {
         token.ThrowIfCancellationRequested();
+        var hooks = PluginOperations.For(service);
+        var op = hooks?.Begin(cloneSource != null ? ProfileClone : ProfileCreate, Profile.Id, cloneSource ?? Profile.Version, Profile.Name);
+        if (op != null) Profile.Name = op.Value.Trim();
+        Profile.Operations = hooks;
         service.PublishStagedInstance(Profile, token);
+        hooks?.Complete(op);
+        if (_pack != null) hooks?.Complete(_pack with { Value = Profile.Name });
         return Profile;
     }
 

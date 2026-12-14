@@ -284,7 +284,8 @@ public partial class InstancesViewModel : ViewModelBase
         IsGroupDialogOpen = false;
         PendingGroupInstance = null;
 
-        await _instanceService.SaveInstanceAsync(inst);
+        try { await _instanceService.SaveInstanceAsync(inst); }
+        catch (OperationCanceledException) { RefreshGroupsAndFilter(); return; }
         RefreshGroupsAndFilter();
         OnStatusChanged?.Invoke(string.IsNullOrWhiteSpace(inst.Group)
             ? string.Format(L10n.T("grp_cleared_status"), inst.Name)

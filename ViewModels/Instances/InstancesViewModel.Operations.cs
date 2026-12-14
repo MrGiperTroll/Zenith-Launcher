@@ -125,7 +125,7 @@ public partial class InstancesViewModel
             if (stage.Profile.Path.StartsWith(source, StringComparison.OrdinalIgnoreCase))
                 throw new IOException(source);
             await Task.Run(() => CopyTree(source, stage.Profile.Path));
-            created = stage.Publish(_instanceService, default);
+            created = stage.Publish(_instanceService, default, inst.Id);
         }
         catch (Exception ex)
         {
@@ -184,7 +184,8 @@ public partial class InstancesViewModel
             return;
         }
 
-        await _instanceService.SaveInstanceAsync(instance);
+        try { await _instanceService.SaveInstanceAsync(instance); }
+        catch (OperationCanceledException) { return; }
         RefreshStateRequested?.Invoke();
     }
 
@@ -215,7 +216,8 @@ public partial class InstancesViewModel
                 Directory.CreateDirectory(inst.Path);
                 File.Copy(srcFile, destIcon, true);
                 inst.IconPath = destIcon;
-                await _instanceService.SaveInstanceAsync(inst);
+                try { await _instanceService.SaveInstanceAsync(inst); }
+                catch (OperationCanceledException) { return; }
                 RefreshStateRequested?.Invoke();
             }
         }

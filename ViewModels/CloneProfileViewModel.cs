@@ -109,7 +109,7 @@ public partial class CloneProfileViewModel : ObservableObject
                     created.IconPath = dest;
                 }
             });
-            stage.Publish(_instanceService, default);
+            stage.Publish(_instanceService, default, _source.Id);
         }
         catch (Exception ex)
         {

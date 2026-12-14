@@ -24,15 +24,21 @@ internal static partial class JavaRuntimeService
         Action<string>? log,
         CancellationToken cancellationToken)
     {
+        var op = instance.Operations?.Begin(PluginApi.PluginOperationKind.JavaSelect, instance.Id, instance.Version, requiredJava.ToString());
+        if (op != null) requiredJava = int.Parse(op.Value);
         var explicitJava = TryResolveExplicitOrSlotJava(instance, config, requiredJava, log);
         if (explicitJava != null)
+        {
+            instance.Operations?.Complete(op);
             return explicitJava;
+        }
 
         log?.Invoke($"Required Java version: {requiredJava}");
         var found = await ResolveJavaAsync(requiredJava, zenithRoot, log, cancellationToken).ConfigureAwait(false);
         if (found != null)
         {
             log?.Invoke($"Using Java: {found}");
+            instance.Operations?.Complete(op);
             return found;
         }
 

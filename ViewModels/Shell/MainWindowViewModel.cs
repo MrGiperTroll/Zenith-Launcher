@@ -126,7 +126,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         bool seedBundledPlugins = false)
     {
         _configQueue = new LauncherConfigQueue(() => CaptureConfig(syncRam: true), () => !_isLoadingConfig,
-            action => Dispatcher.UIThread.Post(action), () => Dispatcher.UIThread.CheckAccess(), ReportConfigFailure);
+            action => Dispatcher.UIThread.Post(action), () => Dispatcher.UIThread.CheckAccess(), ReportConfigFailure, PluginServices.Operations);
         _updates = PluginServices.RegisterPipeline<IUpdateService>(new GitHubUpdateService());
         _theme = PluginServices.RegisterPipeline<ILauncherThemeService>(new LauncherThemeService());
         _accountService = PluginServices.RegisterPipeline(accountService ?? new AccountService());

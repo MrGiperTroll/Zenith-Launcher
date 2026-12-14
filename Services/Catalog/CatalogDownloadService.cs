@@ -50,6 +50,6 @@ internal static class ProviderInstall
                 downloads.DownloadAsync([file.Url], path, file.Filename, file.Sha256, status, ct));
         if (result.Status == ModInstallStatus.Cancelled) throw new OperationCanceledException();
         if (result.Status != ModInstallStatus.Installed) throw new InvalidOperationException(message);
-        return selected;
+        return result.Published ?? selected;
     }
 }

@@ -9,6 +9,7 @@
              xmlns:l10n="using:ZenithLauncher.Extensions"
              x:Class="ZenithLauncher.Views.Pages.ProfilesView"
              x:DataType="vm:MainWindowViewModel"
+             UseLayoutRounding="True"
              controls:SnowCollider.PageKey="Profiles"
              mc:Ignorable="d">
     <Panel controls:SnowCollider.IsPageScope="True">
@@ -65,7 +66,7 @@
 
                                 <!-- Версия профиля -->
                                 <Border Background="{DynamicResource ChipBrush}" CornerRadius="4" Padding="6,2" HorizontalAlignment="Center">
-                                    <TextBlock Text="{Binding SelectedInstanceDetails}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="{Binding SelectedInstanceDetails}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center"/>
                                 </Border>
                             </StackPanel>
                         </Border>

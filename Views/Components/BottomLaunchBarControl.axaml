@@ -6,8 +6,11 @@
              xmlns:controls="using:ZenithLauncher.Controls"
              xmlns:l10n="using:ZenithLauncher.Extensions"
              xmlns:zenith="using:ZenithLauncher.UI.Animations"
+             xmlns:conv="using:Avalonia.Data.Converters"
              x:Class="ZenithLauncher.Views.Components.BottomLaunchBarControl"
              x:DataType="vm:MainWindowViewModel"
+             FontFamily="{DynamicResource AppFontFamily}"
+             UseLayoutRounding="True"
              mc:Ignorable="d">
                 <Border Grid.Row="1" Height="76"
                         zenith:ZenithMotion.ExpandOpen="{Binding IsLaunchBarVisible}"
@@ -16,8 +19,8 @@
                         controls:SnowCollider.PageKey="LaunchBar" controls:SnowCollider.IsPageScope="True">
                     <Grid ColumnDefinitions="*,280" VerticalAlignment="Center">
                         <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="24,0,16,0">
-                            <TextBlock Text="{Binding SelectedInstanceName}" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                            <TextBlock Text="{Binding SelectedInstanceDetails}" FontSize="12" Foreground="{DynamicResource TextSubtleBrush}" Margin="0,2,0,0"/>
+                            <TextBlock Text="{Binding SelectedInstanceName}" ToolTip.Tip="{Binding SelectedInstanceName}" TextTrimming="CharacterEllipsis" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                            <TextBlock Text="{Binding SelectedInstanceDetails}" ToolTip.Tip="{Binding SelectedInstanceDetails}" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
                             <Border Padding="0,6,24,0"
                                     ClipToBounds="True"
                                     zenith:ZenithMotion.ExpandOpen="{Binding IsLaunching}"
@@ -38,7 +41,8 @@
                                     </ProgressBar.Transitions>
                                 </ProgressBar>
                             </Border>
-                            <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" Margin="0,4,24,0" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding StatusText}" ToolTip.Tip="{Binding StatusText}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
+                                       IsVisible="{Binding StatusText, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}" Margin="0,4,24,0" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
 
 <Border Grid.Column="1" Padding="16,0,16,0" VerticalAlignment="Center">

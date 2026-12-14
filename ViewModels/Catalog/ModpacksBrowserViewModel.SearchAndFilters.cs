@@ -370,13 +370,23 @@ public partial class ModpacksBrowserViewModel
             _ = ReloadAsync(bypassCache: true);
     }
 
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(SearchError))]
+    private string? _searchFailure;
+
+    public string SearchError => SearchFailure switch
+    {
+        null => "",
+        "" => L10n.T("mp_status_unreachable"),
+        var detail => string.Format(L10n.T("mp_status_failed"), detail)
+    };
+
     [RelayCommand]
     public Task Search()
     {
         _searchCts?.Cancel();
         _searchCts?.Dispose();
         _searchCts = new CancellationTokenSource();
-        return ReloadAsync(_searchCts.Token);
+        return ReloadAsync(_searchCts.Token, bypassCache: SearchFailure != null);
     }
 
     private CatalogQuery CurrentQuery() => new(SelectedSource, SelectedProjectType, SelectedSort, SearchQuery,
@@ -417,6 +427,8 @@ public partial class ModpacksBrowserViewModel
         IsBusy = true;
         try
         {
+            SearchFailure = null;
+            StatusText = "";
             ReplaceResults(Array.Empty<ModrinthProjectItemViewModel>());
             _pages = pages;
             if (!bypassCache && pages.RestoreFirstPage() is { } cached)
@@ -424,7 +436,6 @@ public partial class ModpacksBrowserViewModel
                 AppendPage(cached, gen);
                 return;
             }
-            StatusText = "";
             await FetchPageAsync(pages, gen, true, _pageCts.Token);
         }
         finally
@@ -466,14 +477,14 @@ public partial class ModpacksBrowserViewModel
             var (hits, failed) = await pages.NextAsync(Results.Select(Snapshot), firstPage, token);
             if (gen != _searchGeneration || token.IsCancellationRequested) return;
             AppendPage(hits, gen);
-            if (failed) StatusText = L10n.T("mp_status_unreachable");
+            SearchFailure = failed ? "" : null;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
             if (gen != _searchGeneration || token.IsCancellationRequested) return;
             LauncherLog.Error("Catalog search failed", ex);
-            StatusText = string.Format(L10n.T("mp_status_failed"), ex.Message);
+            SearchFailure = ex.Message;
         }
     }
 
@@ -487,7 +498,6 @@ public partial class ModpacksBrowserViewModel
             LoadIcon(item, gen);
         }
         UpdateInstalledFlags();
-        StatusText = Results.Count == 0 ? L10n.T("mp_status_none") : "";
     }
 
     private void LoadIcon(ModrinthProjectItemViewModel project, int generation)

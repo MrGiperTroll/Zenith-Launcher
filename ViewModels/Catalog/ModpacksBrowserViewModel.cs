@@ -138,6 +138,7 @@ public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
             return;
         }
         OnPropertyChanged(nameof(SearchPlaceholder));
+        OnPropertyChanged(nameof(SearchError));
         foreach (var item in Results) item.RefreshLanguage();
     }
 

@@ -1,6 +1,8 @@
 ﻿<p>
-  <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest"><img src="docs/assets/hero-banner.png" width="100%" alt="Zenith Launcher — A fast, lightweight Minecraft launcher for Windows"/></a>
+  <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest"><img src="docs/assets/hero-banner.png" width="100%" alt="Zenith Launcher for Minecraft on Windows"/></a>
 </p>
+
+Import your Minecraft profiles from Prism Launcher or MultiMC, or start with a fresh installation. Browse Modrinth and CurseForge together and choose which profile gets each mod.
 
 <p align="center">
   <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest"><img src="docs/assets/download-windows.svg" width="264" alt="Download for Windows"/></a>
@@ -10,29 +12,25 @@
   <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest"><img src="https://img.shields.io/github/v/release/MrGiperTroll/Zenith-Launcher?label=release&color=8B5CF6&labelColor=16171A" alt="Latest Release"/></a>
   <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases"><img src="https://img.shields.io/github/downloads/MrGiperTroll/Zenith-Launcher/total?label=downloads&color=2C2F3E&labelColor=16171A" alt="Total Downloads"/></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-2C2F3E?labelColor=16171A" alt="Windows 10/11 x64"/>
-  <img src="https://img.shields.io/badge/.NET-10.0-2C2F3E?labelColor=16171A" alt=".NET 10"/>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/MrGiperTroll/Zenith-Launcher?color=2C2F3E&labelColor=16171A" alt="MIT License"/></a>
   <img src="https://img.shields.io/badge/languages-6-2C2F3E?labelColor=16171A" alt="6 Languages"/>
 </p>
 
-## Interface
+## Get started on Windows 10 or 11 (x64)
+
+1. Open the [latest release](https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest). Under **Assets**, download `ZenithLauncher_Setup_*.exe`. You can [verify the download](SECURITY.md) with `SHA256SUMS.txt`.
+2. Run the installer. It installs for your Windows account without administrator rights.
+3. In **Profiles**, choose **Create Profile** to pick a Minecraft version or **Import** to open an existing folder, `.mrpack` or `.zip` file.
+
+Zenith checks for updates automatically. It can also download the Java version your profile needs.
+
+## Screenshots
 
 | Profiles &amp; Groups | Catalog |
 | :---: | :---: |
-| <img src="docs/assets/screenshot-profiles.png" alt="Profiles and Groups"/> | <img src="docs/assets/screenshot-catalog.png" alt="Modrinth and CurseForge Catalog"/> |
-| **Plugin System** | **Appearance** |
-| <img src="docs/assets/screenshot-plugins.png" alt="Plugin System"/> | <img src="docs/assets/screenshot-themes.png" alt="Appearance"/> |
-
-## Install
-
-<details>
-<summary>Windows: .exe installer</summary>
-
-1. Download the latest `ZenithLauncher_Setup_*.exe` from [GitHub Releases](https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest).
-2. Run the installer — it installs per-user without admin privileges.
-3. Updates are checked automatically inside the launcher.
-
-</details>
+| [![Profiles grouped by Minecraft setup](docs/assets/screenshot-profiles.png)](docs/assets/screenshot-profiles.png) | [![Modrinth and CurseForge results with version and loader filters](docs/assets/screenshot-catalog.png)](docs/assets/screenshot-catalog.png) |
+| **Plugins** | **Appearance** |
+| [![Plugin settings with Crash Doctor](docs/assets/screenshot-plugins.png)](docs/assets/screenshot-plugins.png) | [![Accent colors, language and interface scale](docs/assets/screenshot-themes.png)](docs/assets/screenshot-themes.png) |
 
 ## FAQ
 
@@ -53,7 +51,7 @@ No. Zenith downloads and manages the right Adoptium/Temurin Java runtime (Java 8
 <details>
 <summary>Windows SmartScreen shows a warning</summary>
 
-The installer isn't signed with a paid commercial certificate yet, so Windows SmartScreen may show a warning on first run. If you downloaded it directly from [GitHub Releases](https://github.com/MrGiperTroll/Zenith-Launcher/releases), click **More info** -> **Run anyway**. Checksum verification instructions are in [SECURITY.md](SECURITY.md).
+The installer is unsigned, so Windows SmartScreen may show a warning on first run. [Check the installer’s SHA-256 hash](SECURITY.md) against `SHA256SUMS.txt` from the same [release](https://github.com/MrGiperTroll/Zenith-Launcher/releases).
 
 </details>
 
@@ -80,7 +78,6 @@ No. There is no analytics, tracking, or telemetry of any kind. The launcher only
 
 ## For developers
 
-Built with **.NET 10** and **Avalonia UI**, licensed under [MIT](LICENSE).  
 [Architecture](ARCHITECTURE.md) · [Plugin Guide](PLUGINS_AI_GUIDE.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
 <details>

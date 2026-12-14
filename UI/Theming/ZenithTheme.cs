@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using ZenithLauncher.Services;
 
@@ -106,28 +107,33 @@ public static class ZenithTheme
 
         ApplyFont(cfg.FontStyle, cfg.CustomFontPath);
 
-        try
-        {
-            app.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
-        }
-        catch { }
-
         var accent = Color.Parse(AccentHex);
         var hover = Lighten(accent, 0.16f);
         var pressed = Darken(accent, 0.2f);
 
-        var harmonized = GenerateHarmonizedPalette(AccentHex, "Dark");
         var useAdvanced = string.Equals(cfg.ThemeSubTab, "Advanced", StringComparison.OrdinalIgnoreCase);
-        var bg = Color.Parse(useAdvanced && TryParse(cfg.BgColor) ? cfg.BgColor! : harmonized.BgColor!);
-        var sidebarBg = Color.Parse(useAdvanced && TryParse(cfg.SidebarBgColor) ? cfg.SidebarBgColor! : harmonized.SidebarBgColor!);
-        var surface = Color.Parse(useAdvanced && TryParse(cfg.SurfaceColor) ? cfg.SurfaceColor! : harmonized.SurfaceColor!);
-        var card = Color.Parse(useAdvanced && TryParse(cfg.CardColor) ? cfg.CardColor! : harmonized.CardColor!);
-        var panel = Color.Parse(useAdvanced && TryParse(cfg.PanelColor) ? cfg.PanelColor! : harmonized.PanelColor!);
-        var field = Color.Parse(useAdvanced && TryParse(cfg.FieldColor) ? cfg.FieldColor! : harmonized.FieldColor!);
-        var borderDark = Color.Parse(useAdvanced && TryParse(cfg.BorderDarkColor) ? cfg.BorderDarkColor! : harmonized.BorderDarkColor!);
-        var hoverTint = Color.Parse(useAdvanced && TryParse(cfg.HoverColor) ? cfg.HoverColor! : harmonized.HoverColor!);
-        var textPrimary = Color.Parse(useAdvanced && TryParse(cfg.TextPrimaryColor) ? cfg.TextPrimaryColor! : harmonized.TextPrimaryColor!);
-        var textSecondary = Color.Parse(useAdvanced && TryParse(cfg.TextSecondaryColor) ? cfg.TextSecondaryColor! : harmonized.TextSecondaryColor!);
+        var palette = GenerateHarmonizedPalette(AccentHex, cfg.ThemeMode);
+        var bg = Color.Parse(useAdvanced && TryParse(cfg.BgColor) ? cfg.BgColor : palette.BgColor);
+        // At this luminance black and white have equal contrast against the background.
+        var isLight = RelativeLuminance(bg) > 0.179;
+        app.RequestedThemeVariant = isLight ? ThemeVariant.Light : ThemeVariant.Dark;
+        if (isLight != (palette.ThemeMode == "Light"))
+            palette = GenerateHarmonizedPalette(AccentHex, isLight ? "Light" : "Dark");
+
+        // Missing fields in older custom themes deserialize to the dark config defaults.
+        var defaults = useAdvanced && isLight ? new Models.LauncherConfigData() : null;
+        Color Resolve(string value, string fallback, string? inherited) =>
+            useAdvanced && !string.Equals(value, inherited, StringComparison.OrdinalIgnoreCase) && Color.TryParse(value, out var color)
+                ? color : Color.Parse(fallback);
+        var sidebarBg = Resolve(cfg.SidebarBgColor, palette.SidebarBgColor, defaults?.SidebarBgColor);
+        var surface = Resolve(cfg.SurfaceColor, palette.SurfaceColor, defaults?.SurfaceColor);
+        var card = Resolve(cfg.CardColor, palette.CardColor, defaults?.CardColor);
+        var panel = Resolve(cfg.PanelColor, palette.PanelColor, defaults?.PanelColor);
+        var field = Resolve(cfg.FieldColor, palette.FieldColor, defaults?.FieldColor);
+        var borderDark = Resolve(cfg.BorderDarkColor, palette.BorderDarkColor, defaults?.BorderDarkColor);
+        var hoverTint = Resolve(cfg.HoverColor, palette.HoverColor, defaults?.HoverColor);
+        var textPrimary = Resolve(cfg.TextPrimaryColor, palette.TextPrimaryColor, defaults?.TextPrimaryColor);
+        var textSecondary = Resolve(cfg.TextSecondaryColor, palette.TextSecondaryColor, defaults?.TextSecondaryColor);
 
         // Surfaces
         SetBrushColor(r, "BgBrush", bg);
@@ -153,22 +159,20 @@ public static class ZenithTheme
         SetBrushColor(r, "TabHoverBrush", Blend(accent, sidebarBg, 0.14f));
         SetBrushColor(r, "TabPressedBrush", Blend(pressed, sidebarBg, 0.28f));
 
-        // Borders (Neutral dark style)
-        var borderStrong = Color.Parse("#2E3038");
-        var borderCardSoft = Color.Parse("#26282E");
-        var borderInput = Color.Parse("#282A30");
-        var borderHover = Color.Parse("#3A3D46");
-        var borderEditor = Color.Parse("#282A30");
-        var borderIcon = Color.Parse("#26282E");
-        var borderSoft = Color.Parse("#222428");
+        // Derive light borders from the palette so custom surfaces stay consistent.
+        var borderStrong = isLight ? Blend(textPrimary, borderDark, 0.18f) : Color.Parse("#2E3038");
+        var borderCardSoft = isLight ? Blend(borderDark, card, 0.8f) : Color.Parse("#26282E");
+        var borderInput = isLight ? Blend(textPrimary, borderDark, 0.1f) : Color.Parse("#282A30");
+        var borderHover = isLight ? Blend(textPrimary, borderDark, 0.35f) : Color.Parse("#3A3D46");
+        var borderSoft = isLight ? Blend(borderDark, bg, 0.6f) : Color.Parse("#222428");
 
         SetBrushColor(r, "BorderDarkBrush", borderDark);
         SetBrushColor(r, "BorderStrongBrush", borderStrong);
         SetBrushColor(r, "BorderCardSoftBrush", borderCardSoft);
         SetBrushColor(r, "BorderInputBrush", borderInput);
         SetBrushColor(r, "BorderHoverBrush", borderHover);
-        SetBrushColor(r, "BorderEditorBrush", borderEditor);
-        SetBrushColor(r, "BorderIconBrush", borderIcon);
+        SetBrushColor(r, "BorderEditorBrush", borderInput);
+        SetBrushColor(r, "BorderIconBrush", borderCardSoft);
         SetBrushColor(r, "BorderSoftBrush", borderSoft);
 
         // Accents
@@ -188,12 +192,11 @@ public static class ZenithTheme
         SetBrushColor(r, "OverlayBrush", Color.FromArgb(205, bg.R, bg.G, bg.B));
 
         // Shadows (harmonized with theme luminance)
-        var bgLuminance = (0.299 * bg.R + 0.587 * bg.G + 0.114 * bg.B) / 255.0;
-        var shadowBase = bgLuminance > 0.5 ? Color.FromRgb(15, 23, 42) : Colors.Black;
-        r["PopupBoxShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 10, Blur = 32, Spread = 0, Color = Color.FromArgb(bgLuminance > 0.5 ? (byte)0x30 : (byte)0x50, shadowBase.R, shadowBase.G, shadowBase.B) });
-        r["SubmenuBoxShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 10, Blur = 28, Spread = 0, Color = Color.FromArgb(bgLuminance > 0.5 ? (byte)0x2E : (byte)0x50, shadowBase.R, shadowBase.G, shadowBase.B) });
-        r["ModalBoxShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 18, Blur = 46, Spread = 0, Color = Color.FromArgb(bgLuminance > 0.5 ? (byte)0x38 : (byte)0x55, shadowBase.R, shadowBase.G, shadowBase.B) });
-        r["ToastBoxShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 4, Blur = 16, Spread = 0, Color = Color.FromArgb(bgLuminance > 0.5 ? (byte)0x28 : (byte)0x40, shadowBase.R, shadowBase.G, shadowBase.B) });
+        var shadowBase = isLight ? Color.FromRgb(15, 23, 42) : Colors.Black;
+        r["PopupBoxShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 10, Blur = 32, Spread = 0, Color = Color.FromArgb(isLight ? (byte)0x30 : (byte)0x50, shadowBase.R, shadowBase.G, shadowBase.B) });
+        r["SubmenuBoxShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 10, Blur = 28, Spread = 0, Color = Color.FromArgb(isLight ? (byte)0x2E : (byte)0x50, shadowBase.R, shadowBase.G, shadowBase.B) });
+        r["ModalBoxShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 18, Blur = 46, Spread = 0, Color = Color.FromArgb(isLight ? (byte)0x38 : (byte)0x55, shadowBase.R, shadowBase.G, shadowBase.B) });
+        r["ToastBoxShadow"] = new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 4, Blur = 16, Spread = 0, Color = Color.FromArgb(isLight ? (byte)0x28 : (byte)0x40, shadowBase.R, shadowBase.G, shadowBase.B) });
 
         // Text
         SetBrushColor(r, "TextPrimaryBrush", textPrimary);
@@ -219,9 +222,10 @@ public static class ZenithTheme
         SetBrushColor(r, "TextControlBorderBrushPointerOver", Blend(accent, borderDark, 0.55f));
 
         // Slider dynamic brush overrides (filled = accent, unfilled = subtle, thumb = white)
-        SetBrushColor(r, "SliderTrackFill", Lighten(borderDark, 0.10f));
-        SetBrushColor(r, "SliderTrackFillPointerOver", Lighten(borderDark, 0.18f));
-        SetBrushColor(r, "SliderTrackFillPressed", Lighten(borderDark, 0.10f));
+        Color ControlStroke(float amount) => isLight ? Darken(borderDark, amount) : Lighten(borderDark, amount);
+        SetBrushColor(r, "SliderTrackFill", ControlStroke(0.10f));
+        SetBrushColor(r, "SliderTrackFillPointerOver", ControlStroke(0.18f));
+        SetBrushColor(r, "SliderTrackFillPressed", ControlStroke(0.10f));
         SetBrushColor(r, "SliderTrackValueFill", accent);
         SetBrushColor(r, "SliderTrackValueFillPointerOver", hover);
         SetBrushColor(r, "SliderTrackValueFillPressed", pressed);
@@ -231,7 +235,7 @@ public static class ZenithTheme
 
         // CheckBox dynamic overrides (follow surfaces + accent)
         SetBrushColor(r, "CheckBoxCheckBackgroundFillUnchecked", field);
-        SetBrushColor(r, "CheckBoxCheckBackgroundStrokeUnchecked", Lighten(borderDark, 0.20f));
+        SetBrushColor(r, "CheckBoxCheckBackgroundStrokeUnchecked", ControlStroke(0.20f));
         SetBrushColor(r, "CheckBoxCheckBackgroundFillUncheckedPointerOver", field);
         SetBrushColor(r, "CheckBoxCheckBackgroundStrokeUncheckedPointerOver", accent);
         SetBrushColor(r, "CheckBoxCheckBackgroundFillUncheckedPressed", field);
@@ -244,9 +248,9 @@ public static class ZenithTheme
         SetBrushColor(r, "CheckBoxCheckGlyphForegroundCheckedPressed", onAccent);
 
         // Expander overrides
-        SetBrushColor(r, "ExpanderBorderBrush", Color.Parse("#26282E"));
-        SetBrushColor(r, "ExpanderBorderBrushPointerOver", Color.Parse("#26282E"));
-        SetBrushColor(r, "ExpanderBorderBrushPressed", Color.Parse("#26282E"));
+        SetBrushColor(r, "ExpanderBorderBrush", borderCardSoft);
+        SetBrushColor(r, "ExpanderBorderBrushPointerOver", borderCardSoft);
+        SetBrushColor(r, "ExpanderBorderBrushPressed", borderCardSoft);
         SetBrushColor(r, "ExpanderHeaderBackground", field);
         SetBrushColor(r, "ExpanderHeaderBackgroundPointerOver", hoverTint);
         SetBrushColor(r, "ExpanderHeaderBackgroundPressed", field);
@@ -258,15 +262,15 @@ public static class ZenithTheme
 
         // ToggleSwitch dynamic overrides (follow surfaces + accent, white knobs)
         SetBrushColor(r, "ToggleSwitchFillOff", field);
-        SetBrushColor(r, "ToggleSwitchStrokeOff", Lighten(borderDark, 0.20f));
+        SetBrushColor(r, "ToggleSwitchStrokeOff", ControlStroke(0.20f));
         SetBrushColor(r, "ToggleSwitchFillOffPointerOver", field);
         SetBrushColor(r, "ToggleSwitchStrokeOffPointerOver", accent);
         SetBrushColor(r, "ToggleSwitchFillOn", accent);
         SetBrushColor(r, "ToggleSwitchStrokeOn", accent);
         SetBrushColor(r, "ToggleSwitchFillOnPointerOver", hover);
         SetBrushColor(r, "ToggleSwitchStrokeOnPointerOver", hover);
-        SetBrushColor(r, "ToggleSwitchKnobFillOff", Colors.White);
-        SetBrushColor(r, "ToggleSwitchKnobFillOffPointerOver", Colors.White);
+        SetBrushColor(r, "ToggleSwitchKnobFillOff", textPrimary);
+        SetBrushColor(r, "ToggleSwitchKnobFillOffPointerOver", textPrimary);
         SetBrushColor(r, "ToggleSwitchKnobFillOn", Colors.White);
         SetBrushColor(r, "ToggleSwitchKnobFillOnPointerOver", Colors.White);
 
@@ -316,6 +320,12 @@ public static class ZenithTheme
         catch { return false; }
     }
 
+    private static double RelativeLuminance(Color color)
+    {
+        static double Linear(double c) => c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+        return 0.2126 * Linear(color.R / 255d) + 0.7152 * Linear(color.G / 255d) + 0.0722 * Linear(color.B / 255d);
+    }
+
     private static Color Lighten(Color c, float amount)
         => Color.FromRgb(
             (byte)Math.Clamp(c.R + (255 - c.R) * amount, 0, 255),
@@ -338,22 +348,22 @@ public static class ZenithTheme
     {
         if (!TryParse(accentHex)) accentHex = DefaultAccent;
 
-        // Neutral charcoal dark base: crisp, matte, perfectly neutral dark borders
+        var light = string.Equals(themeMode, "Light", StringComparison.OrdinalIgnoreCase);
         return new Models.LauncherConfigData
         {
             AccentColor = accentHex,
             SimpleAccentColor = accentHex,
-            ThemeMode = "Dark",
-            BgColor = "#131416",
-            SidebarBgColor = "#101113",
-            SurfaceColor = "#18191C",
-            CardColor = "#18191C",
-            PanelColor = "#181A1E",
-            FieldColor = "#1B1C20",
-            HoverColor = "#222429",
-            BorderDarkColor = "#202227",
-            TextPrimaryColor = "#FFFFFF",
-            TextSecondaryColor = "#8E929B"
+            ThemeMode = light ? "Light" : "Dark",
+            BgColor = light ? "#F5F6F8" : "#131416",
+            SidebarBgColor = light ? "#ECEEF2" : "#101113",
+            SurfaceColor = light ? "#FFFFFF" : "#18191C",
+            CardColor = light ? "#FFFFFF" : "#18191C",
+            PanelColor = light ? "#F0F2F5" : "#181A1E",
+            FieldColor = light ? "#FAFBFC" : "#1B1C20",
+            HoverColor = light ? "#E5E8EE" : "#222429",
+            BorderDarkColor = light ? "#D4D8E0" : "#202227",
+            TextPrimaryColor = light ? "#191B21" : "#FFFFFF",
+            TextSecondaryColor = light ? "#505763" : "#A6ABB6"
         };
     }
 

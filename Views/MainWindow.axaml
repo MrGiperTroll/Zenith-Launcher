@@ -74,12 +74,11 @@
                                     </Flyout.FlyoutPresenterTheme>
                                     <StackPanel Spacing="2" MinWidth="170">
                                         <TextBlock Text="{Binding VersionLabel, Converter={x:Static converters:L10nFormatConverter.Instance}, ConverterParameter=win_version_fmt}"
-                                                   Foreground="{DynamicResource TextMutedBrush}"
-                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   FontSize="12"
                                                    FontWeight="SemiBold"
                                                    Padding="10,6"
                                                    IsHitTestVisible="False"/>
-                                        <Border Height="1" Background="{DynamicResource BorderDarkBrush}" Margin="4,2"/>
                                         <Button Classes="menuItemBtn" Command="{Binding CheckForUpdatesNowCommand}">
                                             <TextBlock Text="{l10n:Tr Key=menu_check_updates}" FontSize="12" VerticalAlignment="Center"/>
                                         </Button>
@@ -90,12 +89,12 @@
                     </StackPanel>
 
                     <!-- Middle (Col 1): Navigation (< >) + Breadcrumbs + Drag Area -->
-                    <Grid Grid.Column="1" ColumnDefinitions="Auto,*" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <Grid Grid.Column="1" ColumnDefinitions="Auto,*" VerticalAlignment="Center" Margin="12,0,0,0" ClipToBounds="True">
                         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <Button Classes="navBtn" Command="{Binding GoBackCommand}" ToolTip.Tip="{l10n:Tr Key=nav_back}">
+                            <Button Classes="navBtn" Command="{Binding GoBackCommand}" ToolTip.Tip="{l10n:Tr Key=nav_back}" AutomationProperties.Name="{l10n:Tr nav_back}">
                                 <PathIcon Data="M15.41 16.59L10.83 12L15.41 7.41L14 6L8 12L14 18L15.41 16.59Z" Width="13" Height="13"/>
                             </Button>
-                            <Button Classes="navBtn" Command="{Binding GoForwardCommand}" ToolTip.Tip="{l10n:Tr Key=nav_forward}">
+                            <Button Classes="navBtn" Command="{Binding GoForwardCommand}" ToolTip.Tip="{l10n:Tr Key=nav_forward}" AutomationProperties.Name="{l10n:Tr nav_forward}">
                                 <PathIcon Data="M8.59 16.59L13.17 12L8.59 7.41L10 6L16 12L10 18L8.59 16.59Z" Width="13" Height="13"/>
                             </Button>
 
@@ -114,7 +113,9 @@
                                             <Button Classes="breadcrumbBtn" Classes.active="{Binding IsActive}"
                                                     Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).NavigateToBreadcrumbCommand}"
                                                     CommandParameter="{Binding}"
-                                                    Content="{Binding Title}"/>
+                                                    AutomationProperties.Name="{Binding Title}" ToolTip.Tip="{Binding Title}">
+                                                <TextBlock Text="{Binding Title}" MaxWidth="180" TextTrimming="CharacterEllipsis"/>
+                                            </Button>
                                         </StackPanel>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
@@ -127,13 +128,13 @@
 
                     <!-- Right (Col 2): Window Caption Controls -->
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="0" VerticalAlignment="Stretch" HorizontalAlignment="Right">
-                        <Button Classes="captionBtn" Click="OnMinimizeButtonClick" ToolTip.Tip="{l10n:Tr Key=win_minimize}">
+                        <Button Classes="captionBtn" Click="OnMinimizeButtonClick" ToolTip.Tip="{l10n:Tr Key=win_minimize}" AutomationProperties.Name="{l10n:Tr win_minimize}">
                             <PathIcon Data="M19 13H5v-2h14v2z" Width="10" Height="10"/>
                         </Button>
-                        <Button Classes="captionBtn" Click="OnMaximizeButtonClick" ToolTip.Tip="{l10n:Tr Key=win_maximize}">
+                        <Button Classes="captionBtn" Click="OnMaximizeButtonClick" ToolTip.Tip="{l10n:Tr Key=win_maximize}" AutomationProperties.Name="{l10n:Tr win_maximize}">
                             <PathIcon x:Name="MaximizeButtonIcon" Data="M4 4h16v16H4V4zm2 2v12h12V6H6z" Width="10" Height="10"/>
                         </Button>
-                        <Button x:Name="CloseWindowBtn" Classes="captionBtn captionCloseBtn" CornerRadius="0,11,0,0" Click="OnCloseButtonClick" ToolTip.Tip="{l10n:Tr Key=close}">
+                        <Button x:Name="CloseWindowBtn" Classes="captionBtn captionCloseBtn" CornerRadius="0,11,0,0" Click="OnCloseButtonClick" ToolTip.Tip="{l10n:Tr Key=close}" AutomationProperties.Name="{l10n:Tr close}">
                             <PathIcon Data="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" Width="10" Height="10"/>
                         </Button>
                     </StackPanel>

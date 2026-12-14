@@ -127,6 +127,7 @@ public partial class ModpacksBrowserViewModel
     public ModrinthFullProject? VersionSelectorProject => FullProject;
 
     private List<ModrinthProjectVersion> _allVersions = new();
+    private bool _syncingPlatformFilter;
     private CancellationTokenSource? _fullProjectCts;
     private ModrinthProjectItemViewModel? _prevSelectedProject;
     private PropertyChangedEventHandler? _selectedProjectPropChanged;
@@ -314,8 +315,41 @@ public partial class ModpacksBrowserViewModel
         RefreshPagination();
     }
 
+    public void SelectFilterPlatform(string? platform)
+    {
+        var normalized = string.IsNullOrWhiteSpace(platform) ? "All platforms" : platform;
+        if (string.Equals(SelectedFilterPlatform, normalized, StringComparison.OrdinalIgnoreCase))
+        {
+            SyncPlatformFilterItemsFromSelection(normalized);
+            return;
+        }
+        SelectedFilterPlatform = normalized;
+    }
+
+    private void SyncPlatformFilterItemsFromSelection(string value)
+    {
+        if (_syncingPlatformFilter) return;
+        _syncingPlatformFilter = true;
+        try
+        {
+            bool isAll = string.IsNullOrWhiteSpace(value) ||
+                         value.Equals("All platforms", StringComparison.OrdinalIgnoreCase);
+            foreach (var item in PlatformFilterItems)
+            {
+                item.IsSelected = !isAll && item.Name.Equals(value, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        finally
+        {
+            _syncingPlatformFilter = false;
+        }
+        OnPropertyChanged(nameof(PlatformFilterButtonText));
+        OnPropertyChanged(nameof(IsAllPlatformsSelected));
+    }
+
     partial void OnSelectedFilterPlatformChanged(string value)
     {
+        SyncPlatformFilterItemsFromSelection(value);
         CurrentVersionPage = 1;
         RefreshPagination();
     }
@@ -465,6 +499,7 @@ public partial class ModpacksBrowserViewModel
 
     private void OnPlatformFilterSelectionChanged()
     {
+        if (_syncingPlatformFilter) return;
         OnPropertyChanged(nameof(PlatformFilterButtonText));
         OnPropertyChanged(nameof(IsAllPlatformsSelected));
         CurrentVersionPage = 1;

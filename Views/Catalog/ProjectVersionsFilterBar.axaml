@@ -1,26 +1,65 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:catalog="using:ZenithLauncher.Views.Catalog"
              xmlns:converters="using:ZenithLauncher.Converters"
              xmlns:models="using:ZenithLauncher.Models"
              xmlns:views="using:ZenithLauncher.Views"
+             xmlns:vm="using:ZenithLauncher.ViewModels"
              xmlns:l10n="using:ZenithLauncher.Extensions"
              x:Class="ZenithLauncher.Views.Catalog.ProjectVersionsFilterBar"
-             x:CompileBindings="False">
+             x:DataType="vm:ModpacksBrowserViewModel"
+             UseLayoutRounding="True">
 
     <UserControl.Styles>
-        <Style Selector="ComboBox.roundedFilterCombo">
+        <Style Selector="Button.filterDropdownBtn">
             <Setter Property="Background" Value="{DynamicResource FieldBrush}"/>
             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource BorderEditorBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderCardSoftBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="10,6"/>
             <Setter Property="Height" Value="32"/>
-            <Setter Property="Padding" Value="10,4"/>
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}"/>
         </Style>
-        <Style Selector="ComboBox.roundedFilterCombo:pointerover">
-            <Setter Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}"/>
+        <Style Selector="Button.filterDropdownBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+        </Style>
+        <Style Selector="Button.filterDropdownBtn:pressed">
+            <Setter Property="RenderTransform" Value="none"/>
+        </Style>
+
+        <Style Selector="Button.platformOptionBtn">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="Margin" Value="1,1"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+            <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}"/>
+        </Style>
+        <Style Selector="Button.platformOptionBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        </Style>
+        <Style Selector="Button.platformOptionBtn:pressed">
+            <Setter Property="RenderTransform" Value="none"/>
+        </Style>
+        <Style Selector="Button.platformOptionBtn.selected">
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+        </Style>
+        <Style Selector="Button.platformOptionBtn.selected /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+        </Style>
+        <Style Selector="Button.platformOptionBtn.selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentBrushHover}"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
         </Style>
 
         <Style Selector="Button.pageNumberBtn">
@@ -40,6 +79,9 @@
             <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
         </Style>
+        <Style Selector="Button.pageNumberBtn:pressed">
+            <Setter Property="RenderTransform" Value="none"/>
+        </Style>
         <Style Selector="Button.pageNavBtn">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
@@ -53,6 +95,9 @@
         <Style Selector="Button.pageNavBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
         </Style>
+        <Style Selector="Button.pageNavBtn:pressed">
+            <Setter Property="RenderTransform" Value="none"/>
+        </Style>
     </UserControl.Styles>
 
     <!-- Filters bar above timeline/table with platform filter and theme-aware pagination -->
@@ -60,14 +105,52 @@
         <PathIcon Grid.Column="0" Data="M3 4h18v2l-7 8v6l-4-2v-4L3 6V4z" Width="13" Height="13"
                   Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="2,0,10,0"/>
         <views:GameVersionFilterDropdown Grid.Column="1" DataContext="{Binding GameVersionFilter}" Margin="0,0,8,0" VerticalAlignment="Center"/>
-        <ComboBox Grid.Column="2" Classes="roundedFilterCombo" ItemsSource="{Binding FilterPlatforms}" SelectedItem="{Binding SelectedFilterPlatform}"
-                  Width="140" VerticalAlignment="Center">
-            <ComboBox.ItemTemplate>
-                <DataTemplate>
-                    <TextBlock Text="{Binding Converter={x:Static converters:PlatformFilterDisplayConverter.Instance}}"/>
-                </DataTemplate>
-            </ComboBox.ItemTemplate>
-        </ComboBox>
+        <Button x:Name="PlatformDropdownBtn" Grid.Column="2" Classes="filterDropdownBtn" VerticalAlignment="Center">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Grid.Column="0"
+                           Text="{Binding SelectedFilterPlatform, Converter={x:Static converters:PlatformFilterDisplayConverter.Instance}}"
+                           FontFamily="{DynamicResource AppFontFamily}" FontSize="12" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0"
+                           MaxWidth="130" TextTrimming="CharacterEllipsis"/>
+                <PathIcon Grid.Column="1" Data="M7 10l5 5 5-5z" Width="10" Height="10"
+                          Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+            </Grid>
+            <Button.Flyout>
+                <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard">
+                    <Flyout.FlyoutPresenterTheme>
+                        <ControlTheme TargetType="FlyoutPresenter" BasedOn="{StaticResource {x:Type FlyoutPresenter}}">
+                            <Setter Property="Padding" Value="0"/>
+                            <Setter Property="Background" Value="Transparent"/>
+                            <Setter Property="BorderThickness" Value="0"/>
+                        </ControlTheme>
+                    </Flyout.FlyoutPresenterTheme>
+                    <Border MinWidth="165" MaxHeight="260" Background="{DynamicResource CardBrush}"
+                            BorderBrush="{DynamicResource BorderCardSoftBrush}" BorderThickness="1"
+                            CornerRadius="8" BoxShadow="{DynamicResource PopupBoxShadow}" Padding="2">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{Binding FilterPlatforms}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="x:String">
+                                        <Button Classes="platformOptionBtn" Click="OnPlatformOptionClicked"
+                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
+                                            <Classes.selected>
+                                                <MultiBinding Converter="{x:Static converters:EditInstanceWindowConverters.AreStringsEqual}">
+                                                    <Binding/>
+                                                    <Binding Path="$parent[catalog:ProjectVersionsFilterBar].((vm:ModpacksBrowserViewModel)DataContext).SelectedFilterPlatform"/>
+                                                </MultiBinding>
+                                            </Classes.selected>
+                                            <TextBlock Text="{Binding Converter={x:Static converters:PlatformFilterDisplayConverter.Instance}}"
+                                                       FontFamily="{DynamicResource AppFontFamily}" FontWeight="SemiBold" FontSize="12"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Border>
+                </Flyout>
+            </Button.Flyout>
+        </Button>
 
         <!-- Theme-aware Pagination -->
         <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"

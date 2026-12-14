@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using ZenithLauncher.ViewModels;
 
 namespace ZenithLauncher.Views.Catalog;
 
@@ -8,6 +9,15 @@ public partial class ProjectVersionsFilterBar : UserControl
     public ProjectVersionsFilterBar()
     {
         InitializeComponent();
+    }
+
+    private void OnPlatformOptionClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: string platform } && DataContext is ModpacksBrowserViewModel vm)
+        {
+            vm.SelectFilterPlatform(platform);
+            PlatformDropdownBtn.Flyout?.Hide();
+        }
     }
 
     private void OnPageNumberClicked(object? sender, RoutedEventArgs e)

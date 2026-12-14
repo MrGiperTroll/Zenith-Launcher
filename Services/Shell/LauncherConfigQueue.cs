@@ -18,10 +18,43 @@ internal sealed class LauncherConfigQueue(
     private bool _hasPendingDebouncedConfigSave;
     private sealed record ConfigWrite(string Path, string Json, LauncherConfigData Snapshot);
     private ConfigWrite? _pendingConfig;
+    private Exception? _loadFailure;
 
     private bool _isSavingConfig;
 
-    public LauncherConfigData? Load() => File.Exists(_configPath) ? LauncherConfigData.Load() : null;
+    public LauncherConfigData? Load()
+    {
+        lock (_configDiskGate)
+        {
+            _loadFailure = null;
+            try
+            {
+                string json;
+                try { json = File.ReadAllText(_configPath); }
+                catch (FileNotFoundException) { return null; }
+                catch (DirectoryNotFoundException) { return null; }
+
+                try
+                {
+                    return JsonSerializer.Deserialize(json, LauncherJsonContext.Default.LauncherConfigData)
+                        ?? throw new JsonException();
+                }
+                catch (JsonException ex)
+                {
+                    var backup = $"{_configPath}.{Guid.NewGuid():N}.bak";
+                    File.Copy(_configPath, backup);
+                    LauncherLog.Error($"Invalid launcher configuration preserved at '{backup}'", ex);
+                    return new LauncherConfigData();
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _loadFailure = ex;
+                LauncherLog.Error("Cannot load launcher configuration", ex);
+                return null;
+            }
+        }
+    }
 
     public void SaveLauncherConfig(bool flushSync = false)
     {
@@ -137,6 +170,13 @@ internal sealed class LauncherConfigQueue(
         lock (_configDiskGate)
         {
             if (_pendingConfig is not { } write) return true;
+            if (_loadFailure != null)
+            {
+                // A snapshot captured from startup defaults must not survive a later successful load.
+                _pendingConfig = null;
+                reportFailure(_loadFailure);
+                return false;
+            }
             try
             {
                 AtomicFileWriter.WriteAllText(write.Path, write.Json, flushToDisk: syncToDisk);

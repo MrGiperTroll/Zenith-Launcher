@@ -76,11 +76,12 @@
                                 </StackPanel>
 
                                 <!-- Download Action Button -->
-                                <Button Grid.Column="2" Classes="actionBtn" Width="104" Height="28" Padding="0" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,0,0,0"
+                                <Button Grid.Column="2" Classes="actionBtn" MinWidth="104" Height="28" Padding="12,0" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,0,0,0"
                                         Click="OnDownloadVersionClicked" ToolTip.Tip="{l10n:Tr Key=cb_download_install_tip}">
                                     <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                        <TextBlock Text="&#x2193;" FontWeight="Bold" FontSize="13"/>
-                                        <TextBlock Text="{l10n:Tr Key=rp_btn_download}" FontWeight="Bold" FontSize="11.5"/>
+                                        <PathIcon Data="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" Width="11" Height="11"
+                                                  Foreground="{DynamicResource OnAccentBrush}" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{l10n:Tr Key=rp_btn_download}" FontWeight="Bold" FontSize="11.5" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
                             </Grid>

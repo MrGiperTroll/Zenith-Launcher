@@ -1,57 +1,53 @@
-# Security & Integrity
+# Security
 
-Zenith Launcher is 100% open source. You can inspect every line of code in this repository or compile the installer yourself from source.
+Zenith Launcher is open source — you can read the code here or build the installer yourself from source.
 
-## Verifying Downloads (SHA-256)
+## Verifying Downloads
 
-Every release from `v1.2.0` onward ships with a `SHA256SUMS.txt` file alongside the Windows installer.
+Every release from `v1.2.0` onward includes a `SHA256SUMS.txt` file next to the Windows installer.
 
-To verify a downloaded installer in PowerShell:
+To check a downloaded file in PowerShell:
 
 ```powershell
 Get-FileHash .\ZenithLauncher_Setup_vX.Y.Z.exe -Algorithm SHA256
 ```
 
-Compare the printed `Hash` value with the corresponding entry in `SHA256SUMS.txt` attached to the same [GitHub Release](https://github.com/MrGiperTroll/Zenith-Launcher/releases). The two hashes must match character for character.
+Compare the printed hash with the line in `SHA256SUMS.txt` on the same [GitHub Release](https://github.com/MrGiperTroll/Zenith-Launcher/releases). They should match exactly.
 
-## Windows SmartScreen Warning
+## Windows SmartScreen
 
-When you run the Zenith Launcher installer on Windows, Microsoft Defender SmartScreen may display a **"Windows protected your PC"** prompt.
+Windows Defender SmartScreen may show a **"Windows protected your PC"** warning the first time you run the installer.
 
-**Why this happens:** Commercial Authenticode code-signing certificates require an annual paid subscription from a Certificate Authority. As an independent, non-commercial open-source project, Zenith Launcher installers are currently unsigned. SmartScreen flags any newly published unsigned `.exe` until it builds download reputation.
+Code-signing certificates cost money every year, so as an independent open-source project our `.exe` installers are currently unsigned. SmartScreen warns about any new unsigned installer until enough people download it.
 
-**What to do:**
-1. Download Zenith Launcher **only** from the official [GitHub Releases](https://github.com/MrGiperTroll/Zenith-Launcher/releases) page.
-2. Verify the file's SHA-256 checksum against `SHA256SUMS.txt`.
-3. In the SmartScreen window, click **More info**, then **Run anyway**.
+What to do:
+1. Download the installer only from [GitHub Releases](https://github.com/MrGiperTroll/Zenith-Launcher/releases).
+2. *(Optional)* Check its SHA-256 hash against `SHA256SUMS.txt`.
+3. Click **More info** -> **Run anyway**.
 
-If you prefer not to run prebuilt binaries, you can build the launcher directly from source using the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (see [README.md](README.md#building-from-source)).
+If you'd rather not run prebuilt binaries, you can build Zenith Launcher yourself with the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (see [README.md](README.md#for-developers)).
 
-## Privacy & Local Data Security
+## Privacy & Local Data
 
-- **Credential encryption:** Microsoft and Ely.by OAuth tokens are encrypted at rest using Windows DPAPI (`ProtectedData`, scoped to the current Windows user) and stored locally in `%AppData%\.zenith\accounts.json`.
-- **Log redaction:** Access tokens and sensitive credentials are redacted from `launcher.log` and crash output.
-- **No telemetry:** Zenith Launcher contains no analytics, tracking, or phone-home code. All network requests go directly to official game, mod, and runtime APIs (Mojang/Microsoft, Ely.by, Modrinth, CurseForge, Adoptium, GitHub Releases) over HTTPS.
-- **Plugin trust model:** JavaScript (`.js`) and .NET (`.dll`) plugins are scanned passively via AST / PE metadata before execution. Users must explicitly review requested capabilities and approve trust before a plugin runs.
+- **Accounts:** Microsoft and Ely.by tokens are encrypted on your PC using Windows DPAPI (`ProtectedData`, tied to your Windows user) and saved in `%AppData%\.zenith\accounts.json`.
+- **Logs:** Access tokens and credentials are stripped from `launcher.log` and crash output.
+- **No telemetry:** There is no analytics or tracking. The launcher only connects to Mojang/Microsoft, Ely.by, Modrinth, CurseForge, Adoptium, and GitHub Releases over HTTPS.
+- **Plugins:** JavaScript (`.js`) and `.NET` (`.dll`) plugins are checked before they can run, and you have to review and approve their requested permissions first.
 
 ## Supported Versions
 
-Security fixes are provided for the latest stable release only.
+Only the latest release receives security fixes.
 
 | Version | Supported |
 | --- | --- |
-| Latest (`1.1.x`) | Yes |
-| Older releases (`< 1.1.x`) | No |
+| Latest (`1.2.x`) | Yes |
+| Older releases (`< 1.2.x`) | No |
 
-## Reporting a Vulnerability
+## Reporting a Security Issue
 
-Please **do not** open a public GitHub issue for security vulnerabilities.
+Please **don't** open a public issue for security bugs.
 
-Instead, report them privately using [GitHub Security Advisories](https://github.com/MrGiperTroll/Zenith-Launcher/security/advisories/new) so we can investigate, prepare a fix, and coordinate disclosure responsibly.
-
-Please include:
-- A clear description of the vulnerability and its potential impact.
-- Steps to reproduce or a minimal proof of concept.
-- Affected Zenith Launcher version(s).
-
-We aim to acknowledge reports within 72 hours and provide a fix or mitigation plan as quickly as possible.
+Report them privately through [GitHub Security Advisories](https://github.com/MrGiperTroll/Zenith-Launcher/security/advisories/new) with:
+- A short description of the issue and its impact
+- Steps to reproduce it
+- Which version of Zenith Launcher is affected

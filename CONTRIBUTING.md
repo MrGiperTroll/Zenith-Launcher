@@ -1,70 +1,70 @@
-# Contributing to Zenith Launcher
+# Contributing
 
-Thank you for your interest in contributing to Zenith Launcher! Whether you are reporting a bug, improving translations, writing a plugin, or submitting a pull request, your help is welcome.
+Bug reports, translation fixes, plugins, and pull requests are all welcome.
 
-## Prerequisites
+## What You Need
 
-- **OS:** Windows 10 or Windows 11 (x64)
-- **SDK:** [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
-- **Optional:** [Inno Setup 6](https://jrsoftware.org/isinfo.php) (only needed if you want to build the Windows `.exe` installer)
+- **Windows 10 or 11 (x64)**
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [Inno Setup 6](https://jrsoftware.org/isinfo.php) *(optional, only for building the `.exe` installer)*
 
 ## Getting Started
 
-1. Fork the repository and clone your fork:
+1. Fork the repo and clone it:
    ```bash
    git clone https://github.com/<your-username>/Zenith-Launcher.git
    cd Zenith-Launcher
    ```
-2. Read [ARCHITECTURE.md](ARCHITECTURE.md) to orient yourself in the subsystem layout and data flows.
-3. Build and run in Debug mode:
+2. Skim [ARCHITECTURE.md](ARCHITECTURE.md) to see where things live.
+3. Build and run:
    ```bash
    dotnet build ZenithLauncher.csproj -c Debug
    dotnet run --project ZenithLauncher.csproj -c Debug
    ```
 
-## Verification Before Opening a PR
+## Before Opening a PR
 
-All pull requests must build cleanly with **0 warnings and 0 errors** in both Debug and Release configurations:
+Make sure both Debug and Release build with **0 warnings and 0 errors**:
 
 ```bash
 dotnet build ZenithLauncher.csproj -c Debug
 dotnet build ZenithLauncher.csproj -c Release
 ```
 
-If you have the `ZenithLauncher.Tests` suite checked out alongside the repository:
+If you also have `ZenithLauncher.Tests` checked out next to the repo:
 
 ```bash
 dotnet test ../ZenithLauncher.Tests/ZenithLauncher.Tests.csproj
 ```
 
-## Commit Style
+## Commit Messages
 
-We follow [Conventional Commits](https://www.conventionalcommits.org/) in **English**:
+Use [Conventional Commits](https://www.conventionalcommits.org/) in English:
 
 ```text
-<type>(<scope>): <concise imperative summary>
+<type>(<scope>): <short imperative summary>
 ```
 
-- **Allowed types:** `feat`, `fix`, `refactor`, `perf`, `docs`, `test`, `style`, `chore`
-- **Rules:** lowercase, imperative mood, `<= 72` characters, no trailing period.
+- **Types:** `feat`, `fix`, `refactor`, `perf`, `docs`, `test`, `style`, `chore`
+- **Format:** lowercase, imperative mood, max 72 characters, no trailing period
 - **Examples:**
   - `feat(catalog): support filtering datapacks by world`
   - `fix(launch): preserve custom java path on profile save`
   - `docs(readme): update build instructions`
 
-## Coding & UI Standards
+## Code & UI Rules
 
-- **MVVM & Compiled Bindings:** Built on Avalonia 12 and `CommunityToolkit.Mvvm`. Always declare `x:DataType` on Views, Windows, and DataTemplates.
-- **Dynamic Theming:** Never hardcode literal hex colors or brushes in AXAML or view code. Always use `{DynamicResource *Brush}` and `{DynamicResource AppFontFamily}` so live theme switching works without restart.
-- **Localization (6 Languages):** Never hardcode user-facing UI strings. Use `{l10n:Tr <key>}` in AXAML and `L10n.T("<key>")` in C#, and add new keys to all 6 locales (`en`, `uk`, `ru`, `tr`, `de`, `fr`) under `Services/Localization/Locales/`.
-- **Modularity:** Keep files focused (~400–600 lines max) inside their domain subfolders (`Services/`, `ViewModels/`, `Views/`, `Controls/`).
-- **Documentation Sync:**
-  - Update [ARCHITECTURE.md](ARCHITECTURE.md) in the same commit when adding, moving, or renaming modules or entry points.
-  - Update [PLUGINS_AI_GUIDE.md](PLUGINS_AI_GUIDE.md) in the same commit when changing `ZenithLauncher.PluginApi`, JS runtime APIs, UI slots, or plugin permissions.
+- **Bindings:** Built on Avalonia 12 and `CommunityToolkit.Mvvm`. Declare `x:DataType` on Views, Windows, and DataTemplates.
+- **Themes:** Don't hardcode hex colors or brushes in AXAML or view code. Use `{DynamicResource *Brush}` and `{DynamicResource AppFontFamily}` so themes apply without restarting.
+- **Translations (6 languages):** Don't hardcode UI text. Use `{l10n:Tr <key>}` in AXAML and `L10n.T("<key>")` in C#, and add new keys to all 6 locales (`en`, `uk`, `ru`, `tr`, `de`, `fr`) in `Services/Localization/Locales/`.
+- **File size:** Keep files focused (around 400–600 lines max) inside their folders (`Services/`, `ViewModels/`, `Views/`, `Controls/`).
+- **Keep docs in sync:**
+  - Update [ARCHITECTURE.md](ARCHITECTURE.md) in the same commit if you add, move, or rename modules or entry points.
+  - Update [PLUGINS_AI_GUIDE.md](PLUGINS_AI_GUIDE.md) in the same commit if you change `ZenithLauncher.PluginApi`, JS runtime APIs, UI slots, or plugin permissions.
 
-## Pull Request Process
+## Pull Requests
 
-1. Create a focused branch from `main` (one logical change per PR).
-2. Keep diffs clean and free of temporary files or unrelated formatting churn.
-3. Describe **what** changed, **why**, and how you verified it (include screenshots for UI changes).
-4. Follow the [Code of Conduct](CODE_OF_CONDUCT.md) in all discussions and reviews.
+1. Branch off `main` with one focused change per PR.
+2. Keep diffs clean — no temporary files or unrelated formatting changes.
+3. Explain what changed, why, and how you tested it (add screenshots for UI changes).
+4. Follow the [Code of Conduct](CODE_OF_CONDUCT.md).

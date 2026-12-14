@@ -181,6 +181,13 @@ public sealed class VisualPatchContext
     public void SetProperty<T>(AvaloniaProperty<T> property, T value)
     {
         ArgumentNullException.ThrowIfNull(property);
+        // A temporary layer keeps the host binding alive, including updates during the patch.
+        if (property is StyledProperty<T> styled)
+        {
+            var layer = Target.SetValue(styled, value, Avalonia.Data.BindingPriority.Animation);
+            if (layer != null) OnRevert(layer.Dispose);
+            return;
+        }
         var hadLocal = Target.IsSet(property);
         var prevValue = hadLocal ? Target.GetValue(property) : default;
         Target.SetValue(property, value);
@@ -199,6 +206,7 @@ public sealed class VisualPatchContext
         ArgumentNullException.ThrowIfNull(child);
         var clamped = Math.Clamp(index, 0, panel.Children.Count);
         panel.Children.Insert(clamped, child);
+        InsertedChildren.Add(child);
         _revertActions.Add(() => panel.Children.Remove(child));
     }
 
@@ -206,9 +214,10 @@ public sealed class VisualPatchContext
     {
         ArgumentNullException.ThrowIfNull(panel);
         ArgumentNullException.ThrowIfNull(child);
-        panel.Children.Add(child);
-        _revertActions.Add(() => panel.Children.Remove(child));
+        InsertChild(panel, panel.Children.Count, child);
     }
+
+    internal List<Control> InsertedChildren { get; } = [];
 
     public void AddClass(Control control, string className)
     {

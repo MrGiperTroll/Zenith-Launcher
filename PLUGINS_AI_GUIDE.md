@@ -419,6 +419,18 @@ api.theme.resetBrush("BgBrush");
 api.theme.resetAll();
 ```
 
+#### Реактивные правила v3
+
+```js
+const rule = api.ui.patch({screen:'Settings', name:'MyPanel', appendText:'Заметка', addClass:'notes'});
+const style = api.theme.style({screen:'Settings', type:'TextBlock', class:'caption', foreground:'AccentBrush'});
+rule.remove(); // досрочное снятие, в том числе с уже созданных узлов
+```
+
+Оба метода возвращают `{remove()}`. В `register` и последующих вызовах доступно до 64 активных правил суммарно. `screen` — необязательное имя `LauncherScreenId` из §4.2 без учёта регистра. Требуется точное `name` или `type` из `Button`, `TextBlock`, `Border`, `Panel`, `StackPanel`, `Grid`, `ListBoxItem`, `TextBox`. `type` включает наследников. Фильтры `name`, `type`, `class` объединяются по И. Строки и необязательный `id` до 80 символов.
+
+Действия — `addClass` (латиница, цифры, `-`, `_`), `foreground` для текста и шаблонных контролов, `background` также для панелей и рамок. Укажите ключ кисти темы из §4.3. Ресурс остаётся динамическим. Только `api.ui.patch` также принимает `appendText` до 512 символов для именованной панели вне `ItemsHost`. Правила передаются по значению, не получают CLR-объекты и не исполняют JS при прокрутке. Снятие правила или выгрузка убирает слой. `theme.resetAll()` сбрасывает кисти, для стилей используйте `remove()`.
+
 ### 3.16. Каталог модов и безопасная замена (`api.catalog`)
 - `api.catalog.identifyMod(filePath)` *(требует `network` и `fs.instances`)* -> `Promise<IdentifyResult>`: определяет проект по SHA-512 / SHA-1 через batch API Modrinth с fallback на локальный `ContentInstalledRegistry` и поиск по `modId`/имени файла.
 - `api.catalog.identifyMods(filePaths: string[])` *(требует `network` и `fs.instances`)* -> `Promise<{ [filePath]: IdentifyResult }>`.
@@ -968,6 +980,17 @@ public interface IZenithPlugin : IDisposable
 - **Чистка ресурсов**: в `Dispose()` обязательно вызывайте `_host.UnregisterUiSlot(...)` и отменяйте подписки на события; `IDisposable`-хендлы `InjectStyle`, `InjectResourceDictionary`, `RegisterScreenInterceptor` и `RegisterVisualPatch` также автоматически откатываются через `PluginLifecycleScope`.
 
 ---
+
+#### Реактивный `IPluginUiPatchService` v3
+
+`RegisterVisualPatch(VisualPatchDescriptor)` из §4.2 действует на уже смонтированные и вновь загруженные узлы, включая шаблоны, вкладки, flyout по владельцу и дочерние окна. Пустой `TargetScreen` подходит всем экранам. При смене `DataContext` строка проверяется заново. `Predicate` должен быть быстрым. `Apply` выполняется в потоке UI, снятие идёт в обратном порядке при освобождении узла, регистрации или плагина. `SetProperty` для `StyledProperty` временно перекрывает привязку. Для сторонних подписок всегда вызывайте `OnRevert`. Вставки через `InsertChild` и `AddChild` исключены из повторного патчинга.
+
+```csharp
+host.GetRequiredService<IPluginUiPatchService>().RegisterVisualPatch(new() {
+    TargetScreen = LauncherScreenId.EditInstance, TargetType = typeof(ListBoxItem),
+    Apply = p => p.AddClass(p.Target, "notesRow")
+});
+```
 
 ### 4.5. Навигация и вложенные экраны v3 (.NET Full Trust)
 

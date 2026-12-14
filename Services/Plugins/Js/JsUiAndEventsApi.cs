@@ -125,6 +125,7 @@ internal static class JsUiAndEventsApi
         api.Set("registerProfileAction", registerActionFn);
 
         var uiObj = new JsObject(engine);
+        uiObj.Set("patch", ctx.HostFn("patch", (_, args) => ctx.Visuals.Register(JsPluginInstance.ArgAt(args, 0), false)));
         var copyTextFn = new ClrFunction(engine, "copyText", (_, args) =>
         {
             var arg0 = JsPluginInstance.ArgAt(args, 0);

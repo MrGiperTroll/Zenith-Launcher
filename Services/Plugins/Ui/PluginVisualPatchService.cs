@@ -50,7 +50,6 @@ public sealed partial class PluginVisualPatchService
     private readonly List<RegisteredInterceptor> _interceptors = new();
     private readonly List<RegisteredVisualPatch> _visualPatches = new();
     private readonly ConditionalWeakTable<Control, List<AppliedPatchRecord>> _appliedByControl = new();
-    private readonly List<WeakReference<Control>> _patchedControls = new();
     private readonly Dictionary<LauncherScreenId, MountedScreenSlot> _mountedScreens = new();
     private long _nextSequence;
 
@@ -98,7 +97,7 @@ public sealed partial class PluginVisualPatchService
         lock (_lock)
             _visualPatches.Add(entry);
 
-        NotifyPatchesChangedOnUi();
+        PluginUiDispatch.Run(RefreshVisuals);
 
         var handle = new PatchRegistrationHandle(() => RemoveVisualPatch(entry), scope);
         scope?.RegisterDisposable(handle);
@@ -141,6 +140,7 @@ public sealed partial class PluginVisualPatchService
         screenId = NormalizeScreenId(screenId);
         lock (_lock)
             _mountedScreens.Remove(screenId);
+        ForgetRoot(screenId);
     }
 
     public bool UpdateMountedDataContext(LauncherScreenId screenId, object? dataContext)
@@ -174,6 +174,7 @@ public sealed partial class PluginVisualPatchService
     {
         ArgumentNullException.ThrowIfNull(root);
         screenId = NormalizeScreenId(screenId);
+        ObserveRoot(screenId, root);
         List<RegisteredVisualPatch> visualPatches;
         lock (_lock)
         {
@@ -191,6 +192,9 @@ public sealed partial class PluginVisualPatchService
     {
         lock (_lock)
             _mountedScreens.Clear();
+        _roots.Clear();
+        StopObserving();
+        foreach (var pair in _appliedByControl.ToArray()) Undo(pair.Key);
     }
 
     /// <summary>
@@ -202,8 +206,8 @@ public sealed partial class PluginVisualPatchService
         ArgumentNullException.ThrowIfNull(originalControl);
         screenId = NormalizeScreenId(screenId);
 
+        ForgetRoot(screenId);
         DetachFromParent(originalControl);
-        RevertAppliedPatchesOnSubtree(originalControl, pluginIdFilter: null);
 
         List<RegisteredInterceptor> interceptors;
         List<RegisteredVisualPatch> visualPatches;
@@ -235,6 +239,7 @@ public sealed partial class PluginVisualPatchService
         }
 
         var root = ctx.CurrentControl;
+        ObserveRoot(screenId, root);
         if (visualPatches.Count > 0)
             ApplyPatchesToTree(screenId, root, visualPatches);
 
@@ -246,22 +251,18 @@ public sealed partial class PluginVisualPatchService
         if (string.IsNullOrWhiteSpace(pluginId))
             return;
 
-        bool hadRegistrations;
+        bool rebuild;
         lock (_lock)
         {
             int removedInterceptors = _interceptors.RemoveAll(i => i.PluginId.Equals(pluginId, StringComparison.OrdinalIgnoreCase));
-            int removedPatches = _visualPatches.RemoveAll(p => p.PluginId.Equals(pluginId, StringComparison.OrdinalIgnoreCase));
-            hadRegistrations = removedInterceptors > 0 || removedPatches > 0;
+            _visualPatches.RemoveAll(p => p.PluginId.Equals(pluginId, StringComparison.OrdinalIgnoreCase));
+            rebuild = removedInterceptors > 0;
         }
 
         PluginUiDispatch.Run(() =>
         {
-            RevertAppliedPatchesForPluginOnUi(pluginId);
-            if (hadRegistrations)
-            {
-                RefreshMountedScreensOnUi();
-                PatchesChanged?.Invoke();
-            }
+            if (rebuild) RefreshMountedScreensOnUi();
+            RefreshVisuals();
         });
     }
 
@@ -341,148 +342,13 @@ public sealed partial class PluginVisualPatchService
         lock (_lock)
             removed = _visualPatches.Remove(entry);
 
-        if (removed)
-        {
-            PluginUiDispatch.Run(() =>
-            {
-                RevertAppliedPatchesBySequenceOnUi(entry.Sequence);
-                RefreshMountedScreensOnUi();
-                PatchesChanged?.Invoke();
-            });
-        }
+        if (removed) PluginUiDispatch.Run(RefreshVisuals);
     }
 
     private void ApplyPatchesToTree(LauncherScreenId screenId, Control root, IReadOnlyList<RegisteredVisualPatch> patches)
     {
-        foreach (var candidate in TraverseSubtree(root))
-        {
-            foreach (var patch in patches)
-            {
-                if (!MatchesDescriptor(candidate, patch.Descriptor))
-                    continue;
-
-                var existingRecords = _appliedByControl.GetOrCreateValue(candidate);
-                if (existingRecords.Any(r => r.PatchSequence == patch.Sequence))
-                    continue;
-
-                var context = new VisualPatchContext(screenId, candidate);
-                try
-                {
-                    patch.Descriptor.Apply(context);
-                }
-                catch (Exception ex)
-                {
-                    LauncherLog.Warn($"[Plugins] Visual patch '{patch.Descriptor.Id}' for '{patch.PluginId}' failed: {ex.Message}");
-                    ExecuteRevertActions(context.DrainRevertActions());
-                    continue;
-                }
-
-                var revertActions = context.DrainRevertActions().ToList();
-                if (revertActions.Count > 0)
-                {
-                    existingRecords.Add(new AppliedPatchRecord
-                    {
-                        PatchSequence = patch.Sequence,
-                        PluginId = patch.PluginId,
-                        RevertActions = revertActions
-                    });
-
-                    TrackPatchedControl(candidate);
-                }
-            }
-        }
-    }
-
-    private void TrackPatchedControl(Control control)
-    {
-        lock (_lock)
-        {
-            for (int i = _patchedControls.Count - 1; i >= 0; i--)
-            {
-                if (!_patchedControls[i].TryGetTarget(out var target))
-                {
-                    _patchedControls.RemoveAt(i);
-                }
-                else if (ReferenceEquals(target, control))
-                {
-                    return;
-                }
-            }
-
-            _patchedControls.Add(new WeakReference<Control>(control));
-        }
-    }
-
-    private void RevertAppliedPatchesOnSubtree(Control root, string? pluginIdFilter)
-    {
-        foreach (var control in TraverseSubtree(root))
-        {
-            if (!_appliedByControl.TryGetValue(control, out var records) || records.Count == 0)
-                continue;
-
-            for (int i = records.Count - 1; i >= 0; i--)
-            {
-                if (pluginIdFilter == null || records[i].PluginId.Equals(pluginIdFilter, StringComparison.OrdinalIgnoreCase))
-                {
-                    ExecuteRevertActions(records[i].RevertActions);
-                    records.RemoveAt(i);
-                }
-            }
-        }
-    }
-
-    private void RevertAppliedPatchesForPluginOnUi(string pluginId)
-    {
-        List<Control> liveControls = DrainLivePatchedControls();
-        foreach (var control in liveControls)
-        {
-            if (!_appliedByControl.TryGetValue(control, out var records) || records.Count == 0)
-                continue;
-
-            for (int i = records.Count - 1; i >= 0; i--)
-            {
-                if (records[i].PluginId.Equals(pluginId, StringComparison.OrdinalIgnoreCase))
-                {
-                    ExecuteRevertActions(records[i].RevertActions);
-                    records.RemoveAt(i);
-                }
-            }
-        }
-    }
-
-    private void RevertAppliedPatchesBySequenceOnUi(long patchSequence)
-    {
-        List<Control> liveControls = DrainLivePatchedControls();
-        foreach (var control in liveControls)
-        {
-            if (!_appliedByControl.TryGetValue(control, out var records) || records.Count == 0)
-                continue;
-
-            for (int i = records.Count - 1; i >= 0; i--)
-            {
-                if (records[i].PatchSequence == patchSequence)
-                {
-                    ExecuteRevertActions(records[i].RevertActions);
-                    records.RemoveAt(i);
-                }
-            }
-        }
-    }
-
-    private List<Control> DrainLivePatchedControls()
-    {
-        var live = new List<Control>();
-        lock (_lock)
-        {
-            for (int i = _patchedControls.Count - 1; i >= 0; i--)
-            {
-                if (_patchedControls[i].TryGetTarget(out var target))
-                    live.Add(target);
-                else
-                    _patchedControls.RemoveAt(i);
-            }
-        }
-        return live;
+        foreach (var candidate in TraverseSubtree(root).ToArray())
+            ApplyNode(screenId, candidate, patches);
     }
 
     private static void ExecuteRevertActions(IReadOnlyList<Action> actions)

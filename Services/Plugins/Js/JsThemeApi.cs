@@ -14,6 +14,7 @@ internal static class JsThemeApi
     {
         var engine = ctx.Engine;
         var themeObj = new JsObject(engine);
+        themeObj.Set("style", ctx.HostFn("style", (_, args) => ctx.Visuals.Register(JsPluginInstance.ArgAt(args, 0), true)));
 
         IPluginThemeService? ResolveTheme() => ctx.Host.GetService<IPluginThemeService>();
 

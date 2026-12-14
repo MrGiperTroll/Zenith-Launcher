@@ -52,6 +52,7 @@ internal sealed class JsPluginInstance : IPluginInstance
         _host = host;
         _onRuntimeError = onRuntimeError;
         Timers = new JsTimerController(this);
+        Visuals = new(this);
     }
 
     public PluginManifest Manifest { get; }
@@ -60,6 +61,7 @@ internal sealed class JsPluginInstance : IPluginInstance
     public bool SubscribesToLogReceived => LogReceivedHandlers.Count > 0 || GameLogHandlers.Count > 0;
 
     internal Engine Engine => _engine;
+    internal JsVisualApi Visuals { get; }
     internal object EngineLock => _engineLock;
     internal IPluginHost Host => _host;
     internal Dictionary<string, JsonElement> ConfigData => _configData;

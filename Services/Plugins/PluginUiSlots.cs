@@ -38,7 +38,7 @@ public sealed partial class PluginSidebarPageItem : ObservableObject
     [ObservableProperty] private string _title = string.Empty;
     public int Order { get; }
     public Geometry IconGeometry { get; }
-    public Func<Control?> Factory { get; }
+    public Func<Control?> Factory { get; private set; }
 
     [ObservableProperty] private bool _isActive;
     private Control? _cachedContent;
@@ -61,6 +61,12 @@ public sealed partial class PluginSidebarPageItem : ObservableObject
     }
 
     public void ClearCachedContent() => _cachedContent = null;
+
+    internal void Release()
+    {
+        ClearCachedContent();
+        Factory = static () => null;
+    }
 
     internal static Geometry ParseSvgGeometrySafe(string? svgData, string fallbackSvg)
     {
@@ -255,6 +261,8 @@ internal sealed class PluginUiSlotRegistry
 
         lock (_lock)
         {
+            foreach (var old in _sidebarPages.Where(x => string.Equals(x.FullId, item.FullId, StringComparison.OrdinalIgnoreCase)))
+                old.Release();
             _sidebarPages.RemoveAll(x => string.Equals(x.FullId, item.FullId, StringComparison.OrdinalIgnoreCase));
             _sidebarPages.Add(item);
         }
@@ -404,7 +412,7 @@ internal sealed class PluginUiSlotRegistry
         lock (_lock)
         {
             foreach (var p in _sidebarPages.Where(x => string.Equals(x.FullId, fullId, StringComparison.OrdinalIgnoreCase)))
-                p.ClearCachedContent();
+                p.Release();
 
             changed |= _sidebarPages.RemoveAll(x => string.Equals(x.FullId, fullId, StringComparison.OrdinalIgnoreCase)) > 0;
             changed |= _homeWidgets.RemoveAll(x => string.Equals(x.FullId, fullId, StringComparison.OrdinalIgnoreCase)) > 0;
@@ -475,7 +483,7 @@ internal sealed class PluginUiSlotRegistry
         lock (_lock)
         {
             foreach (var p in _sidebarPages.Where(x => string.Equals(x.PluginId, pluginId, StringComparison.OrdinalIgnoreCase)))
-                p.ClearCachedContent();
+                p.Release();
 
             changed |= _sidebarPages.RemoveAll(x => string.Equals(x.PluginId, pluginId, StringComparison.OrdinalIgnoreCase)) > 0;
             changed |= _homeWidgets.RemoveAll(x => string.Equals(x.PluginId, pluginId, StringComparison.OrdinalIgnoreCase)) > 0;
@@ -498,7 +506,7 @@ internal sealed class PluginUiSlotRegistry
         lock (_lock)
         {
             foreach (var p in _sidebarPages)
-                p.ClearCachedContent();
+                p.Release();
             _sidebarPages.Clear();
             _homeWidgets.Clear();
             _instanceTabs.Clear();
@@ -519,9 +527,20 @@ internal sealed class PluginUiSlotRegistry
             return _instanceTabs
                 .OrderBy(t => t.Order)
                 .ThenBy(t => t.Title, StringComparer.OrdinalIgnoreCase)
-                .Select(t => new PluginInstanceTabItem(t.PluginId, t.SlotId, t.Title, t.Order, t.IconSvgData, t.Factory))
+                .Select(t => new PluginInstanceTabItem(t.PluginId, t.SlotId, t.Title, t.Order, t.IconSvgData, TabFactory(t)))
                 .ToList();
         }
+    }
+
+    private Func<PluginInstanceInfo, Control?> TabFactory(PluginInstanceTabRegistration registration)
+    {
+        var weak = new WeakReference<PluginInstanceTabRegistration>(registration);
+        return info =>
+        {
+            if (!weak.TryGetTarget(out var tab)) return null;
+            lock (_lock) if (!_instanceTabs.Contains(tab)) return null;
+            return tab.Factory(info);
+        };
     }
 
     public IReadOnlyList<PluginInstanceActionItem> BuildInstanceActions(
@@ -558,17 +577,19 @@ internal sealed class PluginUiSlotRegistry
             if (!visible)
                 continue;
 
-            var captured = reg;
+            var weak = new WeakReference<PluginInstanceActionRegistration>(reg);
             result.Add(new PluginInstanceActionItem(
-                captured.PluginId,
-                captured.SlotId,
-                captured.Title,
-                captured.Placement,
-                captured.Order,
+                reg.PluginId,
+                reg.SlotId,
+                reg.Title,
+                reg.Placement,
+                reg.Order,
                 () =>
                 {
                     _ = System.Threading.Tasks.Task.Run(async () =>
                     {
+                        if (!weak.TryGetTarget(out var captured)) return;
+                        lock (_lock) if (!_instanceActions.Contains(captured)) return;
                         try
                         {
                             await captured.ExecuteAsync(instance).ConfigureAwait(false);

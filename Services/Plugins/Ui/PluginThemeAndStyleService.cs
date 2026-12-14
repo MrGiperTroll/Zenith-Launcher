@@ -232,6 +232,7 @@ public sealed class PluginThemeAndStyleService : IDisposable
 
         PluginUiDispatch.Run(() =>
         {
+            lock (_lock) if (!_injectedStyles.Contains((pluginId, style))) return;
             var app = Application.Current;
             if (app != null && !app.Styles.Contains(style))
                 app.Styles.Add(style);
@@ -256,6 +257,7 @@ public sealed class PluginThemeAndStyleService : IDisposable
 
         PluginUiDispatch.Run(() =>
         {
+            lock (_lock) if (!_injectedDictionaries.Contains((pluginId, dictionary))) return;
             var app = Application.Current;
             if (app != null && !app.Resources.MergedDictionaries.Contains(dictionary))
                 app.Resources.MergedDictionaries.Add(dictionary);
@@ -359,6 +361,7 @@ public sealed class PluginThemeAndStyleService : IDisposable
                 var hasLocal = app.Resources.TryGetValue(entry.Key, out var freshHostVal);
                 lock (_lock)
                 {
+                    if (!ReferenceEquals(FindTopOverrideLocked(entry.Key), entry)) continue;
                     _hostBaseline[entry.Key] = new BaselineEntry
                     {
                         HasLocalValue = hasLocal,
@@ -509,9 +512,8 @@ public sealed class PluginThemeAndStyleService : IDisposable
 
     private sealed class StyleRegistrationHandle : IDisposable
     {
-        private readonly Action _disposeAction;
+        private Action? _disposeAction;
         private readonly PluginLifecycleScope? _scope;
-        private int _disposed;
 
         public StyleRegistrationHandle(Action disposeAction, PluginLifecycleScope? scope)
         {
@@ -521,11 +523,11 @@ public sealed class PluginThemeAndStyleService : IDisposable
 
         public void Dispose()
         {
-            if (System.Threading.Interlocked.Exchange(ref _disposed, 1) != 0)
-                return;
+            var remove = System.Threading.Interlocked.Exchange(ref _disposeAction, null);
+            if (remove == null) return;
 
             _scope?.UnregisterDisposable(this);
-            _disposeAction();
+            remove();
         }
     }
 
@@ -551,8 +553,11 @@ public sealed class PluginThemeAndStyleService : IDisposable
         public string CurrentAccentHex => _inner.CurrentAccentHex;
         public IReadOnlyDictionary<string, string> GetPaletteHexMap() => _inner.GetPaletteHexMap();
         public string? GetBrushHex(string resourceKey) => _inner.GetBrushHex(resourceKey);
-        public bool SetBrush(string resourceKey, string hexColor) => _inner.SetBrush(_pluginId, resourceKey, hexColor);
-        public void SetBrushes(IReadOnlyDictionary<string, string> overrides) => _inner.SetBrushes(_pluginId, overrides);
+        public bool SetBrush(string resourceKey, string hexColor) => _scope?.IsRolledBack != true && _inner.SetBrush(_pluginId, resourceKey, hexColor);
+        public void SetBrushes(IReadOnlyDictionary<string, string> overrides)
+        {
+            if (_scope?.IsRolledBack != true) _inner.SetBrushes(_pluginId, overrides);
+        }
         public void ResetBrush(string resourceKey) => _inner.ResetBrush(_pluginId, resourceKey);
         public void ResetAllBrushes() => _inner.ResetAllBrushes(_pluginId);
         public IDisposable InjectStyle(IStyle style) => _inner.InjectStyle(_pluginId, style, _scope);

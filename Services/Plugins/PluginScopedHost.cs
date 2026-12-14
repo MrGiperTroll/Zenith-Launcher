@@ -332,17 +332,28 @@ internal sealed class PluginScopedHost : IPluginHost
         _inner.ClearDiscordOverrideInternal(_pluginId);
     }
 
+    // Check the lifetime when the UI dispatcher actually runs the request. The old
+    // generation may already have been replaced by a plugin with the same id.
+    private void ChangeSlots(Action<PluginUiSlotRegistry> change)
+    {
+        if (_slotRegistry == null || _scope?.IsRolledBack == true) return;
+        PluginUiDispatch.Run(() =>
+        {
+            if (_scope?.IsRolledBack != true) change(_slotRegistry);
+        });
+    }
+
     public void RegisterSidebarPage(PluginSidebarPageDescriptor descriptor)
-        => _slotRegistry?.RegisterSidebarPage(_pluginId, descriptor);
+        => ChangeSlots(slots => slots.RegisterSidebarPage(_pluginId, descriptor));
 
     public void RegisterHomeWidget(PluginHomeWidgetDescriptor descriptor)
-        => _slotRegistry?.RegisterHomeWidget(_pluginId, descriptor);
+        => ChangeSlots(slots => slots.RegisterHomeWidget(_pluginId, descriptor));
 
     public void RegisterInstanceTab(PluginInstanceTabDescriptor descriptor)
-        => _slotRegistry?.RegisterInstanceTab(_pluginId, descriptor);
+        => ChangeSlots(slots => slots.RegisterInstanceTab(_pluginId, descriptor));
 
     public void RegisterInstanceAction(PluginInstanceActionDescriptor descriptor)
-        => _slotRegistry?.RegisterInstanceAction(_pluginId, descriptor);
+        => ChangeSlots(slots => slots.RegisterInstanceAction(_pluginId, descriptor));
 
     public void RegisterOverlayControl(PluginOverlayDescriptor descriptor)
     {
@@ -352,14 +363,14 @@ internal sealed class PluginScopedHost : IPluginHost
             throw new UnauthorizedAccessException("Overlay UI controls are only supported for managed .NET (.dll) plugins.");
         }
 
-        _slotRegistry?.RegisterOverlayControl(_pluginId, descriptor);
+        ChangeSlots(slots => slots.RegisterOverlayControl(_pluginId, descriptor));
     }
 
     public void UpdateSlotTitle(string slotId, string title)
-        => _slotRegistry?.UpdateSlotTitle(_pluginId, slotId, title);
+        => ChangeSlots(slots => slots.UpdateSlotTitle(_pluginId, slotId, title));
 
     public void UnregisterUiSlot(string slotId)
-        => _slotRegistry?.UnregisterSlot(_pluginId, slotId);
+        => ChangeSlots(slots => slots.UnregisterSlot(_pluginId, slotId));
 
     private void EnsurePermission(string permission, string action, string detail)
     {

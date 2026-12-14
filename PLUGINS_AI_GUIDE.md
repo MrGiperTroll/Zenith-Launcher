@@ -1129,6 +1129,48 @@ hooks.After(PluginOperationKind.ProfileCreate, op => host.LogInfo("notes", op.In
 | `ConfigSave` | `language` | язык сохраняемого снимка (`Auto`, `English`, `Українська`, `Русский`, `Türkçe`, `Deutsch`, `Français`). Повтор дисковой записи использует тот же снимок |
 | `JavaSelect` | версия игры | номер слота `8`, `11`, `16`, `17`, `21`, `25` строкой при запуске. Явный путь пользователя имеет приоритет |
 
+### 4.9. Композиция экранов, панелей и шаблонов v3 (.NET Full Trust)
+
+Получите `IPluginUiBuilderService` через `host.GetRequiredService<IPluginUiBuilderService>()`. Вызов `Create(Action<PluginUiBuilder> build)` возвращает `IPluginUiView` с `Control Root`, `void Update(Action<PluginUiBuilder> build)` и `Dispose()`. Создание и обновление выполняются в UI-потоке. Возвращайте `Root` из фабрик маршрутов, диалогов, вкладок, виджетов, настроек и панелей. Каждому родителю нужен отдельный экземпляр. При снятии временного слоя вызовите `ctx.OnRevert(view.Dispose)`. При выгрузке хост автоматически освобождает оставшиеся представления и шаблоны.
+
+```csharp
+var ui = host.GetRequiredService<IPluginUiBuilderService>();
+host.GetRequiredService<IPluginNavigationService>().RegisterRoute("notes/edit", "Заметки", _ => {
+    var name = "";
+    var notes = new List<string>();
+    IPluginUiView? view = null;
+    void Render(PluginUiBuilder b) => b.Heading("Заметки").Card("Новая запись", card => card
+        .Input("note", "Текст", name, text => name = text)
+        .Button("Добавить", () => { notes.Add(name); name = ""; view!.Update(Render); }, "primary"))
+        .Each(notes, (row, text) => row.Text(text));
+    view = ui.Create(Render);
+    return view.Root;
+});
+```
+
+Для полной замены экрана вызовите `ctx.ReplaceContent(view.Root)` в обработчике `RegisterScreenInterceptor`. Пока экран открыт, хост хранит исходный контрол и возвращает его при снятии замены или выгрузке плагина, даже если за это время прошла сборка мусора.
+
+Методы `PluginUiBuilder` возвращают тот же builder для цепочек. `Update` заново описывает содержимое. Хост переиспользует совместимые контролы, поддерживает фокус и каретку `Input` с постоянным `id` и заменяет обработчики. Для действий используйте синхронные делегаты, для фоновой работы учитывайте `host.LifetimeToken` и возвращайтесь в UI через диспетчер. Цвета, стили кнопок и тона совпадают с §3.14.
+
+```csharp
+Heading(string text, string subtitle = "")
+Text(string text, bool muted = false)
+Badge(string text, string tone = "neutral")
+Callout(string title, string text, string tone = "neutral")
+Code(string text, string title = "")
+Divider()
+Card(string title, Action<PluginUiBuilder> build)
+Row(Action<PluginUiBuilder> build, bool wrap = true, double spacing = 8)
+Each<T>(IEnumerable<T> items, Action<PluginUiBuilder,T> template)
+Button(string text, Action click, string style = "sub", bool enabled = true)
+Input(string id, string label, string value, Action<string> change, string placeholder = "", bool enabled = true)
+Toggle(string label, bool value, Action<bool> change, string subtitle = "", bool enabled = true)
+Select(string label, IEnumerable<string> options, string value, Action<string> change, bool enabled = true)
+Progress(string label, double value, double maximum = 100, bool indeterminate = false)
+```
+
+`Each<T>` разворачивает коллекцию при построении. Для виртуализации больших списков `ui.Template(Action<PluginUiBuilder,string> build)` возвращает `Avalonia.Controls.Templates.IDataTemplate` для строковых элементов. Например, `new ListBox { ItemsSource = names.ToArray(), ItemTemplate = ui.Template((row, name) => row.Button(name, () => Open(name))) }`. `Open` реализует плагин. Передавайте строковые идентификаторы, храните свои модели в плагине. Типы контролов и шаблонов принадлежат хосту, типы плагина не нужно регистрировать в Avalonia. Снятие представления отключает его обработчики даже у сохранённых контролов. Сторонние подписки, собственные статические кэши и фоновые задачи по-прежнему требуют очистки в плагине.
+
 ## 5. Частые ошибки и подводные камни (проверяйте перед сдачей)
 
 1. **Потеря фокуса в `input` при `handle.update()`**: при перерисовке формы с полем ввода всегда задавайте `id: "my-input"` на объекте `{ type: "input", id: "..." }` и не плодите вызовы `handle.update()` на каждый символ без надобности — лаунчер сохранит фокус и позицию каретки только по совпадающему `id` (или стабильной позиции).

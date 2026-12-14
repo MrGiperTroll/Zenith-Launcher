@@ -344,6 +344,13 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         }
     }
 
+    internal WeakReference? GetJsInstanceWeakRefForTests(string id)
+    {
+        lock (_stateLock)
+            return _loadedInstances.TryGetValue(id, out var instance) && instance is Js.JsPluginInstance
+                ? new WeakReference(instance) : null;
+    }
+
     public void Dispose()
     {
         if (_isDisposed) return;

@@ -8,9 +8,8 @@ public sealed partial class PluginVisualPatchService
 {
     private sealed class PatchRegistrationHandle : IDisposable
     {
-        private readonly Action _disposeAction;
+        private Action? _disposeAction;
         private readonly PluginLifecycleScope? _scope;
-        private int _disposed;
 
         public PatchRegistrationHandle(Action disposeAction, PluginLifecycleScope? scope)
         {
@@ -20,11 +19,11 @@ public sealed partial class PluginVisualPatchService
 
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
-                return;
+            var remove = Interlocked.Exchange(ref _disposeAction, null);
+            if (remove == null) return;
 
             _scope?.UnregisterDisposable(this);
-            _disposeAction();
+            remove();
         }
     }
 

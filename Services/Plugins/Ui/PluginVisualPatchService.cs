@@ -42,7 +42,8 @@ public sealed partial class PluginVisualPatchService
     {
         public LauncherScreenId ScreenId { get; init; }
         public WeakReference<Panel> HostPanel { get; init; } = null!;
-        public WeakReference<Control> BaseControl { get; init; } = null!;
+        // ReplaceContent detaches the original. Own it until unmount so rollback survives GC.
+        public Control BaseControl { get; init; } = null!;
         public WeakReference<object?> DataContext { get; init; } = null!;
     }
 
@@ -64,6 +65,7 @@ public sealed partial class PluginVisualPatchService
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pluginId);
         ArgumentNullException.ThrowIfNull(interceptor);
+        scope?.LifetimeToken.ThrowIfCancellationRequested();
 
         var entry = new RegisteredInterceptor
         {
@@ -86,6 +88,7 @@ public sealed partial class PluginVisualPatchService
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pluginId);
         ArgumentNullException.ThrowIfNull(descriptor);
+        scope?.LifetimeToken.ThrowIfCancellationRequested();
 
         var entry = new RegisteredVisualPatch
         {
@@ -127,7 +130,7 @@ public sealed partial class PluginVisualPatchService
             {
                 ScreenId = screenId,
                 HostPanel = new WeakReference<Panel>(hostPanel),
-                BaseControl = new WeakReference<Control>(baseControl),
+                BaseControl = baseControl,
                 DataContext = new WeakReference<object?>(dataContext)
             };
         }
@@ -150,7 +153,7 @@ public sealed partial class PluginVisualPatchService
         lock (_lock)
             _mountedScreens.TryGetValue(screenId, out slot);
 
-        if (slot == null || !slot.BaseControl.TryGetTarget(out var baseControl))
+        if (slot == null)
             return false;
 
         lock (_lock)
@@ -164,8 +167,8 @@ public sealed partial class PluginVisualPatchService
             };
         }
 
-        if (!ReferenceEquals(baseControl.DataContext, dataContext))
-            baseControl.DataContext = dataContext;
+        if (!ReferenceEquals(slot.BaseControl.DataContext, dataContext))
+            slot.BaseControl.DataContext = dataContext;
 
         return true;
     }
@@ -304,8 +307,7 @@ public sealed partial class PluginVisualPatchService
 
         foreach (var slot in slots)
         {
-            if (!slot.HostPanel.TryGetTarget(out var hostPanel) ||
-                !slot.BaseControl.TryGetTarget(out var baseControl))
+            if (!slot.HostPanel.TryGetTarget(out var hostPanel))
             {
                 lock (_lock)
                     _mountedScreens.Remove(slot.ScreenId);
@@ -313,7 +315,7 @@ public sealed partial class PluginVisualPatchService
             }
 
             slot.DataContext.TryGetTarget(out var dc);
-            ApplyMountedSlot(hostPanel, slot.ScreenId, baseControl, dc);
+            ApplyMountedSlot(hostPanel, slot.ScreenId, slot.BaseControl, dc);
         }
     }
 

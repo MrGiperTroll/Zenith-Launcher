@@ -10,6 +10,7 @@ using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
 using ZenithLauncher.PluginApi;
+using ZenithLauncher.Services.Plugins.Ui;
 
 namespace ZenithLauncher.Services.Plugins.Js;
 
@@ -54,6 +55,7 @@ internal sealed class JsPluginInstance : IPluginInstance
         _onRuntimeError = onRuntimeError;
         Timers = new JsTimerController(this);
         Visuals = new(this);
+        UiCallbacks = new(manifest.Id);
     }
 
     public PluginManifest Manifest { get; }
@@ -63,6 +65,7 @@ internal sealed class JsPluginInstance : IPluginInstance
 
     internal Engine Engine => _engine;
     internal JsVisualApi Visuals { get; }
+    internal PluginUiCallbacks UiCallbacks { get; }
     internal object EngineLock => _engineLock;
     internal IPluginHost Host => _host;
     internal Dictionary<string, JsonElement> ConfigData => _configData;
@@ -573,6 +576,7 @@ internal sealed class JsPluginInstance : IPluginInstance
     {
         if (Interlocked.Exchange(ref _disposing, 1) != 0) return;
         _disposed = true;
+        UiCallbacks.Dispose();
         Timers.CancelAll();
         // A callback may be waiting for the manager's state lock during rollback.
         // Never block that lock on the engine while a background invocation finishes.

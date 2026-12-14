@@ -544,8 +544,8 @@ internal static class JsUiAndEventsApi
                         RightText = JsPluginInstance.ReadJsString(itemObj.Get("rightText")) ?? string.Empty,
                         ActionText = JsPluginInstance.ReadJsString(itemObj.Get("actionText")) ?? string.Empty,
                         ActionStyle = JsPluginInstance.ReadJsString(itemObj.Get("actionStyle")) ?? "sub",
-                        OnClick = JsPluginInstance.IsNullOrUndef(itemCb) ? null : () => ctx.DispatchJsCallbackAsync(itemCb),
-                        OnActionClick = JsPluginInstance.IsNullOrUndef(itemActionCb) ? null : () => ctx.DispatchJsCallbackAsync(itemActionCb)
+                        OnClick = JsPluginInstance.IsNullOrUndef(itemCb) ? null : ctx.UiCallbacks.Click(() => ctx.DispatchJsCallbackAsync(itemCb)),
+                        OnActionClick = JsPluginInstance.IsNullOrUndef(itemActionCb) ? null : ctx.UiCallbacks.Click(() => ctx.DispatchJsCallbackAsync(itemActionCb))
                     });
                 }
             }
@@ -596,8 +596,8 @@ internal static class JsUiAndEventsApi
             Items = items,
             Entries = entries,
             Children = children,
-            OnClick = JsPluginInstance.IsNullOrUndef(onClickVal) ? null : () => ctx.DispatchJsCallbackAsync(onClickVal),
-            OnChange = JsPluginInstance.IsNullOrUndef(onChangeVal) ? null : v => ctx.DispatchJsCallbackAsync(onChangeVal, v)
+            OnClick = JsPluginInstance.IsNullOrUndef(onClickVal) ? null : ctx.UiCallbacks.Click(() => ctx.DispatchJsCallbackAsync(onClickVal)),
+            OnChange = JsPluginInstance.IsNullOrUndef(onChangeVal) ? null : ctx.UiCallbacks.Change(v => ctx.DispatchJsCallbackAsync(onChangeVal, v))
         };
     }
 }

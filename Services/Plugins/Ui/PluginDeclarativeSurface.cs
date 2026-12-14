@@ -27,6 +27,8 @@ internal sealed class PluginDeclarativeSurface
 
     public Control HostControl => _root;
 
+    internal void Clear() => _presenter.Content = null;
+
     public void Update(IReadOnlyList<PluginUiBlock> blocks)
     {
         PluginUiDispatch.Run(() =>

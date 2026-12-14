@@ -45,9 +45,20 @@ public sealed partial class PluginVisualPatchService
         _listeners.Add(Control.UnloadedEvent.AddClassHandler<Control>((node, _) => Undo(node), RoutingStrategies.Direct, true));
         _listeners.Add(StyledElement.DataContextProperty.Changed.AddClassHandler<Control>((node, _) =>
         {
-            if (node.IsLoaded && _recycled.Add(node) && _recycled.Count == 1)
-                Dispatcher.UIThread.Post(RefreshRecycled, DispatcherPriority.Loaded);
+            if (node.IsLoaded) QueueRefresh(node);
         }));
+        // Tabs and modal cards can be retained in place while IsVisible changes.
+        _listeners.Add(Visual.IsVisibleProperty.Changed.AddClassHandler<Border>((host, _) =>
+        {
+            if (!host.IsLoaded || PluginSurface.GetTarget(host) == null) return;
+            foreach (var node in TraverseSubtree(host)) QueueRefresh(node);
+        }));
+    }
+
+    private void QueueRefresh(Control node)
+    {
+        if (_recycled.Add(node) && _recycled.Count == 1)
+            Dispatcher.UIThread.Post(RefreshRecycled, DispatcherPriority.Loaded);
     }
 
     private void StopObserving()
@@ -74,7 +85,11 @@ public sealed partial class PluginVisualPatchService
         SyncListeners();
         // Undo overlapping edits in reverse registration order, then replay surviving layers.
         foreach (var (node, records) in _appliedByControl.ToArray())
-            if (records.Any(r => !_active.Any(p => p.Sequence == r.PatchSequence))) Undo(node);
+        {
+            if (!records.Any(r => !_active.Any(p => p.Sequence == r.PatchSequence))) continue;
+            Undo(node);
+            if (node.IsLoaded) Realize(node);
+        }
         foreach (var (id, weak) in _roots.ToArray())
             if (weak.TryGetTarget(out var root)) ApplyVisualPatchesOnly(id, root);
         PatchesChanged?.Invoke();
@@ -116,7 +131,7 @@ public sealed partial class PluginVisualPatchService
         {
             if (patch.Descriptor.TargetScreen is { } id && NormalizeScreenId(id) != screen) continue;
             if (_appliedByControl.TryGetValue(node, out var existing) && existing.Any(r => r.PatchSequence == patch.Sequence)) continue;
-            if (!MatchesDescriptor(node, patch.Descriptor) || InsideInsertion(node)) continue;
+            if (!MatchesDescriptor(node, patch.Descriptor) || Excluded(node)) continue;
             var context = new VisualPatchContext(screen, node);
             try
             {
@@ -141,10 +156,13 @@ public sealed partial class PluginVisualPatchService
         }
     }
 
-    private bool InsideInsertion(Control node)
+    private bool Excluded(Control node)
     {
         for (Visual? c = node; c != null; c = c.GetVisualParent())
+        {
             if (c is Control control && _insertions.TryGetValue(control, out _)) return true;
+            if (c is Border { IsVisible: false } host && PluginSurface.GetTarget(host) != null) return true;
+        }
         return false;
     }
 }

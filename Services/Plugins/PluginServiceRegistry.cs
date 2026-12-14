@@ -201,6 +201,7 @@ internal sealed class PluginScopedServiceProvider : IServiceProvider
     private readonly IPluginModAuditService? _modAuditService;
     private readonly bool _isFullTrust;
     private readonly PluginServiceRegistry? _scopedRegistry;
+    private PluginUiComposition? _composition;
 
     public PluginScopedServiceProvider(
         IPluginHost scopedHost,
@@ -265,6 +266,7 @@ internal sealed class PluginScopedServiceProvider : IServiceProvider
         if (_scopedHost is PluginScopedHost { LifecycleScope: { } scope })
         {
             if (serviceType == typeof(PluginServiceRegistry)) return _scopedRegistry;
+            if (serviceType == typeof(IPluginUiBuilderService)) return _composition ??= new PluginUiComposition(scope);
             if (serviceType == typeof(IPluginServiceMiddleware)) return _rootRegistry.Middleware(scope);
             if (serviceType == typeof(IPluginContentRegistry))
                 return _rootRegistry.TryGet<ContentProviders>()?.For(scope);

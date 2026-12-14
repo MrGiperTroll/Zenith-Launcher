@@ -278,6 +278,7 @@ public partial class LaunchViewModel : ViewModelBase
         var ct = launchCts.Token;
         try
         {
+            using var usage = _instanceService.BeginProfileUse(instance);
             instance.IsLaunching = true;
 
             NotifyInstanceChanged();

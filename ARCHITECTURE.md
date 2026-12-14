@@ -48,6 +48,7 @@ All user state lives under `%AppData%\.zenith` (overridable via `ZenithPaths.App
 ## 4. Core Data Flows
 
 1. **Game Launch**:
+   `InstanceService.BeginProfileUse` tracks launch attempts and monitored processes through exit, independently of watcher reloads. Active profiles reject deletion, folder renames and in-place migration. Migration also excludes launches in the same game directory.
    `BottomLaunchBarControl` -> `LaunchViewModel.LaunchGameAsync` (per-attempt CTS; service owns process through `WaitForExitAsync` and disposal) -> `PluginManager.InvokeBeforeGameLaunchAsync` (extra JVM/game args, env vars, or cancel) -> `LaunchService.LaunchAsync` (profile mode before global Java, slots 8/11/16/17/21/25, per-major staged Adoptium publication after a version probe, nullable RamMb override with legacy MaxMemoryMb migration, quoted JVM tokens via JvmArgsValidator, ModLoader install via CmlLib/meta APIs, natives extraction, process spawn) -> `ConsoleViewModel` (bounded pending FIFO, 128 lines/tick into an indexed ring) / `PluginManager.InvokeLogReceived` -> exit -> `PluginManager.InvokeGameExitedAsync`.
 2. **Catalog Browse & Install**:
    `ModpacksView` -> `ModpacksBrowserViewModel` (global or target profile; commands, filters, cards, cancellation, stale-result guards, dialogs and feedback). `Services/Catalog/` owns the operations below.

@@ -183,6 +183,7 @@ public partial class InstanceService : IInstanceService, IDisposable
         {
             var inst = _instances.FirstOrDefault(i => i.Id == instanceId);
             if (inst == null) throw new InvalidOperationException(string.Format(L10n.T("cb_delete_not_found"), instanceId));
+            if (IsBusy(inst)) throw new InvalidOperationException(L10n.T("instance_running_locked"));
 
             using var mutation = BeginExternalMutationScope();
             // Move out of discovery first. A failed index commit can still restore the entire folder.
@@ -479,6 +480,8 @@ public partial class InstanceService : IInstanceService, IDisposable
                 return (false, L10n.T("rename_error"));
 
             var current = _instances[index];
+            if (IsBusy(current) || instance.IsRunning || instance.IsLaunching)
+                return (false, L10n.T("instance_running_locked"));
             var oldPath = current.Path;
             var dedicated = OwnsDirectory(current);
             var destination = dedicated ? Path.Combine(_instancesDir, safeName) : oldPath;

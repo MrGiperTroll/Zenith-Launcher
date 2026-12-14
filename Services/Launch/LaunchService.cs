@@ -393,8 +393,10 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
         process.ErrorDataReceived += (_, e) => Receive("stderr", e.Data);
 
         var startedAt = DateTime.UtcNow;
+        IDisposable? usage = null;
         try
         {
+            usage = _instanceService.BeginProfileUse(instance);
             lock (_processGate)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -403,7 +405,7 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
                 _runningProcesses.Add(instance.Id, game);
             }
         }
-        catch { process.Dispose(); throw; }
+        catch { usage?.Dispose(); process.Dispose(); throw; }
 
         try
         {
@@ -430,11 +432,11 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
         finally
         {
             // Observe only after registration and launch notifications, even on partial startup.
-            _ = ObserveExitAsync(game, instance, startedAt, logFilePath);
+            _ = ObserveExitAsync(game, instance, startedAt, logFilePath, usage);
         }
     }
 
-    private async Task ObserveExitAsync(RunningGame game, InstanceModel instance, DateTime start, string logFilePath)
+    private async Task ObserveExitAsync(RunningGame game, InstanceModel instance, DateTime start, string logFilePath, IDisposable usage)
     {
         var process = game.Process;
         // WaitForExitAsync enables Exited, rechecks HasExited after subscribing and drains both redirected streams.
@@ -472,6 +474,7 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
         catch (Exception ex) { LauncherLog.Error("Game exit notification failed", ex); }
         finally
         {
+            usage.Dispose();
             process.Dispose();
             game.Exit.TrySetResult();
         }

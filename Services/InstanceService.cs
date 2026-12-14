@@ -24,6 +24,7 @@ public partial class InstanceService : IInstanceService, IDisposable
     private List<InstanceModel> _instances = new();
     private string? _selectedInstanceId;
     private readonly object _lock = new();
+    private bool _indexReadFailed;
 
     public InstanceService()
     {
@@ -73,19 +74,10 @@ public partial class InstanceService : IInstanceService, IDisposable
     {
         var trimmedName = name.Trim();
 
-        lock (_lock)
-        {
-            if (_instances.Any(i => i.Name.Equals(trimmedName, StringComparison.OrdinalIgnoreCase)))
-                return Task.FromResult<InstanceModel?>(null);
-
-            if (_instances.Any(i => i.Id.Equals(trimmedName, StringComparison.OrdinalIgnoreCase)))
-                return Task.FromResult<InstanceModel?>(null);
-        }
-
         var zenithDir = ZenithPaths.AppDataDir;
         var dirMode = GetSelectedDirectoryMode();
 
-        var safeName = Regex.Replace(trimmedName, @"[\\/:*?""<>|]", "_");
+        var safeName = Regex.Replace(trimmedName, @"[\\/:*?""<>|]", "_").TrimEnd('.', ' ');
         if (string.IsNullOrWhiteSpace(safeName))
             safeName = "Profile_" + Guid.NewGuid().ToString("N")[..6];
 
@@ -118,11 +110,40 @@ public partial class InstanceService : IInstanceService, IDisposable
 
         lock (_lock)
         {
+            if (_indexReadFailed || _instances.Any(i => i.Name.Equals(trimmedName, StringComparison.OrdinalIgnoreCase) ||
+                i.Id.Equals(trimmedName, StringComparison.OrdinalIgnoreCase)))
+                return Task.FromResult<InstanceModel?>(null);
+
             using var mutation = BeginExternalMutationScope();
-            Directory.CreateDirectory(folderPath);
-            _instances.Add(instance);
-            _selectedInstanceId = instance.Id;
-            SaveInstances();
+            var previous = _selectedInstanceId;
+            var dedicated = dirMode == DirectoryMode.Separate;
+            if (dedicated && (Directory.Exists(folderPath) || _instances.Any(i =>
+                string.Equals(DirectoryKey(i.Path), DirectoryKey(folderPath), StringComparison.OrdinalIgnoreCase))))
+            {
+                folderPath += "-" + instanceId;
+                instance.Path = folderPath;
+            }
+            bool created = false;
+            try
+            {
+                Directory.CreateDirectory(folderPath);
+                created = true;
+                _instances.Add(instance);
+                _selectedInstanceId = instance.Id;
+                SaveInstances(requireSuccess: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _instances.Remove(instance);
+                _selectedInstanceId = previous;
+                LauncherLog.Error($"Failed to create profile '{trimmedName}'", ex);
+                if (dedicated && created)
+                {
+                    try { Directory.Delete(folderPath, recursive: false); }
+                    catch (Exception cleanup) { LauncherLog.Error($"Failed to remove empty folder '{folderPath}'", cleanup); }
+                }
+                return Task.FromResult<InstanceModel?>(null);
+            }
         }
 
         InstanceCreated?.Invoke(instance);
@@ -275,9 +296,8 @@ public partial class InstanceService : IInstanceService, IDisposable
                 {
                     var json = File.ReadAllText(_instancesFilePath);
                     var store = JsonSerializer.Deserialize(json, LauncherJsonContext.Default.InstancesStore);
-                    if (store != null)
+                    if (store?.Instances is { } raw)
                     {
-                        var raw = store.Instances ?? new();
                         var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                         _instances = new List<InstanceModel>(raw.Count);
                         foreach (var inst in raw)
@@ -303,18 +323,17 @@ public partial class InstanceService : IInstanceService, IDisposable
                         if (string.IsNullOrWhiteSpace(_selectedInstanceId) || !_instances.Any(i => i.Id == _selectedInstanceId))
                             _selectedInstanceId = _instances.FirstOrDefault()?.Id;
                     }
-                    else
-                    {
-                        _instances = new();
-                    }
+                    else throw new JsonException();
                 }
                 catch (Exception ex)
                 {
+                    _indexReadFailed = true;
                     LauncherLog.Error("Failed to load instances.json", ex);
                     return; // Never overwrite an unreadable index with discovered folders.
                 }
             }
 
+            _indexReadFailed = false;
             // Auto-discovery of manually dragged profile folders
             if (Directory.Exists(_instancesDir))
             {
@@ -405,6 +424,7 @@ public partial class InstanceService : IInstanceService, IDisposable
     {
         try
         {
+            if (_indexReadFailed) throw new IOException(string.Format(L10n.T("cs_save_error"), _instancesFilePath));
             var store = new InstancesStore
             {
                 Instances = _instances,

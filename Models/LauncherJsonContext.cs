@@ -13,6 +13,7 @@ public sealed class CachedVersionEntry
 
 public sealed class InstancesStore
 {
+    [JsonRequired]
     public List<InstanceModel> Instances { get; set; } = new();
     public string? SelectedInstanceId { get; set; }
 }

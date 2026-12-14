@@ -161,8 +161,10 @@ public sealed class PluginHostBridge : IPluginHost
     private PluginServiceRegistry CreateDefaultServiceRegistry()
     {
         var registry = new PluginServiceRegistry();
-        registry.Register(_instanceService);
-        registry.Register(_accountService);
+        registry.RegisterPipeline(_instanceService);
+        registry.RegisterPipeline(_accountService);
+        registry.Register(VisualPatchService);
+        registry.Register(new Catalog.ContentProviders());
         registry.Register<IPluginHost>(this);
         registry.Register(CatalogResolver);
         registry.Register(JavaInventory);

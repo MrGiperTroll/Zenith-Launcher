@@ -543,6 +543,27 @@ public partial class ModpacksBrowserViewModel
         FullProjectBusy = true;
         try
         {
+            if (project.Origin is { } origin)
+            {
+                _allVersions = [];
+                RefreshPagination();
+                var full = new ModrinthFullProject
+                {
+                    Id = project.ProjectId, Title = project.Title, Description = project.Description, Body = project.Description,
+                    Author = project.Author, GameVersions = project.GameVersions, Loaders = project.Loaders,
+                    DateModified = project.Updated, Downloads = project.Downloads, IconUrl = project.IconUrl,
+                    ProjectType = project.ProjectType, SourceUrl = origin.ProjectUrl
+                };
+                ApplyLoadedProjectImmediate(full);
+                var versions = await Providers.VersionsAsync(CatalogFirstPageCache.Snapshot(project), token);
+                if (token.IsCancellationRequested || !Providers.Active(origin) || SelectedProject != project) return;
+                _allVersions = full.Versions = versions;
+                CatalogProjectDetailsHelper.PopulateVersionAndPlatformFilters(versions, full, GameVersionFilter,
+                    PlatformFilterItems, TargetInstance?.Version, TargetInstance?.LoaderType, OnPlatformFilterSelectionChanged,
+                    out var games, out var platforms, out var platform);
+                ApplyLoadedVersionFilters(new(games, platforms, platform));
+                return;
+            }
             if (project.Source == ContentSource.CurseForge || project.ProjectType == "world")
             {
                 var apiKey = GetCurseForgeApiKey?.Invoke() ?? "";
@@ -591,7 +612,7 @@ public partial class ModpacksBrowserViewModel
         }
         finally
         {
-            FullProjectBusy = false;
+            if (!token.IsCancellationRequested) FullProjectBusy = false;
         }
     }
 }

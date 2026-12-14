@@ -158,9 +158,18 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
         string? world, AddVersionOption? version, Func<string>? apiKey, Action<string> status,
         CancellationToken ct = default,
         Func<ModrinthDependency, CancellationToken, Task<ModrinthVersionDownload?>>? resolveModOverride = null,
-        Func<ModrinthVersionDownload, string, CancellationToken, Task<bool>>? downloadModOverride = null)
+        Func<ModrinthVersionDownload, string, CancellationToken, Task<bool>>? downloadModOverride = null,
+        ContentProviders? providers = null, ICatalogDownloadService? downloads = null)
     {
         var targetFolder = Folder(instance, project, fallback, world);
+        if (project.Source == ContentSource.Plugin)
+        {
+            if (providers == null || downloads == null || project.ProjectType != "mod") throw new OperationCanceledException();
+            var mod = await ProviderInstall.ModAsync(providers, downloads, project, instance,
+                version is { IsAuto: false } ? version.Id : null, status, ct);
+            TrackInstalledFile(targetFolder, project.ProjectId, mod.FileName);
+            return;
+        }
         var resolvedType = CatalogProjectLookup.ResolveTargetContentType(
             string.IsNullOrWhiteSpace(project.ProjectType) ? fallback : project.ProjectType);
 
@@ -183,6 +192,8 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
                 };
             }
 
+            if (downloads != null) downloadModOverride ??= (file, path, token) =>
+                downloads.DownloadAsync([file.FileUrl], path, file.FileName, null, status, token);
             var (result, resolvedVersion, message) = await CatalogInstallCoordinator.InstallModGraphCoreAsync(
                 project, instance, selectedDownload, apiKey, status, ct, resolveModOverride, downloadModOverride);
             if (result.Status != ModInstallStatus.Installed || resolvedVersion == null)
@@ -198,7 +209,7 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
         var includeLoader = world == null && (project.ProjectType ?? fallback) is "mod" or "modpack";
         Directory.CreateDirectory(targetFolder);
         var (fileName, dest) = await InstanceContentService.DownloadProjectArtifactToFileAsync(
-            project, instance, includeLoader, version, apiKey, status, name => Path.Combine(targetFolder, name), ct);
+            project, instance, includeLoader, version, apiKey, status, name => Path.Combine(targetFolder, name), ct, downloads);
         ContentInstalledRegistry.MarkInstalled(instance.Path, project.ProjectId, fileName, project.Source, world ?? "");
         TrackInstalledFile(targetFolder, project.ProjectId, fileName);
         if (world == null)
@@ -214,6 +225,12 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
 
         await Task.Run(() =>
         {
+            if (project.Source == ContentSource.Plugin)
+            {
+                if (!ContentInstalledRegistry.DeleteArtifact(instance.Path, ContentType.Mod, "", project))
+                    throw new FileNotFoundException(string.Format(L10n.T("cb_delete_not_found"), project.Title));
+                return;
+            }
             var matches = InstanceContentService.FindMatchingProjectFiles(targetFolder, project, tracked, modalVersionNames);
             if (matches.Count == 0)
                 throw new FileNotFoundException(string.Format(L10n.T("cb_delete_not_found"), project.Title));

@@ -14,6 +14,9 @@ namespace ZenithLauncher.ViewModels.Items;
 public partial class ModrinthProjectItemViewModel : ViewModelBase, IDisposable
 {
     public Models.ContentSource Source { get; init; } = Models.ContentSource.Modrinth;
+    public Models.CatalogOrigin? Origin { get; init; }
+    public bool IsCustomSource => Origin != null;
+    public string ProviderName => Origin?.DisplayName ?? "";
     public bool IsCurseForge => Source == Models.ContentSource.CurseForge;
     public bool IsModrinth => Source == Models.ContentSource.Modrinth;
 
@@ -98,6 +101,7 @@ public partial class ModrinthProjectItemViewModel : ViewModelBase, IDisposable
     public bool HasIcon => Icon != null;
 
     public string ProjectUrl =>
+        Origin != null ? Origin.ProjectUrl :
         !string.IsNullOrWhiteSpace(Slug)
             ? $"https://modrinth.com/{(string.IsNullOrWhiteSpace(ProjectType) ? "mod" : ProjectType.Trim())}/{Uri.EscapeDataString(Slug)}"
             : "";

@@ -14,14 +14,14 @@ internal static class ShellUpdates
     }
 
     // Manual preview opens the mock without clearing the checking status.
-    public static async Task<UpdateCheckOutcome?> CheckNowAsync()
+    public static async Task<UpdateCheckOutcome?> CheckNowAsync(IUpdateService updates)
     {
-        if (!MockRequested()) return await new GitHubUpdateService().CheckForUpdatesAsync();
+        if (!MockRequested()) return await updates.CheckForUpdatesAsync();
         await Task.Delay(200);
         return null;
     }
 
-    public static async Task CheckInBackgroundAsync(Action<UpdateCheckResult> available)
+    public static async Task CheckInBackgroundAsync(IUpdateService updates, Action<UpdateCheckResult> available)
     {
         try
         {
@@ -33,7 +33,7 @@ internal static class ShellUpdates
             }
 
             await Task.Delay(5000);
-            var result = await new GitHubUpdateService().CheckForUpdatesAsync();
+            var result = await updates.CheckForUpdatesAsync();
             if (result is { Status: UpdateCheckStatus.Available, Release: { } release })
                 available(release);
         }

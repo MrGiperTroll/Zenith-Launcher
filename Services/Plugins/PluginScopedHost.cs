@@ -48,9 +48,9 @@ internal sealed class PluginScopedHost : IPluginHost
         _isFullTrust = isFullTrust;
 
         _scopedModalService = inner.ModalCoordinator.CreateScopedService(pluginId, scope);
-        _scopedThemeService = inner.ThemeService.CreateScopedService(pluginId, scope);
+        _scopedThemeService = inner.ServiceRegistry.Wrap(inner.ThemeService.CreateScopedService(pluginId, scope));
         _scopedPatchService = inner.VisualPatchService.CreateScopedService(pluginId, scope);
-        _scopedCatalogService = inner.CatalogOperations.CreateScopedCatalogService(EnsurePermission, isFullTrust);
+        _scopedCatalogService = inner.ServiceRegistry.Wrap(inner.CatalogOperations.CreateScopedCatalogService(EnsurePermission, isFullTrust));
         _scopedJavaService = inner.CatalogOperations.CreateScopedJavaService(EnsurePermission, isFullTrust);
         _scopedModAuditService = inner.CatalogOperations.CreateScopedModAuditService(EnsurePermission, isFullTrust);
         _services = new PluginScopedServiceProvider(

@@ -21,8 +21,11 @@ public partial class FilterCheckItem : ObservableObject
     private bool _isSelected;
 }
 
+public sealed record CatalogOrigin(string ProviderId, string DisplayName, string ProjectId, string ProjectUrl, long Generation);
+
 public sealed class CatalogHit
 {
+    public CatalogOrigin? Origin { get; init; }
     public ContentSource Source { get; init; } = ContentSource.Modrinth;
     public string ProjectId { get; init; } = "";
     public string Slug { get; init; } = "";
@@ -39,7 +42,7 @@ public sealed class CatalogHit
     public string ProjectType { get; init; } = "mod";
 }
 
-internal sealed record CatalogPage(IReadOnlyList<CatalogHit> Hits, int Consumed, int Total);
+public sealed record CatalogPage(IReadOnlyList<CatalogHit> Hits, int Consumed, int Total);
 
 internal readonly record struct CatalogCursor(int Offset, bool HasMore)
 {

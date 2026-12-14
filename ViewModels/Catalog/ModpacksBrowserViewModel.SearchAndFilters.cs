@@ -65,6 +65,7 @@ public partial class ModpacksBrowserViewModel
     public string SourceButtonText => SelectedSource switch
     {
         ContentSource.All => L10n.T("source_all"),
+        ContentSource.Plugin => BrowserSourceFilter.ButtonText,
         ContentSource.CurseForge => "CurseForge",
         _ => "Modrinth"
     };
@@ -82,6 +83,13 @@ public partial class ModpacksBrowserViewModel
     [ObservableProperty] private string _selectedCategory = "";
     [ObservableProperty] private string _selectedLoader = "";
     [ObservableProperty] private string _selectedSort = "Relevance";
+
+    partial void OnSelectedProjectTypeChanged(string value)
+    {
+        BrowserSourceFilter.SetProviders(value is "mod" or "modpack" ? Providers.Sources : []);
+        if (SelectedSource == ContentSource.Plugin && BrowserSourceFilter.ProviderId == null)
+            ChangeSource(ContentSource.Modrinth, reload: false);
+    }
 
     [RelayCommand]
     public void SelectProjectType(string type)
@@ -107,6 +115,11 @@ public partial class ModpacksBrowserViewModel
     [RelayCommand]
     public void SelectSource(string source)
     {
+        if (BrowserSourceFilter.Providers.FirstOrDefault(p => p.Id.Equals(source, StringComparison.OrdinalIgnoreCase)) is { } custom)
+        {
+            custom.ChooseCommand.Execute(null);
+            return;
+        }
         var newSource = source?.ToLowerInvariant() switch
         {
             "all" or "both" => ContentSource.All,
@@ -115,13 +128,46 @@ public partial class ModpacksBrowserViewModel
         };
 
         if (SelectedSource == newSource) return;
+        ChangeSource(newSource);
+    }
+
+    private void ProvidersChanged()
+    {
+        var wasActive = _pages != null;
+        BrowserSourceFilter.SetProviders(IsModsTab || IsModpacksTab ? Providers.Sources : []);
+        if (SelectedProject?.Origin is { } origin && !Providers.Active(origin))
+        {
+            CancelReinstall();
+            CloseVersionSelector();
+            SelectedDetailVersion = null;
+            SelectedProject = null;
+        }
+        if (ProjectForAddToInstance?.Origin is { } modal && !Providers.Active(modal)) CloseAddToInstance();
+        if (PendingDelete?.Origin is { } delete && !Providers.Active(delete)) PendingDelete = null;
+        if (!wasActive)
+        {
+            foreach (var item in Results.Where(p => p.Origin is { } source && !Providers.Active(source)).ToArray())
+            {
+                Results.Remove(item);
+                item.Dispose();
+            }
+            OnPropertyChanged(nameof(IsEmpty));
+        }
+        if (SelectedSource is not (ContentSource.All or ContentSource.Plugin)) return;
+        if (SelectedSource == ContentSource.Plugin && BrowserSourceFilter.ProviderId == null)
+            ChangeSource(ContentSource.Modrinth, wasActive);
+        else if (wasActive) _ = ReloadAsync();
+    }
+
+    private void ChangeSource(ContentSource newSource, bool reload = true)
+    {
         SelectedSource = newSource;
         BrowserSourceFilter?.SetSource(newSource);
         OnPropertyChanged(nameof(IsAllSource));
         OnPropertyChanged(nameof(IsModrinthSource));
         OnPropertyChanged(nameof(IsCurseForgeSource));
         OnPropertyChanged(nameof(SourceButtonText));
-        _ = ReloadAsync();
+        if (reload) _ = ReloadAsync();
     }
 
     partial void OnSearchQueryChanged(string value)
@@ -334,7 +380,8 @@ public partial class ModpacksBrowserViewModel
     }
 
     private CatalogQuery CurrentQuery() => new(SelectedSource, SelectedProjectType, SelectedSort, SearchQuery,
-        EffectiveVersion, BrowserVersionFilter.SelectedVersions, SelectedCategory, EffectiveLoaderFacets, EffectiveCurseForgeLoader);
+        EffectiveVersion, BrowserVersionFilter.SelectedVersions, SelectedCategory, EffectiveLoaderFacets, EffectiveCurseForgeLoader,
+        BrowserSourceFilter.ProviderId);
 
     internal string BuildFirstPageCacheKey() => CurrentQuery().CacheKey;
 
@@ -366,7 +413,7 @@ public partial class ModpacksBrowserViewModel
         var gen = _searchGeneration;
         if (token.IsCancellationRequested) return;
         _pageCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var pages = new CatalogSearchSession(CurrentQuery(), GetCurseForgeApiKey, PageReader);
+        var pages = new CatalogSearchSession(CurrentQuery(), GetCurseForgeApiKey, PageReader, Providers, SearchService);
         IsBusy = true;
         try
         {
@@ -434,6 +481,7 @@ public partial class ModpacksBrowserViewModel
     {
         foreach (var hit in hits)
         {
+            if (hit.Origin != null && !Providers.Active(hit.Origin)) continue;
             var item = CatalogFirstPageCache.Materialize(hit);
             Results.Add(item);
             LoadIcon(item, gen);

@@ -334,7 +334,7 @@ public partial class LauncherSettingsViewModel
     {
         var cfg = new LauncherConfigData();
         ApplyToConfig(cfg);
-        ZenithTheme.Apply(cfg);
+        ThemeSettingsVm.ApplyTheme(cfg);
         foreach (var card in ThemeCards)
         {
             card.NotifyBrushesChanged();

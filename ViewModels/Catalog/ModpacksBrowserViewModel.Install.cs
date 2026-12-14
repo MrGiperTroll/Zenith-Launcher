@@ -72,7 +72,7 @@ public partial class ModpacksBrowserViewModel
                 {
                     project.IsInstalling = true;
                     OnPropertyChanged(nameof(ReinstallText));
-                }, result => ApplyInstallation(project, result));
+                }, result => ApplyInstallation(project, result), Providers, DownloadService);
             if (target == null)
                 await operation.InstallAsync(Snapshot(project), version, token);
             else

@@ -14,22 +14,23 @@ internal sealed record CatalogInstallation(CatalogDestination Destination, strin
 // A separate operation per command: concurrent downloads never share progress or completion callbacks.
 internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func<string>? getApiKey,
     Func<string> selectedVersion, Func<string> projectType, Action<string> status,
-    Action started, Action<CatalogInstallation> installed)
+    Action started, Action<CatalogInstallation> installed, ContentProviders? providers = null, ICatalogDownloadService? downloads = null)
 {
+    private readonly ICatalogDownloadService _downloads = downloads ?? new CatalogDownloadService();
     private Task<bool> StreamDownloadAsync(
         IReadOnlyList<string> urls,
         string destPath,
         string displayName,
         CancellationToken ct,
         int maxRounds = 2) =>
-        CatalogDownloadHelper.StreamDownloadAsync(urls, destPath, displayName, sha256Hex: null, status, ct, maxRounds);
+        _downloads.DownloadAsync(urls, destPath, displayName, null, status, ct, maxRounds);
 
     private async Task DownloadAndInstallModpackArchiveAsync(
         CatalogHit project,
         string downloadUrl,
         string fileName,
         string installedVersion,
-        CancellationToken token)
+        CancellationToken token, string? sha256 = null)
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"zenith_modpack_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -38,7 +39,7 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         bool zipDownloaded;
         try
         {
-            zipDownloaded = await StreamDownloadAsync(new[] { downloadUrl }, zipPath, fileName, token);
+            zipDownloaded = await _downloads.DownloadAsync([downloadUrl], zipPath, fileName, sha256, status, token);
         }
         catch
         {
@@ -70,6 +71,25 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
 
     internal async Task InstallAsync(CatalogHit project, ModrinthProjectVersion? selected, CancellationToken token)
     {
+        if (project.Source == ContentSource.Plugin)
+        {
+            if (providers == null) throw new OperationCanceledException();
+            started();
+            if (project.ProjectType == "modpack")
+            {
+                using var linked = providers.Link(project, token);
+                var pack = await ProviderInstall.ResolveAsync(providers, project, selected?.Id, selectedVersion(), null, linked.Token);
+                var file = pack.Files.Single();
+                await DownloadAndInstallModpackArchiveAsync(project, file.Url, file.Filename, pack.VersionNumber, linked.Token, file.Sha256);
+            }
+            else if (instances.GetSelectedInstance() is { } target)
+            {
+                var mod = await ProviderInstall.ModAsync(providers, _downloads, project, target, selected?.Id, status, token);
+                installed(new(CatalogDestination.SelectedProfile, mod.VersionNumber));
+            }
+            else status(L10n.T("mp_select_profile_first"));
+            return;
+        }
         if (selected != null)
         {
             var file = PrimaryFile(selected);
@@ -249,6 +269,14 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
     internal async Task InstallToTargetAsync(CatalogHit project, InstanceModel target, string effectiveVersion,
         string world, ModrinthProjectVersion? selected, CancellationToken token)
     {
+        if (project.Source == ContentSource.Plugin)
+        {
+            if (providers == null || project.ProjectType != "mod") throw new OperationCanceledException();
+            started();
+            var mod = await ProviderInstall.ModAsync(providers, _downloads, project, target, selected?.Id, status, token);
+            installed(new(CatalogDestination.TargetFile, mod.VersionNumber));
+            return;
+        }
         var itemType = CatalogProjectLookup.ResolveTargetContentType(
             string.IsNullOrWhiteSpace(project.ProjectType) ? projectType() : project.ProjectType);
         if (itemType == ContentType.DataPack && string.IsNullOrWhiteSpace(world))

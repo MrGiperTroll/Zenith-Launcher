@@ -226,6 +226,8 @@
                                                 VerticalAlignment="Center" HorizontalAlignment="Right"
                                                 Content="{Binding InstallButtonText}"/>
                                         <!-- Modrinth Icon -->
+                                        <TextBlock IsVisible="{Binding IsCustomSource}" Text="{Binding ProviderName}" MaxWidth="105" TextTrimming="CharacterEllipsis"
+                                                   FontFamily="{DynamicResource AppFontFamily}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
                                         <Border ToolTip.Tip="Modrinth" IsVisible="{Binding IsModrinth}"
                                                 Width="26" Height="26" CornerRadius="6"
                                                 Background="{DynamicResource ModrinthBadgeBrush}" BorderBrush="{DynamicResource ModrinthBadgeBorderBrush}" BorderThickness="1"

@@ -144,9 +144,6 @@ public partial class MainWindowViewModel
             openInstanceSettings: OpenPluginInstanceSettings,
             onInstanceMutated: NotifyPluginInstanceMutated);
 
-        PluginServices.Register<IInstanceService>(_instanceService);
-        PluginServices.Register<ILaunchService>(_launchService);
-        PluginServices.Register<IAccountService>(_accountService);
         PluginServices.Register(_modLoaderService);
         PluginServices.Register(PluginsManager);
         PluginServices.Register(PluginServices);

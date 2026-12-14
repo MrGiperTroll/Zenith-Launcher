@@ -23,6 +23,7 @@ public partial class UpdateNotificationView : UserControl
 public partial class UpdateNotificationViewModel : ObservableObject
 {
     private readonly UpdateCheckResult _update;
+    internal IUpdateService Updates { get; init; } = new GitHubUpdateService();
     private readonly CancellationTokenSource _cts = new();
     private readonly Action? _closeWindow;
 
@@ -234,7 +235,7 @@ public partial class UpdateNotificationViewModel : ObservableObject
 
         try
         {
-            var service = new GitHubUpdateService();
+            var service = Updates;
             var progress = new Progress<DownloadProgress>(ReportProgress);
             var success = await service.DownloadAndApplyAsync(_update, _cts.Token, progress);
 

@@ -23,6 +23,7 @@ public partial class ThemeSettingsViewModel : ViewModelBase
     public Action? SaveConfigRequested { get; set; }
     public Action? CloseRequested { get; set; }
     public Action<string>? ThemeApplied { get; set; }
+    internal Action<LauncherConfigData> ApplyTheme { get; init; } = ZenithTheme.Apply;
 
     public ObservableCollection<ThemePreset> AvailableThemes { get; } = new(ZenithTheme.Presets);
 
@@ -201,7 +202,7 @@ public partial class ThemeSettingsViewModel : ViewModelBase
     {
         var cfg = GetConfigSnapshot?.Invoke() ?? new LauncherConfigData();
         ApplyToConfig(cfg);
-        ZenithTheme.Apply(cfg);
+        ApplyTheme(cfg);
     }
 
     public void SetSimpleThemePreview(string hex)

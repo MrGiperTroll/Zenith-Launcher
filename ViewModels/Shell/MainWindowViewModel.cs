@@ -8,6 +8,8 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Catalog;
+using ZenithLauncher.Services.Plugins;
 using ZenithLauncher.Services.Shell;
 using ZenithLauncher.UI.Theming;
 using ZenithLauncher.ViewModels.Common;
@@ -31,6 +33,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     private readonly IInstanceService _instanceService;
     private readonly bool _ownsInstanceService;
     private readonly ILaunchService _launchService;
+    private readonly IUpdateService _updates;
+    private readonly ILauncherThemeService _theme;
     private readonly ModLoaderService _modLoaderService;
     internal ModLoaderService ModLoaderService => _modLoaderService;
     private readonly ProfileSyncCoordinator _profiles;
@@ -123,15 +127,18 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
         _configQueue = new LauncherConfigQueue(() => CaptureConfig(syncRam: true), () => !_isLoadingConfig,
             action => Dispatcher.UIThread.Post(action), () => Dispatcher.UIThread.CheckAccess(), ReportConfigFailure);
-        _accountService = accountService ?? new AccountService();
+        _updates = PluginServices.RegisterPipeline<IUpdateService>(new GitHubUpdateService());
+        _theme = PluginServices.RegisterPipeline<ILauncherThemeService>(new LauncherThemeService());
+        _accountService = PluginServices.RegisterPipeline(accountService ?? new AccountService());
         AccountsVm = CreateAccountsViewModel();
 
         _ownsInstanceService = instanceService == null;
-        _instanceService = instanceService ?? new InstanceService();
+        _instanceService = PluginServices.RegisterPipeline(instanceService ?? new InstanceService());
         _profiles = new ProfileSyncCoordinator(_instanceService, () => _isDisposed);
-        _launchService = launchService ?? new LaunchService(_instanceService);
+        var launch = launchService ?? new LaunchService(_instanceService);
+        _launchService = PluginServices.RegisterPipeline(launch);
 
-        _runtime = new ShellRuntime(_launchService, PluginsManager, OnGameStopped,
+        _runtime = new ShellRuntime(launch, PluginsManager, OnGameStopped,
             _instanceService, OnInstanceServiceChanged);
         WirePluginManagerEvents();
 
@@ -233,6 +240,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     {
         var vm = new ThemeSettingsViewModel
         {
+            ApplyTheme = _theme.Apply,
             GetConfigSnapshot = () => GetLauncherConfigSnapshot(),
             SaveConfigRequested = () =>
             {
@@ -355,6 +363,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         });
 
         ModpacksBrowser.GetCurseForgeApiKey = () => LauncherSettingsVm?.CurseForgeApiKey ?? "";
+        PluginServices.Register(ModpacksBrowser.Providers);
+        ModpacksBrowser.SearchService = PluginServices.RegisterPipeline<ICatalogSearchService>(
+            new CatalogSearchService(ModpacksBrowser.Providers, ModpacksBrowser.GetCurseForgeApiKey));
+        ModpacksBrowser.DownloadService = PluginServices.RegisterPipeline<ICatalogDownloadService>(new CatalogDownloadService());
         ModpacksBrowser.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(ModpacksBrowserViewModel.WeatherContextKey))
@@ -375,11 +387,11 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         NavigateToProfiles();
         InitializePluginHostBridge(seedBundledPlugins);
-        _ = ShellUpdates.CheckInBackgroundAsync(release => Dispatcher.UIThread.Post(() => OpenUpdate(release)));
+        _ = ShellUpdates.CheckInBackgroundAsync(_updates, release => Dispatcher.UIThread.Post(() => OpenUpdate(release)));
 
         // Final guarantee: re-apply the saved theme after all startup loading,
         // so no intermediate default state can stick.
-        try { ZenithTheme.Apply(GetLauncherConfigSnapshot()); }
+        try { _theme.Apply(GetLauncherConfigSnapshot()); }
         catch (Exception ex) { LauncherLog.Error("Failed to apply startup theme", ex); }
     }
 
@@ -502,7 +514,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         AccountsVm.Dispose();
         PluginsManager.Dispose();
         ModpacksBrowser?.Dispose();
-        if (_ownsInstanceService && _instanceService is IDisposable disposable)
+        if (_ownsInstanceService && PluginServiceRegistry.Original(_instanceService) is IDisposable disposable)
             disposable.Dispose();
         GC.SuppressFinalize(this);
     }

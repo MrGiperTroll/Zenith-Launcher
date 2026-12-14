@@ -114,6 +114,15 @@
                                 <TextBlock Text="CurseForge" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
                             </StackPanel>
                         </ToggleButton>
+                        <ItemsControl ItemsSource="{Binding Providers}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:ProviderOption">
+                                    <ToggleButton Classes="filterItemChip" IsChecked="{Binding IsSelected, Mode=OneWay}" Command="{Binding ChooseCommand}">
+                                        <TextBlock Text="{Binding Name}" FontFamily="{DynamicResource AppFontFamily}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                    </ToggleButton>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                     </StackPanel>
                 </Border>
             </Flyout>

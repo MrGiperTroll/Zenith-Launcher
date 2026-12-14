@@ -13,7 +13,8 @@ public enum ContentSource
 {
     All,
     Modrinth,
-    CurseForge
+    CurseForge,
+    Plugin
 }
 
 public enum ContentSortOption

@@ -30,7 +30,7 @@ public partial class MainWindowViewModel
         StatusText = L10n.T("update_checking");
         try
         {
-            var result = await ShellUpdates.CheckNowAsync();
+            var result = await ShellUpdates.CheckNowAsync(_updates);
             if (result == null)
             {
                 OpenMockUpdate();
@@ -66,7 +66,7 @@ public partial class MainWindowViewModel
         {
             IsUpdateOpen = false;
             IsUpdateAvailable = false;
-        });
+        }) { Updates = _updates };
         IsUpdateAvailable = true;
         IsUpdateOpen = true;
     }

@@ -64,7 +64,7 @@ public static class ContentInstalledRegistry
     // Numeric legacy IDs belong to CurseForge; numeric Modrinth IDs need an explicit prefix.
     private static string Key(string id, ContentSource source, string world)
     {
-        var key = source == ContentSource.CurseForge
+        var key = source == ContentSource.Plugin ? "plugin:" + id : source == ContentSource.CurseForge
             ? "cf-" + (id.StartsWith("cf-", StringComparison.OrdinalIgnoreCase) ? id[3..] : id)
             : id.All(char.IsDigit) || id.StartsWith("cf-", StringComparison.OrdinalIgnoreCase) ? "mr:" + id : id;
         return world.Length == 0 ? key : $"world:{Uri.EscapeDataString(world)}:{key}";

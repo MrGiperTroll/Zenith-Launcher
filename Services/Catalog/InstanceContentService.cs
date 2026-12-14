@@ -32,7 +32,7 @@ public static class InstanceContentService
     internal static async Task<List<AddVersionOption>> FetchAddVersionOptionsAsync(
         CatalogHit project,
         Func<string>? getCurseForgeApiKey,
-        CancellationToken ct)
+        CancellationToken ct, ContentProviders? providers = null)
     {
         var fetched = new List<AddVersionOption>();
         if (project.Source == ContentSource.CurseForge)
@@ -60,7 +60,9 @@ public static class InstanceContentService
         }
         else
         {
-            var versions = await ModrinthApiService.GetProjectVersionsAsync(project.ProjectId);
+            var versions = project.Source == ContentSource.Plugin
+                ? await (providers ?? throw new OperationCanceledException()).VersionsAsync(project, ct)
+                : await ModrinthApiService.GetProjectVersionsAsync(project.ProjectId);
             ct.ThrowIfCancellationRequested();
             foreach (var v in versions.Take(30))
             {
@@ -239,7 +241,7 @@ public static class InstanceContentService
         Func<string>? getCurseForgeApiKey,
         Action<string> setStatus,
         Func<string, string> resolveDestPath,
-        CancellationToken ct = default)
+        CancellationToken ct = default, ICatalogDownloadService? downloads = null)
     {
         string fileUrl;
         string fileName;
@@ -292,12 +294,13 @@ public static class InstanceContentService
 
         try
         {
-            await ResilientDownloadService.DownloadFileAsync(
-                new[] { fileUrl },
-                destPath,
-                ct: ct,
-                progress: CatalogDownloadHelper.CreateDownloadProgress(fileName, setStatus),
-                maxRounds: 2);
+            if (downloads != null)
+            {
+                if (!await downloads.DownloadAsync([fileUrl], destPath, fileName, null, setStatus, ct))
+                    throw new IOException(string.Format(L10n.T("cb_download_failed"), fileName));
+            }
+            else await ResilientDownloadService.DownloadFileAsync([fileUrl], destPath, ct: ct,
+                progress: CatalogDownloadHelper.CreateDownloadProgress(fileName, setStatus), maxRounds: 2);
         }
         catch (OperationCanceledException)
         {
@@ -420,6 +423,8 @@ public static class InstanceContentService
         Func<string, IReadOnlyCollection<string>>? getTrackedFilesForFolder,
         IReadOnlyCollection<string>? modalVersionFileNames = null)
     {
+        if (project.Source == ContentSource.Plugin)
+            return ContentInstalledRegistry.IsMarkedInstalled(instance.Path, ContentType.Mod, "", project.ProjectId, project.Source);
         if (project.ProjectType == "datapack")
         {
             var saves = Path.Combine(instance.Path, "saves");

@@ -14,6 +14,9 @@ namespace ZenithLauncher.ViewModels;
 public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
 {
     private readonly CatalogProfileSession _profiles;
+    internal ContentProviders Providers { get; } = new();
+    internal ICatalogSearchService? SearchService { get; set; }
+    internal ICatalogDownloadService DownloadService { get; set; } = new CatalogDownloadService();
     private CatalogSearchSession? _pages;
     private readonly IInstanceService _instanceService;
     private readonly ModLoaderService _modLoaderService;
@@ -66,8 +69,9 @@ public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
         _onInstalled = onInstalled;
         BrowserSourceFilter = new SourceFilterViewModel(SelectedSource, s =>
         {
-            SelectSource(s switch { Models.ContentSource.All => "all", Models.ContentSource.CurseForge => "curseforge", _ => "modrinth" });
+            ChangeSource(s);
         });
+        Providers.Changed += ProvidersChanged;
         AvailableCategories = new ObservableCollection<string>(new[] { "", "adventure", "cursed", "magic", "technology", "exploration", "optimization" });
         RefreshAvailableLoaders();
         GameVersionFilter.FilterChanged += () =>
@@ -97,7 +101,7 @@ public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public void OpenAuthorProfile(string? author)
     {
-        if (string.IsNullOrWhiteSpace(author)) return;
+        if (string.IsNullOrWhiteSpace(author) || SelectedProject?.IsCustomSource == true) return;
         var vm = new AuthorProfileViewModel();
         vm.OnCloseRequested = () =>
         {
@@ -139,6 +143,7 @@ public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        Providers.Changed -= ProvidersChanged;
         L10n.LanguageChanged -= RefreshLanguage;
         GameVersionFilter.Dispose();
         BrowserVersionFilter.Dispose();

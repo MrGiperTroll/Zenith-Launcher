@@ -1003,6 +1003,52 @@ surfaces.RegisterInterceptor("settings/java", ctx =>
 - `editor/` с `overview`, `logs`, `mods`, `resourcepacks`, `shaders`, `datapacks`, `worlds`, `servers`, `screenshots`, `settings`.
 - `modal/` с `info`, `update`, `plugin` (включая v2), `plugin-details`, `import`, `group`, `add-to-instance`, `java`, `create`, `delete-account`, `delete-profile`, `delete-pack`, `hardware`, `discard-theme`, `ely-error`. При замене карточки сохраняйте возможность закрытия через команды её модели.
 
+### 4.6. Перехват сервисов v3 (.NET Full Trust)
+
+У старого `host.GetRequiredService<PluginServiceRegistry>()` регистрации `Register` и `RegisterFactory` действуют до выгрузки владельца. При совпадении типов видна последняя активная регистрация. `Unregister<T>` и `Clear` снимают только записи вызывающего плагина. Чтобы перехватить вызовы уже созданных моделей, используйте `IPluginServiceMiddleware`.
+
+`host.GetRequiredService<IPluginServiceMiddleware>().Intercept<T>(PluginServiceInterceptor interceptor, int priority = 0)` возвращает `IDisposable`. Сначала вызывается слой с большим `priority`, при равенстве — зарегистрированный раньше. Каждый вызов читает актуальную цепочку, даже через ссылку на сервис, полученную до загрузки плагина. После `Dispose()` или отката уже снятые слои пропускаются. Внутренние транзакции профилей и подписки на события идут напрямую в исходный сервис.
+
+`PluginServiceInterceptor` принимает `PluginServiceCall call` и `Func<object?> next`, возвращает `object?`. `call.ServiceType` — `Type` интерфейса, `call.Method` — `MethodInfo`, `call.Arguments` — изменяемый массив `object?[]`. Вызовите `next()` один раз для продолжения или верните своё значение того же типа. Для `void` верните `null`, для `Task<T>` верните задачу того же типа. Исключение передаётся вызывающему коду без повторного выполнения операции. Не вызывайте из перехватчика тот же метод через `host.GetService`.
+
+Доступны `IPluginThemeService` и `IPluginCatalogService` из SDK. Для интерфейсов ядра добавьте ссылку на `Zenith Launcher.dll` с `<Private>false</Private>` и используйте `net10.0-windows`. В `ZenithLauncher.Services` доступны `ILaunchService`, `IInstanceService`, `IAccountService`, `IUpdateService`, `ILauncherThemeService.Apply(LauncherConfigData)`. В `ZenithLauncher.Services.Catalog` доступны `ICatalogSearchService.SearchAsync(CatalogQuery,int offset,int limit,CancellationToken)` и `ICatalogDownloadService.DownloadAsync(IReadOnlyList<string> urls,string destination,string fileName,string? sha256,Action<string> status,CancellationToken,int maxRounds=2)`.
+
+```csharp
+var services = host.GetRequiredService<IPluginServiceMiddleware>();
+services.Intercept<IPluginCatalogService>((call, next) => {
+    if (call.Method.Name == nameof(IPluginCatalogService.FindCompatibleVersionAsync))
+        host.LogInfo("my-plugin", "Поиск версии");
+    return next();
+}, priority: 10);
+```
+
+### 4.7. Собственные источники модов и модпаков v3 (.NET Full Trust)
+
+В `Initialize` вызовите `host.GetRequiredService<IPluginContentRegistry>().RegisterProvider(provider)`. Контракты ниже входят в `ZenithLauncher.PluginApi`. Регистрация возвращает `IDisposable`, плагин также может реализовать интерфейс сам и передать `this`.
+
+```csharp
+public interface IPluginContentProvider
+{
+    string Id { get; }
+    string DisplayName { get; }
+    Task<PluginContentPage> SearchAsync(PluginContentQuery query, CancellationToken ct);
+    Task<IReadOnlyList<PluginContentVersion>> GetVersionsAsync(string projectId, CancellationToken ct);
+}
+public sealed record PluginContentQuery(string Text, string ProjectType, string Sort, string GameVersion,
+    IReadOnlyList<string> Versions, IReadOnlyList<string> Loaders, string Category, int Offset, int Limit);
+public sealed record PluginContentPage(IReadOnlyList<PluginContentProject> Projects, int Total);
+public sealed record PluginContentProject(string Id, string Title, string Author, string Description,
+    IReadOnlyList<string> GameVersions, IReadOnlyList<string> Loaders, long Downloads = 0,
+    DateTime Updated = default, string IconUrl = "", string ProjectUrl = "");
+public sealed record PluginContentVersion(string Id, string Version, string FileName, string DownloadUrl,
+    IReadOnlyList<string> GameVersions, IReadOnlyList<string> Loaders, string? Sha256 = null,
+    DateTime Published = default, string Changelog = "");
+```
+
+`Id` источника — стабильное уникальное имя из 1–64 латинских букв, цифр, `-_.`, без учёта регистра. Зарезервированы `modrinth`, `curseforge`, `all`, `both`, `auto`. Источник доступен отдельно в фильтре и в общей выдаче для `mod` и `modpack`. Возвращайте стабильный ID проекта внутри источника и `Total` до разбиения на страницы. `Offset` увеличивается на число возвращённых проектов. Пустая страница завершает выдачу. Учитывайте фильтры и отмену `ct` при поиске и чтении версий.
+
+`GetVersionsAsync` вызывается для карточки, диалога выбора профиля и перед установкой. Указывайте совместимые версии игры и загрузчики. Хост выбирает закреплённый ID или последнюю совместимую версию по `Published`. Передавайте HTTP(S) URL и простое имя файла `.jar`, `.mrpack` либо `.zip` с поддерживаемым манифестом Modrinth или CurseForge. Необязательный `Sha256` содержит 64 шестнадцатеричных символа. Лаунчер загружает файл, проверяет хеш при наличии и устанавливает его штатным способом. Отключение источника отменяет запросы и убирает его из фильтра. Установленные файлы остаются у пользователя.
+
 ## 5. Частые ошибки и подводные камни (проверяйте перед сдачей)
 
 1. **Потеря фокуса в `input` при `handle.update()`**: при перерисовке формы с полем ввода всегда задавайте `id: "my-input"` на объекте `{ type: "input", id: "..." }` и не плодите вызовы `handle.update()` на каждый символ без надобности — лаунчер сохранит фокус и позицию каретки только по совпадающему `id` (или стабильной позиции).

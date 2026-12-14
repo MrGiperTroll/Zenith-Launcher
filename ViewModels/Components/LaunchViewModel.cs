@@ -394,7 +394,7 @@ public partial class LaunchViewModel : ViewModelBase
 
         if (string.Equals(SelectedLaunchBehavior, "Hide", StringComparison.OrdinalIgnoreCase))
         {
-            if (process != null && _launchService is LaunchService service && service.GetExitTask(process) is { IsCompleted: false } exit)
+            if (process != null && Services.Plugins.PluginServiceRegistry.Original(_launchService) is LaunchService service && service.GetExitTask(process) is { IsCompleted: false } exit)
                 _ = HideUntilExitAsync(desktop, exit);
         }
         else if (string.Equals(SelectedLaunchBehavior, "Close", StringComparison.OrdinalIgnoreCase))

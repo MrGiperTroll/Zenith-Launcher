@@ -67,7 +67,7 @@ public static class CatalogFirstPageCache
 
     internal static CatalogHit Snapshot(ModrinthProjectItemViewModel item) => new()
     {
-        ProjectId = item.ProjectId, Source = item.Source, Title = item.Title, Slug = item.Slug,
+        ProjectId = item.ProjectId, Source = item.Source, Origin = item.Origin, Title = item.Title, Slug = item.Slug,
         ProjectType = item.ProjectType, IconUrl = item.IconUrl, GameVersions = item.GameVersions,
         Loaders = item.Loaders, Categories = item.Categories, Author = item.Author,
         Description = item.Description, Downloads = item.Downloads, Updated = item.Updated, Follows = item.Follows
@@ -76,6 +76,7 @@ public static class CatalogFirstPageCache
     internal static ModrinthProjectItemViewModel Materialize(CatalogHit c) => new()
     {
         Source = c.Source,
+        Origin = c.Origin,
         ProjectId = c.ProjectId,
         Slug = c.Slug,
         Title = c.Title,

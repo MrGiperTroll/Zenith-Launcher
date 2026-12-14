@@ -52,7 +52,7 @@ public partial class ModpacksBrowserViewModel
     public bool HasAddToInstanceStatus => !string.IsNullOrWhiteSpace(AddToInstanceStatusText);
     public bool HasNoMatchingInstances => TargetInstances.Count == 0;
 
-    public string ProjectSourceLabel => ProjectForAddToInstance?.IsCurseForge == true
+    public string ProjectSourceLabel => ProjectForAddToInstance?.Origin is { } origin ? origin.DisplayName : ProjectForAddToInstance?.IsCurseForge == true
         ? L10n.T("imp_src_curseforge")
         : L10n.T("imp_src_modrinth");
 
@@ -226,7 +226,7 @@ public partial class ModpacksBrowserViewModel
         IsLoadingAddVersions = true;
         try
         {
-            var fetched = await InstanceContentService.FetchAddVersionOptionsAsync(project, GetCurseForgeApiKey, ct);
+            var fetched = await InstanceContentService.FetchAddVersionOptionsAsync(Snapshot(project), GetCurseForgeApiKey, ct, Providers);
             if (ct.IsCancellationRequested || ProjectForAddToInstance != project) return;
 
             await Dispatcher.UIThread.InvokeAsync(() =>
@@ -438,7 +438,7 @@ public partial class ModpacksBrowserViewModel
         InstanceModel instance, string? world = null)
     {
         await _profiles.InstallAsync(Snapshot(project), instance, SelectedProjectType, world,
-            SelectedAddVersion, GetCurseForgeApiKey, msg => StatusText = msg);
+            SelectedAddVersion, GetCurseForgeApiKey, msg => StatusText = msg, providers: Providers, downloads: DownloadService);
         project.IsInstalled = true;
         _onInstanceContentChanged?.Invoke();
     }

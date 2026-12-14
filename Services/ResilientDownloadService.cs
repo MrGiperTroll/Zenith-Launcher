@@ -100,11 +100,18 @@ public static class ResilientDownloadService
 
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         var validatorPath = partPath + ".validator";
+        // A strong ETag identifies a representation only within the same resource.
+        var sourceKey = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(url)));
         if (existing > 0)
         {
-            request.Headers.Range = new RangeHeaderValue(existing, null);
-            if (File.Exists(validatorPath) && RangeConditionHeaderValue.TryParse(File.ReadAllText(validatorPath), out var previous))
-                request.Headers.IfRange = previous;
+            var saved = File.Exists(validatorPath) ? File.ReadAllLines(validatorPath) : [];
+            if (saved.Length == 2 && saved[0] == sourceKey &&
+                EntityTagHeaderValue.TryParse(saved[1], out var previous) && !previous.IsWeak)
+            {
+                request.Headers.Range = new RangeHeaderValue(existing, null);
+                request.Headers.IfRange = new RangeConditionHeaderValue(previous);
+            }
+            else existing = 0;
         }
 
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
@@ -119,7 +126,8 @@ public static class ResilientDownloadService
         var range = response.Content.Headers.ContentRange;
         var tag = response.Headers.ETag;
         var previousTag = request.Headers.IfRange?.EntityTag;
-        if (resume && (range?.From != existing || range.Unit != "bytes" || range.To == null || range.Length == null ||
+        if (resume && (existing == 0 || range?.From != existing || range.Unit != "bytes" || range.To == null || range.Length == null ||
+            range.To != range.Length - 1 ||
             (previousTag != null && tag != null && !previousTag.Equals(tag))))
             throw new HttpRequestException("Unexpected range or entity tag");
         if (!resume && response.StatusCode != HttpStatusCode.OK)
@@ -138,8 +146,7 @@ public static class ResilientDownloadService
 
         if (!resume)
         {
-            var validator = tag is { IsWeak: false } ? tag.ToString() : response.Content.Headers.LastModified?.ToString("R");
-            if (validator != null) AtomicFileWriter.WriteAllText(validatorPath, validator);
+            if (tag is { IsWeak: false }) AtomicFileWriter.WriteAllText(validatorPath, $"{sourceKey}\n{tag}");
             else File.Delete(validatorPath);
         }
         var buffer = new byte[81920];

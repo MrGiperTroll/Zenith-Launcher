@@ -3,7 +3,10 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Services;
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -45,7 +48,7 @@ public partial class UpdateNotificationViewModel : ObservableObject
         var current = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version?.ToString(3) ?? "0.0.0";
         CurrentVersionText = "v" + current.TrimStart('v', 'V');
         NewVersionText = "v" + update.Version.Trim().TrimStart('v', 'V');
-        ReleaseNotesShort = ShortenNotes(SelectLocalizedNotes(update.ReleaseNotes, L10n.CurrentLanguage));
+        ReleaseNotesShort = ShortenNotes(SanitizeReleaseNotes(SelectLocalizedNotes(update.ReleaseNotes, L10n.CurrentLanguage)));
     }
 
     /// <summary>
@@ -103,6 +106,57 @@ public partial class UpdateNotificationViewModel : ObservableObject
         if (source != "plain" && !string.IsNullOrWhiteSpace(plain))
             hit = (hit + "\n\n" + plain).Trim();
         return hit;
+    }
+
+    private static readonly Regex HtmlCommentRegex = new(@"<!--.*?-->", RegexOptions.Singleline | RegexOptions.Compiled);
+    private static readonly Regex LinkedImageRegex = new(@"<a\b[^>]*>\s*<img\b[^>]*?/?>\s*</a>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
+    private static readonly Regex ImgTagRegex = new(@"<img\b[^>]*?/?>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
+    private static readonly Regex LineBreakRegex = new(@"<br\s*/?>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex ListItemOpenRegex = new(@"<li\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex BlockTagRegex = new(@"</?(?:p|div|section|article|header|footer|ul|ol|li|h[1-6]|tr|blockquote)\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex AnyHtmlTagRegex = new(@"</?[a-zA-Z][^>]*>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
+
+    /// <summary>
+    /// Strips raw HTML markup (such as linked download badges, &lt;img&gt;, &lt;p&gt;, &lt;br&gt;),
+    /// decodes HTML entities, and collapses redundant blank lines while preserving readable text and lists.
+    /// </summary>
+    public static string SanitizeReleaseNotes(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+
+        var text = raw.Replace("\r\n", "\n").Replace('\r', '\n');
+        text = HtmlCommentRegex.Replace(text, "");
+        text = LinkedImageRegex.Replace(text, "");
+        text = ImgTagRegex.Replace(text, "");
+        text = LineBreakRegex.Replace(text, "\n");
+        text = ListItemOpenRegex.Replace(text, "\n- ");
+        text = BlockTagRegex.Replace(text, "\n");
+        text = AnyHtmlTagRegex.Replace(text, "");
+        text = WebUtility.HtmlDecode(text).Replace('\u00A0', ' ');
+
+        var result = new List<string>();
+        bool previousBlank = true;
+        foreach (var rawLine in text.Split('\n'))
+        {
+            var trimmed = rawLine.Trim();
+            if (trimmed.Length == 0)
+            {
+                if (!previousBlank)
+                {
+                    result.Add("");
+                    previousBlank = true;
+                }
+                continue;
+            }
+
+            result.Add(trimmed);
+            previousBlank = false;
+        }
+
+        while (result.Count > 0 && result[^1].Length == 0)
+            result.RemoveAt(result.Count - 1);
+
+        return string.Join(Environment.NewLine, result);
     }
 
     private static string ShortenNotes(string notes)

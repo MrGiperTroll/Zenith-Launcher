@@ -5,6 +5,21 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.2] - 2026-12-15
+
+### Changed
+
+- Updated profile editor sidebar icons for a cleaner, more consistent look.
+- Added clickable column sorting in the project Versions table.
+- Added a hint in Profile Settings reminding you that memory flags (`-Xmx` / `-Xms`) are managed by the RAM slider above.
+
+### Fixed
+
+- Catalog tabs no longer get stuck loading when one source fails or times out — results from the other source still appear and loading always clears cleanly.
+- Author names now display reliably on catalog cards, and the `Installed` badge stays in sync across catalog cards and project pages.
+- Screenshot previews in the profile editor load cleanly again, and the Worlds tab icon aligns properly.
+- Switching tabs in Launcher Settings is now smooth without layout jumps.
+
 ## [1.3.1] - 2026-12-15
 
 ### Fixed

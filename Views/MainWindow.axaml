@@ -148,10 +148,9 @@
                         <components:SidebarNavigationControl x:Name="SidebarView"/>
                     </Panel>
 
-                    <!-- Workspace Column (RowDefinitions="*,Auto") -->
-                    <Grid Grid.Column="1" RowDefinitions="*,Auto">
-                        <!-- Center Workspace Content (Row 0) -->
-                        <Grid Grid.Row="0" Margin="0">
+                    <!-- Reserve the bar's space once per page change. Its animation overlays the workspace. -->
+                    <Grid Grid.Column="1" RowDefinitions="*,Auto" ClipToBounds="True" UseLayoutRounding="True">
+                        <Grid Grid.Row="0" UseLayoutRounding="True">
                     <!-- Profiles View (kept mounted for instant return) -->
                     <Panel x:Name="ProfilesPane" Classes="viewPane" IsVisible="{Binding IsProfilesView}">
                         <pages:ProfilesView x:Name="ProfilesViewControl"/>
@@ -178,8 +177,8 @@
                     </Panel>
                 </Grid>
 
-                <!-- Full-Width Bottom Launch Bar -->
-                <Panel x:Name="BottomBarHost" Grid.Row="1">
+                <Control Grid.Row="1" Height="{Binding #BottomBarHost.Height}" IsVisible="{Binding IsLaunchBarVisible}" IsHitTestVisible="False"/>
+                <Panel x:Name="BottomBarHost" Grid.RowSpan="2" Height="76" VerticalAlignment="Bottom">
                     <components:BottomLaunchBarControl x:Name="BottomLaunchBarView"/>
                 </Panel>
             </Grid>

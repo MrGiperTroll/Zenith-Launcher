@@ -31,6 +31,7 @@ public partial class MainWindow : Window
     private LauncherNavPage? _lastAnimatedPage;
     private object? _lastPageVmInstance;
     private bool _isPageMotionReady;
+    private bool _launchBarVisible;
 
 
     public MainWindow()
@@ -96,6 +97,8 @@ public partial class MainWindow : Window
             if (vm.LauncherSettingsVm != null)
                 vm.LauncherSettingsVm.ClearSnowAccumulationRequested = () => ParticleOverlay?.ClearSnowAccumulation();
             MountStaticScreens(vm);
+            _launchBarVisible = vm.IsLaunchBarVisible;
+            ZenithMotion.SyncVisibilityImmediate(BottomBarHost, _launchBarVisible);
             vm.VisualPatchService.ApplyVisualPatchesOnly(LauncherScreenId.MainWindow, this);
             SyncSecondaryPanes(vm);
             _isPageMotionReady = true;
@@ -163,6 +166,12 @@ public partial class MainWindow : Window
     private void OnMainVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (sender is not MainWindowViewModel vm) return;
+        if (e.PropertyName == nameof(MainWindowViewModel.IsLaunchBarVisible) && _launchBarVisible != vm.IsLaunchBarVisible)
+        {
+            _launchBarVisible = vm.IsLaunchBarVisible;
+            ZenithMotion.AnimateSlidePanel(BottomBarHost, _launchBarVisible, slideX: 0,
+                slideY: BottomBarHost.Height, enterMs: 240, exitMs: 180);
+        }
         if (e.PropertyName is nameof(MainWindowViewModel.CurrentPage)
             or nameof(MainWindowViewModel.CurrentEditInstanceVm)
             or nameof(MainWindowViewModel.CurrentServerManagerVm)

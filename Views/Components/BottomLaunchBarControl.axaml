@@ -12,9 +12,7 @@
              FontFamily="{DynamicResource AppFontFamily}"
              UseLayoutRounding="True"
              mc:Ignorable="d">
-                <Border Grid.Row="1" Height="76"
-                        zenith:ZenithMotion.ExpandOpen="{Binding IsLaunchBarVisible}"
-                        zenith:ZenithMotion.Category="Sidebars"
+                <Border Height="76"
                         Background="{DynamicResource SidebarBgBrush}"
                         controls:SnowCollider.PageKey="LaunchBar" controls:SnowCollider.IsPageScope="True">
                     <Grid ColumnDefinitions="*,280" VerticalAlignment="Center">

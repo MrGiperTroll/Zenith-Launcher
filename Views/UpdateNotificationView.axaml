@@ -59,16 +59,15 @@
     </UserControl.Styles>
 
     <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="12" Width="400">
-        <!-- Header: logo, title, version flow, close -->
-        <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" VerticalAlignment="Center">
-            <Path Grid.Column="0" Data="{StaticResource ZenithLogoGeometry}" Fill="{DynamicResource AccentBrush}" Stretch="Uniform" Width="30" Height="30" Margin="0,1,0,0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+        <!-- Header: title, version flow, close -->
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="12" VerticalAlignment="Center">
+            <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
                 <TextBlock Text="{Binding TitleText}" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                 <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center">
                     <Run Text="{Binding CurrentVersionText}"/><Run Text="  →  "/><Run Text="{Binding NewVersionText}"/>
                 </TextBlock>
             </StackPanel>
-            <Button Grid.Column="2" Classes="iconBtn" Content="✕" Command="{Binding DismissCommand}" VerticalAlignment="Top"/>
+            <Button Grid.Column="1" Classes="iconBtn" Content="✕" Command="{Binding DismissCommand}" VerticalAlignment="Top"/>
         </Grid>
 
         <!-- Release notes -->

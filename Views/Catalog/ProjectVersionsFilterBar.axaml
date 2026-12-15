@@ -118,10 +118,17 @@
             <Button.Flyout>
                 <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard">
                     <Flyout.FlyoutPresenterTheme>
-                        <ControlTheme TargetType="FlyoutPresenter" BasedOn="{StaticResource {x:Type FlyoutPresenter}}">
+                        <ControlTheme TargetType="FlyoutPresenter">
                             <Setter Property="Padding" Value="0"/>
-                            <Setter Property="Background" Value="Transparent"/>
+                            <Setter Property="Background" Value="{x:Null}"/>
+                            <Setter Property="BorderBrush" Value="{x:Null}"/>
                             <Setter Property="BorderThickness" Value="0"/>
+                            <Setter Property="Template">
+                                <ControlTemplate>
+                                    <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                                                      ContentTemplate="{TemplateBinding ContentTemplate}"/>
+                                </ControlTemplate>
+                            </Setter>
                         </ControlTheme>
                     </Flyout.FlyoutPresenterTheme>
                     <Border MinWidth="165" MaxHeight="260" Background="{DynamicResource CardBrush}"

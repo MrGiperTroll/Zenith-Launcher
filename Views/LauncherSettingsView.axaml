@@ -289,11 +289,41 @@
             <!-- Main Content Area -->
             <ScrollViewer x:Name="SettingsContentScroll" Grid.Column="1" Padding="32,24,36,28" VerticalScrollBarVisibility="Visible" UseLayoutRounding="True" Focusable="False">
                 <Panel ClipToBounds="True">
-                    <Border x:Name="TabGamePanel" ui:PluginSurface.Target="settings/game" IsVisible="{Binding IsSettingsTabGame}"><settings:SettingsGameTab/></Border>
-                    <Border x:Name="TabJavaPanel" ui:PluginSurface.Target="settings/java" IsVisible="{Binding IsSettingsTabJava}"><settings:SettingsJavaTab/></Border>
-                    <Border x:Name="TabGeneralPanel" ui:PluginSurface.Target="settings/general" IsVisible="{Binding IsSettingsTabGeneral}"><settings:SettingsSystemTab/></Border>
-                    <Border x:Name="TabAppearancePanel" ui:PluginSurface.Target="settings/appearance" IsVisible="{Binding IsSettingsTabAppearance}"><settings:SettingsAppearanceTab/></Border>
-                    <Border x:Name="TabPluginsPanel" ui:PluginSurface.Target="settings/plugins" IsVisible="{Binding IsSettingsTabPlugins}"><settings:SettingsPluginsTab/></Border>
+                    <Border x:Name="TabGamePanel" ui:PluginSurface.Target="settings/game" IsVisible="{Binding IsSettingsTabGame}">
+                        <controls:DeferredView Requested="{Binding IsSettingsTabGame}">
+                            <controls:DeferredView.ViewTemplate>
+                                <DataTemplate x:DataType="pages:LauncherSettingsViewModel"><settings:SettingsGameTab/></DataTemplate>
+                            </controls:DeferredView.ViewTemplate>
+                        </controls:DeferredView>
+                    </Border>
+                    <Border x:Name="TabJavaPanel" ui:PluginSurface.Target="settings/java" IsVisible="{Binding IsSettingsTabJava}">
+                        <controls:DeferredView Requested="{Binding IsSettingsTabJava}">
+                            <controls:DeferredView.ViewTemplate>
+                                <DataTemplate x:DataType="pages:LauncherSettingsViewModel"><settings:SettingsJavaTab/></DataTemplate>
+                            </controls:DeferredView.ViewTemplate>
+                        </controls:DeferredView>
+                    </Border>
+                    <Border x:Name="TabGeneralPanel" ui:PluginSurface.Target="settings/general" IsVisible="{Binding IsSettingsTabGeneral}">
+                        <controls:DeferredView Requested="{Binding IsSettingsTabGeneral}">
+                            <controls:DeferredView.ViewTemplate>
+                                <DataTemplate x:DataType="pages:LauncherSettingsViewModel"><settings:SettingsSystemTab/></DataTemplate>
+                            </controls:DeferredView.ViewTemplate>
+                        </controls:DeferredView>
+                    </Border>
+                    <Border x:Name="TabAppearancePanel" ui:PluginSurface.Target="settings/appearance" IsVisible="{Binding IsSettingsTabAppearance}">
+                        <controls:DeferredView Requested="{Binding IsSettingsTabAppearance}">
+                            <controls:DeferredView.ViewTemplate>
+                                <DataTemplate x:DataType="pages:LauncherSettingsViewModel"><settings:SettingsAppearanceTab/></DataTemplate>
+                            </controls:DeferredView.ViewTemplate>
+                        </controls:DeferredView>
+                    </Border>
+                    <Border x:Name="TabPluginsPanel" ui:PluginSurface.Target="settings/plugins" IsVisible="{Binding IsSettingsTabPlugins}">
+                        <controls:DeferredView Requested="{Binding IsSettingsTabPlugins}">
+                            <controls:DeferredView.ViewTemplate>
+                                <DataTemplate x:DataType="pages:LauncherSettingsViewModel"><settings:SettingsPluginsTab/></DataTemplate>
+                            </controls:DeferredView.ViewTemplate>
+                        </controls:DeferredView>
+                    </Border>
                 </Panel>
             </ScrollViewer>
         </Grid>

@@ -421,7 +421,9 @@ internal sealed class PluginScopedHost : IPluginHost
         }
 
         var ownDataDir = NormalizePath(_inner.GetPluginDataDir(_pluginId));
-        if (IsPathWithin(fullPath, ownDataDir) && (resolvedTarget == null || IsPathWithin(resolvedTarget, ownDataDir)))
+        var resolvedOwnDataDir = ResolveLinkTargetIfPresent(ownDataDir) ?? ownDataDir;
+        if (IsPathWithin(fullPath, ownDataDir) &&
+            (resolvedTarget == null || IsPathWithin(resolvedTarget, ownDataDir) || IsPathWithin(resolvedTarget, resolvedOwnDataDir)))
             return;
 
         if (IsWithinAnyInstanceDirectory(fullPath) && (resolvedTarget == null || IsWithinAnyInstanceDirectory(resolvedTarget)))
@@ -451,7 +453,7 @@ internal sealed class PluginScopedHost : IPluginHost
     private bool IsWithinAnyInstanceDirectory(string fullPath)
     {
         var defaultInstancesDir = NormalizePath(Path.Combine(ZenithPaths.AppDataDir, "instances"));
-        if (IsPathWithin(fullPath, defaultInstancesDir))
+        if (IsPathWithinOrResolvedRoot(fullPath, defaultInstancesDir))
             return true;
 
         foreach (var inst in _inner.GetInstances())
@@ -460,11 +462,20 @@ internal sealed class PluginScopedHost : IPluginHost
                 continue;
 
             var instRoot = NormalizePath(inst.Path);
-            if (IsPathWithin(fullPath, instRoot))
+            if (IsPathWithinOrResolvedRoot(fullPath, instRoot))
                 return true;
         }
 
         return false;
+    }
+
+    private static bool IsPathWithinOrResolvedRoot(string candidate, string root)
+    {
+        if (IsPathWithin(candidate, root))
+            return true;
+
+        var resolvedRoot = ResolveLinkTargetIfPresent(root);
+        return resolvedRoot != null && IsPathWithin(candidate, resolvedRoot);
     }
 
     private static bool IsProtectedSecretTarget(string fullPath, bool isDirectoryContainerOp)
@@ -472,51 +483,121 @@ internal sealed class PluginScopedHost : IPluginHost
         var accountsPath = NormalizePath(ZenithPaths.AccountsFilePath);
         var statePath = NormalizePath(ZenithPaths.PluginsStateFilePath);
 
-        if (string.Equals(fullPath, accountsPath, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(fullPath, statePath, StringComparison.OrdinalIgnoreCase))
+        if (MatchesProtectedPath(fullPath, accountsPath, isDirectoryContainerOp) ||
+            MatchesProtectedPath(fullPath, statePath, isDirectoryContainerOp))
         {
             return true;
         }
 
-        // Prevent copying/zipping a parent folder (e.g. AppDataDir) that directly contains protected files
-        if (isDirectoryContainerOp)
-        {
-            if (IsPathWithin(accountsPath, fullPath) || IsPathWithin(statePath, fullPath))
-                return true;
-        }
+        var resolvedAccounts = ResolveLinkTargetIfPresent(accountsPath);
+        if (resolvedAccounts != null && MatchesProtectedPath(fullPath, resolvedAccounts, isDirectoryContainerOp))
+            return true;
+
+        var resolvedState = ResolveLinkTargetIfPresent(statePath);
+        if (resolvedState != null && MatchesProtectedPath(fullPath, resolvedState, isDirectoryContainerOp))
+            return true;
 
         return false;
     }
 
+    private static bool MatchesProtectedPath(string candidate, string protectedPath, bool isDirectoryContainerOp)
+    {
+        if (string.Equals(candidate, protectedPath, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        // Prevent copying/zipping a parent folder (e.g. AppDataDir) that directly contains protected files
+        return isDirectoryContainerOp && IsPathWithin(protectedPath, candidate);
+    }
+
     internal static string? ResolveLinkTargetIfPresent(string fullPath)
     {
+        const int MaxHops = 8;
         try
         {
-            if (File.Exists(fullPath))
+            var currentPath = NormalizePath(fullPath);
+            var resolvedAny = false;
+
+            for (int hop = 0; hop < MaxHops; hop++)
             {
-                var info = new FileInfo(fullPath);
-                if (!string.IsNullOrEmpty(info.LinkTarget))
-                {
-                    var target = info.ResolveLinkTarget(returnFinalTarget: true);
-                    if (target != null)
-                        return NormalizePath(target.FullName);
-                }
+                var nextPath = ResolveDeepestLinkSegment(currentPath);
+                if (nextPath == null)
+                    break;
+
+                resolvedAny = true;
+                if (string.Equals(nextPath, currentPath, StringComparison.OrdinalIgnoreCase))
+                    break;
+
+                currentPath = nextPath;
             }
-            else if (Directory.Exists(fullPath))
-            {
-                var dir = new DirectoryInfo(fullPath);
-                if (!string.IsNullOrEmpty(dir.LinkTarget))
-                {
-                    var target = dir.ResolveLinkTarget(returnFinalTarget: true);
-                    if (target != null)
-                        return NormalizePath(target.FullName);
-                }
-            }
+
+            return resolvedAny ? currentPath : null;
         }
         catch
         {
             // Fall back cleanly if link metadata cannot be inspected
+            return null;
         }
+    }
+
+    private static string? ResolveDeepestLinkSegment(string normalizedPath)
+    {
+        var suffixSegments = new List<string>();
+        var probe = normalizedPath;
+
+        while (!string.IsNullOrEmpty(probe))
+        {
+            string? resolvedBase = TryResolveSingleLinkTarget(probe);
+            if (resolvedBase != null)
+            {
+                if (suffixSegments.Count == 0)
+                    return resolvedBase;
+
+                suffixSegments.Reverse();
+                var combined = resolvedBase;
+                foreach (var seg in suffixSegments)
+                    combined = Path.Combine(combined, seg);
+                return NormalizePath(combined);
+            }
+
+            var parent = Path.GetDirectoryName(probe);
+            if (string.IsNullOrEmpty(parent) || string.Equals(parent, probe, StringComparison.OrdinalIgnoreCase))
+                break;
+
+            var leaf = Path.GetFileName(probe);
+            if (!string.IsNullOrEmpty(leaf))
+                suffixSegments.Add(leaf);
+
+            probe = parent.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (probe.EndsWith(':'))
+                probe += Path.DirectorySeparatorChar;
+        }
+
+        return null;
+    }
+
+    private static string? TryResolveSingleLinkTarget(string path)
+    {
+        if (File.Exists(path))
+        {
+            var info = new FileInfo(path);
+            if (!string.IsNullOrEmpty(info.LinkTarget))
+            {
+                var target = info.ResolveLinkTarget(returnFinalTarget: true);
+                if (target != null)
+                    return NormalizePath(target.FullName);
+            }
+        }
+        else if (Directory.Exists(path))
+        {
+            var dir = new DirectoryInfo(path);
+            if (!string.IsNullOrEmpty(dir.LinkTarget))
+            {
+                var target = dir.ResolveLinkTarget(returnFinalTarget: true);
+                if (target != null)
+                    return NormalizePath(target.FullName);
+            }
+        }
+
         return null;
     }
 

@@ -21,6 +21,92 @@ public partial class ModpacksBrowserViewModel
 {
     private const int DetailVersionsPageSize = 15;
 
+    private string _versionSortColumn = "published";
+    private bool _versionSortDescending = true;
+
+    public bool IsVersionNumberSort => _versionSortColumn == "version";
+    public bool IsGameVersionSort => _versionSortColumn == "gameVersion";
+    public bool IsVersionPlatformSort => _versionSortColumn == "platform";
+    public bool IsVersionPublishedSort => _versionSortColumn == "published";
+    public bool IsVersionDownloadsSort => _versionSortColumn == "downloads";
+    public double VersionSortAngle => _versionSortDescending ? 0 : 180;
+
+    [RelayCommand]
+    public void SortVersions(string? column)
+    {
+        if (column is not ("version" or "gameVersion" or "platform" or "published" or "downloads"))
+            return;
+
+        _versionSortDescending = _versionSortColumn == column
+            ? !_versionSortDescending
+            : column is "published" or "downloads";
+        _versionSortColumn = column;
+        CurrentVersionPage = 1;
+        OnPropertyChanged(nameof(IsVersionNumberSort));
+        OnPropertyChanged(nameof(IsGameVersionSort));
+        OnPropertyChanged(nameof(IsVersionPlatformSort));
+        OnPropertyChanged(nameof(IsVersionPublishedSort));
+        OnPropertyChanged(nameof(IsVersionDownloadsSort));
+        OnPropertyChanged(nameof(VersionSortAngle));
+        RefreshPagination();
+    }
+
+    private IEnumerable<ModrinthProjectVersion> SortDetailVersions(IEnumerable<ModrinthProjectVersion> versions)
+    {
+        var naturalComparer = Comparer<string>.Create(CompareVersionLabels);
+        IOrderedEnumerable<ModrinthProjectVersion> sorted = _versionSortColumn switch
+        {
+            "version" => _versionSortDescending
+                ? versions.OrderByDescending(v => v.VersionNumber, naturalComparer)
+                : versions.OrderBy(v => v.VersionNumber, naturalComparer),
+            "gameVersion" => _versionSortDescending
+                ? versions.OrderByDescending(v => v.PrimaryGameVersion, naturalComparer)
+                : versions.OrderBy(v => v.PrimaryGameVersion, naturalComparer),
+            "platform" => _versionSortDescending
+                ? versions.OrderByDescending(v => v.PrimaryLoader, StringComparer.OrdinalIgnoreCase)
+                : versions.OrderBy(v => v.PrimaryLoader, StringComparer.OrdinalIgnoreCase),
+            "downloads" => _versionSortDescending
+                ? versions.OrderByDescending(v => v.Downloads)
+                : versions.OrderBy(v => v.Downloads),
+            _ => _versionSortDescending
+                ? versions.OrderByDescending(v => v.DatePublished)
+                : versions.OrderBy(v => v.DatePublished)
+        };
+        // Stable tie breakers keep page boundaries deterministic across refreshes.
+        return sorted.ThenByDescending(v => v.DatePublished).ThenBy(v => v.Id, StringComparer.Ordinal);
+    }
+
+    // Compare digit runs numerically (1.9 < 1.10), including non-SemVer release labels.
+    private static int CompareVersionLabels(string? left, string? right)
+    {
+        left ??= "";
+        right ??= "";
+        int i = 0, j = 0;
+        while (i < left.Length && j < right.Length)
+        {
+            if (char.IsAsciiDigit(left[i]) && char.IsAsciiDigit(right[j]))
+            {
+                int leftStart = i, rightStart = j;
+                while (i < left.Length && char.IsAsciiDigit(left[i])) i++;
+                while (j < right.Length && char.IsAsciiDigit(right[j])) j++;
+                while (leftStart < i - 1 && left[leftStart] == '0') leftStart++;
+                while (rightStart < j - 1 && right[rightStart] == '0') rightStart++;
+                int result = (i - leftStart).CompareTo(j - rightStart);
+                if (result != 0) return result;
+                result = string.Compare(left, leftStart, right, rightStart, i - leftStart, StringComparison.Ordinal);
+                if (result != 0) return result;
+            }
+            else
+            {
+                int result = char.ToUpperInvariant(left[i]).CompareTo(char.ToUpperInvariant(right[j]));
+                if (result != 0) return result;
+                i++;
+                j++;
+            }
+        }
+        return (left.Length - i).CompareTo(right.Length - j);
+    }
+
     [ObservableProperty] private ModrinthProjectItemViewModel? _selectedProject;
 
     public bool IsDetailsOpen => SelectedProject != null;
@@ -378,7 +464,7 @@ public partial class ModpacksBrowserViewModel
             VersionFilter);
 
     public List<ModrinthProjectVersion> VersionList =>
-        CatalogMergeHelper.GetPagedVersions(AllFilteredVersions, CurrentVersionPage, DetailVersionsPageSize);
+        CatalogMergeHelper.GetPagedVersions(SortDetailVersions(AllFilteredVersions).ToList(), CurrentVersionPage, DetailVersionsPageSize);
 
     public List<PaginationPageItem> VersionPageItems =>
         CatalogMergeHelper.BuildVersionPageItems(TotalVersionPages, CurrentVersionPage);
@@ -412,11 +498,14 @@ public partial class ModpacksBrowserViewModel
             _prevSelectedProject.PropertyChanged -= _selectedProjectPropChanged;
         }
         _prevSelectedProject = value;
+        IsDetailsInstallButtonHovered = false;
         if (value != null)
         {
             _selectedProjectPropChanged = (s, e) =>
             {
-                if (e.PropertyName is nameof(ModrinthProjectItemViewModel.IsInstalling) or nameof(ModrinthProjectItemViewModel.IsInstalled))
+                if (e.PropertyName is nameof(ModrinthProjectItemViewModel.IsInstalling)
+                    or nameof(ModrinthProjectItemViewModel.IsInstalled)
+                    or nameof(ModrinthProjectItemViewModel.InstalledVersion))
                 {
                     OnPropertyChanged(nameof(ReinstallText));
                 }
@@ -431,6 +520,7 @@ public partial class ModpacksBrowserViewModel
         OnPropertyChanged(nameof(ReinstallText));
         SelectedVersionForDetails = null;
         SelectedCompatibilityVersion = TargetInstance?.Version ?? "";
+        if (value != null) UpdateInstalledFlags();
         if (value != null && !_isLoadingByProjectId) _ = LoadFullProjectAsync(value);
         else if (value == null) FullProject = null;
         OnProjectSelectedChanged?.Invoke(value);
@@ -529,8 +619,8 @@ public partial class ModpacksBrowserViewModel
         OnPropertyChanged(nameof(VersionSelectorProject));
         OnPropertyChanged(nameof(CompatibilityVersions));
 
-        if (SelectedVersionForDetails == null && VersionList.Count > 0)
-            SelectedVersionForDetails = VersionList[0];
+        // Table sorting must not change the default version offered for installation.
+        SelectedVersionForDetails ??= AllFilteredVersions.FirstOrDefault();
     }
 
     private async Task LoadFullProjectAsync(ModrinthProjectItemViewModel project)

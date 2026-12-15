@@ -192,9 +192,7 @@
                                                 <TextBlock Text="{l10n:Tr Key=cb_by_prefix}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
                                                 <Button Grid.Column="1" Classes="authorLinkBtn" AutomationProperties.Name="{Binding Author}" Foreground="{DynamicResource TextSecondaryBrush}"
                                                         Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ModpacksBrowser.OpenAuthorProfileCommand}"
-                                                        CommandParameter="{Binding Author}" FontSize="12" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Author}" TextTrimming="CharacterEllipsis"/>
-                                                </Button>
+                                                        CommandParameter="{Binding Author}" Content="{Binding Author}" FontSize="12" VerticalAlignment="Center"/>
                                             </Grid>
                                         </WrapPanel>
 

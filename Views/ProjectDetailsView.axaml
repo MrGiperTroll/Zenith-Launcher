@@ -27,6 +27,16 @@
             <Setter Property="Background" Value="{DynamicResource AccentBrushHover}"/>
             <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
         </Style>
+        <Style Selector="Button.actionBtn.installed">
+            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrushHover}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+        <Style Selector="Button.actionBtn.installed:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentBrushHover}"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+        </Style>
         <Style Selector="Button.actionBtn.installing">
             <Setter Property="Background" Value="{DynamicResource AccentDimBrush}"/>
             <Setter Property="Foreground" Value="{DynamicResource AccentBrushHover}"/>

@@ -5,9 +5,28 @@
              xmlns:catalog="using:ZenithLauncher.Views.Catalog"
              xmlns:l10n="using:ZenithLauncher.Extensions"
              x:Class="ZenithLauncher.Views.Catalog.ProjectVersionsTab"
-             x:CompileBindings="False">
+             xmlns:vm="using:ZenithLauncher.ViewModels"
+             x:DataType="vm:ModpacksBrowserViewModel"
+             x:CompileBindings="True">
 
     <UserControl.Styles>
+        <Style Selector="Button.versionSort">
+            <Setter Property="Background" Value="{DynamicResource FieldBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+            <Setter Property="Padding" Value="0,4"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="MinHeight" Value="24"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Button.versionSort:pressed">
+            <Setter Property="RenderTransform" Value="none"/>
+        </Style>
+        <Style Selector="Button.versionSort:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        </Style>
         <Style Selector="Border.versionRow">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Cursor" Value="Hand"/>
@@ -28,11 +47,76 @@
                 <Border Background="Transparent" Padding="16,10"
                         BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="0,0,0,1">
                     <Grid ColumnDefinitions="150,110,120,90,90,*">
-                        <TextBlock Grid.Column="0" Text="{l10n:Tr Key=cb_col_version}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}"/>
-                        <TextBlock Grid.Column="1" Text="{l10n:Tr Key=filter_game_version}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}"/>
-                        <TextBlock Grid.Column="2" Text="{l10n:Tr Key=cb_platform}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}"/>
-                        <TextBlock Grid.Column="3" Text="{l10n:Tr Key=cb_col_published}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}"/>
-                        <TextBlock Grid.Column="4" Text="{l10n:Tr Key=cb_downloads}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}"/>
+                        <Button Grid.Column="0" Classes="versionSort" Command="{Binding SortVersionsCommand}" CommandParameter="version"
+                                AutomationProperties.Name="{l10n:Tr Key=cb_col_version}">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="{l10n:Tr Key=cb_col_version}" FontSize="11.5" FontWeight="SemiBold"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                <Path Grid.Column="1" Width="7" Height="5" Margin="4,0,0,0" VerticalAlignment="Center"
+                                      Fill="{DynamicResource TextMutedBrush}" Data="M 0,0 L 7,0 L 3.5,5 Z"
+                                      RenderTransformOrigin="50%,50%" IsVisible="{Binding IsVersionNumberSort}">
+                                    <Path.RenderTransform>
+                                        <RotateTransform Angle="{Binding VersionSortAngle}"/>
+                                    </Path.RenderTransform>
+                                </Path>
+                            </Grid>
+                        </Button>
+                        <Button Grid.Column="1" Classes="versionSort" Command="{Binding SortVersionsCommand}" CommandParameter="gameVersion"
+                                AutomationProperties.Name="{l10n:Tr Key=filter_game_version}">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="{l10n:Tr Key=filter_game_version}" FontSize="11.5" FontWeight="SemiBold"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                <Path Grid.Column="1" Width="7" Height="5" Margin="4,0,0,0" VerticalAlignment="Center"
+                                      Fill="{DynamicResource TextMutedBrush}" Data="M 0,0 L 7,0 L 3.5,5 Z"
+                                      RenderTransformOrigin="50%,50%" IsVisible="{Binding IsGameVersionSort}">
+                                    <Path.RenderTransform>
+                                        <RotateTransform Angle="{Binding VersionSortAngle}"/>
+                                    </Path.RenderTransform>
+                                </Path>
+                            </Grid>
+                        </Button>
+                        <Button Grid.Column="2" Classes="versionSort" Command="{Binding SortVersionsCommand}" CommandParameter="platform"
+                                AutomationProperties.Name="{l10n:Tr Key=cb_platform}">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="{l10n:Tr Key=cb_platform}" FontSize="11.5" FontWeight="SemiBold"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                <Path Grid.Column="1" Width="7" Height="5" Margin="4,0,0,0" VerticalAlignment="Center"
+                                      Fill="{DynamicResource TextMutedBrush}" Data="M 0,0 L 7,0 L 3.5,5 Z"
+                                      RenderTransformOrigin="50%,50%" IsVisible="{Binding IsVersionPlatformSort}">
+                                    <Path.RenderTransform>
+                                        <RotateTransform Angle="{Binding VersionSortAngle}"/>
+                                    </Path.RenderTransform>
+                                </Path>
+                            </Grid>
+                        </Button>
+                        <Button Grid.Column="3" Classes="versionSort" Command="{Binding SortVersionsCommand}" CommandParameter="published"
+                                AutomationProperties.Name="{l10n:Tr Key=cb_col_published}">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="{l10n:Tr Key=cb_col_published}" FontSize="11.5" FontWeight="SemiBold"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                <Path Grid.Column="1" Width="7" Height="5" Margin="4,0,0,0" VerticalAlignment="Center"
+                                      Fill="{DynamicResource TextMutedBrush}" Data="M 0,0 L 7,0 L 3.5,5 Z"
+                                      RenderTransformOrigin="50%,50%" IsVisible="{Binding IsVersionPublishedSort}">
+                                    <Path.RenderTransform>
+                                        <RotateTransform Angle="{Binding VersionSortAngle}"/>
+                                    </Path.RenderTransform>
+                                </Path>
+                            </Grid>
+                        </Button>
+                        <Button Grid.Column="4" Classes="versionSort" Command="{Binding SortVersionsCommand}" CommandParameter="downloads"
+                                AutomationProperties.Name="{l10n:Tr Key=cb_downloads}">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="{l10n:Tr Key=cb_downloads}" FontSize="11.5" FontWeight="SemiBold"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                <Path Grid.Column="1" Width="7" Height="5" Margin="4,0,0,0" VerticalAlignment="Center"
+                                      Fill="{DynamicResource TextMutedBrush}" Data="M 0,0 L 7,0 L 3.5,5 Z"
+                                      RenderTransformOrigin="50%,50%" IsVisible="{Binding IsVersionDownloadsSort}">
+                                    <Path.RenderTransform>
+                                        <RotateTransform Angle="{Binding VersionSortAngle}"/>
+                                    </Path.RenderTransform>
+                                </Path>
+                            </Grid>
+                        </Button>
                     </Grid>
                 </Border>
 

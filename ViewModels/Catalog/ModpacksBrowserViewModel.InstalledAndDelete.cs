@@ -69,8 +69,12 @@ public partial class ModpacksBrowserViewModel
         OnPropertyChanged(nameof(ReinstallText));
     }
 
-    /// <summary>Button text: "Install" for new content or different version, "Reinstall" only if the selected version is already installed.</summary>
-    public string ReinstallText
+    // The header reflects project status at rest. Hover exposes the selected version's action.
+    public string ReinstallText => SelectedProject is { IsInstalled: true, IsInstalling: false } && !IsDetailsInstallButtonHovered
+        ? L10n.T("mi_installed")
+        : SelectedVersionActionText;
+
+    private string SelectedVersionActionText
     {
         get
         {
@@ -119,6 +123,9 @@ public partial class ModpacksBrowserViewModel
         var searchGen = _searchGeneration;
         bool Stale() => flagGen != _installedFlagsGeneration || searchGen != _searchGeneration;
         var items = Results.ToList();
+        // Author/deep-link details can be open without a matching search result.
+        if (SelectedProject is { } selected && !items.Contains(selected))
+            items.Add(selected);
         if (items.Count == 0) return;
 
         var states = await _profiles.StatesAsync(items.Select(Snapshot).ToList(), TargetInstance?.Path,
@@ -132,8 +139,10 @@ public partial class ModpacksBrowserViewModel
             {
                 var state = states[index];
                 var item = items[index];
-                if (state.Game != null) item.InstalledGameVersion = state.Game;
-                if (state.Pack != null) item.InstalledVersion = state.Pack;
+                if (state.Game != null || !state.Installed)
+                    item.InstalledGameVersion = state.Game ?? "";
+                if (state.Pack != null || !state.Installed)
+                    item.InstalledVersion = state.Pack ?? "";
                 item.IsInstalled = state.Installed;
             }
         }
@@ -208,7 +217,7 @@ public partial class ModpacksBrowserViewModel
             return;
         }
 
-        bool isReinstall = ReinstallText == L10n.T("mi_reinstall");
+        bool isReinstall = SelectedVersionActionText == L10n.T("mi_reinstall");
         if (isReinstall)
         {
             StartReinstallConfirmation();

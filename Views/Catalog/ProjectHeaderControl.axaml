@@ -2,8 +2,10 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:converters="using:ZenithLauncher.Converters"
              xmlns:l10n="using:ZenithLauncher.Extensions"
+             xmlns:vm="using:ZenithLauncher.ViewModels"
              x:Class="ZenithLauncher.Views.Catalog.ProjectHeaderControl"
-             x:CompileBindings="False">
+             x:DataType="vm:ModpacksBrowserViewModel"
+             x:CompileBindings="True">
 
     <Border Background="Transparent" Padding="0,8,0,14">
         <Grid ColumnDefinitions="56,*,Auto" ColumnSpacing="14">
@@ -46,7 +48,7 @@
                         Background="{DynamicResource FieldBrush}" Foreground="{DynamicResource TextPrimaryBrush}"
                         BorderBrush="{DynamicResource BorderEditorBrush}" BorderThickness="1" FontWeight="SemiBold" Cursor="Hand"
                         Command="{Binding CloseDetailsCommand}"/>
-                <Button Classes="actionBtn" Classes.installing="{Binding SelectedProject.IsInstalling}" Padding="18,8"
+                <Button Classes="actionBtn" Classes.installed="{Binding SelectedProject.IsInstalled}" Classes.installing="{Binding SelectedProject.IsInstalling}" Padding="18,8"
                         Content="{Binding ReinstallText}"
                         Command="{Binding MainActionCommand}"
                         PointerEntered="OnActionButtonHover"

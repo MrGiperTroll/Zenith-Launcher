@@ -22,7 +22,9 @@ Import your Minecraft profiles from Prism Launcher or MultiMC, or start with a f
 2. Run the installer. It installs for your Windows account without administrator rights.
 3. In **Profiles**, choose **Create Profile** to pick a Minecraft version or **Import** to open an existing folder, `.mrpack` or `.zip` file.
 
-Zenith checks for updates automatically. It can also download the Java version your profile needs.
+Zenith checks for updates automatically. If version 1.2.0 or 1.3.0 reports a connection error while checking for updates, install [1.3.1](https://github.com/MrGiperTroll/Zenith-Launcher/releases/tag/v1.3.1) or later from GitHub.
+
+Zenith can also download the Java version your profile needs.
 
 ## Screenshots
 

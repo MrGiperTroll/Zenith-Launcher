@@ -5,6 +5,12 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-12-15
+
+### Fixed
+
+- Automatic and manual update checks now use the GitHub release page when GitHub limits requests from your network.
+
 ## [1.3.0] - 2026-12-15
 
 ### Added
@@ -155,7 +161,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial release of Zenith Launcher for Windows with Microsoft, Ely.by, and Offline accounts, Modrinth & CurseForge browsing, Fabric/Forge/NeoForge/Quilt/OptiFine support, automatic Java management, Discord Rich Presence, crash analysis, auto-updates, 6 languages, and a dark-mode Windows installer.
 
-[Unreleased]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.1.4...v1.2.0
 [1.1.4]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.1.3...v1.1.4

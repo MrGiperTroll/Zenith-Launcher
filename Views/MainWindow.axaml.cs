@@ -110,6 +110,95 @@ public partial class MainWindow : Window
         _observedVm?.TriggerThrottledDiskSync();
     }
 
+    protected override void OnOpened(EventArgs e)
+    {
+        base.OnOpened(e);
+        AdaptWindowToScreenWorkingArea();
+    }
+
+    private void AdaptWindowToScreenWorkingArea()
+    {
+        if (WindowState != WindowState.Normal)
+            return;
+
+        var screen = Screens.ScreenFromVisual(this) ?? Screens.Primary;
+        if (screen == null)
+            return;
+
+        double scaling = screen.Scaling > 0 ? screen.Scaling : 1.0;
+        double workingWidthDip = screen.WorkingArea.Width / scaling;
+        double workingHeightDip = screen.WorkingArea.Height / scaling;
+        if (workingWidthDip <= 0 || workingHeightDip <= 0)
+            return;
+
+        if (ApplyWorkingAreaBounds(workingWidthDip, workingHeightDip))
+        {
+            int widthPx = (int)Math.Round(Width * scaling);
+            int heightPx = (int)Math.Round(Height * scaling);
+            int x = screen.WorkingArea.X + Math.Max(0, (screen.WorkingArea.Width - widthPx) / 2);
+            int y = screen.WorkingArea.Y + Math.Max(0, (screen.WorkingArea.Height - heightPx) / 2);
+            Position = new PixelPoint(x, y);
+        }
+    }
+
+    internal static (double Width, double Height, double MinWidth, double MinHeight) ComputeAdaptedWindowBounds(
+        double currentWidth,
+        double currentHeight,
+        double minWidth,
+        double minHeight,
+        double workingWidthDip,
+        double workingHeightDip,
+        double marginDip = 24)
+    {
+        double maxWidth = Math.Floor(workingWidthDip);
+        double maxHeight = Math.Floor(workingHeightDip);
+        if (maxWidth <= 0 || maxHeight <= 0)
+            return (currentWidth, currentHeight, minWidth, minHeight);
+
+        double effectiveMinWidth = Math.Min(minWidth, maxWidth);
+        double effectiveMinHeight = Math.Min(minHeight, maxHeight);
+
+        double preferredMaxWidth = Math.Max(effectiveMinWidth, maxWidth - marginDip);
+        double preferredMaxHeight = Math.Max(effectiveMinHeight, maxHeight - marginDip);
+
+        double safeCurrentWidth = double.IsNaN(currentWidth) || currentWidth <= 0 ? 1280 : currentWidth;
+        double safeCurrentHeight = double.IsNaN(currentHeight) || currentHeight <= 0 ? 780 : currentHeight;
+
+        double adaptedWidth = Math.Clamp(safeCurrentWidth, effectiveMinWidth, preferredMaxWidth);
+        double adaptedHeight = Math.Clamp(safeCurrentHeight, effectiveMinHeight, preferredMaxHeight);
+
+        return (adaptedWidth, adaptedHeight, effectiveMinWidth, effectiveMinHeight);
+    }
+
+    internal bool ApplyWorkingAreaBounds(double workingWidthDip, double workingHeightDip)
+    {
+        var (targetWidth, targetHeight, targetMinWidth, targetMinHeight) = ComputeAdaptedWindowBounds(
+            Width, Height, MinWidth, MinHeight, workingWidthDip, workingHeightDip);
+
+        bool changed = false;
+        if (Math.Abs(MinWidth - targetMinWidth) > 0.5)
+        {
+            MinWidth = targetMinWidth;
+            changed = true;
+        }
+        if (Math.Abs(MinHeight - targetMinHeight) > 0.5)
+        {
+            MinHeight = targetMinHeight;
+            changed = true;
+        }
+        if (Math.Abs(Width - targetWidth) > 0.5)
+        {
+            Width = targetWidth;
+            changed = true;
+        }
+        if (Math.Abs(Height - targetHeight) > 0.5)
+        {
+            Height = targetHeight;
+            changed = true;
+        }
+        return changed;
+    }
+
     private void OnMainWindowClosed(object? sender, EventArgs e)
     {
         Activated -= OnMainWindowActivated;

@@ -61,7 +61,7 @@ public class ElyAuthService
                 "and ensure the redirect URI exactly matches.");
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(TimeSpan.FromMinutes(3));
+        timeoutCts.CancelAfter(TimeSpan.FromMinutes(5));
 
         var state = GenerateState();
         LauncherLog.Info($"ElyOAuth: opening browser (state={state})...");
@@ -87,15 +87,6 @@ public class ElyAuthService
                   "&prompt=select_account" +
                   "&state=" + Uri.EscapeDataString(state);
 
-        try
-        {
-            Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
-        }
-        catch (Exception ex)
-        {
-            throw new InvalidOperationException("Could not open the system browser for Ely.by login.", ex);
-        }
-
         const string successHtml =
             "<html><head><meta charset='utf-8'><title>Zenith Launcher</title></head>" +
             "<body style=\"font-family:'Segoe UI',sans-serif;background:#101319;color:#e5e7eb;" +
@@ -111,13 +102,31 @@ public class ElyAuthService
         string code;
         try
         {
-            var query = await LoopbackCodeListener.WaitForCallbackAsync(CallbackPort, state, successHtml, phaseCts.Token).ConfigureAwait(false);
+            // Start loopback listener BEFORE opening the browser so an immediate redirect is never missed.
+            var query = await LoopbackCodeListener.WaitForCallbackAsync(
+                CallbackPort,
+                state,
+                successHtml,
+                onListening: () =>
+                {
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+                    }
+                    catch (Exception ex)
+                    {
+                        throw new InvalidOperationException("Could not open the system browser for Ely.by login.", ex);
+                    }
+                },
+                phaseCts.Token).ConfigureAwait(false);
             if (!query.TryGetValue("code", out code!))
                 throw new InvalidOperationException("Ely.by OAuth: callback did not contain a code.");
         }
         finally
         {
-            phaseCts.Cancel(); // stop the watchdog
+            if (!phaseCts.IsCancellationRequested)
+                phaseCts.Cancel();
+            await watchdog.ConfigureAwait(false);
         }
         return code;
     }

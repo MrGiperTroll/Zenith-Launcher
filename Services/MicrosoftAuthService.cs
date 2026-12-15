@@ -151,6 +151,11 @@ public class MicrosoftAuthService : IMicrosoftSignIn
                     "<p>You can close this tab and return to the launcher.</p>" +
                     "</body></html>").ConfigureAwait(false);
 
+                // Stop the browser-close watchdog before exchanging the code so closing
+                // the tab immediately after the callback cannot cancel token exchange.
+                phaseCts.Cancel();
+                await watchdog.ConfigureAwait(false);
+
                 // 4. Exchange the authorization code for tokens.
                 var form = new Dictionary<string, string>
                 {
@@ -159,12 +164,14 @@ public class MicrosoftAuthService : IMicrosoftSignIn
                     ["client_id"] = ClientId,
                     ["redirect_uri"] = redirectUri
                 };
-                return await PostTokenRequestAsync(form, phaseCts.Token).ConfigureAwait(false);
+                return await PostTokenRequestAsync(form, ct).ConfigureAwait(false);
             }
         }
         finally
         {
-            phaseCts.Cancel(); // stop the watchdog; it exits via its own catch
+            if (!phaseCts.IsCancellationRequested)
+                phaseCts.Cancel();
+            await watchdog.ConfigureAwait(false);
             try { listener.Stop(); } catch { /* already closed */ }
         }
     }

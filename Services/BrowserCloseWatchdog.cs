@@ -34,7 +34,14 @@ public static class BrowserCloseWatchdog
     /// Runs until <paramref name="cancelTarget"/> is cancelled externally OR this
     /// watchdog cancels it because every browser window disappeared.
     /// </summary>
-    public static async Task RunAsync(CancellationTokenSource cancelTarget)
+    public static Task RunAsync(CancellationTokenSource cancelTarget) =>
+        RunAsync(cancelTarget, probe: null, initialDelayMs: 1500, steadyDelayMs: 2500);
+
+    internal static async Task RunAsync(
+        CancellationTokenSource cancelTarget,
+        Func<(bool Visible, bool EnumerationFailed)>? probe,
+        int initialDelayMs,
+        int steadyDelayMs)
     {
         try
         {
@@ -43,9 +50,19 @@ public static class BrowserCloseWatchdog
 
             for (var attempt = 0; ; attempt++)
             {
-                await Task.Delay(attempt < GraceAttempts ? 1500 : 2500, cancelTarget.Token).ConfigureAwait(false);
+                await Task.Delay(attempt < GraceAttempts ? initialDelayMs : steadyDelayMs, cancelTarget.Token).ConfigureAwait(false);
 
-                var visible = HasVisibleBrowserWindow(out var enumerationFailed);
+                bool visible;
+                bool enumerationFailed;
+                if (probe != null)
+                {
+                    (visible, enumerationFailed) = probe();
+                }
+                else
+                {
+                    visible = HasVisibleBrowserWindow(out enumerationFailed);
+                }
+
                 if (enumerationFailed)
                 {
                     // Fail open: cannot tell - keep waiting for the normal timeout.
@@ -66,7 +83,7 @@ public static class BrowserCloseWatchdog
                     if (attempt >= NeverSeenAttemptLimit)
                     {
                         LauncherLog.Info("Auth watchdog: no browser window appeared - cancelling sign-in wait.");
-                        cancelTarget.Cancel();
+                        TryCancel(cancelTarget);
                         return;
                     }
                     continue;
@@ -75,7 +92,7 @@ public static class BrowserCloseWatchdog
                 if (++emptyStreak >= EmptyStreakToCancel)
                 {
                     LauncherLog.Info("Auth watchdog: all browser windows closed - cancelling sign-in wait.");
-                    cancelTarget.Cancel();
+                    TryCancel(cancelTarget);
                     return;
                 }
             }
@@ -84,15 +101,32 @@ public static class BrowserCloseWatchdog
         {
             // External stop (sign-in finished or dialog closed) - expected exit path.
         }
+        catch (ObjectDisposedException)
+        {
+            // Target CTS was already disposed by the caller.
+        }
         catch (Exception ex)
         {
             LauncherLog.Error("Auth watchdog crashed (ignored)", ex);
         }
     }
 
+    private static void TryCancel(CancellationTokenSource cancelTarget)
+    {
+        try { cancelTarget.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    internal static bool EvaluateEnumWindowsResult(bool enumOk, bool found, out bool enumerationFailed)
+    {
+        // EnumWindows returns FALSE both on error and when the callback returns FALSE to stop early.
+        // Finding a matching browser window intentionally stops enumeration and is NOT a failure.
+        enumerationFailed = !enumOk && !found;
+        return found;
+    }
+
     private static bool HasVisibleBrowserWindow(out bool enumerationFailed)
     {
-        enumerationFailed = false;
         var found = false;
         var ok = EnumWindows((hWnd, _) =>
         {
@@ -111,8 +145,7 @@ public static class BrowserCloseWatchdog
             return true;
         }, IntPtr.Zero);
 
-        if (!ok) enumerationFailed = true;
-        return found;
+        return EvaluateEnumWindowsResult(ok, found, out enumerationFailed);
     }
 
     [DllImport("user32.dll")]

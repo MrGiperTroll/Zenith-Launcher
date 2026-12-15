@@ -233,7 +233,7 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
     {
         if (IsAccountsBusy || _disposed) return;
         bool microsoft = provider == AccountType.Microsoft;
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         _authCts = cts;
         IsAccountsBusy = true;
         try
@@ -256,8 +256,9 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
         {
             LauncherLog.Error(microsoft ? "Microsoft login failed" : "Ely.by login failed", ex);
             if (_disposed || cts.IsCancellationRequested) return;
+            var detail = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
             AuthErrorText = ex is HttpRequestException ? L10n.T("acc_status_conn_unreachable")
-                : string.Format(microsoft ? L10n.T("acc_status_ms_failed") : L10n.T("acc_status_ely_failed"), ex.GetType().Name);
+                : string.Format(microsoft ? L10n.T("acc_status_ms_failed") : L10n.T("acc_status_ely_failed"), detail);
             OnStatusMessage?.Invoke(AuthErrorText);
         }
         finally

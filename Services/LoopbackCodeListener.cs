@@ -16,8 +16,12 @@ namespace ZenithLauncher.Services;
 /// </summary>
 public static class LoopbackCodeListener
 {
+    public static Task<Dictionary<string, string>> WaitForCallbackAsync(
+        int port, string expectedState, string successHtml, CancellationToken ct) =>
+        WaitForCallbackAsync(port, expectedState, successHtml, onListening: null, ct);
+
     public static async Task<Dictionary<string, string>> WaitForCallbackAsync(
-        int port, string expectedState, string successHtml, CancellationToken ct)
+        int port, string expectedState, string successHtml, Action? onListening, CancellationToken ct)
     {
         var listener = new TcpListener(IPAddress.Loopback, port);
         try
@@ -32,6 +36,8 @@ public static class LoopbackCodeListener
 
         try
         {
+            onListening?.Invoke();
+
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
@@ -44,15 +50,23 @@ public static class LoopbackCodeListener
                 if (query.TryGetValue("error", out var error))
                 {
                     var desc = query.TryGetValue("error_description", out var d) ? d : "";
+                    WriteHtmlResponse(client, "<html><body>Sign-in failed.</body></html>", 400, "Bad Request");
                     throw new InvalidOperationException($"OAuth error: {error} {desc}".Trim());
                 }
 
                 if (!query.TryGetValue("state", out var state) ||
                     !string.Equals(state, expectedState, StringComparison.Ordinal))
-                    throw new InvalidOperationException("OAuth: state mismatch.");
+                {
+                    // Stray HTTP request or stale tab with invalid/missing state — reply 404 and keep waiting.
+                    WriteHtmlResponse(client, "<html><body>Not found.</body></html>", 404, "Not Found");
+                    continue;
+                }
 
                 if (!query.TryGetValue("code", out var code) || string.IsNullOrWhiteSpace(code))
+                {
+                    WriteHtmlResponse(client, "<html><body>Not found.</body></html>", 404, "Not Found");
                     continue;
+                }
 
                 WriteHtmlResponse(client, successHtml);
 
@@ -113,13 +127,13 @@ public static class LoopbackCodeListener
 
     private static string Unescape(string s) => Uri.UnescapeDataString(s.Replace("+", " "));
 
-    private static void WriteHtmlResponse(TcpClient client, string html)
+    private static void WriteHtmlResponse(TcpClient client, string html, int statusCode = 200, string reasonPhrase = "OK")
     {
         try
         {
             var body = Encoding.UTF8.GetBytes(html);
             var header = Encoding.ASCII.GetBytes(
-                "HTTP/1.1 200 OK\r\n" +
+                $"HTTP/1.1 {statusCode} {reasonPhrase}\r\n" +
                 "Content-Type: text/html; charset=utf-8\r\n" +
                 "Content-Length: " + body.Length.ToString(CultureInfo.InvariantCulture) + "\r\n" +
                 "Connection: close\r\n\r\n");

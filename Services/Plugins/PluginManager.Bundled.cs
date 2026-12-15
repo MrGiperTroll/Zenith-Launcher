@@ -86,7 +86,7 @@ public sealed partial class PluginManager
                             {
                                 Id = manifest.Id,
                                 FileName = Path.GetFileName(destFile),
-                                Enabled = false,
+                                Enabled = string.Equals(manifest.Id, "crash-doctor", StringComparison.OrdinalIgnoreCase),
                                 TrustAccepted = string.Equals(installedHash, manifest.FileHash, StringComparison.OrdinalIgnoreCase),
                                 AcceptedHash = installedHash,
                                 GrantedPermissions = new List<string>(requestedPerms),

@@ -632,6 +632,7 @@ internal static class LocaleRu
         ["mw_status_http_error"] = "[ОШИБКА HTTP] {0}",
         ["mw_status_launch_failed"] = "Ошибка запуска: {0}",
         ["mw_status_launch_cancelled"] = "Запуск отменён.",
+        ["mw_status_account_required"] = "Войдите через Microsoft, Ely.by или создайте оффлайн-аккаунт для запуска игры.",
         ["dialog_delete_confirm"] = "Удалить \"{0}\" и все его файлы? Это действие нельзя отменить.",
         ["rename_empty"] = "Имя профиля не может быть пустым.",
         ["rename_conflict"] = "Профиль с таким именем уже существует.",

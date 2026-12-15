@@ -603,6 +603,7 @@ internal static class LocaleUk
         ["mw_status_http_error"] = "[ПОМИЛКА HTTP] {0}",
         ["mw_status_launch_failed"] = "Помилка запуску: {0}",
         ["mw_status_launch_cancelled"] = "Запуск скасовано.",
+        ["mw_status_account_required"] = "Увійдіть через Microsoft, Ely.by або створіть офлайн-акаунт для запуску гри.",
         ["dialog_delete_confirm"] = "Видалити \"{0}\" і всі його файли? Цю дію неможливо скасувати.",
         ["rename_empty"] = "Назва профілю не може бути порожньою.",
         ["rename_conflict"] = "Профіль з такою назвою вже існує.",

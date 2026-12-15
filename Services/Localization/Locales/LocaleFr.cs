@@ -596,6 +596,7 @@ internal static class LocaleFr
         ["mw_status_http_error"] = "[ERREUR HTTP] {0}",
         ["mw_status_launch_failed"] = "Échec du lancement : {0}",
         ["mw_status_launch_cancelled"] = "Lancement annulé.",
+        ["mw_status_account_required"] = "Connectez-vous avec Microsoft, Ely.by ou créez un compte hors ligne pour jouer.",
         ["dialog_delete_confirm"] = "Supprimer \"{0}\" et tous ses fichiers ? Cette action est irréversible.",
         ["rename_empty"] = "Le nom du profil ne peut pas être vide.",
         ["rename_conflict"] = "Un profil avec ce nom existe déjà.",

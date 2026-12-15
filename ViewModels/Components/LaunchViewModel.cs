@@ -36,6 +36,7 @@ public partial class LaunchViewModel : ViewModelBase
     public Func<string>? GetSelectedJavaMode { get; set; }
     public Action<string>? SetSelectedJavaMode { get; set; }
     public Action<bool>? SetElyByErrorOpen { get; set; }
+    public Action? OpenAccountsRequested { get; set; }
     public Action<string>? OnStatusChanged { get; set; }
     public Action? SaveLauncherConfigRequested { get; set; }
     public Action? FlushConfigRequested { get; set; }
@@ -271,6 +272,14 @@ public partial class LaunchViewModel : ViewModelBase
         if (instance == null) return false;
         if (instance.IsRunning || _launchCtsMap.ContainsKey(instance.Id)) return false;
 
+        var account = _accountService.GetActiveAccount();
+        if (account == null)
+        {
+            StatusText = L10n.T("mw_status_account_required");
+            OpenAccountsRequested?.Invoke();
+            return false;
+        }
+
         FlushConfigRequested?.Invoke();
 
         using var launchCts = new CancellationTokenSource();
@@ -284,9 +293,6 @@ public partial class LaunchViewModel : ViewModelBase
             NotifyInstanceChanged();
             LaunchProgress = 0;
             DiscordPresenceService.SetLaunchingGame(instance.Name);
-
-            var activeName = GetActiveAccountName?.Invoke() ?? "Steve";
-            var account = _accountService.GetActiveAccount() ?? await _accountService.AddOfflineAccountAsync(activeName);
 
             ct.ThrowIfCancellationRequested();
             var javaMode = instance.JavaMode;

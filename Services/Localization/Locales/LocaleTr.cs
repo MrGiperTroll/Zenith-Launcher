@@ -596,6 +596,7 @@ internal static class LocaleTr
         ["mw_status_http_error"] = "[HTTP HATASI] {0}",
         ["mw_status_launch_failed"] = "Başlatma başarısız: {0}",
         ["mw_status_launch_cancelled"] = "Başlatma iptal edildi.",
+        ["mw_status_account_required"] = "Oynamak için Microsoft, Ely.by ile giriş yapın veya çevrimdışı bir hesap oluşturun.",
         ["dialog_delete_confirm"] = "\"{0}\" ve tüm dosyaları silinsin mi? Bu işlem geri alınamaz.",
         ["rename_empty"] = "Profil adı boş olamaz.",
         ["rename_conflict"] = "Bu isimde bir profil zaten var.",

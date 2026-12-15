@@ -106,9 +106,44 @@ public partial class App : Application
         catch (Exception ex)
         {
             LauncherLog.Error("Desktop startup failed", ex);
+            ReportFatalStartupCrash(ex);
             desktop.Shutdown(1);
         }
     }
+
+    internal static string FormatStartupCrashMessage(Exception ex, string crashLogPath)
+    {
+        var summary = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
+        return $"Zenith Launcher failed to start:\n\n{summary}\n\nCrash log saved to:\n{crashLogPath}";
+    }
+
+    private static void ReportFatalStartupCrash(Exception ex)
+    {
+        var crashLogPath = ZenithPaths.CrashLogPath;
+        try
+        {
+            System.IO.Directory.CreateDirectory(ZenithPaths.AppDataDir);
+            System.IO.File.AppendAllText(crashLogPath, $"[{DateTime.Now}] [DESKTOP STARTUP CRASH] {ex}\n");
+        }
+        catch { }
+
+        try { LauncherLog.Flush(); } catch { }
+
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                _ = MessageBoxW(IntPtr.Zero, FormatStartupCrashMessage(ex, crashLogPath), "Zenith Launcher", MbOk | MbIconError);
+            }
+            catch { }
+        }
+    }
+
+    private const uint MbOk = 0x00000000;
+    private const uint MbIconError = 0x00000010;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int MessageBoxW(IntPtr hWnd, string lpText, string lpCaption, uint uType);
 
     private void SetupTrayIcon(IClassicDesktopStyleApplicationLifetime desktop)
     {

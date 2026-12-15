@@ -222,6 +222,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         GetSelectedJavaMode = () => SelectedJavaMode,
         SetSelectedJavaMode = mode => SelectedJavaMode = mode,
         SetElyByErrorOpen = open => IsElyByErrorOpen = open,
+        OpenAccountsRequested = () => NavigateToAccounts(),
         OnStatusChanged = text => StatusText = text,
         SaveLauncherConfigRequested = () => SaveLauncherConfig(),
         FlushConfigRequested = () => SaveLauncherConfig(flushSync: true),

@@ -639,6 +639,7 @@ internal static class LocaleEn
         ["mw_status_http_error"] = "[HTTP ERROR] {0}",
         ["mw_status_launch_failed"] = "Launch failed: {0}",
         ["mw_status_launch_cancelled"] = "Launch cancelled.",
+        ["mw_status_account_required"] = "Sign in with Microsoft, Ely.by, or create an offline account to play.",
         ["dialog_delete_confirm"] = "Are you sure you want to delete \"{0}\" and all its files? This cannot be undone.",
         ["rename_empty"] = "Profile name cannot be empty.",
         ["rename_conflict"] = "A profile with this name already exists.",

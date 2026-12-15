@@ -85,6 +85,7 @@ All user state lives under `%AppData%\.zenith` (overridable via `ZenithPaths.App
     - `ProfileSyncCoordinator` throttles background disk reads. Reconciliation runs on the caller's UI thread, preserves live objects by ID, refreshes groups before resolving selection and copies persisted metadata only.
     - `DeferredView` builds modal groups on first request. The quick-create version list uses `MinecraftVersionCatalogHelper` on demand. `ParticleOverlayControl` owns the compositor visual only while enabled and polls for modal occlusion only with active snow physics.
    - `LauncherConfigQueue` posts snapshot capture after 280 ms. A synchronous UI flush consumes pending edits before shutdown; disk-only flushes never read UI state. `ShellUpdates` handles delayed startup, manual checks and mock releases; dialogs and translated status stay in the shell.
+   - On GitHub API 403/429, `GitHubUpdateService` reads the stable tag from the final `/releases/latest` redirect and builds the standard installer URL.
 
 8. **Launcher settings** (`Services/Settings/`):
    - `JavaSettings` restores existing slots immediately, probes versions off-thread and posts results for still-empty fields. Recommended paths prefer slots 25/21/17/16/11/8, then detected 21 and system Java. Installation uses the existing launch download callback or Adoptium page fallback.

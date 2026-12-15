@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -45,6 +46,7 @@ public sealed class GitHubUpdateService : IUpdateService
 {
     private const string Owner = "MrGiperTroll";
     private const string Repo = "Zenith-Launcher";
+    private const string Releases = $"https://github.com/{Owner}/{Repo}/releases";
 
     private static readonly HttpClient SharedHttp = new(new SocketsHttpHandler
     {
@@ -81,6 +83,8 @@ public sealed class GitHubUpdateService : IUpdateService
             if (!response.IsSuccessStatusCode)
             {
                 LauncherLog.Warn($"Update check returned HTTP {response.StatusCode}");
+                if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+                    return await CheckReleasePageAsync(ct).ConfigureAwait(false);
                 return new(UpdateCheckStatus.HttpError);
             }
 
@@ -91,9 +95,6 @@ public sealed class GitHubUpdateService : IUpdateService
             var tagName = root.TryGetProperty("tag_name", out var tag) ? tag.GetString() : null;
             if (string.IsNullOrWhiteSpace(tagName) || !Version.TryParse(tagName.TrimStart('v', 'V'), out _))
                 return new(UpdateCheckStatus.InvalidResponse);
-
-            var current = typeof(GitHubUpdateService).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
-            var isNewer = CompareVersions(tagName.TrimStart('v', 'V'), current) > 0;
 
             string? assetUrl = null;
             if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
@@ -134,14 +135,7 @@ public sealed class GitHubUpdateService : IUpdateService
                 }
             }
 
-            var fallbackUrl = $"https://github.com/{Owner}/{Repo}/releases/download/{tagName}/ZenithLauncher_Setup_{tagName}.exe";
-
-            var release = new UpdateCheckResult(
-                Version: tagName,
-                DownloadUrl: assetUrl ?? fallbackUrl,
-                ReleaseNotes: root.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "",
-                IsNewerThanCurrent: isNewer);
-            return new(isNewer ? UpdateCheckStatus.Available : UpdateCheckStatus.UpToDate, release);
+            return CreateOutcome(tagName, assetUrl, root.TryGetProperty("body", out var body) ? body.GetString() : null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (OperationCanceledException) { return new(UpdateCheckStatus.Timeout); }
@@ -155,6 +149,33 @@ public sealed class GitHubUpdateService : IUpdateService
             LauncherLog.Warn($"Invalid update response: {ex.Message}");
             return new(UpdateCheckStatus.InvalidResponse);
         }
+    }
+
+    private async Task<UpdateCheckOutcome> CheckReleasePageAsync(CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{Releases}/latest");
+        request.Headers.UserAgent.ParseAdd("ZenithLauncher");
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode) return new(UpdateCheckStatus.HttpError);
+
+        // HttpClient follows GitHub's redirect. Only accept a stable tag from this repository.
+        const string prefix = Releases + "/tag/v";
+        var url = response.RequestMessage?.RequestUri?.AbsoluteUri;
+        if (url == null || !url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+            !Version.TryParse(url[prefix.Length..], out var version) || version.Build < 0 ||
+            version.Revision >= 0 || url[prefix.Length..] != version.ToString())
+            return new(UpdateCheckStatus.InvalidResponse);
+
+        return CreateOutcome($"v{version}", null, null);
+    }
+
+    private static UpdateCheckOutcome CreateOutcome(string tagName, string? assetUrl, string? notes)
+    {
+        var current = typeof(GitHubUpdateService).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+        var isNewer = CompareVersions(tagName.TrimStart('v', 'V'), current) > 0;
+        var download = assetUrl ?? $"{Releases}/download/{tagName}/ZenithLauncher_Setup_{tagName}.exe";
+        return new(isNewer ? UpdateCheckStatus.Available : UpdateCheckStatus.UpToDate,
+            new UpdateCheckResult(tagName, download, notes ?? "", isNewer));
     }
 
     public async Task<bool> DownloadAndApplyAsync(UpdateCheckResult update, CancellationToken ct = default, IProgress<DownloadProgress>? progress = null)

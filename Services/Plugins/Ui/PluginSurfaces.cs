@@ -111,27 +111,44 @@ public sealed class PluginSurface : AvaloniaObject
     public static void SetTarget(Border host, string? value) => host.SetValue(TargetProperty, value);
     public static string? GetTarget(Border host) => host.GetValue(TargetProperty);
 
-    static PluginSurface()
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Border, SurfaceHostBinding> s_bindings = new();
+
+    private sealed class SurfaceHostBinding
     {
-        TargetProperty.Changed.AddClassHandler<Border>((host, change) =>
+        private readonly Border _host;
+        private IDisposable? _mount;
+        private bool _attached;
+
+        public SurfaceHostBinding(Border host)
         {
-            if (change.OldValue is string) return;
-            IDisposable? mount = null;
-            bool attached = false;
-            void Sync()
-            {
-                mount?.Dispose();
-                mount = null;
-                if (attached && host.IsVisible && host.Child != null && GetTarget(host) is { } key &&
-                    TopLevel.GetTopLevel(host)?.DataContext is MainWindowViewModel vm)
-                    mount = vm.VisualPatchService.MountSurface(host, key);
-            }
-            host.AttachedToVisualTree += (_, _) => { attached = true; Sync(); };
-            host.DetachedFromVisualTree += (_, _) => { attached = false; Sync(); };
+            _host = host;
+            _attached = TopLevel.GetTopLevel(host) != null;
+            host.AttachedToVisualTree += (_, _) => { _attached = true; Sync(); };
+            host.DetachedFromVisualTree += (_, _) => { _attached = false; Sync(); };
             host.PropertyChanged += (_, e) =>
             {
-                if (e.Property == Visual.IsVisibleProperty || e.Property == TargetProperty) Sync();
+                if (e.Property == Visual.IsVisibleProperty) Sync();
             };
+        }
+
+        public void Sync()
+        {
+            _mount?.Dispose();
+            _mount = null;
+            if (_attached && _host.IsVisible && _host.Child != null && GetTarget(_host) is { } key &&
+                TopLevel.GetTopLevel(_host)?.DataContext is MainWindowViewModel vm)
+            {
+                _mount = vm.VisualPatchService.MountSurface(_host, key);
+            }
+        }
+    }
+
+    static PluginSurface()
+    {
+        TargetProperty.Changed.AddClassHandler<Border>((host, _) =>
+        {
+            var binding = s_bindings.GetValue(host, static b => new SurfaceHostBinding(b));
+            binding.Sync();
         });
     }
 }

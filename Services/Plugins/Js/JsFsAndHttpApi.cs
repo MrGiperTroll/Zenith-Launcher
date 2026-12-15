@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Jint;
 using Jint.Native;
@@ -28,7 +29,10 @@ internal static class JsFsAndHttpApi
         {
             var arg0 = JsPluginInstance.ArgAt(args, 0);
             var url = JsPluginInstance.IsNullOrUndef(arg0) ? string.Empty : arg0.ToString();
-            return new JsString(ctx.Host.HttpGetText(url));
+            var text = RunWithoutEngineLock(ctx, () => ctx.Host.HttpGetText(url));
+            if (ctx.IsDisposed)
+                throw new OperationCanceledException("Plugin was unloaded.");
+            return new JsString(text);
         }));
 
         httpObj.Set("postJson", ctx.HostFn("postJson", (_, args) =>
@@ -39,7 +43,10 @@ internal static class JsFsAndHttpApi
             var bodyJson = bodyArg.IsString()
                 ? bodyArg.AsString()
                 : new Jint.Native.Json.JsonSerializer(engine).Serialize(bodyArg).ToString();
-            return new JsString(ctx.Host.HttpPostJson(url, bodyJson));
+            var text = RunWithoutEngineLock(ctx, () => ctx.Host.HttpPostJson(url, bodyJson));
+            if (ctx.IsDisposed)
+                throw new OperationCanceledException("Plugin was unloaded.");
+            return new JsString(text);
         }));
 
         httpObj.Set("request", ctx.HostFn("request", (thisObj, args) =>
@@ -99,7 +106,7 @@ internal static class JsFsAndHttpApi
             {
                 try
                 {
-                    var res = await ctx.Host.SendHttpAsync(reqOptions).ConfigureAwait(false);
+                    var res = await ctx.Host.SendHttpAsync(reqOptions, ctx.Host.LifetimeToken).ConfigureAwait(false);
                     lock (ctx.EngineLock)
                     {
                         if (ctx.IsDisposed) return;
@@ -185,7 +192,7 @@ internal static class JsFsAndHttpApi
             {
                 try
                 {
-                    await ctx.Host.DownloadFileAsync(url, destPath).ConfigureAwait(false);
+                    await ctx.Host.DownloadFileAsync(url, destPath, ctx.Host.LifetimeToken).ConfigureAwait(false);
                     var fullDest = Path.GetFullPath(destPath.Trim());
                     lock (ctx.EngineLock)
                     {
@@ -363,5 +370,25 @@ internal static class JsFsAndHttpApi
             return parts.Length == 0 ? new JsString(string.Empty) : new JsString(Path.Combine(parts));
         }));
         return fsObj;
+    }
+
+    private static T RunWithoutEngineLock<T>(JsPluginInstance ctx, Func<T> work)
+    {
+        int exitCount = 0;
+        while (Monitor.IsEntered(ctx.EngineLock))
+        {
+            Monitor.Exit(ctx.EngineLock);
+            exitCount++;
+        }
+
+        try
+        {
+            return work();
+        }
+        finally
+        {
+            for (int i = 0; i < exitCount; i++)
+                Monitor.Enter(ctx.EngineLock);
+        }
     }
 }

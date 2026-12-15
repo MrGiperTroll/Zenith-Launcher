@@ -31,15 +31,18 @@ public sealed partial class PluginVisualPatchService
     private void ForgetRoot(LauncherScreenId id)
     {
         if (!_roots.Remove(id, out var weak)) return;
-        if (weak.TryGetTarget(out var root))
+        if (_active.Length != 0 && weak.TryGetTarget(out var root))
             foreach (var node in TraverseSubtree(root).ToArray()) Undo(node);
         SyncListeners();
     }
 
     private void SyncListeners()
     {
-        lock (_lock) _active = _visualPatches.OrderBy(p => p.Sequence).ToArray();
-        if (_active.Length == 0 || _roots.Count == 0) { StopObserving(); return; }
+        if (_active.Length == 0 || _roots.Count == 0)
+        {
+            if (_listeners.Count != 0) StopObserving();
+            return;
+        }
         if (_listeners.Count != 0) return;
         _listeners.Add(Control.LoadedEvent.AddClassHandler<Control>((node, _) => Realize(node), RoutingStrategies.Direct, true));
         _listeners.Add(Control.UnloadedEvent.AddClassHandler<Control>((node, _) => Undo(node), RoutingStrategies.Direct, true));
@@ -66,7 +69,6 @@ public sealed partial class PluginVisualPatchService
         foreach (var listener in _listeners) listener.Dispose();
         _listeners.Clear();
         _recycled.Clear();
-        _active = [];
     }
 
     private void RefreshRecycled()
@@ -82,6 +84,7 @@ public sealed partial class PluginVisualPatchService
 
     private void RefreshVisuals()
     {
+        lock (_lock) _active = _visualPatches.Count == 0 ? [] : _visualPatches.OrderBy(p => p.Sequence).ToArray();
         SyncListeners();
         // Undo overlapping edits in reverse registration order, then replay surviving layers.
         foreach (var (node, records) in _appliedByControl.ToArray())
@@ -90,8 +93,9 @@ public sealed partial class PluginVisualPatchService
             Undo(node);
             if (node.IsLoaded) Realize(node);
         }
-        foreach (var (id, weak) in _roots.ToArray())
-            if (weak.TryGetTarget(out var root)) ApplyVisualPatchesOnly(id, root);
+        if (_active.Length != 0)
+            foreach (var (id, weak) in _roots.ToArray())
+                if (weak.TryGetTarget(out var root)) ApplyRules(id, root);
         PatchesChanged?.Invoke();
     }
 

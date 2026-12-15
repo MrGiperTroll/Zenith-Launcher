@@ -2,7 +2,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -86,8 +85,6 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             L10n.LanguageChanged += OnHostLanguageChanged;
         }
 
-        Directory.CreateDirectory(ZenithPaths.PluginsDir);
-        SyncPluginsGuideFile();
         if (seedBundledPlugins)
             SeedBundledPlugins();
         ReloadPlugins();

@@ -94,8 +94,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public static string AppVersion =>
         typeof(MainWindowViewModel).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
 
-    public Avalonia.Media.Imaging.Bitmap? PrismImportIcon { get; } = ImportIconService.GetPrismIcon();
-    public Avalonia.Media.Imaging.Bitmap? MultiMCImportIcon { get; } = ImportIconService.GetMultiMCIcon();
+    public Avalonia.Media.Imaging.Bitmap? PrismImportIcon => ImportIconService.GetPrismIcon();
+    public Avalonia.Media.Imaging.Bitmap? MultiMCImportIcon => ImportIconService.GetMultiMCIcon();
 
     public string CurrentWeatherContextKey => Navigation.CurrentPage switch
     {
@@ -114,6 +114,21 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         _ => "Game"
     };
 
+    internal sealed record StartupServices(PluginManager Plugins, PluginServiceRegistry Registry,
+        IAccountService Accounts, IInstanceService Profiles, ILaunchService Launch)
+    {
+        internal static StartupServices Prepare()
+        {
+            var plugins = new PluginManager();
+            plugins.PrepareStartup();
+            var registry = new PluginServiceRegistry();
+            var accounts = registry.RegisterPipeline<IAccountService>(new AccountService());
+            var profiles = registry.RegisterPipeline<IInstanceService>(new InstanceService());
+            var launch = registry.RegisterPipeline<ILaunchService>(new LaunchService(profiles));
+            return new(plugins, registry, accounts, profiles, launch);
+        }
+    }
+
     public MainWindowViewModel() : this(null, null, null, initializeDiscordRpc: true, seedBundledPlugins: true)
     {
     }
@@ -123,22 +138,24 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         IInstanceService? instanceService = null,
         IAccountService? accountService = null,
         bool initializeDiscordRpc = false,
-        bool seedBundledPlugins = false)
+        bool seedBundledPlugins = false,
+        StartupServices? startup = null)
     {
+        PluginsManager = startup?.Plugins ?? new();
+        PluginServices = startup?.Registry ?? new();
         _configQueue = new LauncherConfigQueue(() => CaptureConfig(syncRam: true), () => !_isLoadingConfig,
             action => Dispatcher.UIThread.Post(action), () => Dispatcher.UIThread.CheckAccess(), ReportConfigFailure, PluginServices.Operations);
         _updates = PluginServices.RegisterPipeline<IUpdateService>(new GitHubUpdateService());
         _theme = PluginServices.RegisterPipeline<ILauncherThemeService>(new LauncherThemeService());
-        _accountService = PluginServices.RegisterPipeline(accountService ?? new AccountService());
+        _accountService = startup?.Accounts ?? PluginServices.RegisterPipeline(accountService ?? new AccountService());
         AccountsVm = CreateAccountsViewModel();
 
         _ownsInstanceService = instanceService == null;
-        _instanceService = PluginServices.RegisterPipeline(instanceService ?? new InstanceService());
+        _instanceService = startup?.Profiles ?? PluginServices.RegisterPipeline(instanceService ?? new InstanceService());
         _profiles = new ProfileSyncCoordinator(_instanceService, () => _isDisposed);
-        var launch = launchService ?? new LaunchService(_instanceService);
-        _launchService = PluginServices.RegisterPipeline(launch);
+        _launchService = startup?.Launch ?? PluginServices.RegisterPipeline(launchService ?? new LaunchService(_instanceService));
 
-        _runtime = new ShellRuntime(launch, PluginsManager, OnGameStopped,
+        _runtime = new ShellRuntime((ILaunchService)PluginServiceRegistry.Original(_launchService), PluginsManager, OnGameStopped,
             _instanceService, OnInstanceServiceChanged);
         WirePluginManagerEvents();
 
@@ -164,8 +181,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             if (e.PropertyName == nameof(LauncherSettingsViewModel.CurrentSettingsTab))
                 OnPropertyChanged(nameof(CurrentWeatherContextKey));
         };
-
-        Navigation.NavigateToProfiles();
 
         LoadLauncherConfig();
 
@@ -350,7 +365,6 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         // background so returning users never see a re-login prompt.
         ShellRuntime.RefreshSessions(_accountService, () => Dispatcher.UIThread.Post(RefreshState));
 
-        _ = LoadMojangVersionsAsync();
         UpdateJavaDisplay();
 
         ModpacksBrowser = new ModpacksBrowserViewModel(_instanceService, _modLoaderService, () =>
@@ -513,6 +527,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         InstancesManager.ClearImportIcon();
         AccountsVm.Dispose();
         PluginsManager.Dispose();
+        PluginThemeService.Dispose();
+        VisualPatchService.ClearMountedScreens();
         ModpacksBrowser?.Dispose();
         if (_ownsInstanceService && PluginServiceRegistry.Original(_instanceService) is IDisposable disposable)
             disposable.Dispose();

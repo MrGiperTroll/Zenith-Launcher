@@ -184,6 +184,7 @@ public sealed partial class PluginManager
             try
             {
                 var probe = runtime.ProbeMetadata(filePath);
+                if (runtime is JsPluginRuntime && _startupScripts != null) _startupScripts[filePath] = probe;
                 if (!string.IsNullOrWhiteSpace(probe.Manifest.Id))
                     map.TryAdd(probe.Manifest.Id, (filePath, probe.Manifest.Version));
             }

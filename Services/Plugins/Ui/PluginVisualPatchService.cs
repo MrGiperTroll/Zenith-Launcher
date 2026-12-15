@@ -178,17 +178,7 @@ public sealed partial class PluginVisualPatchService
         ArgumentNullException.ThrowIfNull(root);
         screenId = NormalizeScreenId(screenId);
         ObserveRoot(screenId, root);
-        List<RegisteredVisualPatch> visualPatches;
-        lock (_lock)
-        {
-            visualPatches = _visualPatches
-                .Where(p => p.Descriptor.TargetScreen == null || NormalizeScreenId(p.Descriptor.TargetScreen.Value) == screenId)
-                .OrderBy(p => p.Sequence)
-                .ToList();
-        }
-
-        if (visualPatches.Count > 0)
-            ApplyPatchesToTree(screenId, root, visualPatches);
+        ApplyRules(screenId, root);
     }
 
     public void ClearMountedScreens()
@@ -213,18 +203,12 @@ public sealed partial class PluginVisualPatchService
         DetachFromParent(originalControl);
 
         List<RegisteredInterceptor> interceptors;
-        List<RegisteredVisualPatch> visualPatches;
         lock (_lock)
         {
-            interceptors = _interceptors
+            interceptors = _interceptors.Count == 0 ? [] : _interceptors
                 .Where(i => NormalizeScreenId(i.Interceptor.TargetScreen) == screenId)
                 .OrderBy(i => i.Interceptor.Order)
                 .ThenBy(i => i.Sequence)
-                .ToList();
-
-            visualPatches = _visualPatches
-                .Where(p => p.Descriptor.TargetScreen == null || NormalizeScreenId(p.Descriptor.TargetScreen.Value) == screenId)
-                .OrderBy(p => p.Sequence)
                 .ToList();
         }
 
@@ -242,9 +226,7 @@ public sealed partial class PluginVisualPatchService
         }
 
         var root = ctx.CurrentControl;
-        ObserveRoot(screenId, root);
-        if (visualPatches.Count > 0)
-            ApplyPatchesToTree(screenId, root, visualPatches);
+        ApplyVisualPatchesOnly(screenId, root);
 
         return root;
     }
@@ -258,7 +240,8 @@ public sealed partial class PluginVisualPatchService
         lock (_lock)
         {
             int removedInterceptors = _interceptors.RemoveAll(i => i.PluginId.Equals(pluginId, StringComparison.OrdinalIgnoreCase));
-            _visualPatches.RemoveAll(p => p.PluginId.Equals(pluginId, StringComparison.OrdinalIgnoreCase));
+            int removedRules = _visualPatches.RemoveAll(p => p.PluginId.Equals(pluginId, StringComparison.OrdinalIgnoreCase));
+            if (removedRules == 0 && removedInterceptors == 0) return;
             rebuild = removedInterceptors > 0;
         }
 
@@ -293,6 +276,17 @@ public sealed partial class PluginVisualPatchService
 
     private void ApplyMountedSlot(Panel hostPanel, LauncherScreenId screenId, Control baseControl, object? dataContext)
     {
+        // Static XAML children are already in place. Keep their bindings and attachment intact.
+        if (!_roots.ContainsKey(screenId) && hostPanel.Children.Count == 1 && hostPanel.Children[0] == baseControl)
+        {
+            bool intercepted;
+            lock (_lock) intercepted = _interceptors.Exists(i => NormalizeScreenId(i.Interceptor.TargetScreen) == screenId);
+            if (!intercepted)
+            {
+                ApplyVisualPatchesOnly(screenId, baseControl);
+                return;
+            }
+        }
         hostPanel.Children.Clear();
         var effectiveRoot = BuildScreenRoot(screenId, baseControl, dataContext);
         DetachFromParent(effectiveRoot);
@@ -324,6 +318,8 @@ public sealed partial class PluginVisualPatchService
         PluginUiDispatch.Run(() =>
         {
             RefreshMountedScreensOnUi();
+            if (_active.Length != 0 && _roots.TryGetValue(LauncherScreenId.MainWindow, out var weak) && weak.TryGetTarget(out var window))
+                ApplyRules(LauncherScreenId.MainWindow, window);
             PatchesChanged?.Invoke();
         });
     }
@@ -347,8 +343,11 @@ public sealed partial class PluginVisualPatchService
         if (removed) PluginUiDispatch.Run(RefreshVisuals);
     }
 
-    private void ApplyPatchesToTree(LauncherScreenId screenId, Control root, IReadOnlyList<RegisteredVisualPatch> patches)
+    private void ApplyRules(LauncherScreenId screenId, Control root)
     {
+        var patches = _active;
+        if (patches.Length == 0 || !Array.Exists(patches, p => p.Descriptor.TargetScreen is not { } id || NormalizeScreenId(id) == screenId))
+            return;
         foreach (var candidate in TraverseSubtree(root).ToArray())
             ApplyNode(screenId, candidate, patches);
     }

@@ -17,6 +17,7 @@ namespace ZenithLauncher;
 public partial class App : Application
 {
     private CancellationTokenSource? _singleInstancePipeCts;
+    private Task<MainWindowViewModel.StartupServices>? _startup;
     public override void Initialize()
     {
         AppDomain.CurrentDomain.UnhandledException += (s, e) =>
@@ -41,6 +42,8 @@ public partial class App : Application
             catch { }
         };
 
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime)
+            _startup = Task.Run(MainWindowViewModel.StartupServices.Prepare);
         AvaloniaXamlLoader.Load(this);
         ZenithLauncher.UI.Animations.ZenithMotion.ApplyHoverTransitionResources(
             ZenithLauncher.UI.Animations.ZenithMotion.IsEnabled, this);
@@ -51,53 +54,59 @@ public partial class App : Application
     {
         try
         {
-            if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+            if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop && _startup is { } startup)
             {
-                var vm = new MainWindowViewModel();
-                var args = Environment.GetCommandLineArgs().Skip(1).ToArray();
-                var wantsDirectLaunch = args.Length >= 2 &&
-                    args[0].Equals("--launch", StringComparison.OrdinalIgnoreCase);
-
-                desktop.MainWindow = new MainWindow
-                {
-                    DataContext = vm,
-                };
-
-                SetupTrayIcon(desktop);
-                StartSingleInstanceListener(desktop);
-
-                try
-                {
-                    var skiaCpuLimit = Program.StartupHardwareAcceleration ? 16 * 1024 * 1024 : 8 * 1024 * 1024;
-                    SkiaSharp.SKGraphics.SetResourceCacheTotalByteLimit(skiaCpuLimit);
-                    SkiaSharp.SKGraphics.SetResourceCacheSingleAllocationByteLimit(4 * 1024 * 1024);
-                }
-                catch { }
-
-                desktop.Exit += (_, _) =>
-                {
-                    try { _singleInstancePipeCts?.Cancel(); } catch { }
-                    _singleInstancePipeCts?.Dispose();
-                    _singleInstancePipeCts = null;
-                };
-
-                // Handle command-line launch for desktop shortcuts
-                if (wantsDirectLaunch)
-                {
-                    Dispatcher.UIThread.Post(async () =>
-                    {
-                        try { await vm.CheckCommandLineLaunchAsync(args); }
-                        catch (Exception ex) { LauncherLog.Error("Startup launch failed", ex); }
-                    });
-                }
+                _startup = null;
+                Dispatcher.UIThread.Post(() => OpenDesktop(desktop, startup));
             }
-
             base.OnFrameworkInitializationCompleted();
         }
         catch (Exception ex)
         {
             try { System.IO.File.AppendAllText(ZenithPaths.CrashLogPath, $"[FRAMEWORK INIT EXCEPTION] {ex}\n"); } catch { }
             throw;
+        }
+    }
+
+    private async void OpenDesktop(IClassicDesktopStyleApplicationLifetime desktop, Task<MainWindowViewModel.StartupServices> startup)
+    {
+        try
+        {
+            var vm = new MainWindowViewModel(launchService: null, initializeDiscordRpc: true, startup: await startup);
+            var args = Environment.GetCommandLineArgs().Skip(1).ToArray();
+            desktop.MainWindow = new MainWindow { DataContext = vm };
+            SetupTrayIcon(desktop);
+            StartSingleInstanceListener(desktop);
+
+            try
+            {
+                var skiaCpuLimit = Program.StartupHardwareAcceleration ? 16 * 1024 * 1024 : 8 * 1024 * 1024;
+                SkiaSharp.SKGraphics.SetResourceCacheTotalByteLimit(skiaCpuLimit);
+                SkiaSharp.SKGraphics.SetResourceCacheSingleAllocationByteLimit(4 * 1024 * 1024);
+            }
+            catch { }
+
+            desktop.Exit += (_, _) =>
+            {
+                try { _singleInstancePipeCts?.Cancel(); } catch { }
+                _singleInstancePipeCts?.Dispose();
+                _singleInstancePipeCts = null;
+            };
+
+            desktop.MainWindow.Show();
+            if (args.Length >= 2 && args[0].Equals("--launch", StringComparison.OrdinalIgnoreCase))
+            {
+                Dispatcher.UIThread.Post(async () =>
+                {
+                    try { await vm.CheckCommandLineLaunchAsync(args); }
+                    catch (Exception ex) { LauncherLog.Error("Startup launch failed", ex); }
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Error("Desktop startup failed", ex);
+            desktop.Shutdown(1);
         }
     }
 
@@ -120,20 +129,7 @@ public partial class App : Application
 
             try
             {
-                var iconUri = new Uri("avares://Zenith Launcher/Assets/app.ico");
-                if (Avalonia.Platform.AssetLoader.Exists(iconUri))
-                {
-                    using var iconStream = Avalonia.Platform.AssetLoader.Open(iconUri);
-                    trayIcon.Icon = new WindowIcon(iconStream);
-                }
-                else
-                {
-                    var diskIconPath = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
-                    if (System.IO.File.Exists(diskIconPath))
-                    {
-                        trayIcon.Icon = new WindowIcon(diskIconPath);
-                    }
-                }
+                trayIcon.Icon = desktop.MainWindow?.Icon;
             }
             catch (Exception ex)
             {
@@ -171,11 +167,13 @@ public partial class App : Application
                 }
             };
 
-        L10n.LanguageChanged += () =>
+            void UpdateTrayLanguage()
             {
                 openItem.Header = L10n.T("tray_open");
                 exitItem.Header = L10n.T("tray_exit");
-            };
+            }
+            L10n.LanguageChanged += UpdateTrayLanguage;
+            desktop.Exit += (_, _) => L10n.LanguageChanged -= UpdateTrayLanguage;
 
             menu.Items.Add(openItem);
             menu.Items.Add(exitItem);

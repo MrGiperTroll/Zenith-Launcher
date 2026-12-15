@@ -150,4 +150,12 @@ public class LauncherConfigData
         catch { }
         return new LauncherConfigData();
     }
+
+    internal static LauncherConfigData? CachedCopy(string path)
+    {
+        var writeUtc = System.IO.File.GetLastWriteTimeUtc(path);
+        lock (CacheGate)
+            return _cachedPath == path && _cachedWriteUtc == writeUtc
+                ? (LauncherConfigData?)_cached?.MemberwiseClone() : null;
+    }
 }

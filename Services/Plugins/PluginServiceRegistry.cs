@@ -81,6 +81,12 @@ public sealed partial class PluginServiceRegistry : IServiceProvider
                 !Registry._layers.TryGetValue(ServiceType, out var layers) || layers.Length == 0)
                 return InvokeTarget(method, args);
 
+            return InvokeLayers(method, args, layers);
+        }
+
+        // Keep the recursive continuation and its captured state off the common, empty path.
+        private object? InvokeLayers(MethodInfo method, object?[]? args, Layer[] layers)
+        {
             var call = new PluginServiceCall(ServiceType, method, args ?? []);
             object? Run(int index)
             {

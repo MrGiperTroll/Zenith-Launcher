@@ -148,8 +148,8 @@ public sealed class JsPluginRuntime : IPluginRuntime
 
     public static string ComputeFileSha256(string filePath)
     {
-        var bytes = File.ReadAllBytes(filePath);
-        return Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        using var stream = File.OpenRead(filePath);
+        return Convert.ToHexStringLower(SHA256.HashData(stream));
     }
 
     public static string SanitizeFallbackId(string name)

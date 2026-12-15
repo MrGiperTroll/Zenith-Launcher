@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -14,11 +13,31 @@ namespace ZenithLauncher.Services.Plugins;
 
 public sealed partial class PluginManager
 {
+    private Dictionary<string, PluginMetadataProbeResult>? _startupScripts;
+
+    // Only called on the new desktop manager before it is handed to the UI thread.
+    internal void PrepareStartup()
+    {
+        Directory.CreateDirectory(ZenithPaths.PluginsDir);
+        SyncPluginsGuideFile();
+        _startupScripts = new(StringComparer.OrdinalIgnoreCase);
+        SeedBundledPlugins();
+        foreach (var (path, runtime) in DiscoverPluginFiles(ZenithPaths.PluginsDir))
+            if (runtime is JsPluginRuntime && (!_startupScripts.TryGetValue(path, out var cached) ||
+                cached.Manifest.FileHash != JsPluginRuntime.ComputeFileSha256(path)))
+                _startupScripts[path] = runtime.ProbeMetadata(path);
+    }
+
     public void ReloadPlugins()
     {
         EnsureHost();
-        Directory.CreateDirectory(ZenithPaths.PluginsDir);
-        SyncPluginsGuideFile();
+        var scripts = _startupScripts;
+        _startupScripts = null;
+        if (scripts == null)
+        {
+            Directory.CreateDirectory(ZenithPaths.PluginsDir);
+            SyncPluginsGuideFile();
+        }
 
         lock (_stateLock)
         {
@@ -30,7 +49,7 @@ public sealed partial class PluginManager
             });
 
             UnloadAllInstancesLocked();
-            _stateStore = LoadStateStore();
+            _stateStore = LoadStateStore(out var previousJson);
 
             var candidates = DiscoverPluginFiles(ZenithPaths.PluginsDir);
             UpdateTrackedPluginSubdirs(candidates);
@@ -38,7 +57,11 @@ public sealed partial class PluginManager
 
             foreach (var (filePath, runtime) in candidates)
             {
-                var entry = LoadSinglePluginLocked(filePath, runtime, out var activeInstance, out var activeScope);
+                // Revalidate the file at activation. Managed metadata can also depend on sidecars.
+                var probe = runtime is JsPluginRuntime && scripts != null && scripts.TryGetValue(filePath, out var cached)
+                    && cached.Manifest.FileHash == JsPluginRuntime.ComputeFileSha256(filePath)
+                    ? cached : runtime.ProbeMetadata(filePath);
+                var entry = LoadSinglePluginLocked(filePath, runtime, probe, out var activeInstance, out var activeScope);
                 entries.Add(entry);
                 if (activeInstance != null)
                 {
@@ -54,7 +77,7 @@ public sealed partial class PluginManager
                 }
             }
 
-            SaveStateStore(_stateStore);
+            SaveStateStore(_stateStore, previousJson);
 
             var menuItems = BuildProfileMenuItemsLocked();
             PluginUiDispatch.Run(() =>
@@ -73,12 +96,12 @@ public sealed partial class PluginManager
     private PluginEntryViewModel LoadSinglePluginLocked(
         string filePath,
         IPluginRuntime runtime,
+        PluginMetadataProbeResult probe,
         out IPluginInstance? activeInstance,
         out PluginLifecycleScope? activeScope)
     {
         activeInstance = null;
         activeScope = null;
-        var probe = runtime.ProbeMetadata(filePath);
         var manifest = probe.Manifest;
         var currentHash = manifest.FileHash;
         var requestedPerms = PluginPermissions.Normalize(manifest.Permissions);
@@ -338,8 +361,11 @@ public sealed partial class PluginManager
         return result;
     }
 
-    private static PluginsStateStore LoadStateStore()
+    private static PluginsStateStore LoadStateStore() => LoadStateStore(out _);
+
+    private static PluginsStateStore LoadStateStore(out string? previousJson)
     {
+        previousJson = null;
         var path = ZenithPaths.PluginsStateFilePath;
         if (!File.Exists(path))
             return new PluginsStateStore();
@@ -358,6 +384,7 @@ public sealed partial class PluginManager
                 parsed.Plugins ?? new Dictionary<string, PluginStateEntry>(),
                 StringComparer.OrdinalIgnoreCase);
             parsed.SeededBundledPluginIds ??= new List<string>();
+            previousJson = json;
             return parsed;
         }
         catch (Exception ex)
@@ -367,9 +394,10 @@ public sealed partial class PluginManager
         }
     }
 
-    private static void SaveStateStore(PluginsStateStore store)
+    private static void SaveStateStore(PluginsStateStore store, string? previousJson = null)
     {
         var json = JsonSerializer.Serialize(store, LauncherJsonContext.Default.PluginsStateStore);
+        if (json == previousJson) return;
         AtomicFileWriter.WriteAllText(ZenithPaths.PluginsStateFilePath, json);
     }
 

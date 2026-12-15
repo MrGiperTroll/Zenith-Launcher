@@ -5,6 +5,7 @@
              xmlns:vm="using:ZenithLauncher.ViewModels"
              xmlns:views="using:ZenithLauncher.Views"
              xmlns:dialogsViews="using:ZenithLauncher.Views.Dialogs"
+             xmlns:controls="using:ZenithLauncher.Controls"
              xmlns:l10n="using:ZenithLauncher.Extensions"
              xmlns:anim="using:ZenithLauncher.UI.Animations"
              xmlns:ui="using:ZenithLauncher.Services.Plugins.Ui"
@@ -13,10 +14,51 @@
              x:DataType="vm:MainWindowViewModel">
 
     <Panel>
-        <dialogsViews:JavaAndConfirmModalsControl ZIndex="1000"/>
-        <dialogsViews:PluginModalsControl ZIndex="1000"/>
-        <dialogsViews:ImportProfileModalControl ZIndex="1050"/>
-        <dialogsViews:AddToInstanceModalControl ZIndex="1100"/>
+        <controls:DeferredView ZIndex="1000">
+            <controls:DeferredView.Requested>
+                <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                    <Binding Path="IsCreateDialogOpen"/>
+                    <Binding Path="IsDeleteAccountConfirmOpen"/>
+                    <Binding Path="IsDeleteConfirmOpen"/>
+                    <Binding Path="IsHardwareAccelConfirmOpen"/>
+                    <Binding Path="IsThemeDiscardConfirmOpen"/>
+                    <Binding Path="ModpacksBrowser.IsDeleteConfirmOpen"/>
+                    <Binding Path="IsElyByErrorOpen"/>
+                    <Binding Path="IsJavaInstallerOpen"/>
+                </MultiBinding>
+            </controls:DeferredView.Requested>
+            <controls:DeferredView.ViewTemplate>
+                <DataTemplate x:DataType="vm:MainWindowViewModel"><dialogsViews:JavaAndConfirmModalsControl/></DataTemplate>
+            </controls:DeferredView.ViewTemplate>
+        </controls:DeferredView>
+        <controls:DeferredView ZIndex="1000">
+            <controls:DeferredView.Requested>
+                <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                    <Binding Path="PluginModals.IsOpen"/>
+                    <Binding Path="IsPluginTrustModalOpen"/>
+                    <Binding Path="IsPluginDetailsModalOpen"/>
+                </MultiBinding>
+            </controls:DeferredView.Requested>
+            <controls:DeferredView.ViewTemplate>
+                <DataTemplate x:DataType="vm:MainWindowViewModel"><dialogsViews:PluginModalsControl/></DataTemplate>
+            </controls:DeferredView.ViewTemplate>
+        </controls:DeferredView>
+        <controls:DeferredView ZIndex="1050">
+            <controls:DeferredView.Requested>
+                <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                    <Binding Path="IsImportPickerOpen"/>
+                    <Binding Path="InstancesManager.IsGroupDialogOpen"/>
+                </MultiBinding>
+            </controls:DeferredView.Requested>
+            <controls:DeferredView.ViewTemplate>
+                <DataTemplate x:DataType="vm:MainWindowViewModel"><dialogsViews:ImportProfileModalControl/></DataTemplate>
+            </controls:DeferredView.ViewTemplate>
+        </controls:DeferredView>
+        <controls:DeferredView ZIndex="1100" Requested="{Binding ModpacksBrowser.IsAddToInstanceOpen}">
+            <controls:DeferredView.ViewTemplate>
+                <DataTemplate x:DataType="vm:MainWindowViewModel"><dialogsViews:AddToInstanceModalControl/></DataTemplate>
+            </controls:DeferredView.ViewTemplate>
+        </controls:DeferredView>
 
         <!-- Update In-App Modal -->
         <Border ui:PluginSurface.Target="modal/update" x:Name="UpdateOverlay" Background="{DynamicResource OverlayBrush}" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsUpdateOpen}" ZIndex="2000"

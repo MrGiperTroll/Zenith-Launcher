@@ -1,12 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 using Avalonia.Threading;
-using CmlLib.Core;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
@@ -150,82 +147,39 @@ public partial class InstancesViewModel
         });
     }
 
-    public async Task LoadMojangVersionsAsync()
+    private Task? _versionLoad;
+
+    partial void OnIsCreateDialogOpenChanged(bool value)
     {
-        var cachePath = Path.Combine(ZenithPaths.AppDataDir, "versions_cache.json");
-        if (_cachedVersions.Count == 0 && File.Exists(cachePath))
+        if (value && _cachedVersions.Count == 0) _ = LoadMojangVersionsAsync();
+    }
+
+    partial void OnIsVersionPickerOpenChanged(bool value)
+    {
+        if (value && _cachedVersions.Count == 0) _ = LoadMojangVersionsAsync();
+    }
+
+    public Task LoadMojangVersionsAsync() => _versionLoad is { IsCompleted: false }
+        ? _versionLoad : _versionLoad = LoadVersionsCoreAsync();
+
+    private async Task LoadVersionsCoreAsync()
+    {
+        if (_cachedVersions.Count == 0)
         {
-            try
-            {
-                var cached = await Task.Run(() =>
-                {
-                    var json = File.ReadAllText(cachePath);
-                    return JsonSerializer.Deserialize(json, LauncherJsonContext.Default.ListCachedVersionEntry);
-                }).ConfigureAwait(true);
-                if (cached != null)
-                {
-                    var valid = cached.Where(v => !string.IsNullOrWhiteSpace(v.Name)).ToList();
-                    if (valid.Count > 0)
-                    {
-                        _cachedVersions.AddRange(valid);
-                        FilterVersions();
-                    }
-                }
-            }
-            catch (Exception ex) { LauncherLog.Error("Failed to read the version cache", ex); }
+            var cached = await Task.Run(MinecraftVersionCatalogHelper.LoadVersionCache);
+            if (cached.Count > 0) ApplyVersions(cached);
         }
 
-        try
-        {
-            var path = new MinecraftPath(ZenithPaths.AppDataDir);
-            var launcher = new MinecraftLauncher(path);
-            var versions = await LaunchService.WithManifestRetryAsync(() => launcher.GetAllVersionsAsync().AsTask()).ConfigureAwait(false);
+        ApplyVersions(await Task.Run(() => MinecraftVersionCatalogHelper.LoadVersionsAsync()));
+    }
 
-            var fresh = new List<CachedVersionEntry>();
-            foreach (var v in versions)
-            {
-                if (ModLoaderService.IsLoaderProfileId(v.Name)) continue;
-                fresh.Add(new CachedVersionEntry { Name = v.Name, Type = v.Type ?? "" });
-            }
-
-            if (fresh.Count > 0)
-            {
-                await Dispatcher.UIThread.InvokeAsync(() =>
-                {
-                    _cachedVersions.Clear();
-                    _cachedVersions.AddRange(fresh);
-                    FilterVersions();
-                    if (!AvailableVersions.Contains(SelectedVersion) && AvailableVersions.Count > 0)
-                        SelectedVersion = AvailableVersions.First();
-                });
-                try
-                {
-                    var jsonOut = JsonSerializer.Serialize(fresh, LauncherJsonContext.Compact.ListCachedVersionEntry);
-                    await File.WriteAllTextAsync(cachePath, jsonOut).ConfigureAwait(false);
-                }
-                catch (Exception ex) { LauncherLog.Error("Failed to save the version cache", ex); }
-            }
-        }
-        catch (Exception ex)
-        {
-            LauncherLog.Error("Failed to fetch Mojang version list in background", ex);
-            if (_cachedVersions.Count == 0)
-            {
-                _cachedVersions.Add(new CachedVersionEntry { Name = "1.21.1", Type = "release" });
-                _cachedVersions.Add(new CachedVersionEntry { Name = "1.20.4", Type = "release" });
-                _cachedVersions.Add(new CachedVersionEntry { Name = "1.20.1", Type = "release" });
-                _cachedVersions.Add(new CachedVersionEntry { Name = "1.16.5", Type = "release" });
-                _cachedVersions.Add(new CachedVersionEntry { Name = "1.8.9", Type = "release" });
-                _cachedVersions.Add(new CachedVersionEntry { Name = "1.7.10", Type = "release" });
-                _cachedVersions.Add(new CachedVersionEntry { Name = "1.0", Type = "release" });
-                FilterVersions();
-            }
-        }
-        finally
-        {
-            if (!AvailableVersions.Contains(SelectedVersion) && AvailableVersions.Count > 0)
-                SelectedVersion = AvailableVersions.First();
-        }
+    private void ApplyVersions(List<CachedVersionEntry> versions)
+    {
+        _cachedVersions.Clear();
+        _cachedVersions.AddRange(versions);
+        FilterVersions();
+        if (!AvailableVersions.Contains(SelectedVersion) && AvailableVersions.Count > 0)
+            SelectedVersion = AvailableVersions.First();
     }
 
     public void FilterVersions()

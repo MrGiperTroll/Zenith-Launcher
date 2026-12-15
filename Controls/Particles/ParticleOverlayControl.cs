@@ -240,9 +240,9 @@ public partial class ParticleOverlayControl : Control
     private bool _syncQueued;
     private bool _snowDataRequested;
     private long _contextSwitchTicks;
-    private readonly List<ColliderSnapshot> _stagingSnapshots = new(64);
-    private readonly SharedPhysicsBridge _bridge = new();
-    private ParticleVisualHandler? _handler;
+    private readonly List<ColliderSnapshot> _stagingSnapshots = [];
+    private SharedPhysicsBridge _bridge = new();
+    internal Func<bool>? HasModalOverlay { get; set; }
 
     public ParticleOverlayControl()
     {
@@ -291,9 +291,8 @@ public partial class ParticleOverlayControl : Control
             || p == WeatherLeavesEnabledProperty
             || p == WeatherSakuraEnabledProperty)
         {
-            if (p == ParticleTypeProperty)
-                UpdateOverlayVisibility();
-
+            if (p == ParticleTypeProperty) UpdateVisualLifetime();
+            if (_customVisual == null) return;
             RefreshCustomBitmapCache();
             EnsureSpritesForCurrentKind();
             UpdatePhysicsHooks();
@@ -301,7 +300,7 @@ public partial class ParticleOverlayControl : Control
         }
         else if (p == SnowPersistenceEnabledProperty)
         {
-            if (SnowPersistenceEnabled && IsSnowPhysicsActive && !_snowDataRequested)
+            if (_customVisual != null && SnowPersistenceEnabled && IsSnowPhysicsActive && !_snowDataRequested)
             {
                 _snowDataRequested = true;
                 LoadPersistedSnowAsync();
@@ -349,44 +348,57 @@ public partial class ParticleOverlayControl : Control
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        AttachHostWindow();
+        UpdateVisualLifetime();
+        if (_customVisual == null) return;
+        RefreshCustomBitmapCache();
+        EnsureSpritesForCurrentKind();
+        UpdatePhysicsHooks();
+        PushStateToHandler();
+    }
 
+    private void UpdateVisualLifetime()
+    {
+        IsVisible = ParseKind(ParticleType) != ParticleKind.Off;
+        if (!IsVisible)
+        {
+            ReleaseVisual();
+            return;
+        }
+        if (_customVisual != null || !this.IsAttachedToVisualTree()) return;
         var elemVisual = ElementComposition.GetElementVisual(this);
         if (elemVisual != null)
         {
-            _handler = new ParticleVisualHandler(_bridge);
-            _customVisual = elemVisual.Compositor.CreateCustomVisual(_handler);
+            AttachHostWindow();
+            _customVisual = elemVisual.Compositor.CreateCustomVisual(new ParticleVisualHandler(_bridge));
             _customVisual.Size = new Vector(Bounds.Width, Bounds.Height);
             ElementComposition.SetElementChildVisual(this, _customVisual);
-            RefreshCustomBitmapCache();
-            EnsureSpritesForCurrentKind();
-            UpdatePhysicsHooks();
-            PushStateToHandler();
         }
-
-        UpdateOverlayVisibility();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         FlushSnowPersistence();
-        DetachPhysicsHooks();
+        ReleaseVisual();
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void ReleaseVisual()
+    {
+        if (_customVisual == null) return;
         DetachHostWindow();
         _spriteLoadGeneration++;
         _loadedSpriteKind = ParticleKind.Off;
         _snowDataRequested = false;
 
-        if (_customVisual != null)
-        {
-            _customVisual.SendHandlerMessage(ShutdownMsg.Instance);
-            ElementComposition.SetElementChildVisual(this, null);
-            _customVisual = null;
-        }
-        _handler = null;
-
+        _customVisual.SendHandlerMessage(ShutdownMsg.Instance);
+        ElementComposition.SetElementChildVisual(this, null);
+        _customVisual = null;
+        _bridge = new();
+        _stagingSnapshots.Clear();
+        _stagingSnapshots.TrimExcess();
         DisposePendingBitmap();
         _loadedImagePath = string.Empty;
-        base.OnDetachedFromVisualTree(e);
+        _customBitmapDirty = false;
     }
 
     private void AttachHostWindow()
@@ -483,12 +495,13 @@ public partial class ParticleOverlayControl : Control
 
     private void LoadPersistedSnowAsync()
     {
+        var visual = _customVisual;
         _ = Task.Run(() =>
         {
             var data = WeatherAccumulationStore.Load();
             Dispatcher.UIThread.Post(() =>
             {
-                if (_customVisual != null && IsSnowPhysicsActive)
+                if (_customVisual != null && _customVisual == visual && IsSnowPhysicsActive && SnowPersistenceEnabled)
                 {
                     _customVisual.SendHandlerMessage(new LoadSnowMsg(data));
                 }
@@ -500,8 +513,9 @@ public partial class ParticleOverlayControl : Control
 
     private void OnHostWindowLayoutUpdated(object? sender, EventArgs e)
     {
-        if (IsSnowPhysicsActive)
-            ScheduleColliderSync();
+        if (!IsSnowPhysicsActive) return;
+        if (HasModalOverlay != null) IsModalOccluded = HasModalOverlay();
+        ScheduleColliderSync();
     }
 
     private void ScheduleColliderSync()
@@ -582,12 +596,6 @@ public partial class ParticleOverlayControl : Control
     private void OnHostPointerExited(object? sender, PointerEventArgs e)
     {
         _bridge.ClearPointer();
-    }
-
-    private void UpdateOverlayVisibility()
-    {
-        var kind = ParseKind(ParticleType);
-        IsVisible = kind != ParticleKind.Off;
     }
 
     private bool IsHostPaused()

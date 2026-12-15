@@ -30,9 +30,9 @@ public partial class MainWindowViewModel
         });
     }
 
-    public PluginManager PluginsManager { get; } = new();
+    public PluginManager PluginsManager { get; }
     public PluginModalCoordinator PluginModals { get; } = new();
-    internal PluginServiceRegistry PluginServices { get; } = new();
+    internal PluginServiceRegistry PluginServices { get; }
     internal PluginThemeAndStyleService PluginThemeService { get; } = new();
     internal PluginVisualPatchService VisualPatchService { get; } = new();
     public ObservableCollection<PluginProfileMenuItem> PluginProfileActions => PluginsManager.ProfileMenuItems;

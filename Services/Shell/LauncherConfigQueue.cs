@@ -29,6 +29,7 @@ internal sealed class LauncherConfigQueue(
             _loadFailure = null;
             try
             {
+                if (LauncherConfigData.CachedCopy(_configPath) is { } cached) return cached;
                 string json;
                 try { json = File.ReadAllText(_configPath); }
                 catch (FileNotFoundException) { return null; }

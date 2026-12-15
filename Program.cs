@@ -108,9 +108,10 @@ class Program
                 LauncherLog.Flush();
             };
 
-            BuildAvaloniaApp()
+            var exitCode = BuildAvaloniaApp()
                 .StartWithClassicDesktopLifetime(args ?? Array.Empty<string>());
 
+            if (exitCode != 0) return exitCode;
             AppendLog(logFile, $"[{DateTime.Now}] Application lifetime completed cleanly.\n");
         }
         catch (Exception ex)

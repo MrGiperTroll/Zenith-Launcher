@@ -23,7 +23,7 @@ public static class ImportIconService
             var path = Path.Combine(AppContext.BaseDirectory, "Assets", "Import", key + ".png");
             if (!File.Exists(path)) return null;
             using var fs = File.OpenRead(path);
-            return new Bitmap(fs);
+            return Bitmap.DecodeToWidth(fs, 48);
         }
         catch
         {

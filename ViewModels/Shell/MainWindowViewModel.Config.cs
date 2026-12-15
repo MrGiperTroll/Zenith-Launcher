@@ -45,7 +45,10 @@ public partial class MainWindowViewModel
     [ObservableProperty] private bool _isSearchDiscordVisible = true;
     [ObservableProperty] private bool _discordRpcEnabled = true;
 
-    partial void OnDiscordRpcEnabledChanged(bool value) => ShellRuntime.SetPresenceEnabled(value);
+    partial void OnDiscordRpcEnabledChanged(bool value)
+    {
+        if (!_isLoadingConfig) ShellRuntime.SetPresenceEnabled(value);
+    }
 
     [ObservableProperty] private bool _isSearchAppearanceVisible = true;
 

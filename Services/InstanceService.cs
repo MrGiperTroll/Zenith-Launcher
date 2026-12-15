@@ -389,10 +389,11 @@ public partial class InstanceService : IInstanceService, IDisposable
             if (Directory.Exists(_instancesDir))
             {
                 bool discovered = false;
-                foreach (var dir in Directory.GetDirectories(_instancesDir))
+                var indexedPaths = _instances.Select(i => DirectoryKey(i.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var dir in Directory.EnumerateDirectories(_instancesDir))
                 {
                     var key = DirectoryKey(dir);
-                    if (_instances.Any(i => string.Equals(DirectoryKey(i.Path), key, StringComparison.OrdinalIgnoreCase)) ||
+                    if (indexedPaths.Contains(key) ||
                         new DirectoryInfo(dir).Attributes.HasFlag(FileAttributes.ReparsePoint))
                         continue;
 

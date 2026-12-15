@@ -51,7 +51,7 @@ public static class LoaderIconService
             var path = Path.Combine(AppContext.BaseDirectory, "Assets", "Loaders", key + ".png");
             if (!File.Exists(path)) return null;
             using var fs = File.OpenRead(path);
-            return new Bitmap(fs);
+            return key is "neoforge" or "quilt" or "vanilla" ? Bitmap.DecodeToWidth(fs, 64) : new Bitmap(fs);
         }
         catch
         {

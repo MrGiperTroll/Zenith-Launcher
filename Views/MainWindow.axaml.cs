@@ -48,7 +48,7 @@ public partial class MainWindow : Window
         DataContextChanged += OnMainDataContextChanged;
         Activated += OnMainWindowActivated;
         Closed += OnMainWindowClosed;
-        LayoutUpdated += OnMainWindowLayoutUpdated;
+        ParticleOverlay.HasModalOverlay = () => HasVisibleModalOverlay(ConsoleDrawer) || HasVisibleModalOverlay(ModalsHost);
 
         PropertyChanged += (s, e) =>
         {
@@ -78,7 +78,6 @@ public partial class MainWindow : Window
         if (_observedVm != null)
         {
             _observedVm.PropertyChanged -= OnMainVmPropertyChanged;
-            _observedVm.VisualPatchService.PatchesChanged -= OnVisualPatchesChanged;
             _observedVm.VisualPatchService.ClearMountedScreens();
             _observedVm.RegisterMainWindowService(null);
             if (_observedVm.LauncherSettingsVm != null)
@@ -86,6 +85,7 @@ public partial class MainWindow : Window
             _observedVm = null;
         }
 
+        _lastPageVmInstance = null;
         if (DataContext is MainWindowViewModel vm)
         {
             _observedVm = vm;
@@ -93,7 +93,6 @@ public partial class MainWindow : Window
             _lastPageVmInstance = GetPageSubVm(vm, vm.CurrentPage);
             vm.PropertyChanged += OnMainVmPropertyChanged;
             vm.RegisterMainWindowService(this);
-            vm.VisualPatchService.PatchesChanged += OnVisualPatchesChanged;
             if (vm.LauncherSettingsVm != null)
                 vm.LauncherSettingsVm.ClearSnowAccumulationRequested = () => ParticleOverlay?.ClearSnowAccumulation();
             MountStaticScreens(vm);
@@ -111,6 +110,7 @@ public partial class MainWindow : Window
     private void OnMainWindowClosed(object? sender, EventArgs e)
     {
         Activated -= OnMainWindowActivated;
+        _lastPageVmInstance = null;
         try { _observedVm?.CurrentEditInstanceVm?.FlushSettings(syncToDisk: true); } catch { }
         try { _observedVm?.FlushPendingConfigSave(syncToDisk: true); } catch { }
         try { ParticleOverlay?.FlushSnowPersistence(); } catch { }
@@ -121,7 +121,6 @@ public partial class MainWindow : Window
             try
             {
                 closing.PropertyChanged -= OnMainVmPropertyChanged;
-                closing.VisualPatchService.PatchesChanged -= OnVisualPatchesChanged;
                 closing.VisualPatchService.ClearMountedScreens();
                 closing.RegisterMainWindowService(null);
                 if (closing.LauncherSettingsVm != null)
@@ -141,24 +140,6 @@ public partial class MainWindow : Window
             vm.VisualPatchService.MountScreen(BottomBarHost, LauncherScreenId.BottomLaunchBar, BottomLaunchBarView, vm);
         if (PluginPagePane != null && PluginPageScrollViewer != null)
             vm.VisualPatchService.MountScreen(PluginPagePane, LauncherScreenId.PluginPage, PluginPageScrollViewer, vm);
-    }
-
-    private void OnVisualPatchesChanged()
-    {
-        if (_observedVm != null)
-            _observedVm.VisualPatchService.ApplyVisualPatchesOnly(LauncherScreenId.MainWindow, this);
-    }
-
-    private void OnMainWindowLayoutUpdated(object? sender, EventArgs e)
-    {
-        if (ParticleOverlay == null || !ParticleOverlay.IsSnowPhysicsActive)
-            return;
-
-        bool occluded = HasVisibleModalOverlay(ConsoleDrawer) || HasVisibleModalOverlay(ModalsHost);
-        if (ParticleOverlay.IsModalOccluded != occluded)
-        {
-            ParticleOverlay.IsModalOccluded = occluded;
-        }
     }
 
     internal static bool HasVisibleModalOverlay(Control? host)

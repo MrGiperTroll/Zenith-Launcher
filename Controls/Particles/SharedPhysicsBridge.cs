@@ -16,7 +16,7 @@ public partial class ParticleOverlayControl
     internal sealed class SharedPhysicsBridge
     {
         private readonly object _snapshotLock = new();
-        private ColliderSnapshot[] _buffer = new ColliderSnapshot[64];
+        private ColliderSnapshot[] _buffer = [];
         private int _count;
         private int _version;
 

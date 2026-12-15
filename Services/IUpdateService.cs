@@ -1,9 +1,11 @@
 ﻿using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -67,8 +69,17 @@ public sealed class GitHubUpdateService : IUpdateService
     };
 
     private readonly HttpClient _http;
-    public GitHubUpdateService() : this(SharedHttp) { }
-    internal GitHubUpdateService(HttpClient http) => _http = http;
+    private readonly HttpClient _downloadHttp;
+    private readonly Action<ProcessStartInfo> _startProcess;
+
+    public GitHubUpdateService() : this(SharedHttp, DownloadHttp, static psi => Process.Start(psi)) { }
+    internal GitHubUpdateService(HttpClient http) : this(http, http, static psi => Process.Start(psi)) { }
+    internal GitHubUpdateService(HttpClient http, HttpClient downloadHttp, Action<ProcessStartInfo> startProcess)
+    {
+        _http = http;
+        _downloadHttp = downloadHttp;
+        _startProcess = startProcess;
+    }
 
     public async Task<UpdateCheckOutcome> CheckForUpdatesAsync(CancellationToken ct = default)
     {
@@ -180,17 +191,45 @@ public sealed class GitHubUpdateService : IUpdateService
 
     public async Task<bool> DownloadAndApplyAsync(UpdateCheckResult update, CancellationToken ct = default, IProgress<DownloadProgress>? progress = null)
     {
+        string? tempFile = null;
         try
         {
-            var cleanVersion = update.Version.Trim().TrimStart('v', 'V');
-            var tempFile = Path.Combine(Path.GetTempPath(), $"Zenith_Setup_{cleanVersion}_{Guid.NewGuid():N}.exe");
+            if (!IsTrustedDownloadUrl(update.DownloadUrl))
+            {
+                LauncherLog.Error($"Rejected untrusted update download URL: '{update.DownloadUrl}'.");
+                return false;
+            }
+
+            var (sumsUrl, expectedAssetName) = ResolveChecksumSource(update.DownloadUrl, update.Version);
+            if (string.IsNullOrEmpty(sumsUrl) || !IsTrustedDownloadUrl(sumsUrl) || string.IsNullOrEmpty(expectedAssetName))
+            {
+                LauncherLog.Error($"Could not resolve trusted SHA256SUMS.txt URL for update '{update.Version}'.");
+                return false;
+            }
+
+            var expectedSha256 = await FetchExpectedSha256Async(sumsUrl, expectedAssetName, ct).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(expectedSha256))
+            {
+                LauncherLog.Error($"Missing or invalid SHA-256 entry for '{expectedAssetName}' in '{sumsUrl}'.");
+                return false;
+            }
+
+            var cleanVersion = SanitizeVersionToken(update.Version);
+            tempFile = Path.Combine(Path.GetTempPath(), $"Zenith_Setup_{cleanVersion}_{Guid.NewGuid():N}.exe");
 
             using var dlReq = new HttpRequestMessage(HttpMethod.Get, update.DownloadUrl);
             dlReq.Headers.UserAgent.ParseAdd("ZenithLauncher");
             dlReq.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
 
-            using (var response = await DownloadHttp.SendAsync(dlReq, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+            using (var response = await _downloadHttp.SendAsync(dlReq, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
             {
+                var finalUri = response.RequestMessage?.RequestUri?.AbsoluteUri;
+                if (!string.IsNullOrEmpty(finalUri) && !IsTrustedDownloadUrl(finalUri))
+                {
+                    LauncherLog.Error($"Rejected untrusted redirect URL during update download: '{finalUri}'.");
+                    return false;
+                }
+
                 response.EnsureSuccessStatusCode();
                 var total = response.Content.Headers.ContentLength ?? -1L;
                 await using (var fs = new FileStream(tempFile, FileMode.Create, FileAccess.Write, FileShare.None))
@@ -213,11 +252,20 @@ public sealed class GitHubUpdateService : IUpdateService
 
             if (!File.Exists(tempFile) || new FileInfo(tempFile).Length == 0)
             {
+                TryDeleteFile(tempFile);
                 LauncherLog.Error("Downloaded setup file is missing or empty.");
                 return false;
             }
 
-            LauncherLog.Info($"Update downloaded successfully to {tempFile}. Preparing silent installer runner...");
+            var actualSha256 = await ComputeFileSha256Async(tempFile, ct).ConfigureAwait(false);
+            if (!string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                TryDeleteFile(tempFile);
+                LauncherLog.Error($"Update installer SHA-256 mismatch for '{expectedAssetName}'. Expected {expectedSha256}, got {actualSha256}.");
+                return false;
+            }
+
+            LauncherLog.Info($"Update downloaded and verified (SHA-256: {actualSha256[..12]}...) to {tempFile}. Preparing silent installer runner...");
 
             var currentPid = Environment.ProcessId;
             var appDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
@@ -228,43 +276,233 @@ public sealed class GitHubUpdateService : IUpdateService
                 exePath = Path.Combine(appDir, "Zenith Launcher.exe");
             }
 
-            var helperScript = Path.Combine(Path.GetTempPath(), $"zenith_updater_{Guid.NewGuid():N}.cmd");
-            var scriptContent = $@"@echo off
-chcp 65001 >nul
-timeout /t 1 /nobreak >nul
-:wait_proc
-tasklist /fi ""PID eq {currentPid}"" 2>nul | find ""{currentPid}"" >nul
-if not errorlevel 1 (
-    timeout /t 1 /nobreak >nul
-    goto wait_proc
-)
-start """" /wait ""{tempFile}"" /VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /DIR=""{appDir}""
-timeout /t 1 /nobreak >nul
-start """" ""{exePath}""
-timeout /t 2 /nobreak >nul
-del /f /q ""{tempFile}"" 2>nul
-del /f /q ""%~f0"" 2>nul
-";
+            var helperScript = Path.Combine(Path.GetTempPath(), $"zenith_updater_{Guid.NewGuid():N}.ps1");
+            await File.WriteAllTextAsync(helperScript, UpdaterHelperScriptBody, new UTF8Encoding(false), ct).ConfigureAwait(false);
 
-            await File.WriteAllTextAsync(helperScript, scriptContent, new UTF8Encoding(false), ct).ConfigureAwait(false);
-
-            var psi = new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = "cmd.exe",
-                Arguments = $"/c \"\"{helperScript}\"\"",
-                CreateNoWindow = true,
-                UseShellExecute = false,
-                WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden
-            };
-            System.Diagnostics.Process.Start(psi);
+            var psi = BuildUpdaterProcessStartInfo(helperScript, currentPid, tempFile, appDir, exePath);
+            _startProcess(psi);
 
             return true;
         }
-        catch (OperationCanceledException) { throw; }
+        catch (OperationCanceledException)
+        {
+            TryDeleteFile(tempFile);
+            throw;
+        }
         catch (Exception ex)
         {
+            TryDeleteFile(tempFile);
             LauncherLog.Error("Update download/launch failed.", ex);
             return false;
+        }
+    }
+
+    private const string UpdaterHelperScriptBody = """
+        param(
+            [Parameter(Mandatory=$true)][int]$WaitPid,
+            [Parameter(Mandatory=$true)][string]$InstallerPath,
+            [Parameter(Mandatory=$true)][string]$InstallDir,
+            [Parameter(Mandatory=$true)][string]$RelaunchExePath
+        )
+        try {
+            $proc = Get-Process -Id $WaitPid -ErrorAction SilentlyContinue
+            if ($null -ne $proc) {
+                $proc.WaitForExit()
+            }
+        } catch {}
+        Start-Sleep -Milliseconds 500
+        $installArgs = @(
+            '/VERYSILENT',
+            '/SUPPRESSMSGBOXES',
+            '/SP-',
+            '/NORESTART',
+            "/DIR=$InstallDir"
+        )
+        $p = Start-Process -FilePath $InstallerPath -ArgumentList $installArgs -Wait -PassThru
+        if ($null -ne $p -and $p.ExitCode -eq 0 -and (Test-Path -LiteralPath $RelaunchExePath)) {
+            Start-Sleep -Milliseconds 500
+            Start-Process -FilePath $RelaunchExePath
+        }
+        Start-Sleep -Seconds 2
+        Remove-Item -LiteralPath $InstallerPath -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+        """;
+
+    internal static ProcessStartInfo BuildUpdaterProcessStartInfo(
+        string helperScriptPath,
+        int waitPid,
+        string installerPath,
+        string installDir,
+        string relaunchExePath)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = "powershell.exe",
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            WindowStyle = ProcessWindowStyle.Hidden
+        };
+        psi.ArgumentList.Add("-NoProfile");
+        psi.ArgumentList.Add("-NonInteractive");
+        psi.ArgumentList.Add("-ExecutionPolicy");
+        psi.ArgumentList.Add("Bypass");
+        psi.ArgumentList.Add("-File");
+        psi.ArgumentList.Add(helperScriptPath);
+        psi.ArgumentList.Add("-WaitPid");
+        psi.ArgumentList.Add(waitPid.ToString(CultureInfo.InvariantCulture));
+        psi.ArgumentList.Add("-InstallerPath");
+        psi.ArgumentList.Add(installerPath);
+        psi.ArgumentList.Add("-InstallDir");
+        psi.ArgumentList.Add(installDir);
+        psi.ArgumentList.Add("-RelaunchExePath");
+        psi.ArgumentList.Add(relaunchExePath);
+        return psi;
+    }
+
+    internal static bool IsTrustedDownloadUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return false;
+
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri))
+            return false;
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            !uri.IsDefaultPort)
+        {
+            return false;
+        }
+
+        var path = uri.AbsolutePath;
+        if (path.Contains("..", StringComparison.Ordinal) || path.Contains('\\'))
+            return false;
+
+        if (string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase))
+        {
+            const string allowedPrefix = $"/{Owner}/{Repo}/releases/download/";
+            return path.StartsWith(allowedPrefix, StringComparison.OrdinalIgnoreCase) && path.Length > allowedPrefix.Length;
+        }
+
+        return string.Equals(uri.Host, "objects.githubusercontent.com", StringComparison.OrdinalIgnoreCase) && path.Length > 1;
+    }
+
+    private static (string? SumsUrl, string? AssetFileName) ResolveChecksumSource(string downloadUrl, string version)
+    {
+        if (!Uri.TryCreate(downloadUrl.Trim(), UriKind.Absolute, out var uri))
+            return (null, null);
+
+        var assetName = Path.GetFileName(Uri.UnescapeDataString(uri.AbsolutePath));
+        if (string.IsNullOrWhiteSpace(assetName))
+            return (null, null);
+
+        if (string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase))
+        {
+            var lastSlash = uri.AbsolutePath.LastIndexOf('/');
+            if (lastSlash <= 0)
+                return (null, null);
+
+            var dirPath = uri.AbsolutePath[..(lastSlash + 1)];
+            return ($"https://github.com{dirPath}SHA256SUMS.txt", assetName);
+        }
+
+        var cleanTag = version.Trim();
+        if (string.IsNullOrEmpty(cleanTag))
+            return (null, null);
+        if (!cleanTag.StartsWith('v') && !cleanTag.StartsWith('V'))
+            cleanTag = "v" + cleanTag;
+
+        return ($"{Releases}/download/{cleanTag}/SHA256SUMS.txt", assetName);
+    }
+
+    private async Task<string?> FetchExpectedSha256Async(string sumsUrl, string expectedAssetName, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, sumsUrl);
+        req.Headers.UserAgent.ParseAdd("ZenithLauncher");
+        req.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
+
+        using var response = await _downloadHttp.SendAsync(req, ct).ConfigureAwait(false);
+        var finalUri = response.RequestMessage?.RequestUri?.AbsoluteUri;
+        if (!string.IsNullOrEmpty(finalUri) && !IsTrustedDownloadUrl(finalUri))
+            return null;
+
+        if (!response.IsSuccessStatusCode)
+            return null;
+
+        var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        return TryParseExpectedSha256(text, expectedAssetName);
+    }
+
+    internal static string? TryParseExpectedSha256(string content, string expectedAssetName)
+    {
+        if (string.IsNullOrWhiteSpace(content) || string.IsNullOrWhiteSpace(expectedAssetName))
+            return null;
+
+        foreach (var rawLine in content.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var line = rawLine.Trim();
+            if (line.Length < 65 || line.StartsWith('#'))
+                continue;
+
+            var firstSep = line.IndexOfAny([' ', '\t']);
+            if (firstSep != 64)
+                continue;
+
+            var hash = line[..64];
+            if (!IsHex64(hash))
+                continue;
+
+            var fileToken = line[64..].Trim().TrimStart('*');
+            var candidateName = Path.GetFileName(fileToken.Replace('\\', '/'));
+            if (string.Equals(candidateName, expectedAssetName, StringComparison.OrdinalIgnoreCase))
+                return hash.ToLowerInvariant();
+        }
+
+        return null;
+    }
+
+    private static bool IsHex64(string value)
+    {
+        if (value.Length != 64)
+            return false;
+        foreach (var c in value)
+        {
+            if (!Uri.IsHexDigit(c))
+                return false;
+        }
+        return true;
+    }
+
+    private static async Task<string> ComputeFileSha256Async(string path, CancellationToken ct)
+    {
+        await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var hash = await SHA256.HashDataAsync(fs, ct).ConfigureAwait(false);
+        return Convert.ToHexStringLower(hash);
+    }
+
+    private static string SanitizeVersionToken(string version)
+    {
+        var sb = new StringBuilder();
+        foreach (var ch in (version ?? string.Empty).Trim().TrimStart('v', 'V'))
+        {
+            if (char.IsAsciiLetterOrDigit(ch) || ch is '.' or '-' or '_')
+                sb.Append(ch);
+        }
+        return sb.Length > 0 ? sb.ToString() : "update";
+    }
+
+    private static void TryDeleteFile(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+            return;
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"Failed to delete temporary update file '{path}': {ex.Message}");
         }
     }
 

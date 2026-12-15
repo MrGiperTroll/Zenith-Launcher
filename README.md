@@ -70,6 +70,13 @@ Zenith supports **Microsoft**, **Ely.by**, and **Offline** accounts (tokens stay
 </details>
 
 <details>
+<summary>Can I add more sources to the catalog?</summary>
+
+Yes. With a plugin that adds a catalog source, you can search it alongside Modrinth and CurseForge or pick it in the source filter. Manage your plugins in **Settings → Plugins**.
+
+</details>
+
+<details>
 <summary>Does it collect any telemetry?</summary>
 
 No. There is no analytics, tracking, or telemetry of any kind. The launcher only talks to the game and content services you use (Mojang/Microsoft, Modrinth, CurseForge, Adoptium, and GitHub for update checks).

@@ -47,8 +47,8 @@ internal static class ShellUpdates
     public static UpdateCheckResult MockRelease()
     {
         return new UpdateCheckResult(
-            Version: "1.2.0",
-            DownloadUrl: "https://github.com/MrGiperTroll/Zenith-Launcher/releases/tag/v1.2.0",
+            Version: "1.3.0",
+            DownloadUrl: "https://github.com/MrGiperTroll/Zenith-Launcher/releases/tag/v1.3.0",
             ReleaseNotes: "## ru\n• Переработан интерфейс лаунчера и дизайн окон\n• Улучшена производительность загрузки профилей\n• Добавлена поддержка новых версий Fabric и Forge\n• Оптимизировано потребление оперативной памяти\n\n## en\n• Redesigned launcher interface and window styles\n• Improved profile loading performance\n• Added support for newer Fabric and Forge builds\n• Optimized memory consumption\n\n## uk\n• Оновлено інтерфейс лаунчера та оформлення вікон\n• Покращено швидкодію завантаження профілів\n• Додано підтримку нових версій Fabric та Forge\n• Оптимізовано споживання оперативної пам'яті",
             IsNewerThanCurrent: true);
     }

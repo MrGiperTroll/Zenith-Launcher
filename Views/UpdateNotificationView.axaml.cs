@@ -187,7 +187,7 @@ public partial class UpdateNotificationViewModel : ObservableObject
         bool isMockUpdateRun = cmdArgs.Any(a =>
             a.Equals("--test-update", StringComparison.OrdinalIgnoreCase) ||
             a.Equals("--mock-update", StringComparison.OrdinalIgnoreCase));
-        if (isMockUpdateRun && _update.DownloadUrl.Contains("tag/v1.2.0", StringComparison.OrdinalIgnoreCase))
+        if (isMockUpdateRun && _update.DownloadUrl.Contains("tag/v1.3.0", StringComparison.OrdinalIgnoreCase))
         {
             IsDownloading = true;
             ShowProgress = true;

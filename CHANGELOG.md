@@ -5,6 +5,28 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-15
+
+### Added
+- Plugin API v3 lets plugins add pages with their own links, redirect navigation, and customize or replace screens, tabs, and dialogs.
+- Plugins can add catalog sources alongside Modrinth and CurseForge and change how Zenith handles searches, downloads, and game launches.
+- Plugins can exchange messages, register commands and keyboard shortcuts, and check or cancel an action before it runs or respond when it finishes.
+- A new UI builder lets plugins use built-in controls that disconnect when the plugin unloads. JavaScript styles and other interface changes now apply as new items appear on screen.
+
+### Changed
+- Zenith starts faster and uses less memory by waiting until you open a dialog to load it.
+- The first visit to Profiles now shows how to create a profile or import an existing one.
+- The bottom launch bar opens more smoothly as Minecraft starts.
+- Catalog searches now tell you when a source fails to respond, even if another source returns results.
+
+### Fixed
+- A locked or unreadable profile list, settings file, or multiplayer server list (`servers.dat`) can no longer be overwritten with empty data or defaults.
+- Zenith skips unreadable profile folders during discovery and restores the original folder name if it can't save a rename.
+- You can no longer delete a profile, rename its folder, or change its Minecraft version in place while the game is starting or running.
+- Interrupted downloads resume only when the server confirms the file hasn't changed.
+- Light themes now use the selected colors throughout the launcher, and navigation labels are easier to read.
+- The update window now shows readable release notes without raw HTML from GitHub.
+
 ## [1.2.0] - 2026-12-14
 
 ### Added
@@ -133,7 +155,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial release of Zenith Launcher for Windows with Microsoft, Ely.by, and Offline accounts, Modrinth & CurseForge browsing, Fabric/Forge/NeoForge/Quilt/OptiFine support, automatic Java management, Discord Rich Presence, crash analysis, auto-updates, 6 languages, and a dark-mode Windows installer.
 
-[Unreleased]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.1.4...v1.2.0
 [1.1.4]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.1.3...v1.1.4
 [1.1.3]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.1.2...v1.1.3

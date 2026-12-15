@@ -6,7 +6,7 @@
 #    3. Compile the Inno Setup installer -> Output\ZenithLauncher_Setup_v<Version>.exe
 #
 #  Usage:
-#     powershell -ExecutionPolicy Bypass -File installer\Build-Installer.ps1 [-Version 1.2.0] [-SkipTests]
+#     powershell -ExecutionPolicy Bypass -File installer\Build-Installer.ps1 [-Version 1.3.0] [-SkipTests]
 # =============================================================================
 param([string]$Version = "", [switch]$SkipTests)
 $ErrorActionPreference = 'Stop'

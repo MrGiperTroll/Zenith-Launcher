@@ -9,6 +9,10 @@ Import your Minecraft profiles from Prism Launcher or MultiMC, or start with a f
 </p>
 
 <p align="center">
+  <sub>Unsigned open-source installer — if Windows SmartScreen warns on first run, click <strong>More info → Run anyway</strong> or verify the file with <a href="SECURITY.md">SHA256SUMS.txt</a>.</sub>
+</p>
+
+<p align="center">
   <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest"><img src="https://img.shields.io/github/v/release/MrGiperTroll/Zenith-Launcher?label=release&color=8B5CF6&labelColor=16171A" alt="Latest Release"/></a>
   <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases"><img src="https://img.shields.io/github/downloads/MrGiperTroll/Zenith-Launcher/total?label=downloads&color=2C2F3E&labelColor=16171A" alt="Total Downloads"/></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-2C2F3E?labelColor=16171A" alt="Windows 10/11 x64"/>
@@ -18,13 +22,11 @@ Import your Minecraft profiles from Prism Launcher or MultiMC, or start with a f
 
 ## Get started on Windows 10 or 11 (x64)
 
-1. Open the [latest release](https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest). Under **Assets**, download `ZenithLauncher_Setup_*.exe`. You can [verify the download](SECURITY.md) with `SHA256SUMS.txt`.
+1. Open the [latest release (`v1.3.3`)](https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest). Under **Assets**, download `ZenithLauncher_Setup_v1.3.3.exe`. You can [verify the download](SECURITY.md) with `SHA256SUMS.txt`.
 2. Run the installer. It installs for your Windows account without administrator rights.
 3. In **Profiles**, choose **Create Profile** to pick a Minecraft version or **Import** to open an existing folder, `.mrpack` or `.zip` file.
 
-Zenith checks for updates automatically. If version 1.2.0 or 1.3.0 reports a connection error while checking for updates, install [1.3.1](https://github.com/MrGiperTroll/Zenith-Launcher/releases/tag/v1.3.1) or later from GitHub.
-
-Zenith can also download the Java version your profile needs.
+Zenith checks for updates automatically and downloads the Java version your profile needs.
 
 ## Screenshots
 

@@ -5,6 +5,22 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.3] - 2026-12-15
+
+### Changed
+
+- The built-in Crash Doctor is now enabled by default on new installations so Minecraft crash reports are explained automatically.
+- Clicking **Play** before adding an account now opens the Accounts screen so you can sign in with Microsoft, Ely.by, or create an offline profile instead of silently launching as `Steve`.
+- The launcher window now fits smaller screens and 125–175% Windows display scaling so the bottom Play bar never hides behind the Windows taskbar.
+
+### Fixed
+
+- Microsoft and Ely.by sign-in now show the actual error message when login fails, allow up to 5 minutes to finish signing in, and no longer fail if the browser sends an extra request or closes right after sign-in completes.
+- If the launcher ever fails to start, it now shows a Windows error dialog with the exact path to `crash.log` instead of closing silently.
+- Built-in updates now verify the downloaded installer's SHA-256 checksum before launching it.
+- Fixed a crash in Crash Doctor during long game sessions, tightened plugin permission and file-access checks, and prevented plugins from blocking the interface during network requests.
+- Hardened catalog version loading, ZIP modpack errors, multiplayer server list (`servers.dat`) reading, and switching between profile tabs and the server manager.
+
 ## [1.3.2] - 2026-12-15
 
 ### Changed

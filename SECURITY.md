@@ -40,8 +40,8 @@ Only the latest release receives security fixes.
 
 | Version | Supported |
 | --- | --- |
-| Latest (`1.2.x`) | Yes |
-| Older releases (`< 1.2.x`) | No |
+| Latest (`1.3.x`) | Yes |
+| Older releases (`< 1.3.x`) | No |
 
 ## Reporting a Security Issue
 

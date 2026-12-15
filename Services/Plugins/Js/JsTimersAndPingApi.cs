@@ -221,21 +221,30 @@ internal static class JsTimersAndPingApi
                 lock (ctx.EngineLock)
                 {
                     if (ctx.IsDisposed) return;
-                    var jsRes = ToJsPingResult(ctx, result);
-                    promise.Resolve(jsRes);
-                    if (!JsPluginInstance.IsNullOrUndef(callback))
+                    try
                     {
-                        try
+                        engine.Constraints.Reset();
+                        var jsRes = ToJsPingResult(ctx, result);
+                        promise.Resolve(jsRes);
+                        if (!JsPluginInstance.IsNullOrUndef(callback))
                         {
-                            engine.Constraints.Reset();
-                            engine.Call(callback, new JsValue[] { jsRes });
+                            try
+                            {
+                                engine.Constraints.Reset();
+                                engine.Call(callback, new JsValue[] { jsRes });
+                            }
+                            catch (Exception cbEx)
+                            {
+                                ctx.ReportRuntimeError(cbEx);
+                            }
                         }
-                        catch (Exception cbEx)
-                        {
-                            ctx.ReportRuntimeError(cbEx);
-                        }
+                        engine.Constraints.Reset();
+                        engine.Advanced.ProcessTasks();
                     }
-                    engine.Advanced.ProcessTasks();
+                    catch (Exception procEx)
+                    {
+                        ctx.ReportRuntimeError(procEx);
+                    }
                 }
             });
 

@@ -801,7 +801,7 @@ export function register(api) {
     if (!path) return "";
     try {
       if (!api.fs.exists(path)) return "";
-      const text = api.fs.readText(path) || "";
+      const text = api.fs.readText(path, maxChars) || "";
       if (text.length <= maxChars) return text;
       return text.slice(0, Math.floor(maxChars * 0.35)) + "\n...\n" + text.slice(text.length - Math.floor(maxChars * 0.65));
     } catch (e) {
@@ -2645,10 +2645,11 @@ export function register(api) {
       session = activeSessions[ids[0]];
       if (session.launchSessionId) return;
     }
-    const line = String(entry.message);
+    const rawLine = String(entry.message);
+    const line = rawLine.length > 2000 ? rawLine.slice(0, 2000) : rawLine;
     session.lines.push(line);
-    if (session.lines.length > 260) {
-      session.lines.splice(0, session.lines.length - 260);
+    if (session.lines.length > 320) {
+      session.lines = session.lines.slice(-260);
     }
 
     const savedMatch = CRASH_REPORT_SAVED_REGEX.exec(line);

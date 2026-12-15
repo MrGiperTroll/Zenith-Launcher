@@ -109,23 +109,42 @@ internal sealed class JsPluginInstance : IPluginInstance
         var promise = _engine.Advanced.RegisterPromise();
         _ = Task.Run(async () =>
         {
+            T value;
             try
             {
-                var value = await work().ConfigureAwait(false);
-                lock (_engineLock)
-                {
-                    if (_disposed) return;
-                    promise.Resolve(mapResult(value));
-                    _engine.Advanced.ProcessTasks();
-                }
+                value = await work().ConfigureAwait(false);
             }
             catch (Exception ex)
             {
                 lock (_engineLock)
                 {
                     if (_disposed) return;
-                    promise.Reject(new JsString(ex.Message));
+                    try
+                    {
+                        _engine.Constraints.Reset();
+                        promise.Reject(new JsString(ex.Message));
+                        _engine.Advanced.ProcessTasks();
+                    }
+                    catch (Exception procEx)
+                    {
+                        _onRuntimeError(Manifest.Id, procEx);
+                    }
+                }
+                return;
+            }
+
+            lock (_engineLock)
+            {
+                if (_disposed) return;
+                try
+                {
+                    _engine.Constraints.Reset();
+                    promise.Resolve(mapResult(value));
                     _engine.Advanced.ProcessTasks();
+                }
+                catch (Exception procEx)
+                {
+                    _onRuntimeError(Manifest.Id, procEx);
                 }
             }
         });

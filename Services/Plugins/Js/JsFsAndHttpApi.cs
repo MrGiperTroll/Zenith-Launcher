@@ -103,24 +103,33 @@ internal static class JsFsAndHttpApi
                     lock (ctx.EngineLock)
                     {
                         if (ctx.IsDisposed) return;
-                        var jsRes = new JsObject(engine);
-                        jsRes.Set("ok", JsPluginInstance.ToJsBool(res.Ok));
-                        jsRes.Set("status", res.Status);
-                        jsRes.Set("body", res.Body ?? string.Empty);
-                        promise.Resolve(jsRes);
-                        if (!JsPluginInstance.IsNullOrUndef(cb))
+                        try
                         {
-                            try
+                            engine.Constraints.Reset();
+                            var jsRes = new JsObject(engine);
+                            jsRes.Set("ok", JsPluginInstance.ToJsBool(res.Ok));
+                            jsRes.Set("status", res.Status);
+                            jsRes.Set("body", res.Body ?? string.Empty);
+                            promise.Resolve(jsRes);
+                            if (!JsPluginInstance.IsNullOrUndef(cb))
                             {
-                                engine.Constraints.Reset();
-                                engine.Call(cb, new JsValue[] { jsRes });
+                                try
+                                {
+                                    engine.Constraints.Reset();
+                                    engine.Call(cb, new JsValue[] { jsRes });
+                                }
+                                catch (Exception cbEx)
+                                {
+                                    ctx.ReportRuntimeError(cbEx);
+                                }
                             }
-                            catch (Exception cbEx)
-                            {
-                                ctx.ReportRuntimeError(cbEx);
-                            }
+                            engine.Constraints.Reset();
+                            engine.Advanced.ProcessTasks();
                         }
-                        engine.Advanced.ProcessTasks();
+                        catch (Exception procEx)
+                        {
+                            ctx.ReportRuntimeError(procEx);
+                        }
                     }
                 }
                 catch (Exception ex)
@@ -128,25 +137,34 @@ internal static class JsFsAndHttpApi
                     lock (ctx.EngineLock)
                     {
                         if (ctx.IsDisposed) return;
-                        if (!JsPluginInstance.IsNullOrUndef(cb))
+                        try
                         {
-                            try
+                            engine.Constraints.Reset();
+                            if (!JsPluginInstance.IsNullOrUndef(cb))
                             {
-                                var errObj = new JsObject(engine);
-                                errObj.Set("ok", JsBoolean.False);
-                                errObj.Set("status", 0);
-                                errObj.Set("body", string.Empty);
-                                errObj.Set("error", ex.Message);
-                                engine.Constraints.Reset();
-                                engine.Call(cb, new JsValue[] { errObj });
+                                try
+                                {
+                                    var errObj = new JsObject(engine);
+                                    errObj.Set("ok", JsBoolean.False);
+                                    errObj.Set("status", 0);
+                                    errObj.Set("body", string.Empty);
+                                    errObj.Set("error", ex.Message);
+                                    engine.Constraints.Reset();
+                                    engine.Call(cb, new JsValue[] { errObj });
+                                }
+                                catch (Exception cbEx)
+                                {
+                                    ctx.ReportRuntimeError(cbEx);
+                                }
                             }
-                            catch (Exception cbEx)
-                            {
-                                ctx.ReportRuntimeError(cbEx);
-                            }
+                            engine.Constraints.Reset();
+                            promise.Reject(new JsString(ex.Message));
+                            engine.Advanced.ProcessTasks();
                         }
-                        promise.Reject(new JsString(ex.Message));
-                        engine.Advanced.ProcessTasks();
+                        catch (Exception procEx)
+                        {
+                            ctx.ReportRuntimeError(procEx);
+                        }
                     }
                 }
             });
@@ -172,21 +190,30 @@ internal static class JsFsAndHttpApi
                     lock (ctx.EngineLock)
                     {
                         if (ctx.IsDisposed) return;
-                        var jsDest = new JsString(fullDest);
-                        promise.Resolve(jsDest);
-                        if (!JsPluginInstance.IsNullOrUndef(cb))
+                        try
                         {
-                            try
+                            engine.Constraints.Reset();
+                            var jsDest = new JsString(fullDest);
+                            promise.Resolve(jsDest);
+                            if (!JsPluginInstance.IsNullOrUndef(cb))
                             {
-                                engine.Constraints.Reset();
-                                engine.Call(cb, new JsValue[] { jsDest });
+                                try
+                                {
+                                    engine.Constraints.Reset();
+                                    engine.Call(cb, new JsValue[] { jsDest });
+                                }
+                                catch (Exception cbEx)
+                                {
+                                    ctx.ReportRuntimeError(cbEx);
+                                }
                             }
-                            catch (Exception cbEx)
-                            {
-                                ctx.ReportRuntimeError(cbEx);
-                            }
+                            engine.Constraints.Reset();
+                            engine.Advanced.ProcessTasks();
                         }
-                        engine.Advanced.ProcessTasks();
+                        catch (Exception procEx)
+                        {
+                            ctx.ReportRuntimeError(procEx);
+                        }
                     }
                 }
                 catch (Exception ex)
@@ -194,20 +221,29 @@ internal static class JsFsAndHttpApi
                     lock (ctx.EngineLock)
                     {
                         if (ctx.IsDisposed) return;
-                        if (!JsPluginInstance.IsNullOrUndef(cb))
+                        try
                         {
-                            try
+                            engine.Constraints.Reset();
+                            if (!JsPluginInstance.IsNullOrUndef(cb))
                             {
-                                engine.Constraints.Reset();
-                                engine.Call(cb, new JsValue[] { JsValue.Null, new JsString(ex.Message) });
+                                try
+                                {
+                                    engine.Constraints.Reset();
+                                    engine.Call(cb, new JsValue[] { JsValue.Null, new JsString(ex.Message) });
+                                }
+                                catch (Exception cbEx)
+                                {
+                                    ctx.ReportRuntimeError(cbEx);
+                                }
                             }
-                            catch (Exception cbEx)
-                            {
-                                ctx.ReportRuntimeError(cbEx);
-                            }
+                            engine.Constraints.Reset();
+                            promise.Reject(new JsString(ex.Message));
+                            engine.Advanced.ProcessTasks();
                         }
-                        promise.Reject(new JsString(ex.Message));
-                        engine.Advanced.ProcessTasks();
+                        catch (Exception procEx)
+                        {
+                            ctx.ReportRuntimeError(procEx);
+                        }
                     }
                 }
             });
@@ -237,7 +273,14 @@ internal static class JsFsAndHttpApi
         fsObj.Set("readText", ctx.HostFn("readText", (_, args) =>
         {
             var arg0 = JsPluginInstance.ArgAt(args, 0);
-            return new JsString(ctx.Host.ReadFileText(JsPluginInstance.IsNullOrUndef(arg0) ? string.Empty : arg0.ToString()));
+            var path = JsPluginInstance.IsNullOrUndef(arg0) ? string.Empty : arg0.ToString();
+            var arg1 = JsPluginInstance.ArgAt(args, 1);
+            if (!JsPluginInstance.IsNullOrUndef(arg1) && arg1.IsNumber() && ctx.Host is PluginScopedHost scopedHost)
+            {
+                var maxChars = Math.Clamp((int)arg1.AsNumber(), 1, 2_000_000);
+                return new JsString(scopedHost.ReadFileTextBounded(path, maxChars));
+            }
+            return new JsString(ctx.Host.ReadFileText(path));
         }));
         fsObj.Set("writeText", ctx.HostFn("writeText", (_, args) =>
         {

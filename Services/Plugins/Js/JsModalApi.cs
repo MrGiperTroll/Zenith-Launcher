@@ -231,6 +231,7 @@ internal static class JsModalApi
 
                 try
                 {
+                    ctx.Engine.Constraints.Reset();
                     if (t.IsFaulted)
                     {
                         var errMsg = t.Exception?.GetBaseException().Message ?? "Modal failed";
@@ -257,6 +258,7 @@ internal static class JsModalApi
                         ctx.Engine.Constraints.Reset();
                         ctx.Engine.Call(onCloseFn, new JsValue[] { resObj });
                     }
+                    ctx.Engine.Constraints.Reset();
                     ctx.Engine.Advanced.ProcessTasks();
                 }
                 catch (Exception ex)

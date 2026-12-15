@@ -180,6 +180,12 @@ internal sealed class PluginScopedHost : IPluginHost
         return _inner.ReadFileText(path);
     }
 
+    internal string ReadFileTextBounded(string path, int maxChars)
+    {
+        EnforcePathAccess(path, "fs.readText", isDirectoryContainerOp: false, logWhenAllowed: true);
+        return PluginHostFsOperations.ReadFileTextBounded(path, maxChars);
+    }
+
     public void WriteFileText(string path, string content)
     {
         EnforcePathAccess(path, "fs.writeText", isDirectoryContainerOp: false, logWhenAllowed: true);

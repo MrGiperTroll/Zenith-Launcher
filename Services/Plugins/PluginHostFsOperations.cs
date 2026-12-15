@@ -30,6 +30,58 @@ internal static class PluginHostFsOperations
         return reader.ReadToEnd();
     }
 
+    public static string ReadFileTextBounded(string path, int maxChars)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            throw new ArgumentException("File path cannot be empty.", nameof(path));
+        if (maxChars <= 0)
+            return string.Empty;
+
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (!stream.CanSeek || stream.Length <= maxChars)
+        {
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            var full = reader.ReadToEnd();
+            if (full.Length <= maxChars)
+                return full;
+            var headLen = Math.Max(1, (int)(maxChars * 0.35));
+            var tailLen = Math.Max(1, maxChars - headLen);
+            return string.Concat(full.AsSpan(0, headLen), "\n...\n", full.AsSpan(full.Length - tailLen));
+        }
+
+        var headChars = Math.Max(1, (int)(maxChars * 0.35));
+        var tailChars = Math.Max(1, maxChars - headChars);
+        var headByteCount = (int)Math.Min(stream.Length, (long)headChars * 4L);
+        var headBuf = new byte[headByteCount];
+        var headRead = ReadExactlyUpTo(stream, headBuf);
+        var headText = Encoding.UTF8.GetString(headBuf, 0, headRead).TrimStart('\uFEFF');
+        if (headText.Length > headChars)
+            headText = headText[..headChars];
+
+        var tailByteCount = (int)Math.Min(stream.Length, (long)tailChars * 4L);
+        stream.Seek(Math.Max(0, stream.Length - tailByteCount), SeekOrigin.Begin);
+        var tailBuf = new byte[tailByteCount];
+        var tailRead = ReadExactlyUpTo(stream, tailBuf);
+        var tailText = Encoding.UTF8.GetString(tailBuf, 0, tailRead);
+        if (tailText.Length > tailChars)
+            tailText = tailText[^tailChars..];
+
+        return headText + "\n...\n" + tailText;
+    }
+
+    private static int ReadExactlyUpTo(Stream stream, byte[] buffer)
+    {
+        var total = 0;
+        while (total < buffer.Length)
+        {
+            var read = stream.Read(buffer, total, buffer.Length - total);
+            if (read <= 0)
+                break;
+            total += read;
+        }
+        return total;
+    }
+
     public static void WriteFileText(string path, string content)
     {
         if (string.IsNullOrWhiteSpace(path))

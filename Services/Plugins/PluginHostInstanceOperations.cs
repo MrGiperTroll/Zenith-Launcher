@@ -269,7 +269,9 @@ internal sealed class PluginHostInstanceOperations
             if (update.CustomJavaPath != null)
             {
                 var nextCustomJava = update.CustomJavaPath.Trim();
-                var storedPath = string.IsNullOrEmpty(nextCustomJava) ? null : nextCustomJava;
+                var storedPath = string.IsNullOrEmpty(nextCustomJava)
+                    ? null
+                    : ValidateCustomJavaExecutablePath(nextCustomJava);
                 if (!string.Equals(inst.CustomJavaPath, storedPath, StringComparison.Ordinal))
                 {
                     inst.CustomJavaPath = storedPath;
@@ -415,6 +417,38 @@ internal sealed class PluginHostInstanceOperations
 
         return safeTokens.Count == 0 ? null : string.Join(' ', safeTokens);
     }
+
+    internal static string ValidateCustomJavaExecutablePath(string rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath) || !Path.IsPathFullyQualified(rawPath))
+            throw new ArgumentException($"CustomJavaPath must be a full path to an existing java.exe or javaw.exe executable: '{rawPath}'.", nameof(rawPath));
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(rawPath);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new ArgumentException($"Invalid CustomJavaPath: '{rawPath}'.", nameof(rawPath), ex);
+        }
+
+        if (!File.Exists(fullPath) || !IsAllowedJavaExecutableFileName(Path.GetFileName(fullPath)))
+            throw new ArgumentException($"CustomJavaPath must point to an existing java.exe or javaw.exe executable: '{rawPath}'.", nameof(rawPath));
+
+        var resolvedTarget = PluginScopedHost.ResolveLinkTargetIfPresent(fullPath);
+        if (resolvedTarget != null &&
+            (!File.Exists(resolvedTarget) || !IsAllowedJavaExecutableFileName(Path.GetFileName(resolvedTarget))))
+        {
+            throw new ArgumentException($"CustomJavaPath link target must point to an existing java.exe or javaw.exe executable: '{rawPath}'.", nameof(rawPath));
+        }
+
+        return fullPath;
+    }
+
+    private static bool IsAllowedJavaExecutableFileName(string? fileName) =>
+        string.Equals(fileName, "java.exe", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(fileName, "javaw.exe", StringComparison.OrdinalIgnoreCase);
 
     private static void EnsureNoSymlinkEscape(string targetFullPath, string instanceRoot)
     {

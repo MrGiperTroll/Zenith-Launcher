@@ -117,7 +117,7 @@ export function register(api) {
 | `"network"` | `api.http.get`, `api.http.postJson`, `api.http.request`, `api.http.download`, `api.minecraft.pingServer`. Разрешены только `http://` и `https://` URL (pingServer — TCP/MC SLP на указанный host/port). Лимит текстового ответа — 2 МБ. |
 | `"fs.instances"` | Чтение, запись, удаление, перемещение, копирование, распаковка (`api.fs.*`, `api.http.download`) внутри директорий сборок (`%AppData%\.zenith\instances` и кастомных путей `inst.path`), а также `api.instances.openFolder(...)`, `api.instances.updateSettings(...)` и `api.instances.setModEnabled(...)`. |
 | `"fs.full"` | Доступ через `api.fs.*` и `api.http.download` к любым путям ФС за пределами `dataDir()` и `instances`. |
-| `"jvm.advanced"` | Разрешает в `onBeforeGameLaunch` добавлять потенциально опасные JVM-флаги (`-javaagent`, `-agentlib`, `-agentpath`, `-xx:onerror`, `-xx:onoutofmemoryerror`, `-xbootclasspath`) и критические переменные окружения (`JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`). Без этого права они тихо отфильтровываются с записью `Filtered` в аудит. |
+| `"jvm.advanced"` | Разрешает менять `javaMode`/`customJavaPath` через `api.instances.updateSettings` (путь дополнительно валидируется строго на существующий `java.exe`/`javaw.exe`), а также в `onBeforeGameLaunch` добавлять потенциально опасные JVM-флаги (`-javaagent`, `-agentlib`, `-agentpath`, `-xx:onerror`, `-xx:onoutofmemoryerror`, `-xbootclasspath`) и критические переменные окружения (`JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`). |
 | `"accounts.manage"` | `api.accounts.list()`, `api.accounts.addOffline(username)`, `api.accounts.setActive(idOrUsername)`, `api.accounts.removeOffline(idOrUsername)`. |
 
 **Неприкосновенные пути (заблокированы ВСЕГДА для `.js` плагинов даже с `fs.full`)**:
@@ -190,10 +190,10 @@ export function register(api) {
     systemMemoryMb: number
   }
   ```
-- `api.instances.updateSettings(instanceId, patch)` *(требует `fs.instances`; `jvm.advanced` для `-javaagent`/`-agentlib`/`-agentpath`/`-XX:OnError`/`-Xbootclasspath`)* -> `Promise<boolean>`. Принимает:
+- `api.instances.updateSettings(instanceId, patch)` *(требует `fs.instances`; `jvm.advanced` для `javaMode`/`customJavaPath` и `-javaagent`/`-agentlib`/`-agentpath`/`-XX:OnError`/`-Xbootclasspath`)* -> `Promise<boolean>`. Принимает:
   - `{ gameVersion?, loaderType?, loaderVersion?, javaMode?, customJavaPath?, minRamMb?, ramMb?, jvmArgs?, resetJavaToRecommended?, clearInstanceJvmArgs?, removeJvmArgTokens? }`
   - `loaderType`: нормализуется к каноническим значениям (`Vanilla`, `Fabric`, `Quilt`, `OptiFine`, `Forge`, `NeoForge`).
-  - `javaMode` и `customJavaPath`: изменяются **только если переданы явно** (при отсутствии не перезаписывают пользовательский выбор Java).
+  - `javaMode` и `customJavaPath`: требуют право `jvm.advanced` и изменяются **только если переданы явно**; `customJavaPath` строго валидируется на существующий `java.exe`/`javaw.exe`.
   - `jvmArgs`: если у плагина нет `jvm.advanced`, опасные флаги фильтруются автоматически с записью в журнал аудита.
   - `ramMb` / `minRamMb`: безопасно ограничиваются системной памятью;
   - `resetJavaToRecommended: true`: сбрасывает `CustomJavaPath` и переключает `JavaMode` на `"Recommended"` **только при явном действии пользователя**;

@@ -285,6 +285,17 @@ internal sealed class PluginScopedHost : IPluginHost
             EnsurePermission(PluginPermissions.FsInstances, "instances.updateSettings", instanceId);
 
         bool allowAdvancedJvmArgs = _isFullTrust || _hasPermission(_pluginId, PluginPermissions.JvmAdvanced);
+        if (!allowAdvancedJvmArgs && (update.JavaMode != null || update.CustomJavaPath != null))
+        {
+            _recordAudit(
+                _pluginId,
+                "instances.updateSettings",
+                $"{instanceId} (JavaMode/CustomJavaPath requires {PluginPermissions.JvmAdvanced})",
+                PluginAuditOutcome.Denied);
+            throw new UnauthorizedAccessException(
+                $"Plugin '{_pluginId}' requires '{PluginPermissions.JvmAdvanced}' to modify JavaMode or CustomJavaPath.");
+        }
+
         return _inner.UpdateInstanceSettingsInternalAsync(
             instanceId,
             update,

@@ -48,9 +48,13 @@ internal sealed class CatalogSearchService(ContentProviders? providers, Func<str
 // Cursors belong to one reload. Only the two built-in cursors are persisted by the first-page cache.
 internal sealed class CatalogSearchSession(CatalogQuery query, Func<string>? apiKey,
     Func<ContentSource, int, CancellationToken, Task<CatalogPage?>>? pageReader = null,
-    ContentProviders? providers = null, ICatalogSearchService? search = null)
+    ContentProviders? providers = null, ICatalogSearchService? search = null,
+    TimeSpan? sourceTimeout = null)
 {
+    private static readonly TimeSpan DefaultSourceTimeout = TimeSpan.FromSeconds(15);
+    private const int MaxEmptyBatches = 4;
     private readonly ICatalogSearchService _search = search ?? new CatalogSearchService(providers, apiKey);
+    private readonly TimeSpan _sourceTimeout = sourceTimeout ?? DefaultSourceTimeout;
     private CatalogCursor _mrCursor = new(0, query.Source is ContentSource.All or ContentSource.Modrinth && query.ProjectType != "world");
     private CatalogCursor _cfCursor = new(0, query.Source is ContentSource.All or ContentSource.CurseForge || query.Source == ContentSource.Modrinth && query.ProjectType == "world");
     private readonly Dictionary<string, CatalogCursor> _custom = (providers?.Sources ?? [])
@@ -70,14 +74,33 @@ internal sealed class CatalogSearchSession(CatalogQuery query, Func<string>? api
     private async Task<CatalogPage?> ReadPageAsync(ContentSource source, CatalogCursor cursor, CancellationToken token, string? id = null)
     {
         if (!cursor.HasMore) return null;
-        if (pageReader != null && id == null) return await pageReader(source, cursor.Offset, token);
-        return await _search.SearchAsync(query with { Source = source, ProviderId = id }, cursor.Offset, 20, token);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        if (_sourceTimeout > TimeSpan.Zero && _sourceTimeout != Timeout.InfiniteTimeSpan)
+            timeoutCts.CancelAfter(_sourceTimeout);
+        var requestToken = timeoutCts.Token;
+        try
+        {
+            var task = pageReader != null && id == null
+                ? pageReader(source, cursor.Offset, requestToken)
+                : _search.SearchAsync(query with { Source = source, ProviderId = id }, cursor.Offset, 20, requestToken);
+            return await task.WaitAsync(requestToken);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"[Catalog:{id ?? source.ToString()}] Search failed: {ex.Message}");
+            return null;
+        }
     }
 
     internal async Task<(IReadOnlyList<CatalogHit> Hits, bool Failed)> NextAsync(
         IEnumerable<CatalogHit> existing, bool firstPage, CancellationToken token)
     {
         // Skip fully filtered batches: no visible row could trigger another scroll.
+        int emptyBatches = 0;
         while (HasMore)
         {
             token.ThrowIfCancellationRequested();
@@ -104,7 +127,7 @@ internal sealed class CatalogSearchSession(CatalogQuery query, Func<string>? api
             }
             _mrCursor = _mrCursor.Advance(mr);
             _cfCursor = _cfCursor.Advance(cf);
-            if (hits.Count == 0 && HasMore && !failed) continue;
+            if (hits.Count == 0 && HasMore && !failed && ++emptyBatches < MaxEmptyBatches) continue;
             if (!failed && firstPage && _custom.Count == 0) CatalogFirstPageCache.Set(query.CacheKey, hits, _mrCursor, _cfCursor);
             return (hits, failed);
         }

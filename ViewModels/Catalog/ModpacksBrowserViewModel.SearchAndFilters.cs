@@ -419,14 +419,29 @@ public partial class ModpacksBrowserViewModel
 
     public async Task ReloadAsync(CancellationToken token = default, bool bypassCache = false)
     {
+        if (Avalonia.Application.Current != null && !Dispatcher.UIThread.CheckAccess())
+        {
+            await Dispatcher.UIThread.InvokeAsync(() => ReloadAsync(token, bypassCache));
+            return;
+        }
         InvalidatePages();
         var gen = _searchGeneration;
         if (token.IsCancellationRequested) return;
-        _pageCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var pages = new CatalogSearchSession(CurrentQuery(), GetCurseForgeApiKey, PageReader, Providers, SearchService);
+        CancellationTokenSource pageCts;
+        try
+        {
+            pageCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+        _pageCts = pageCts;
+        var pageToken = pageCts.Token;
         IsBusy = true;
         try
         {
+            var pages = new CatalogSearchSession(CurrentQuery(), GetCurseForgeApiKey, PageReader, Providers, SearchService);
             SearchFailure = null;
             StatusText = "";
             ReplaceResults(Array.Empty<ModrinthProjectItemViewModel>());
@@ -436,7 +451,7 @@ public partial class ModpacksBrowserViewModel
                 AppendPage(cached, gen);
                 return;
             }
-            await FetchPageAsync(pages, gen, true, _pageCts.Token);
+            await FetchPageAsync(pages, gen, true, pageToken);
         }
         finally
         {
@@ -453,10 +468,16 @@ public partial class ModpacksBrowserViewModel
     [RelayCommand(AllowConcurrentExecutions = true)]
     public async Task LoadMoreAsync()
     {
-        if (IsBusy || IsLoadingMore || _pages is not { HasMore: true } pages || _pageCts == null || _pageCts.IsCancellationRequested) return;
+        if (Avalonia.Application.Current != null && !Dispatcher.UIThread.CheckAccess())
+        {
+            await Dispatcher.UIThread.InvokeAsync(LoadMoreAsync);
+            return;
+        }
+        if (IsBusy || IsLoadingMore || _pages is not { HasMore: true } pages || _pageCts is not { IsCancellationRequested: false } pageCts) return;
         var gen = _searchGeneration;
+        var pageToken = pageCts.Token;
         IsLoadingMore = true;
-        try { await FetchPageAsync(pages, gen, false, _pageCts.Token); }
+        try { await FetchPageAsync(pages, gen, false, pageToken); }
         finally
         {
             if (gen == _searchGeneration)

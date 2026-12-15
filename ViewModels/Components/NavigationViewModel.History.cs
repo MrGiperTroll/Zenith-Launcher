@@ -95,20 +95,53 @@ public partial class NavigationViewModel
 
     internal void ReleasePages()
     {
-        foreach (var entry in _navHistory) DisposeHistoryEntry(entry);
+        var entries = _navHistory.ToArray();
         _navHistory.Clear();
         _historyIndex = -1;
+        CurrentEditInstanceVm = null;
+        CurrentServerManagerVm = null;
+        CreateProfileVm = null;
         RouteContent = null;
+        foreach (var entry in entries) DisposeHistoryEntry(entry);
     }
 
-    private static void DisposeHistoryEntry(HistoryEntry entry)
+    private bool IsEditInstanceVmInUse(object? vm, HistoryEntry? excludingEntry = null)
     {
-        try { (entry.EditInstanceVm as IDisposable)?.Dispose(); } catch { }
+        if (vm == null) return false;
+        if (ReferenceEquals(vm, CurrentEditInstanceVm)) return true;
+        return _navHistory.Any(e => !ReferenceEquals(e, excludingEntry) && ReferenceEquals(e.EditInstanceVm, vm));
+    }
+
+    private bool IsCreateProfileVmInUse(object? vm, HistoryEntry? excludingEntry = null)
+    {
+        if (vm == null) return false;
+        if (ReferenceEquals(vm, CreateProfileVm)) return true;
+        return _navHistory.Any(e => !ReferenceEquals(e, excludingEntry) && ReferenceEquals(e.CreateProfileVm, vm));
+    }
+
+    private bool IsServerManagerVmInUse(object? vm, HistoryEntry? excludingEntry = null)
+    {
+        if (vm == null) return false;
+        if (ReferenceEquals(vm, CurrentServerManagerVm)) return true;
+        return _navHistory.Any(e => !ReferenceEquals(e, excludingEntry) && ReferenceEquals(e.ServerManagerVm, vm));
+    }
+
+    private void DisposeHistoryEntry(HistoryEntry entry)
+    {
+        var editVm = entry.EditInstanceVm;
         entry.EditInstanceVm = null;
-        try { (entry.CreateProfileVm as IDisposable)?.Dispose(); } catch { }
+        if (!IsEditInstanceVmInUse(editVm, entry))
+            try { (editVm as IDisposable)?.Dispose(); } catch { }
+
+        var createVm = entry.CreateProfileVm;
         entry.CreateProfileVm = null;
-        try { (entry.ServerManagerVm as IDisposable)?.Dispose(); } catch { }
+        if (!IsCreateProfileVmInUse(createVm, entry))
+            try { (createVm as IDisposable)?.Dispose(); } catch { }
+
+        var serverVm = entry.ServerManagerVm;
         entry.ServerManagerVm = null;
+        if (!IsServerManagerVmInUse(serverVm, entry))
+            try { (serverVm as IDisposable)?.Dispose(); } catch { }
     }
 
     public void PushHistory(HistoryEntry entry) => NavigateCore(entry);
@@ -413,14 +446,14 @@ public partial class NavigationViewModel
         {
             Dispatcher.UIThread.Post(() =>
             {
-                try { if (!ReferenceEquals(leavingServerVm, CurrentServerManagerVm)) leavingServerVm?.Dispose(); } catch { }
+                try { if (leavingServerVm != null && !IsServerManagerVmInUse(leavingServerVm)) leavingServerVm.Dispose(); } catch { }
                 if (leavingModpacks != null && CurrentPage != LauncherNavPage.Modpacks)
                 {
                     try { leavingModpacks.ReleasePage(); }
                     catch (Exception ex) { LauncherLog.Error($"Failed to release catalog page: {ex.Message}"); }
                 }
-                try { if (!ReferenceEquals(leavingEditVm, CurrentEditInstanceVm)) leavingEditVm?.Dispose(); } catch { }
-                try { if (!ReferenceEquals(leavingCreateProfileVm, CreateProfileVm)) leavingCreateProfileVm?.Dispose(); } catch { }
+                try { if (leavingEditVm != null && !IsEditInstanceVmInUse(leavingEditVm)) leavingEditVm.Dispose(); } catch { }
+                try { if (leavingCreateProfileVm != null && !IsCreateProfileVmInUse(leavingCreateProfileVm)) leavingCreateProfileVm.Dispose(); } catch { }
                 try { Converters.BytesToBitmapConverter.ClearCache(); } catch { }
                 try { Converters.IconPathToBitmapConverter.ClearCache(); } catch { }
                 try { ModrinthApiService.ClearMemoryCache(); } catch { }

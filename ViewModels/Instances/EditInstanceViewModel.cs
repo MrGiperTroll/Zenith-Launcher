@@ -164,6 +164,7 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
     }
 
     private bool _disposed;
+    internal bool IsDisposed => _disposed;
 
     public void Dispose()
     {

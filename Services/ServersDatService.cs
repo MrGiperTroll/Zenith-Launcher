@@ -148,7 +148,9 @@ public static class ServersDatService
         out_.Add(TagEnd);
 
         var bytes = out_.ToArray();
-        Directory.CreateDirectory(Path.GetDirectoryName(path) ?? "");
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrWhiteSpace(dir))
+            Directory.CreateDirectory(dir);
         var temp = path + $".{Guid.NewGuid():N}.tmp";
         try
         {
@@ -173,12 +175,24 @@ public static class ServersDatService
 
     private static bool IsGzipMagic(byte[] b) => b.Length >= 2 && b[0] == 0x1F && b[1] == 0x8B;
 
-    private static byte[] DecompressAll(byte[] gzip)
+    internal const int MaxDecompressedBytes = 16 * 1024 * 1024;
+    private const int MaxNbtDepth = 64;
+
+    internal static byte[] DecompressAll(byte[] gzip, int maxBytes = MaxDecompressedBytes)
     {
         using var ms = new MemoryStream(gzip);
         using var gz = new GZipStream(ms, CompressionMode.Decompress);
         using var outMs = new MemoryStream();
-        gz.CopyTo(outMs);
+        var buffer = new byte[81920];
+        long total = 0;
+        int read;
+        while ((read = gz.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            total += read;
+            if (total > maxBytes)
+                throw new InvalidDataException($"Decompressed servers.dat exceeds maximum allowed size of {maxBytes} bytes.");
+            outMs.Write(buffer, 0, read);
+        }
         return outMs.ToArray();
     }
 
@@ -224,27 +238,55 @@ public static class ServersDatService
         int U16() { var a = U8(); var b = U8(); return (a << 8) | b; }
         int I32() { var a = U8(); var b = U8(); var c = U8(); var d = U8(); return (a << 24) | (b << 16) | (c << 8) | d; }
         string Str() { var n = U16(); if (pos + n > data.Length) throw new EndOfStreamException(); var s = Encoding.UTF8.GetString(data, pos, n); pos += n; return s; }
-        void SkipPayload(int id)
+        void SkipBytes(long count)
         {
+            if (count < 0 || count > data.Length - pos)
+                throw new EndOfStreamException();
+            pos += (int)count;
+        }
+        void SkipPayload(int id, int depth = 0)
+        {
+            if (depth > MaxNbtDepth)
+                throw new InvalidDataException("NBT nesting depth limit exceeded.");
             switch (id)
             {
-                case 1: U8(); break;
-                case 2: U16(); break;
-                case 3: case 5: I32(); break;
-                case 4: case 6: for (var k = 0; k < 8; k++) U8(); break;
-                case 7: { var n = Math.Max(0, I32()); for (var k = 0; k < n; k++) U8(); break; }
-                case 8: { var n = U16(); for (var k = 0; k < n; k++) U8(); break; }
+                case 1: SkipBytes(1); break;
+                case 2: SkipBytes(2); break;
+                case 3: case 5: SkipBytes(4); break;
+                case 4: case 6: SkipBytes(8); break;
+                case 7:
+                {
+                    var n = I32();
+                    if (n < 0) throw new InvalidDataException("Negative NBT byte array length.");
+                    SkipBytes(n);
+                    break;
+                }
+                case 8: SkipBytes(U16()); break;
                 case 9:
                 {
-                    var et = U8(); var cnt = Math.Max(0, I32());
-                    for (var k = 0; k < cnt; k++) SkipPayload(et);
+                    var et = U8(); var cnt = I32();
+                    if (cnt < 0) throw new InvalidDataException("Negative NBT list length.");
+                    if (et == 0 && cnt > 0) throw new InvalidDataException("Invalid NBT list element type.");
+                    for (var k = 0; k < cnt; k++) SkipPayload(et, depth + 1);
                     break;
                 }
                 case 10:
-                    while (true) { var t = U8(); if (t == 0) break; Str(); SkipPayload(t); }
+                    while (true) { var t = U8(); if (t == 0) break; Str(); SkipPayload(t, depth + 1); }
                     break;
-                case 11: { var n = Math.Max(0, I32()); for (var k = 0; k < n; k++) I32(); break; }
-                case 12: { var n = Math.Max(0, I32()); for (var k = 0; k < n * 8; k++) U8(); break; }
+                case 11:
+                {
+                    var n = I32();
+                    if (n < 0) throw new InvalidDataException("Negative NBT int array length.");
+                    SkipBytes((long)n * 4L);
+                    break;
+                }
+                case 12:
+                {
+                    var n = I32();
+                    if (n < 0) throw new InvalidDataException("Negative NBT long array length.");
+                    SkipBytes((long)n * 8L);
+                    break;
+                }
                 default: throw new InvalidDataException($"Unknown NBT tag {id}");
             }
         }

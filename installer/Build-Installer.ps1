@@ -34,7 +34,7 @@ $binaryVersion = "${Version}.0"
 if ($SkipTests) {
     Write-Warning 'Release tests explicitly skipped (-SkipTests).'
 } else {
-    $tests = Join-Path (Split-Path -Parent $root) 'ZenithLauncher.Tests\ZenithLauncher.Tests.csproj'
+    $tests = Join-Path $root 'tests\ZenithLauncher.Tests\ZenithLauncher.Tests.csproj'
     if (-not (Test-Path -LiteralPath $tests -PathType Leaf)) { throw "Missing test project: $tests" }
     Write-Host 'Running Release tests...' -ForegroundColor Cyan
     Push-Location (Split-Path -Parent $tests)

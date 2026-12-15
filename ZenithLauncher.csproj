@@ -20,7 +20,7 @@
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <NoWarn>AVLN3001</NoWarn>
-    <DefaultItemExcludes>$(DefaultItemExcludes);PluginApi\**;PluginExamples\DotNetSamplePlugin\**;Plugins\**;BundledPlugins\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);PluginApi\**;PluginExamples\DotNetSamplePlugin\**;Plugins\**;BundledPlugins\**;tests\**</DefaultItemExcludes>
     <!-- GC and Memory Optimization -->
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>

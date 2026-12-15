@@ -102,8 +102,8 @@ cd Zenith-Launcher
 dotnet build ZenithLauncher.csproj -c Debug
 dotnet build ZenithLauncher.csproj -c Release
 
-# Run tests (if ZenithLauncher.Tests is checked out alongside)
-dotnet test ..\ZenithLauncher.Tests\ZenithLauncher.Tests.csproj
+# Run tests
+dotnet test tests\ZenithLauncher.Tests\ZenithLauncher.Tests.csproj
 
 # Build the Windows installer
 powershell -ExecutionPolicy Bypass -File installer\Build-Installer.ps1

@@ -1,0 +1,26 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build Release (zero warnings)
+        run: dotnet build ZenithLauncher.csproj -c Release --no-incremental -warnaserror --disable-build-servers -nr:false
+
+      - name: Run test suite
+        run: dotnet test tests/ZenithLauncher.Tests/ZenithLauncher.Tests.csproj --disable-build-servers -nr:false

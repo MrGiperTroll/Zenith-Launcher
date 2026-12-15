@@ -31,10 +31,10 @@ dotnet build ZenithLauncher.csproj -c Debug
 dotnet build ZenithLauncher.csproj -c Release
 ```
 
-If you also have `ZenithLauncher.Tests` checked out next to the repo:
+Run the test suite:
 
 ```bash
-dotnet test ../ZenithLauncher.Tests/ZenithLauncher.Tests.csproj
+dotnet test tests/ZenithLauncher.Tests/ZenithLauncher.Tests.csproj
 ```
 
 ## Commit Messages

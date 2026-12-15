@@ -38,6 +38,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     private List<InstanceFileEntry> _all = new();
     private CancellationTokenSource? _filterCts;
     private int _refreshToken;
+    private bool _isDisposed;
 
     /// <summary>Called when a double-clicked entry should open the full project details page.</summary>
     public Action<InstanceFileEntry, InstanceFileKind>? OpenProjectDetails { get; set; }
@@ -174,20 +175,32 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     /// </summary>
     public async Task RefreshAsync()
     {
+        if (_isDisposed) return;
         var token = ++_refreshToken;
         var entries = await Task.Run(ReadEntries);
-        if (token != _refreshToken) return;
+        if (_isDisposed || token != _refreshToken)
+        {
+            foreach (var entry in entries) entry.Dispose();
+            return;
+        }
         if (_all.Count == entries.Count && _all.Count > 0 &&
             _all.Select(x => x.FullPath).SequenceEqual(entries.Select(x => x.FullPath)) &&
             _all.Select(x => x.IsEnabled).SequenceEqual(entries.Select(x => x.IsEnabled)) &&
             _all.Select(x => x.ModifiedAt).SequenceEqual(entries.Select(x => x.ModifiedAt)) &&
             _all.Select(x => x.FileSize).SequenceEqual(entries.Select(x => x.FileSize)))
         {
+            foreach (var entry in entries) entry.Dispose();
             return;
         }
+        var previous = _all;
         _all = entries;
         ReapplyPendingUpdates();
         ApplyFilter();
+        // Detach old cards before releasing their owned native bitmap resources.
+        if (SelectedEntry is { } selected)
+            SelectedEntry = entries.FirstOrDefault(entry => string.Equals(entry.FullPath, selected.FullPath, StringComparison.OrdinalIgnoreCase));
+        if (IsGalleryMode) CloseLightbox();
+        foreach (var entry in previous) entry.Dispose();
     }
 
     private List<InstanceFileEntry> ReadEntries()
@@ -326,6 +339,9 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        if (_isDisposed) return;
+        _isDisposed = true;
+        ++_refreshToken; // In-flight background scans must dispose, never republish, their previews.
         DisposeWatcher();
         DisposeUpdates();
         try { _filterCts?.Cancel(); _filterCts?.Dispose(); }
@@ -345,7 +361,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         }
         Entries.Clear();
         SelectedEntry = null;
-        CurrentLightboxEntry = null;
+        CloseLightbox();
         try { LightboxImage?.Dispose(); }
         catch (ObjectDisposedException) { }
         LightboxImage = null;

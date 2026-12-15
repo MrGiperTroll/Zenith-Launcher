@@ -46,10 +46,17 @@
                                         <Panel>
                                             <Image Source="{Binding PreviewBytes, Converter={x:Static converters:BytesToBitmapConverter.Instance}}"
                                                    Stretch="UniformToFill" Width="44" Height="44" IsVisible="{Binding HasPreview}"/>
-                                            <PathIcon Data="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"
-                                                      Width="20" Height="20" Foreground="{DynamicResource TextMutedBrush}"
-                                                      HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                      IsVisible="{Binding !HasPreview}"/>
+                                            <!-- Pixel-art grass block: flat theme brushes and integer edges, never blurred. -->
+                                            <Canvas Width="32" Height="32" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                    UseLayoutRounding="True" IsVisible="{Binding !HasPreview}">
+                                                <Path Data="M0 0H32V32H0Z" Fill="{DynamicResource TextMutedBrush}"/>
+                                                <Path Data="M0 0H32V8H28V12H24V8H20V16H16V8H12V12H8V8H4V12H0Z"
+                                                      Fill="{DynamicResource SuccessBrush}"/>
+                                                <Path Data="M4 16H12V20H4ZM20 20H28V24H20ZM8 28H16V32H8Z"
+                                                      Fill="{DynamicResource TextPlaceholderBrush}"/>
+                                                <Path Data="M0 24H4V28H0ZM16 16H20V20H16ZM28 28H32V32H28Z"
+                                                      Fill="{DynamicResource IconChipBrush}"/>
+                                            </Canvas>
                                         </Panel>
                                     </Border>
 

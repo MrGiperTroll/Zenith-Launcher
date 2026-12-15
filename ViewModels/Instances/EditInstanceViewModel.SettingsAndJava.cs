@@ -92,7 +92,19 @@ public partial class EditInstanceViewModel
     private string _customJavaPath = "";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowDefaultJvmArgs))]
     private string _jvmArgs = "";
+
+    public bool ShowDefaultJvmArgs => string.IsNullOrWhiteSpace(JvmArgs);
+
+    public string DefaultJvmArgs
+    {
+        get
+        {
+            var actualMajor = JavaVersionHelper.GetJavaMajor(EffectiveJavaPath);
+            return LaunchService.GetDefaultJvmArguments(actualMajor > 0 ? actualMajor : RequiredJavaMajor);
+        }
+    }
 
     [ObservableProperty]
     private bool _hasJvmArgsWarning;
@@ -109,6 +121,7 @@ public partial class EditInstanceViewModel
         HasJvmArgsWarning = res.HasIncompatibleFlags;
         JvmArgsWarningMessage = res.WarningMessage;
         CleanedJvmArgs = res.CleanedArgs;
+        OnPropertyChanged(nameof(DefaultJvmArgs));
     }
 
     [RelayCommand]
@@ -138,6 +151,7 @@ public partial class EditInstanceViewModel
     private string _javaDisplayPath = "Recommended";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DefaultJvmArgs))]
     private string _effectiveJavaPath = "";
 
     private bool _isSyncingEffectiveJavaPath;

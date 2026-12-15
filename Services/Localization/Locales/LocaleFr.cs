@@ -33,6 +33,7 @@ internal static class LocaleFr
         ["java_slot_17"] = "Java 17",
         ["java_slot_21"] = "Java 21",
         ["java_slot_25"] = "Java 25",
+        ["ei_jvm_defaults_hint"] = "Options intégrées appliquées au lancement (la mémoire, la version du jeu et le chargeur ajoutent leurs options séparément) :",
         ["jvm_unclosed_quote"] = "Guillemet non fermé dans les arguments JVM.",
         ["jvm_warn_title"] = "Incompatibilité des drapeaux JVM",
         ["jvm_warn_incompatible"] = "Drapeaux JVM incompatibles détectés pour cette version de Java :",

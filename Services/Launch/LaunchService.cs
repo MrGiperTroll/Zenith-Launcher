@@ -214,7 +214,7 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
 
         ApplyJava4ShellMitigationIfNeeded(launchOption.JavaPath, jvmArgs);
 
-        var safeArgs = targetJavaMajor <= 11 ? LegacySafeJvmArgs : ModernSafeJvmArgs;
+        var safeArgs = GetSafeJvmArgs(targetJavaMajor);
         launchOption.JvmArgumentOverrides = BuildFinalJvmArgumentOverrides(version, jvmArgs, safeArgs, targetJavaMajor);
 
         cancellationToken.ThrowIfCancellationRequested();

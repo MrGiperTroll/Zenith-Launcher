@@ -33,6 +33,7 @@ internal static class LocaleDe
         ["java_slot_17"] = "Java 17",
         ["java_slot_21"] = "Java 21",
         ["java_slot_25"] = "Java 25",
+        ["ei_jvm_defaults_hint"] = "Beim Start angewendete integrierte Optionen (Speicher, Spielversion und Loader ergänzen eigene Optionen):",
         ["jvm_unclosed_quote"] = "Nicht geschlossenes Anführungszeichen in den JVM-Argumenten.",
         ["jvm_warn_title"] = "Inkompatible JVM-Flags",
         ["jvm_warn_incompatible"] = "Inkompatible JVM-Flags für diese Java-Version erkannt:",

@@ -10,7 +10,6 @@ public partial class LauncherSettingsView : UserControl
 {
     private LauncherSettingsViewModel? _boundVm;
     private string? _lastAnimatedTab;
-    private int _lastTabIndex;
 
     public LauncherSettingsView()
     {
@@ -39,7 +38,6 @@ public partial class LauncherSettingsView : UserControl
     {
         _boundVm = DataContext as LauncherSettingsViewModel;
         _lastAnimatedTab = _boundVm?.CurrentSettingsTab;
-        _lastTabIndex = GetSettingsTabIndex(_lastAnimatedTab);
     }
 
     private void OnTabPanelPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
@@ -55,25 +53,12 @@ public partial class LauncherSettingsView : UserControl
 
         if (_boundVm != null && _boundVm.CurrentSettingsTab != _lastAnimatedTab)
         {
-            int newIndex = GetSettingsTabIndex(_boundVm.CurrentSettingsTab);
-            int dir = newIndex >= _lastTabIndex ? 1 : -1;
             _lastAnimatedTab = _boundVm.CurrentSettingsTab;
-            _lastTabIndex = newIndex;
             if (SettingsContentScroll != null)
             {
                 SettingsContentScroll.Offset = Vector.Zero;
             }
-            ZenithMotion.AnimateDirectionalTab(panel, dir, distance: 48.0, durationMs: 285);
+            ZenithMotion.AnimateEntrance(panel, startScale: 1.0, durationMs: 200, category: MotionCategory.InternalTabs);
         }
     }
-
-    private static int GetSettingsTabIndex(string? tab) => (tab ?? "").ToLowerInvariant() switch
-    {
-        "game" => 0,
-        "java" => 1,
-        "general" or "launcher" => 2,
-        "appearance" => 3,
-        "plugins" => 4,
-        _ => 0
-    };
 }

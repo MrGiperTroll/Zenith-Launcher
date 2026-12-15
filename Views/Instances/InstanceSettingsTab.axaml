@@ -81,7 +81,11 @@
                         </StackPanel>
                         <Button Grid.Column="1" Classes="subBtn" Content="{l10n:Tr Key=btn_reset}" Command="{Binding ResetJvmArgsCommand}" IsVisible="{Binding CanResetJvmArgs}" FontSize="12" FontWeight="SemiBold" Height="32" Padding="12,0" VerticalAlignment="Center"/>
                     </Grid>
-                    <TextBox Classes="darkInput" Text="{Binding JvmArgs}" PlaceholderText="-XX:+UseG1GC ..." Padding="10,6" FontSize="12" Height="34"/>
+                    <TextBox Classes="darkInput" Text="{Binding JvmArgs}" PlaceholderText="{l10n:Tr Key=ph_custom_jvm}" Padding="10,6" FontSize="12" Height="34"/>
+                    <StackPanel Spacing="4" IsVisible="{Binding ShowDefaultJvmArgs}">
+                        <TextBlock Text="{l10n:Tr Key=ei_jvm_defaults_hint}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"/>
+                        <SelectableTextBlock Text="{Binding DefaultJvmArgs}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                    </StackPanel>
                     <Border Background="{DynamicResource DangerBgBrush}" BorderBrush="{DynamicResource DangerBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10" IsVisible="{Binding HasJvmArgsWarning}">
                         <Grid ColumnDefinitions="*,Auto">
                             <StackPanel Spacing="3">

@@ -383,7 +383,7 @@
                                                 HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Cursor="Hand"
                                                 ToolTip.Tip="{l10n:Tr Key=fl_open}">
                                             <Panel>
-                                                <Image Source="{Binding PreviewBytes, Converter={x:Static converters:BytesToBitmapConverter.Instance}, ConverterParameter=400}"
+                                                <Image Source="{Binding ScreenshotPreview}"
                                                        Stretch="Uniform" Width="188" Height="112"
                                                        RenderOptions.BitmapInterpolationMode="HighQuality"
                                                        HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding HasPreview}"/>

@@ -259,30 +259,53 @@ public partial class FileListViewModel
         SelectedEntry = entry;
     }
 
+    private int _lightboxLoadVersion;
+    internal Task LightboxLoadTask { get; private set; } = Task.CompletedTask;
+
     partial void OnCurrentLightboxEntryChanged(InstanceFileEntry? value)
     {
+        var version = ++_lightboxLoadVersion;
         var old = LightboxImage;
         LightboxImage = null;
         try { old?.Dispose(); } catch { }
 
-        if (value == null || string.IsNullOrWhiteSpace(value.FullPath) || !File.Exists(value.FullPath))
+        if (_isDisposed || value == null || string.IsNullOrWhiteSpace(value.FullPath))
             return;
 
+        LightboxLoadTask = LoadLightboxAsync(value, version);
+    }
+
+    private async Task LoadLightboxAsync(InstanceFileEntry entry, int version)
+    {
+        Bitmap? pending = null;
+        var path = entry.FullPath;
         try
         {
-            using var fs = File.OpenRead(value.FullPath);
-            LightboxImage = Bitmap.DecodeToWidth(fs, 1920, BitmapInterpolationMode.HighQuality);
+            pending = await Task.Run(() =>
+            {
+                using var source = File.OpenRead(path);
+                return Bitmap.DecodeToWidth(source, 1920, BitmapInterpolationMode.HighQuality);
+            });
+            if (_isDisposed || version != _lightboxLoadVersion || !ReferenceEquals(entry, CurrentLightboxEntry))
+                return;
+
+            LightboxImage = pending;
+            pending = null; // Ownership transfers only to the still-current lightbox.
         }
         catch
         {
-            LightboxImage = null;
+            // A missing/corrupt image must not clear a newer successful navigation result.
+        }
+        finally
+        {
+            pending?.Dispose();
         }
     }
 
     [RelayCommand]
     public void OpenLightbox(InstanceFileEntry? entry)
     {
-        if (entry == null) return;
+        if (_isDisposed || entry == null) return;
         CurrentLightboxEntry = entry;
         IsLightboxOpen = true;
     }

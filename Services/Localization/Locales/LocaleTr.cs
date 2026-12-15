@@ -33,6 +33,7 @@ internal static class LocaleTr
         ["java_slot_17"] = "Java 17",
         ["java_slot_21"] = "Java 21",
         ["java_slot_25"] = "Java 25",
+        ["ei_jvm_defaults_hint"] = "Başlatmada uygulanan yerleşik bayraklar (bellek, oyun sürümü ve yükleyici bayrakları ayrıca eklenir):",
         ["jvm_unclosed_quote"] = "JVM bağımsız değişkenlerinde kapatılmamış tırnak işareti.",
         ["jvm_warn_title"] = "JVM Bayrakları Uyuşmazlığı",
         ["jvm_warn_incompatible"] = "Bu Java sürümü için uyumsuz JVM bayrakları algılandı:",

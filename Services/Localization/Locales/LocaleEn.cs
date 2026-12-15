@@ -33,6 +33,7 @@ internal static class LocaleEn
         ["java_slot_17"] = "Java 17",
         ["java_slot_21"] = "Java 21",
         ["java_slot_25"] = "Java 25",
+        ["ei_jvm_defaults_hint"] = "Built-in flags applied at launch (memory, game version and loader flags are added separately):",
         ["jvm_unclosed_quote"] = "Unclosed quote in JVM arguments.",
         ["jvm_warn_title"] = "JVM Flags Incompatibility",
         ["jvm_warn_incompatible"] = "Incompatible JVM flags detected for this Java version:",

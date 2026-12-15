@@ -16,21 +16,31 @@ namespace ZenithLauncher.Services;
 public partial class LaunchService
 {
     // Safe JVM args for modern Java (17/21) — no deprecated/removed flags
-    private static readonly MArgument[] ModernSafeJvmArgs =
+    private static readonly string[] ModernSafeJvmArgs =
     [
-        new MArgument("-XX:+UseG1GC"),
-        new MArgument("-XX:MaxGCPauseMillis=50"),
-        new MArgument("-Dlog4j2.formatMsgNoLookups=true"),
+        "-XX:+UseG1GC",
+        "-XX:MaxGCPauseMillis=50",
+        "-Dlog4j2.formatMsgNoLookups=true",
     ];
 
     // Safe JVM args for legacy Java (8/11) — standard flags, compatible with Java 8
-    private static readonly MArgument[] LegacySafeJvmArgs =
+    private static readonly string[] LegacySafeJvmArgs =
     [
-        new MArgument("-XX:+UseG1GC"),
-        new MArgument("-Dlog4j2.formatMsgNoLookups=true"),
-        new MArgument("-Dsun.java2d.noddraw=true"),
-        new MArgument("-Dsun.java2d.d3d=false"),
+        "-XX:+UseG1GC",
+        "-Dlog4j2.formatMsgNoLookups=true",
+        "-Dsun.java2d.noddraw=true",
+        "-Dsun.java2d.d3d=false",
     ];
+
+    private static string[] GetSafeJvmFlags(int javaMajor) =>
+        javaMajor <= 11 ? LegacySafeJvmArgs : ModernSafeJvmArgs;
+
+    private static MArgument[] GetSafeJvmArgs(int javaMajor) =>
+        GetSafeJvmFlags(javaMajor).Select(flag => new MArgument(flag)).ToArray();
+
+    // The editor reads the same defaults that are appended to the launch command.
+    public static string GetDefaultJvmArguments(int javaMajor) =>
+        string.Join(" ", GetSafeJvmFlags(javaMajor));
 
     private static IEnumerable<MArgument> SanitizeJvmArgs(IEnumerable<MArgument> args, int javaMajor)
     {

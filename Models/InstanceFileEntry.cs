@@ -1,5 +1,6 @@
 ﻿using System;
 using System.IO;
+using Avalonia.Media.Imaging;
 using System.Text.Json.Serialization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using ZenithLauncher.Models.Catalog;
@@ -55,8 +56,14 @@ public partial class InstanceFileEntry : ObservableObject, IDisposable
     [ObservableProperty]
     private byte[]? _previewBytes;
 
+    // Owned by the entry: decoded in FileListViewModel's background scan, not a UI converter.
     [JsonIgnore]
-    public bool HasPreview => PreviewBytes != null && PreviewBytes.Length > 0;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPreview))]
+    private Bitmap? _screenshotPreview;
+
+    [JsonIgnore]
+    public bool HasPreview => ScreenshotPreview != null || PreviewBytes is { Length: > 0 };
 
     [JsonIgnore]
     [ObservableProperty]
@@ -125,6 +132,25 @@ public partial class InstanceFileEntry : ObservableObject, IDisposable
 
     public void SetPreviewFromFile(string filePath, int decodeWidth = 640)
     {
+        if (Kind == InstanceFileKind.Screenshot)
+        {
+            var previous = ScreenshotPreview;
+            ScreenshotPreview = null;
+            previous?.Dispose();
+            PreviewBytes = null;
+            if (IsDirectory || string.IsNullOrWhiteSpace(filePath)) return;
+            try
+            {
+                using var source = File.OpenRead(filePath);
+                ScreenshotPreview = Bitmap.DecodeToWidth(source, 360, BitmapInterpolationMode.HighQuality);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                // Missing, unreadable or invalid images retain the gallery's existing placeholder.
+            }
+            OnPropertyChanged(nameof(HasPreview));
+            return;
+        }
         if (string.IsNullOrWhiteSpace(filePath) || IsDirectory || !File.Exists(filePath))
         {
             PreviewBytes = null;
@@ -212,6 +238,10 @@ public partial class InstanceFileEntry : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        var preview = ScreenshotPreview;
+        ScreenshotPreview = null;
+        preview?.Dispose();
         PreviewBytes = null;
+        OnPropertyChanged(nameof(HasPreview));
     }
 }

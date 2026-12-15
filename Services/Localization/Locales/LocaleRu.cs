@@ -33,6 +33,7 @@ internal static class LocaleRu
         ["java_slot_17"] = "Java 17",
         ["java_slot_21"] = "Java 21",
         ["java_slot_25"] = "Java 25",
+        ["ei_jvm_defaults_hint"] = "Встроенные флаги, применяемые при запуске (память, версия игры и загрузчик добавляют свои флаги отдельно):",
         ["jvm_unclosed_quote"] = "Незакрытая кавычка в аргументах JVM.",
         ["jvm_warn_title"] = "Несовместимость флагов JVM",
         ["jvm_warn_incompatible"] = "Обнаружены несовместимые флаги JVM для этой версии Java:",

@@ -33,6 +33,7 @@ internal static class LocaleUk
         ["java_slot_17"] = "Java 17",
         ["java_slot_21"] = "Java 21",
         ["java_slot_25"] = "Java 25",
+        ["ei_jvm_defaults_hint"] = "Вбудовані прапорці, що застосовуються під час запуску (пам’ять, версія гри та завантажувач додають свої прапорці окремо):",
         ["jvm_unclosed_quote"] = "Незакриті лапки в аргументах JVM.",
         ["jvm_warn_title"] = "Несумісність прапорців JVM",
         ["jvm_warn_incompatible"] = "Виявлено несумісні прапорці JVM для цієї версії Java:",

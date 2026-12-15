@@ -171,13 +171,7 @@ public static class CurseForgeApiService
                     authorName = authors[0].TryGetProperty("name", out var aName) ? aName.GetString() ?? "" : "";
                 }
 
-                var iconUrl = "";
-                if (item.TryGetProperty("logo", out var logo))
-                {
-                    iconUrl = logo.TryGetProperty("thumbnailUrl", out var thumb) ? thumb.GetString() ?? "" : "";
-                    if (string.IsNullOrWhiteSpace(iconUrl))
-                        iconUrl = logo.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "";
-                }
+                var iconUrl = ExtractLogoUrl(item);
 
                 var cats = new List<string>();
                 if (item.TryGetProperty("categories", out var catArr) && catArr.ValueKind == JsonValueKind.Array)
@@ -589,13 +583,7 @@ public static class CurseForgeApiService
             authorName = authors[0].TryGetProperty("name", out var aName) ? aName.GetString() ?? "" : "";
         }
 
-        var iconUrl = "";
-        if (item.TryGetProperty("logo", out var logo))
-        {
-            iconUrl = logo.TryGetProperty("thumbnailUrl", out var thumb) ? thumb.GetString() ?? "" : "";
-            if (string.IsNullOrWhiteSpace(iconUrl))
-                iconUrl = logo.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "";
-        }
+        var iconUrl = ExtractLogoUrl(item);
 
         var desc = summary;
         try
@@ -655,6 +643,23 @@ public static class CurseForgeApiService
             ClientSide = "client",
             ServerSide = "optional"
         };
+    }
+
+    internal static string ExtractLogoUrl(JsonElement item)
+    {
+        if (!item.TryGetProperty("logo", out var logo) || logo.ValueKind != JsonValueKind.Object)
+            return "";
+
+        var iconUrl = logo.TryGetProperty("thumbnailUrl", out var thumb) && thumb.ValueKind == JsonValueKind.String
+            ? thumb.GetString() ?? ""
+            : "";
+        if (string.IsNullOrWhiteSpace(iconUrl))
+        {
+            iconUrl = logo.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String
+                ? u.GetString() ?? ""
+                : "";
+        }
+        return iconUrl;
     }
 }
 

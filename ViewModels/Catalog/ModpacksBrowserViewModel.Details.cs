@@ -664,7 +664,11 @@ public partial class ModpacksBrowserViewModel
                     PlatformFilterItems,
                     ApplyLoadedProjectImmediate,
                     OnPlatformFilterSelectionChanged,
-                    () => token.IsCancellationRequested);
+                    () => token.IsCancellationRequested,
+                    token);
+
+                if (token.IsCancellationRequested || SelectedProject != project)
+                    return;
 
                 _allVersions = versions;
                 if (filters != null)
@@ -692,9 +696,16 @@ public partial class ModpacksBrowserViewModel
                 () => token.IsCancellationRequested,
                 token);
 
+            if (token.IsCancellationRequested || SelectedProject != project)
+                return;
+
             _allVersions = mrVersions;
             if (mrFilters != null)
                 ApplyLoadedVersionFilters(mrFilters);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // Benign cancellation when switching selected project or leaving details view.
         }
         catch (Exception ex)
         {

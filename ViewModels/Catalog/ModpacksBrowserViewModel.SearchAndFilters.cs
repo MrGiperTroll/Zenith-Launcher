@@ -236,17 +236,21 @@ public partial class ModpacksBrowserViewModel
                 BrowserVersionFilter.SetVersions(sorted);
             });
         }
-        catch
+        catch (Exception ex)
         {
-            AvailableVersions.Clear();
-            AvailableVersions.Add("");
-            AvailableVersions.Add("1.21.1");
-            AvailableVersions.Add("1.20.1");
-            AvailableVersions.Add("1.19.4");
-            AvailableVersions.Add("1.18.2");
-            AvailableVersions.Add("1.16.5");
-            AvailableVersions.Add("1.12.2");
-            AvailableVersions.Add("1.7.10");
+            LauncherLog.Warn($"Failed to load catalog version list, using fallback versions: {ex.Message}");
+            Dispatcher.UIThread.Post(() =>
+            {
+                AvailableVersions.Clear();
+                AvailableVersions.Add("");
+                AvailableVersions.Add("1.21.1");
+                AvailableVersions.Add("1.20.1");
+                AvailableVersions.Add("1.19.4");
+                AvailableVersions.Add("1.18.2");
+                AvailableVersions.Add("1.16.5");
+                AvailableVersions.Add("1.12.2");
+                AvailableVersions.Add("1.7.10");
+            });
         }
     }
 

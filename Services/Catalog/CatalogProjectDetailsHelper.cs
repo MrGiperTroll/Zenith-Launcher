@@ -30,10 +30,11 @@ public static class CatalogProjectDetailsHelper
             ObservableCollection<FilterCheckItem> platformFilterItems,
             Action<ModrinthFullProject?> applyProjectImmediate,
             Action onPlatformSelectionChanged,
-            Func<bool> shouldAbort)
+            Func<bool> shouldAbort,
+            CancellationToken token = default)
     {
-        var cf = await CurseForgeApiService.GetFullProjectAsync(projectId, apiKey);
-        if (shouldAbort())
+        var cf = await CurseForgeApiService.GetFullProjectAsync(projectId, apiKey, token);
+        if (shouldAbort() || token.IsCancellationRequested)
         {
             cf?.Dispose();
             return (null, new List<ModrinthProjectVersion>(), null);
@@ -41,7 +42,7 @@ public static class CatalogProjectDetailsHelper
 
         applyProjectImmediate(cf);
 
-        var versions = await CurseForgeApiService.GetProjectVersionsAsync(projectId, apiKey);
+        var versions = await CurseForgeApiService.GetProjectVersionsAsync(projectId, apiKey, token);
         if (shouldAbort())
             return (cf, versions, null);
 
@@ -90,7 +91,7 @@ public static class CatalogProjectDetailsHelper
 
         applyProjectImmediate(full);
 
-        var versions = await ModrinthApiService.GetProjectVersionsAsync(project.ProjectId);
+        var versions = await ModrinthApiService.GetProjectVersionsAsync(project.ProjectId, cancellationToken: token);
         if (shouldAbort())
             return (full, versions, null);
 

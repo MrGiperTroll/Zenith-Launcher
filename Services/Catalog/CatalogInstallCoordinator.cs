@@ -183,10 +183,11 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         }
         var savesDir = Path.Combine(targetInstance.Path, "saves");
         Directory.CreateDirectory(savesDir);
-        var tempZip = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}_{fileInfo.FileName}");
+        var safeFileName = SanitizeTempFileName(fileInfo.FileName, "map.zip");
+        var tempZip = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}_{safeFileName}");
         try
         {
-            var mapDownloaded = await StreamDownloadAsync(new[] { fileInfo.DownloadUrl }, tempZip, fileInfo.FileName, token);
+            var mapDownloaded = await StreamDownloadAsync(new[] { fileInfo.DownloadUrl }, tempZip, safeFileName, token);
             if (!mapDownloaded)
             {
                 status(L10n.T("mp_download_failed_plain"));
@@ -200,6 +201,8 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             catch (Exception ex)
             {
                 LauncherLog.Error("Failed to extract map", ex);
+                status(string.Format(L10n.T("cb_failed_map"), project.Title));
+                return;
             }
         }
         finally
@@ -208,6 +211,17 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         }
         installed(new(CatalogDestination.SelectedProfile));
         status(string.Format(L10n.T("mp_installed_to"), project.Title, targetInstance.Name));
+    }
+
+    internal static string SanitizeTempFileName(string? fileName, string fallback = "download.bin")
+    {
+        var leaf = Path.GetFileName((fileName ?? string.Empty).Replace('\\', '/'));
+        if (string.IsNullOrWhiteSpace(leaf) || leaf is "." or "..")
+            return fallback;
+
+        var invalid = Path.GetInvalidFileNameChars();
+        var cleaned = new string(leaf.Select(c => Array.IndexOf(invalid, c) >= 0 ? '_' : c).ToArray()).Trim();
+        return string.IsNullOrWhiteSpace(cleaned) || cleaned is "." or ".." ? fallback : cleaned;
     }
 
     private async Task InstallCurseForgeContentToSelectedAsync(CatalogHit project, string apiKey, CancellationToken token)

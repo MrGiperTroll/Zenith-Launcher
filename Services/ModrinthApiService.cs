@@ -595,7 +595,7 @@ public static class ModrinthApiService
     }
 
     public static async Task<List<ModrinthProjectVersion>> GetProjectVersionsAsync(
-        string projectId, string[]? gameVersions = null, string[]? loaders = null)
+        string projectId, string[]? gameVersions = null, string[]? loaders = null, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -607,10 +607,10 @@ public static class ModrinthApiService
                 parts.Add($"loaders={Uri.EscapeDataString(JsonSerializer.Serialize(loaders))}");
             if (parts.Count > 0) url += "?" + string.Join("&", parts);
 
-            using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+            using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
-            await using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
-            using var doc = await JsonDocument.ParseAsync(stream).ConfigureAwait(false);
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
             var versions = new List<ModrinthProjectVersion>();
 
             foreach (var v in doc.RootElement.EnumerateArray())
@@ -668,6 +668,7 @@ public static class ModrinthApiService
             }
             return versions;
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch { return new List<ModrinthProjectVersion>(); }
     }
 

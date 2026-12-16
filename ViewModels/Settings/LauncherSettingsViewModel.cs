@@ -35,6 +35,78 @@ public partial class LauncherSettingsViewModel : ViewModelBase
 
     public string WindowTitle => GetWindowTitle?.Invoke() ?? "Zenith Launcher";
 
+    public string LauncherVersionDisplay { get; } = BuildLauncherVersionDisplay();
+
+    private const string GitHubRepoUrl = "https://github.com/MrGiperTroll/Zenith-Launcher";
+    private const string GitHubAuthorUrl = "https://github.com/MrGiperTroll";
+    private const string GitHubAuthorAvatarUrl = "https://github.com/MrGiperTroll.png?size=64";
+
+    private static Avalonia.Media.Imaging.Bitmap? _cachedAuthorAvatar;
+    private static int _authorAvatarLoadStarted;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAuthorAvatar))]
+    private Avalonia.Media.Imaging.Bitmap? _authorAvatarImage;
+
+    public bool HasAuthorAvatar => AuthorAvatarImage != null;
+
+    private static string BuildLauncherVersionDisplay()
+    {
+        var v = typeof(LauncherSettingsViewModel).Assembly.GetName().Version;
+        return v is null ? "Zenith Launcher" : $"Zenith Launcher v{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
+    }
+
+    internal void EnsureAuthorAvatarLoaded()
+    {
+        if (_cachedAuthorAvatar != null)
+        {
+            AuthorAvatarImage = _cachedAuthorAvatar;
+            return;
+        }
+        if (System.Threading.Interlocked.CompareExchange(ref _authorAvatarLoadStarted, 1, 0) != 0)
+            return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+                http.DefaultRequestHeaders.UserAgent.ParseAdd("ZenithLauncher");
+                var bytes = await http.GetByteArrayAsync(GitHubAuthorAvatarUrl).ConfigureAwait(false);
+                using var ms = new MemoryStream(bytes);
+                var bmp = Avalonia.Media.Imaging.Bitmap.DecodeToWidth(ms, 32);
+                _cachedAuthorAvatar = bmp;
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => AuthorAvatarImage = bmp);
+            }
+            catch
+            {
+                System.Threading.Interlocked.Exchange(ref _authorAvatarLoadStarted, 0);
+            }
+        });
+    }
+
+    [RelayCommand]
+    private void OpenGitHubRepo() => OpenExternalUrl(GitHubRepoUrl);
+
+    [RelayCommand]
+    private void OpenAuthorProfile() => OpenExternalUrl(GitHubAuthorUrl);
+
+    private static void OpenExternalUrl(string url)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = url,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"Failed to open URL '{url}': {ex.Message}");
+        }
+    }
+
     // --- Search & Category Filtering ---
     [ObservableProperty] private string _settingsSearchQuery = string.Empty;
 

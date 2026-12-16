@@ -38,6 +38,7 @@ public partial class LauncherSettingsView : UserControl
     {
         _boundVm = DataContext as LauncherSettingsViewModel;
         _lastAnimatedTab = _boundVm?.CurrentSettingsTab;
+        _boundVm?.EnsureAuthorAvatarLoaded();
     }
 
     private void OnTabPanelPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)

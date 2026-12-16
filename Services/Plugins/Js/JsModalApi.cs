@@ -231,35 +231,39 @@ internal static class JsModalApi
 
                 try
                 {
-                    ctx.Engine.Constraints.Reset();
                     if (t.IsFaulted)
                     {
                         var errMsg = t.Exception?.GetBaseException().Message ?? "Modal failed";
-                        resultPromise.Reject(new JsString(errMsg));
-                        ctx.Engine.Advanced.ProcessTasks();
+                        ctx.ExecuteWhileHoldingLock(() =>
+                        {
+                            resultPromise.Reject(new JsString(errMsg));
+                            ctx.Engine.Advanced.ProcessTasks();
+                        });
                         return;
                     }
 
                     var res = t.Result;
-                    var resObj = new JsObject(ctx.Engine);
-                    resObj.Set("actionId", res.ActionId == null ? JsValue.Null : new JsString(res.ActionId));
-                    resObj.Set("closedBy", ConvertClosedBy(res.ClosedBy));
-                    resObj.Set("cancelled", JsPluginInstance.ToJsBool(res.IsCancelled));
-                    resObj.Set("payload", res.Payload switch
+                    var resObj = ctx.ExecuteWhileHoldingLock(() =>
                     {
-                        null => JsValue.Null,
-                        System.Text.Json.JsonElement elem => ctx.JsonElementToJsValue(elem),
-                        _ => ctx.ClrToJsValue(res.Payload)
+                        var obj = new JsObject(ctx.Engine);
+                        obj.Set("actionId", res.ActionId == null ? JsValue.Null : new JsString(res.ActionId));
+                        obj.Set("closedBy", ConvertClosedBy(res.ClosedBy));
+                        obj.Set("cancelled", JsPluginInstance.ToJsBool(res.IsCancelled));
+                        obj.Set("payload", res.Payload switch
+                        {
+                            null => JsValue.Null,
+                            System.Text.Json.JsonElement elem => ctx.JsonElementToJsValue(elem),
+                            _ => ctx.ClrToJsValue(res.Payload)
+                        });
+                        resultPromise.Resolve(obj);
+                        return obj;
                     });
 
-                    resultPromise.Resolve(resObj);
                     if (!JsPluginInstance.IsNullOrUndef(onCloseFn))
                     {
-                        ctx.Engine.Constraints.Reset();
-                        ctx.Engine.Call(onCloseFn, new JsValue[] { resObj });
+                        ctx.ExecuteWhileHoldingLock(() => ctx.Engine.Call(onCloseFn, new JsValue[] { resObj }));
                     }
-                    ctx.Engine.Constraints.Reset();
-                    ctx.Engine.Advanced.ProcessTasks();
+                    ctx.ExecuteWhileHoldingLock(() => ctx.Engine.Advanced.ProcessTasks());
                 }
                 catch (Exception ex)
                 {

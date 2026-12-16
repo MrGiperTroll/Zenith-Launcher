@@ -112,26 +112,27 @@ internal static class JsFsAndHttpApi
                         if (ctx.IsDisposed) return;
                         try
                         {
-                            engine.Constraints.Reset();
-                            var jsRes = new JsObject(engine);
-                            jsRes.Set("ok", JsPluginInstance.ToJsBool(res.Ok));
-                            jsRes.Set("status", res.Status);
-                            jsRes.Set("body", res.Body ?? string.Empty);
-                            promise.Resolve(jsRes);
+                            var jsRes = ctx.ExecuteWhileHoldingLock(() =>
+                            {
+                                var obj = new JsObject(engine);
+                                obj.Set("ok", JsPluginInstance.ToJsBool(res.Ok));
+                                obj.Set("status", res.Status);
+                                obj.Set("body", res.Body ?? string.Empty);
+                                promise.Resolve(obj);
+                                return obj;
+                            });
                             if (!JsPluginInstance.IsNullOrUndef(cb))
                             {
                                 try
                                 {
-                                    engine.Constraints.Reset();
-                                    engine.Call(cb, new JsValue[] { jsRes });
+                                    ctx.ExecuteWhileHoldingLock(() => engine.Call(cb, new JsValue[] { jsRes }));
                                 }
                                 catch (Exception cbEx)
                                 {
                                     ctx.ReportRuntimeError(cbEx);
                                 }
                             }
-                            engine.Constraints.Reset();
-                            engine.Advanced.ProcessTasks();
+                            ctx.ExecuteWhileHoldingLock(() => engine.Advanced.ProcessTasks());
                         }
                         catch (Exception procEx)
                         {
@@ -146,27 +147,30 @@ internal static class JsFsAndHttpApi
                         if (ctx.IsDisposed) return;
                         try
                         {
-                            engine.Constraints.Reset();
                             if (!JsPluginInstance.IsNullOrUndef(cb))
                             {
                                 try
                                 {
-                                    var errObj = new JsObject(engine);
-                                    errObj.Set("ok", JsBoolean.False);
-                                    errObj.Set("status", 0);
-                                    errObj.Set("body", string.Empty);
-                                    errObj.Set("error", ex.Message);
-                                    engine.Constraints.Reset();
-                                    engine.Call(cb, new JsValue[] { errObj });
+                                    ctx.ExecuteWhileHoldingLock(() =>
+                                    {
+                                        var errObj = new JsObject(engine);
+                                        errObj.Set("ok", JsBoolean.False);
+                                        errObj.Set("status", 0);
+                                        errObj.Set("body", string.Empty);
+                                        errObj.Set("error", ex.Message);
+                                        engine.Call(cb, new JsValue[] { errObj });
+                                    });
                                 }
                                 catch (Exception cbEx)
                                 {
                                     ctx.ReportRuntimeError(cbEx);
                                 }
                             }
-                            engine.Constraints.Reset();
-                            promise.Reject(new JsString(ex.Message));
-                            engine.Advanced.ProcessTasks();
+                            ctx.ExecuteWhileHoldingLock(() =>
+                            {
+                                promise.Reject(new JsString(ex.Message));
+                                engine.Advanced.ProcessTasks();
+                            });
                         }
                         catch (Exception procEx)
                         {
@@ -199,23 +203,24 @@ internal static class JsFsAndHttpApi
                         if (ctx.IsDisposed) return;
                         try
                         {
-                            engine.Constraints.Reset();
-                            var jsDest = new JsString(fullDest);
-                            promise.Resolve(jsDest);
+                            var jsDest = ctx.ExecuteWhileHoldingLock(() =>
+                            {
+                                var s = new JsString(fullDest);
+                                promise.Resolve(s);
+                                return s;
+                            });
                             if (!JsPluginInstance.IsNullOrUndef(cb))
                             {
                                 try
                                 {
-                                    engine.Constraints.Reset();
-                                    engine.Call(cb, new JsValue[] { jsDest });
+                                    ctx.ExecuteWhileHoldingLock(() => engine.Call(cb, new JsValue[] { jsDest }));
                                 }
                                 catch (Exception cbEx)
                                 {
                                     ctx.ReportRuntimeError(cbEx);
                                 }
                             }
-                            engine.Constraints.Reset();
-                            engine.Advanced.ProcessTasks();
+                            ctx.ExecuteWhileHoldingLock(() => engine.Advanced.ProcessTasks());
                         }
                         catch (Exception procEx)
                         {
@@ -230,22 +235,22 @@ internal static class JsFsAndHttpApi
                         if (ctx.IsDisposed) return;
                         try
                         {
-                            engine.Constraints.Reset();
                             if (!JsPluginInstance.IsNullOrUndef(cb))
                             {
                                 try
                                 {
-                                    engine.Constraints.Reset();
-                                    engine.Call(cb, new JsValue[] { JsValue.Null, new JsString(ex.Message) });
+                                    ctx.ExecuteWhileHoldingLock(() => engine.Call(cb, new JsValue[] { JsValue.Null, new JsString(ex.Message) }));
                                 }
                                 catch (Exception cbEx)
                                 {
                                     ctx.ReportRuntimeError(cbEx);
                                 }
                             }
-                            engine.Constraints.Reset();
-                            promise.Reject(new JsString(ex.Message));
-                            engine.Advanced.ProcessTasks();
+                            ctx.ExecuteWhileHoldingLock(() =>
+                            {
+                                promise.Reject(new JsString(ex.Message));
+                                engine.Advanced.ProcessTasks();
+                            });
                         }
                         catch (Exception procEx)
                         {

@@ -214,9 +214,11 @@ internal static class JsUiAndEventsApi
                     if (ctx.IsDisposed) return;
                     try
                     {
-                        ctx.Engine.Constraints.Reset();
-                        var instObj = ctx.ToJsInstanceObject(PluginInstanceMapper.FromModel(instance));
-                        ctx.Engine.Call(capturedCallback, new JsValue[] { instObj });
+                        ctx.ExecuteWhileHoldingLock(() =>
+                        {
+                            var instObj = ctx.ToJsInstanceObject(PluginInstanceMapper.FromModel(instance));
+                            ctx.Engine.Call(capturedCallback, new JsValue[] { instObj });
+                        });
                     }
                     catch (Exception ex)
                     {
@@ -387,8 +389,8 @@ internal static class JsUiAndEventsApi
                         if (ctx.IsDisposed) return false;
                         try
                         {
-                            ctx.Engine.Constraints.Reset();
-                            return TypeConverter.ToBoolean(ctx.Engine.Call(visibleFn, new JsValue[] { ctx.ToJsInstanceObject(inst) }));
+                            return ctx.ExecuteWhileHoldingLock(() =>
+                                TypeConverter.ToBoolean(ctx.Engine.Call(visibleFn, new JsValue[] { ctx.ToJsInstanceObject(inst) })));
                         }
                         catch (Exception ex)
                         {
@@ -404,8 +406,8 @@ internal static class JsUiAndEventsApi
                         if (ctx.IsDisposed) return;
                         try
                         {
-                            ctx.Engine.Constraints.Reset();
-                            ctx.Engine.Call(cb, new JsValue[] { ctx.ToJsInstanceObject(inst) });
+                            ctx.ExecuteWhileHoldingLock(() =>
+                                ctx.Engine.Call(cb, new JsValue[] { ctx.ToJsInstanceObject(inst) }));
                         }
                         catch (Exception ex)
                         {
@@ -464,9 +466,11 @@ internal static class JsUiAndEventsApi
     {
         try
         {
-            ctx.Engine.Constraints.Reset();
-            var res = ctx.Engine.Call(renderFn, args);
-            return ParseUiBlocksSafe(ctx, res);
+            return ctx.ExecuteWhileHoldingLock(() =>
+            {
+                var res = ctx.Engine.Call(renderFn, args);
+                return ParseUiBlocksSafe(ctx, res);
+            });
         }
         catch (Exception ex)
         {

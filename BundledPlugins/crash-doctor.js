@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.4.0",
+  version: "2.4.1",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network", "jvm.advanced"]
@@ -774,6 +774,28 @@ export function register(api) {
   const reportsByInstance = {};
   const activeSessions = {};
   const suppressRelaunchUntil = {};
+  const SESSION_RING_CAPACITY = 260;
+
+  function mayContainCrashReportSaved(line) {
+    return line.indexOf("crash report") >= 0 || line.indexOf("Crash report") >= 0 || line.indexOf("CRASH REPORT") >= 0;
+  }
+
+  function mayContainLiveCrashSignal(line) {
+    return line.indexOf("Exception") >= 0 ||
+      line.indexOf("Error") >= 0 ||
+      line.indexOf("error") >= 0 ||
+      line.indexOf("crash") >= 0 ||
+      line.indexOf("Crash") >= 0 ||
+      line.indexOf("failed") >= 0 ||
+      line.indexOf("Failed") >= 0 ||
+      line.indexOf("Incompatible") >= 0 ||
+      line.indexOf("incompatible") >= 0 ||
+      line.indexOf("Missing") >= 0 ||
+      line.indexOf("not installed") >= 0 ||
+      line.indexOf("broken mod") >= 0 ||
+      line.indexOf("fatal") >= 0 ||
+      line.indexOf("FATAL") >= 0;
+  }
 
   const LIVE_CRASH_LOG_REGEX = /(?:\bnet\.minecraftforge\.fml\.ModLoadingException\b|\bnet\.neoforged\.fml\.ModLoadingException\b|ModLoadingException:|ModResolutionException:|Mod Loading has failed|Missing or unsupported mandatory dependencies:|Incompatible mods found!|Incompatible mod set!|Currently,\s+[A-Za-z0-9_.-]+\s+is not installed|Crash report saved to\b|Saved crash report to\b|MixinApplyError|InvalidMixinException|UnsupportedClassVersionError|OutOfMemoryError|Cowardly refusing to send event\s+\S+\s+to a broken mod state|Minecraft has crashed!|Mod loading error has occurred|# A fatal error has been detected by the Java Runtime Environment)/i;
   const MOD_LOAD_FAILURE_LOG_REGEX = /(?:Mod Loading has failed|Missing or unsupported mandatory dependencies:|Incompatible mods found!|Incompatible mod set!|Mod loading error has occurred|DuplicateModsFoundException|Found duplicate mods|MixinApplyError|InvalidMixinException)/i;
@@ -842,12 +864,12 @@ export function register(api) {
         candidate = files[i];
       }
     }
-    return candidate;
+    return candidate ? api.fs.join(instancePath, "crash-reports", candidate) : null;
   }
 
   function findLatestCrashFile(instancePath) {
     const files = listCrashReportFiles(instancePath);
-    return files.length > 0 ? files[files.length - 1] : null;
+    return files.length > 0 ? api.fs.join(instancePath, "crash-reports", files[files.length - 1]) : null;
   }
 
   function toInstanceRelativePath(instancePath, fullPath) {
@@ -886,39 +908,78 @@ export function register(api) {
     return cleanId(raw).replace(/[-_.]/g, "");
   }
 
-  function matchMod(token, mods) {
-    const clean = cleanId(token);
-    const stripped = normKey(token);
-    if (!clean || clean.length < 2 || SYSTEM_IDS[clean]) return null;
+  function buildModIndex(mods) {
+    const exactId = Object.create(null);
+    const normId = Object.create(null);
+    const exactName = Object.create(null);
+    const normName = Object.create(null);
+    const exactStem = Object.create(null);
+    const entries = [];
+    if (Array.isArray(mods)) {
+      for (let i = 0; i < mods.length; i++) {
+        const m = mods[i];
+        if (!m) continue;
+        const cid = cleanId(m.id);
+        if (cid) {
+          if (!exactId[cid]) exactId[cid] = m;
+          const nid = cid.replace(/[-_.]/g, "");
+          if (nid && !normId[nid]) normId[nid] = m;
+        }
+        const cname = cleanId(m.name);
+        if (cname) {
+          if (!exactName[cname]) exactName[cname] = m;
+          const nname = cname.replace(/[-_.]/g, "");
+          if (nname && !normName[nname]) normName[nname] = m;
+        }
+        const stem = cleanId((m.fileName || "").replace(/\.jar(\.disabled)?$/i, ""));
+        if (stem && !exactStem[stem]) exactStem[stem] = m;
+        const jarNorm = stem ? stem.replace(/[-_.]/g, "") : "";
+        if (jarNorm) entries.push({ mod: m, jarNorm: jarNorm });
+      }
+    }
+    return { isModIndex: true, exactId: exactId, normId: normId, exactName: exactName, normName: normName, exactStem: exactStem, entries: entries };
+  }
 
-    for (let i = 0; i < mods.length; i++) {
-      const m = mods[i];
-      if (!m) continue;
-      if (cleanId(m.id) === clean || normKey(m.id) === stripped) return m;
-      if (cleanId(m.name) === clean || normKey(m.name) === stripped) return m;
-      const jarStem = cleanId((m.fileName || "").replace(/\.jar(\.disabled)?$/i, ""));
-      if (jarStem === clean || normKey(jarStem).indexOf(stripped) === 0) return m;
+  function matchMod(token, modsOrIndex) {
+    const clean = cleanId(token);
+    if (!clean || clean.length < 2 || SYSTEM_IDS[clean]) return null;
+    const stripped = clean.replace(/[-_.]/g, "");
+    if (!stripped) return null;
+    const idx = (modsOrIndex && modsOrIndex.isModIndex) ? modsOrIndex : buildModIndex(modsOrIndex);
+
+    const direct = idx.exactId[clean] || idx.normId[stripped] || idx.exactName[clean] || idx.normName[stripped] || idx.exactStem[clean];
+    if (direct) return direct;
+
+    const entries = idx.entries;
+    for (let i = 0; i < entries.length; i++) {
+      if (entries[i].jarNorm.indexOf(stripped) === 0) return entries[i].mod;
     }
 
     if (stripped.length >= 4) {
-      for (let i = 0; i < mods.length; i++) {
-        const m = mods[i];
-        const jarNorm = normKey((m.fileName || "").replace(/\.jar(\.disabled)?$/i, ""));
-        if (jarNorm.indexOf(stripped) >= 0) return m;
+      for (let i = 0; i < entries.length; i++) {
+        if (entries[i].jarNorm.indexOf(stripped) >= 0) return entries[i].mod;
       }
     }
     return null;
   }
 
-  function extractStackSuspects(blob, mods) {
+  function extractStackSuspects(blob, modsOrIndex) {
+    const modIndex = (modsOrIndex && modsOrIndex.isModIndex) ? modsOrIndex : buildModIndex(modsOrIndex);
     const found = [];
-    const seenIds = {};
+    const seenIds = Object.create(null);
+    const triedTokens = Object.create(null);
     function pushMod(mod) {
       if (!mod) return;
       const key = mod.fileName || mod.id;
       if (seenIds[key]) return;
       seenIds[key] = true;
       found.push(mod);
+    }
+    function tryMatch(token) {
+      const clean = cleanId(token);
+      if (!clean || clean.length < 2 || triedTokens[clean]) return null;
+      triedTokens[clean] = true;
+      return matchMod(clean, modIndex);
     }
 
     const headerPatterns = [
@@ -937,7 +998,7 @@ export function register(api) {
       const re = headerPatterns[p];
       let m;
       while ((m = re.exec(blob)) !== null) {
-        pushMod(matchMod(m[1], mods));
+        pushMod(tryMatch(m[1]));
         if (found.length >= 5) return found;
       }
     }
@@ -950,8 +1011,9 @@ export function register(api) {
       const parts = sm[1].split(".");
       for (let i = 0; i < Math.min(parts.length - 1, 5); i++) {
         const seg = cleanId(parts[i]);
-        if (seg.length < 3 || STACK_BLACKLIST[seg]) continue;
-        const matched = matchMod(seg, mods);
+        if (seg.length < 3 || STACK_BLACKLIST[seg] || triedTokens[seg]) continue;
+        triedTokens[seg] = true;
+        const matched = matchMod(seg, modIndex);
         if (matched) {
           pushMod(matched);
           if (found.length >= 4) return found;
@@ -1095,6 +1157,7 @@ export function register(api) {
       causes.push(cause);
     }
 
+    const modIndex = buildModIndex(enabledMods);
     const fabricApiInstalled = hasFabricApiInstalled(enabledMods);
     const seenMissingDepInstallIds = {};
     const incompatibleFiles = {};
@@ -1307,7 +1370,7 @@ export function register(api) {
           pushMissingDependencyCause(modLabel, issue.fileName, issue.modId || "", issue.requiredModId, issue.requiredVersionRange || "");
         } else if (issue.kind === "IncompatibleModConflict" && issue.requiredModId && !SYSTEM_IDS[cleanId(issue.requiredModId)]) {
           const conflictMod = (issue.conflictingFileName && enabledMods.find(m => m.fileName === issue.conflictingFileName))
-            || matchMod(issue.requiredModId, enabledMods);
+            || matchMod(issue.requiredModId, modIndex);
           const fixes = [];
           if (conflictMod) {
             fixes.push({ id: "disable:" + conflictMod.fileName, kind: "disable_mod", modFileName: conflictMod.fileName, modName: conflictMod.name, style: "primary", labelKey: "fix_disable_mod", labelArgs: [conflictMod.name] });
@@ -1478,8 +1541,8 @@ export function register(api) {
         || /([A-Za-z0-9_-]+)\s+(?:conflicts|is incompatible) with\s+(?:any version of\s+)?mod\s+'?([A-Za-z0-9_-]+)'?/i.exec(blob)
         || /Mod\s+'[^']+'\s+\(([A-Za-z0-9_-]+)\)[^.\r\n]*conflicts with[^.\r\n]*'([A-Za-z0-9_-]+)'/i.exec(blob);
       if (conflictMatch && !SYSTEM_IDS[cleanId(conflictMatch[1])] && !SYSTEM_IDS[cleanId(conflictMatch[2])]) {
-        const m1 = matchMod(conflictMatch[1], enabledMods);
-        const m2 = matchMod(conflictMatch[2], enabledMods);
+        const m1 = matchMod(conflictMatch[1], modIndex);
+        const m2 = matchMod(conflictMatch[2], modIndex);
         if (m1 || m2) {
           const name1 = m1 ? m1.name : conflictMatch[1];
           const name2 = m2 ? m2.name : conflictMatch[2];
@@ -1562,7 +1625,7 @@ export function register(api) {
         const srcId = pair.srcId;
         if (!depId || SYSTEM_IDS[depId] || SYSTEM_IDS[srcId]) continue;
 
-        const srcMod = matchMod(srcId, enabledMods);
+        const srcMod = matchMod(srcId, modIndex);
         if (incompatibleModIds[srcId] || (srcMod && incompatibleFiles[srcMod.fileName])) continue;
 
         const srcLabel = srcMod ? srcMod.name : (srcId || "mod");
@@ -1603,7 +1666,7 @@ export function register(api) {
     if (cfgMatch || nightCfgMatch) {
       const rawCfg = cfgMatch ? cfgMatch[1].trim() : "config";
       const cfgModId = cfgMatch ? cfgMatch[2].trim() : "";
-      const mod = cfgModId ? matchMod(cfgModId, enabledMods) : null;
+      const mod = cfgModId ? matchMod(cfgModId, modIndex) : null;
       const fixes = [];
       if (cfgMatch) {
         fixes.push({ id: "backup_cfg:" + rawCfg, kind: "backup_config", configRef: rawCfg, style: "primary", labelKey: "fix_backup_config", labelArgs: [rawCfg.replace(/^.*[\\\/]/, "")] });
@@ -1623,7 +1686,7 @@ export function register(api) {
       c.ruleId.indexOf("mod_conflict") === 0
     );
     const isMixinOrModCrash = hasHardMixinFailure || /LoaderExceptionModCrash|Could not execute entrypoint|ModLoadingException|Failed to create mod instance/i.test(blob);
-    const stackSuspects = extractStackSuspects(blob, enabledMods);
+    const stackSuspects = extractStackSuspects(blob, modIndex);
     if ((isMixinOrModCrash || stackSuspects.length > 0) &&
       (!hasSpecificModCause || hasHardMixinFailure) &&
       !addedCauseIds["optifine_conflict"] &&
@@ -2613,7 +2676,9 @@ export function register(api) {
       instanceId: instance.id,
       instance: instance,
       launchSessionId: instance.launchSessionId || "",
-      lines: [],
+      ringLines: new Array(SESSION_RING_CAPACITY),
+      ringIndex: 0,
+      ringCount: 0,
       fatalDetected: false,
       modalShownLive: false,
       suppressedByRelaunch: false,
@@ -2621,6 +2686,25 @@ export function register(api) {
       initialCrashFiles: snapshotCrashFiles(instance.path),
       liveTimerId: null
     };
+  }
+
+  function pushSessionLine(session, line) {
+    session.ringLines[session.ringIndex] = line;
+    session.ringIndex = (session.ringIndex + 1) % SESSION_RING_CAPACITY;
+    if (session.ringCount < SESSION_RING_CAPACITY) {
+      session.ringCount++;
+    }
+  }
+
+  function readSessionLines(session) {
+    if (!session || !session.ringCount) return [];
+    const count = session.ringCount;
+    const out = new Array(count);
+    const start = count < SESSION_RING_CAPACITY ? 0 : session.ringIndex;
+    for (let i = 0; i < count; i++) {
+      out[i] = session.ringLines[(start + i) % SESSION_RING_CAPACITY];
+    }
+    return out;
   }
 
   function containsLiveCrashPattern(lines) {
@@ -2646,7 +2730,7 @@ export function register(api) {
       crashReportPath: session.detectedCrashReportPath,
       latestLogPath: api.fs.join(inst.path, "logs", "latest.log"),
       jvmErrorLogPath: null,
-      tailLogs: session.lines.slice(),
+      tailLogs: readSessionLines(session),
       isLiveRunning: true
     });
 
@@ -2670,7 +2754,7 @@ export function register(api) {
       crashReportPath: savedPath,
       latestLogPath: existing.latestLogPath || api.fs.join(inst.path, "logs", "latest.log"),
       jvmErrorLogPath: existing.jvmErrorLogPath || null,
-      tailLogs: session.lines.slice(),
+      tailLogs: readSessionLines(session),
       isLiveRunning: existing.isLiveRunning
     });
     refreshed.appliedFixes = existing.appliedFixes || [];
@@ -2697,52 +2781,53 @@ export function register(api) {
   });
 
   api.onGameLog((entry) => {
-    if (!entry || !entry.message) return;
-    let session = activeSessions[entry.instanceId];
-    if (entry.launchSessionId) {
-      if (!session || session.launchSessionId !== entry.launchSessionId) return;
-    } else {
-      // Legacy launch providers do not identify lines. Never guess between games.
-      const ids = Object.keys(activeSessions);
-      if (ids.length !== 1) return;
-      session = activeSessions[ids[0]];
-      if (session.launchSessionId) return;
-    }
-    const rawLine = String(entry.message);
-    const line = rawLine.length > 2000 ? rawLine.slice(0, 2000) : rawLine;
-    session.lines.push(line);
-    if (session.lines.length > 320) {
-      session.lines = session.lines.slice(-260);
-    }
+    try {
+      if (!entry || !entry.message) return;
+      let session = activeSessions[entry.instanceId];
+      if (entry.launchSessionId) {
+        if (!session || session.launchSessionId !== entry.launchSessionId) return;
+      } else {
+        // Legacy launch providers do not identify lines. Never guess between games.
+        const ids = Object.keys(activeSessions);
+        if (ids.length !== 1) return;
+        session = activeSessions[ids[0]];
+        if (session.launchSessionId) return;
+      }
+      const rawLine = String(entry.message);
+      const line = rawLine.length > 2000 ? rawLine.slice(0, 2000) : rawLine;
+      pushSessionLine(session, line);
 
-    const savedMatch = CRASH_REPORT_SAVED_REGEX.exec(line);
-    if (savedMatch && savedMatch[1]) {
-      const savedPath = String(savedMatch[1]).trim();
-      if (!session.detectedCrashReportPath) {
-        session.detectedCrashReportPath = savedPath;
-        if (session.modalShownLive && activeModal && activeModalInstanceId === session.instanceId) {
-          if (api.timers && api.timers.setTimeout) {
-            api.timers.setTimeout(() => {
-              if (activeSessions[session.instanceId] === session && activeModal && activeModalInstanceId === session.instanceId) {
-                refreshLiveModalWithCrashReport(session, savedPath);
-              }
-            }, 500);
-          } else {
-            refreshLiveModalWithCrashReport(session, savedPath);
+      if (!session.detectedCrashReportPath && mayContainCrashReportSaved(line)) {
+        const savedMatch = CRASH_REPORT_SAVED_REGEX.exec(line);
+        if (savedMatch && savedMatch[1]) {
+          const savedPath = String(savedMatch[1]).trim();
+          session.detectedCrashReportPath = savedPath;
+          if (session.modalShownLive && activeModal && activeModalInstanceId === session.instanceId) {
+            if (api.timers && api.timers.setTimeout) {
+              api.timers.setTimeout(() => {
+                if (activeSessions[session.instanceId] === session && activeModal && activeModalInstanceId === session.instanceId) {
+                  refreshLiveModalWithCrashReport(session, savedPath);
+                }
+              }, 500);
+            } else {
+              refreshLiveModalWithCrashReport(session, savedPath);
+            }
           }
         }
       }
-    }
 
-    if (LIVE_CRASH_LOG_REGEX.test(line)) {
-      session.fatalDetected = true;
-      if (!session.modalShownLive && !session.liveTimerId && !session.suppressedByRelaunch) {
-        if (api.timers && api.timers.setTimeout) {
-          session.liveTimerId = api.timers.setTimeout(() => openLiveSessionModal(session), 750);
-        } else {
-          openLiveSessionModal(session);
+      if (mayContainLiveCrashSignal(line) && LIVE_CRASH_LOG_REGEX.test(line)) {
+        session.fatalDetected = true;
+        if (!session.modalShownLive && !session.liveTimerId && !session.suppressedByRelaunch) {
+          if (api.timers && api.timers.setTimeout) {
+            session.liveTimerId = api.timers.setTimeout(() => openLiveSessionModal(session), 750);
+          } else {
+            openLiveSessionModal(session);
+          }
         }
       }
+    } catch (_) {
+      // Keep Crash Doctor healthy if a malformed log payload arrives.
     }
   });
 
@@ -2767,7 +2852,7 @@ export function register(api) {
     const newSessionCrashPath = (instance && instance.path && session)
       ? findNewCrashFile(instance.path, session.initialCrashFiles)
       : null;
-    const sessionLines = session ? session.lines : [];
+    const sessionLines = session ? readSessionLines(session) : [];
     const latestLogPath = d.latestLogPath || (instance && instance.path ? api.fs.join(instance.path, "logs", "latest.log") : null);
     let hasCrashSignals = exitCode !== 0 ||
       Boolean(d.crashReportPath) ||

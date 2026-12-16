@@ -223,23 +223,24 @@ internal static class JsTimersAndPingApi
                     if (ctx.IsDisposed) return;
                     try
                     {
-                        engine.Constraints.Reset();
-                        var jsRes = ToJsPingResult(ctx, result);
-                        promise.Resolve(jsRes);
+                        var jsRes = ctx.ExecuteWhileHoldingLock(() =>
+                        {
+                            var obj = ToJsPingResult(ctx, result);
+                            promise.Resolve(obj);
+                            return obj;
+                        });
                         if (!JsPluginInstance.IsNullOrUndef(callback))
                         {
                             try
                             {
-                                engine.Constraints.Reset();
-                                engine.Call(callback, new JsValue[] { jsRes });
+                                ctx.ExecuteWhileHoldingLock(() => engine.Call(callback, new JsValue[] { jsRes }));
                             }
                             catch (Exception cbEx)
                             {
                                 ctx.ReportRuntimeError(cbEx);
                             }
                         }
-                        engine.Constraints.Reset();
-                        engine.Advanced.ProcessTasks();
+                        ctx.ExecuteWhileHoldingLock(() => engine.Advanced.ProcessTasks());
                     }
                     catch (Exception procEx)
                     {

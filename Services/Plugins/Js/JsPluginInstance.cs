@@ -38,6 +38,7 @@ internal sealed class JsPluginInstance : IPluginInstance
     internal readonly JsTimerController Timers;
     private volatile bool _disposed;
     private int _disposing;
+    private int _executionDepth;
 
     public JsPluginInstance(
         Engine engine,
@@ -72,6 +73,50 @@ internal sealed class JsPluginInstance : IPluginInstance
     internal bool IsDisposed => _disposed;
 
     internal void ReportRuntimeError(Exception ex) => _onRuntimeError(Manifest.Id, ex);
+
+    /// <summary>
+    /// Enters a Jint execution scope while already holding <see cref="EngineLock"/>.
+    /// Resets execution constraints only at top-level depth (0) so nested JS -> C# -> JS
+    /// callbacks cannot clobber the outer invocation's timeout, statement, or memory tracking.
+    /// </summary>
+    internal void ExecuteWhileHoldingLock(Action action)
+    {
+        if (_executionDepth == 0)
+            _engine.Constraints.Reset();
+        _executionDepth++;
+        try
+        {
+            action();
+        }
+        finally
+        {
+            _executionDepth--;
+        }
+    }
+
+    internal T ExecuteWhileHoldingLock<T>(Func<T> action)
+    {
+        if (_executionDepth == 0)
+            _engine.Constraints.Reset();
+        _executionDepth++;
+        try
+        {
+            return action();
+        }
+        finally
+        {
+            _executionDepth--;
+        }
+    }
+
+    internal void ExecuteLocked(Action action)
+    {
+        lock (_engineLock)
+        {
+            if (_disposed) return;
+            ExecuteWhileHoldingLock(action);
+        }
+    }
 
     internal static bool IsNullOrUndef(JsValue val) => val.IsNull() || val.IsUndefined();
 
@@ -121,9 +166,11 @@ internal sealed class JsPluginInstance : IPluginInstance
                     if (_disposed) return;
                     try
                     {
-                        _engine.Constraints.Reset();
-                        promise.Reject(new JsString(ex.Message));
-                        _engine.Advanced.ProcessTasks();
+                        ExecuteWhileHoldingLock(() =>
+                        {
+                            promise.Reject(new JsString(ex.Message));
+                            _engine.Advanced.ProcessTasks();
+                        });
                     }
                     catch (Exception procEx)
                     {
@@ -138,9 +185,11 @@ internal sealed class JsPluginInstance : IPluginInstance
                 if (_disposed) return;
                 try
                 {
-                    _engine.Constraints.Reset();
-                    promise.Resolve(mapResult(value));
-                    _engine.Advanced.ProcessTasks();
+                    ExecuteWhileHoldingLock(() =>
+                    {
+                        promise.Resolve(mapResult(value));
+                        _engine.Advanced.ProcessTasks();
+                    });
                 }
                 catch (Exception procEx)
                 {
@@ -202,47 +251,53 @@ internal sealed class JsPluginInstance : IPluginInstance
                     lock (_engineLock)
                     {
                         if (_disposed) return context;
-                        _engine.Constraints.Reset();
-                        ctxObj = new JsObject(_engine);
+                        JsObject? createdCtx = null;
+                        Task? createdPending = null;
+                        ExecuteWhileHoldingLock(() =>
+                        {
+                            createdCtx = new JsObject(_engine);
                         var jvmArray = new JsArray(_engine, context.ExtraJvmArgs.Select(a => (JsValue)new JsString(a)).ToArray());
                         var envObj = new JsObject(_engine);
                         foreach (var kv in context.EnvVars)
                             envObj.Set(kv.Key, kv.Value);
                         var gameArgsArray = new JsArray(_engine, context.GameArgs.Select(a => (JsValue)new JsString(a)).ToArray());
 
-                        ctxObj.Set("instance", ToJsInstanceObject(info));
-                        ctxObj.Set("extraJvmArgs", jvmArray);
-                        ctxObj.Set("envVars", envObj);
-                        ctxObj.Set("gameArgs", gameArgsArray);
-                        ctxObj.Set("cancel", ToJsBool(context.Cancel));
-                        ctxObj.Set("cancelReason", new JsString(context.CancelReason ?? string.Empty));
-                        ctxObj.Set("addJvmArg", new ClrFunction(_engine, "addJvmArg", (_, fnArgs) =>
-                        {
-                            var val0 = ArgAt(fnArgs, 0);
-                            var val = IsNullOrUndef(val0) ? null : val0.ToString();
-                            if (!string.IsNullOrWhiteSpace(val))
-                                jvmArray.Push(new JsString(val));
-                            return JsValue.Undefined;
-                        }));
-                        ctxObj.Set("setEnv", new ClrFunction(_engine, "setEnv", (_, fnArgs) =>
-                        {
-                            var key0 = ArgAt(fnArgs, 0);
-                            var val1 = ArgAt(fnArgs, 1);
-                            var keyStr = IsNullOrUndef(key0) ? null : key0.ToString();
-                            if (!string.IsNullOrWhiteSpace(keyStr))
-                                envObj.Set(keyStr.Trim(), IsNullOrUndef(val1) ? string.Empty : val1.ToString());
-                            return JsValue.Undefined;
-                        }));
-                        ctxObj.Set("addGameArg", new ClrFunction(_engine, "addGameArg", (_, fnArgs) =>
-                        {
-                            var val0 = ArgAt(fnArgs, 0);
-                            var val = IsNullOrUndef(val0) ? null : val0.ToString();
-                            if (!string.IsNullOrWhiteSpace(val))
-                                gameArgsArray.Push(new JsString(val));
-                            return JsValue.Undefined;
-                        }));
+                            createdCtx.Set("instance", ToJsInstanceObject(info));
+                            createdCtx.Set("extraJvmArgs", jvmArray);
+                            createdCtx.Set("envVars", envObj);
+                            createdCtx.Set("gameArgs", gameArgsArray);
+                            createdCtx.Set("cancel", ToJsBool(context.Cancel));
+                            createdCtx.Set("cancelReason", new JsString(context.CancelReason ?? string.Empty));
+                            createdCtx.Set("addJvmArg", new ClrFunction(_engine, "addJvmArg", (_, fnArgs) =>
+                            {
+                                var val0 = ArgAt(fnArgs, 0);
+                                var val = IsNullOrUndef(val0) ? null : val0.ToString();
+                                if (!string.IsNullOrWhiteSpace(val))
+                                    jvmArray.Push(new JsString(val));
+                                return JsValue.Undefined;
+                            }));
+                            createdCtx.Set("setEnv", new ClrFunction(_engine, "setEnv", (_, fnArgs) =>
+                            {
+                                var key0 = ArgAt(fnArgs, 0);
+                                var val1 = ArgAt(fnArgs, 1);
+                                var keyStr = IsNullOrUndef(key0) ? null : key0.ToString();
+                                if (!string.IsNullOrWhiteSpace(keyStr))
+                                    envObj.Set(keyStr.Trim(), IsNullOrUndef(val1) ? string.Empty : val1.ToString());
+                                return JsValue.Undefined;
+                            }));
+                            createdCtx.Set("addGameArg", new ClrFunction(_engine, "addGameArg", (_, fnArgs) =>
+                            {
+                                var val0 = ArgAt(fnArgs, 0);
+                                var val = IsNullOrUndef(val0) ? null : val0.ToString();
+                                if (!string.IsNullOrWhiteSpace(val))
+                                    gameArgsArray.Push(new JsString(val));
+                                return JsValue.Undefined;
+                            }));
 
-                        pending = ObservePromise(_engine.Call(cb, new JsValue[] { ctxObj }));
+                            createdPending = ObservePromise(_engine.Call(cb, new JsValue[] { createdCtx }));
+                        });
+                        ctxObj = createdCtx!;
+                        pending = createdPending;
                     }
                     if (pending != null)
                         await pending.WaitAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
@@ -250,8 +305,9 @@ internal sealed class JsPluginInstance : IPluginInstance
                     lock (_engineLock)
                     {
                         if (_disposed) return context;
-                        _engine.Constraints.Reset();
-                        context.Cancel = TypeConverter.ToBoolean(ctxObj.Get("cancel"));
+                        ExecuteWhileHoldingLock(() =>
+                        {
+                            context.Cancel = TypeConverter.ToBoolean(ctxObj.Get("cancel"));
                         var reasonVal = ctxObj.Get("cancelReason");
                         if (!IsNullOrUndef(reasonVal))
                         {
@@ -302,6 +358,7 @@ internal sealed class JsPluginInstance : IPluginInstance
                             }
                         }
 
+                        });
                         if (context.Cancel) break;
                     }
                 }
@@ -350,25 +407,30 @@ internal sealed class JsPluginInstance : IPluginInstance
         lock (_engineLock)
         {
             if (_disposed) return;
-            void Call(JsValue handler, JsValue argument)
+            foreach (var cb in LogReceivedHandlers.ToArray())
             {
                 try
                 {
-                    _engine.Constraints.Reset();
-                    _engine.Call(handler, new[] { argument });
+                    ExecuteWhileHoldingLock(() => _engine.Call(cb, new JsValue[] { new JsString(entry.Message) }));
                 }
                 catch (Exception ex) { _onRuntimeError(Manifest.Id, ex); }
             }
-            foreach (var cb in LogReceivedHandlers.ToArray()) Call(cb, new JsString(entry.Message));
             foreach (var cb in GameLogHandlers.ToArray())
             {
-                var line = new JsObject(_engine);
-                line.Set("launchSessionId", entry.LaunchSessionId);
-                line.Set("instanceId", entry.InstanceId);
-                line.Set("timestamp", entry.Timestamp.ToString("O"));
-                line.Set("stream", entry.Stream);
-                line.Set("message", entry.Message);
-                Call(cb, line);
+                try
+                {
+                    ExecuteWhileHoldingLock(() =>
+                    {
+                        var line = new JsObject(_engine);
+                        line.Set("launchSessionId", entry.LaunchSessionId);
+                        line.Set("instanceId", entry.InstanceId);
+                        line.Set("timestamp", entry.Timestamp.ToString("O"));
+                        line.Set("stream", entry.Stream);
+                        line.Set("message", entry.Message);
+                        _engine.Call(cb, new JsValue[] { line });
+                    });
+                }
+                catch (Exception ex) { _onRuntimeError(Manifest.Id, ex); }
             }
         }
     }
@@ -397,13 +459,15 @@ internal sealed class JsPluginInstance : IPluginInstance
             if (SettingChangedHandlers.Count == 0)
                 return;
 
-            var jsVal = JsonElementToJsValue(_configData[key]);
             foreach (var cb in SettingChangedHandlers)
             {
                 try
                 {
-                    _engine.Constraints.Reset();
-                    _engine.Call(cb, new JsValue[] { new JsString(key), jsVal });
+                    ExecuteWhileHoldingLock(() =>
+                    {
+                        var jsVal = JsonElementToJsValue(_configData[key]);
+                        _engine.Call(cb, new JsValue[] { new JsString(key), jsVal });
+                    });
                 }
                 catch (Exception ex)
                 {
@@ -425,8 +489,7 @@ internal sealed class JsPluginInstance : IPluginInstance
                 if (_disposed) return;
                 try
                 {
-                    _engine.Constraints.Reset();
-                    _engine.Call(cb, Array.Empty<JsValue>());
+                    ExecuteWhileHoldingLock(() => _engine.Call(cb, Array.Empty<JsValue>()));
                 }
                 catch (Exception ex)
                 {
@@ -454,10 +517,11 @@ internal sealed class JsPluginInstance : IPluginInstance
 
                 try
                 {
-                    _engine.Constraints.Reset();
-                    var result = _engine.Call(fn, args);
-                    awaitedPromise = ObservePromise(result);
-
+                    awaitedPromise = ExecuteWhileHoldingLock(() =>
+                    {
+                        var result = _engine.Call(fn, args);
+                        return ObservePromise(result);
+                    });
                 }
                 catch (Exception ex)
                 {
@@ -486,10 +550,12 @@ internal sealed class JsPluginInstance : IPluginInstance
             if (_disposed) return;
             try
             {
-                _engine.Constraints.Reset();
-                var jsArgs = args.Select(ClrToJsValue).ToArray();
-                _engine.Call(fn, jsArgs);
-                _engine.Advanced.ProcessTasks();
+                ExecuteWhileHoldingLock(() =>
+                {
+                    var jsArgs = args.Select(ClrToJsValue).ToArray();
+                    _engine.Call(fn, jsArgs);
+                    _engine.Advanced.ProcessTasks();
+                });
             }
             catch (Exception ex)
             {
@@ -579,8 +645,7 @@ internal sealed class JsPluginInstance : IPluginInstance
                 {
                     try
                     {
-                        _engine.Constraints.Reset();
-                        _engine.Call(cb, argsFactory());
+                        ExecuteWhileHoldingLock(() => _engine.Call(cb, argsFactory()));
                     }
                     catch (Exception ex)
                     {

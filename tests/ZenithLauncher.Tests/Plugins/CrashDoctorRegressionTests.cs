@@ -184,4 +184,96 @@ public class CrashDoctorRegressionTests
             Assert.Contains("mixin_mod_crash", ruleIds);
         }
     }
+
+    [AvaloniaFact]
+    public async Task CrashDoctor_50000GameLogsAndLargeLatestLogAndFmlCrash_DoesNotHitJintMemoryLimit()
+    {
+        using var scope = new TempAppDataScope();
+        var instances = new InstanceService();
+        var accounts = new FakeAccountService();
+        var inst = await instances.CreateInstanceAsync("Stress50k", "1.20.1", "Forge");
+        Assert.NotNull(inst);
+
+        var logsDir = Directory.CreateDirectory(Path.Combine(inst!.Path, "logs"));
+        var latestLogPath = Path.Combine(logsDir.FullName, "latest.log");
+        var filler = "[12:00:00] [Render thread/INFO]: " + new string('A', 220) + Environment.NewLine;
+        using (var sw = new StreamWriter(latestLogPath))
+        {
+            // > 5.5 MB latest.log
+            for (int i = 0; i < 24_000; i++)
+                sw.Write(filler);
+            sw.WriteLine("[12:59:59] [main/ERROR]: Mod loading error has occurred");
+        }
+        Assert.True(new FileInfo(latestLogPath).Length > 5 * 1024 * 1024);
+
+        var runtime = new JsPluginRuntime();
+        var crashDoctorPath = Path.Combine(ResolveBundledPluginsDir(), "crash-doctor.js");
+        var fileHash = JsPluginRuntime.ComputeFileSha256(crashDoctorPath);
+        var host = CreateTestHost(instances, accounts);
+        var scopedHost = new PluginScopedHost(
+            "crash-doctor",
+            host,
+            (_, _) => true,
+            (_, _, _, _) => { });
+
+        // Populate 350 mods (matching large real-world modpacks like Lucky World Invasion)
+        var modsDir = Directory.CreateDirectory(Path.Combine(inst.Path, "mods"));
+        for (int i = 0; i < 350; i++)
+        {
+            await File.WriteAllBytesAsync(Path.Combine(modsDir.FullName, $"sample-content-mod-{i:D3}-1.20.1.jar"), Array.Empty<byte>(), TestContext.Current.CancellationToken);
+        }
+
+        Exception? runtimeError = null;
+        using var plugin = runtime.Load(crashDoctorPath, fileHash, scopedHost, (_, ex) => runtimeError ??= ex);
+
+        var baseInfo = PluginInstanceMapper.FromModel(inst);
+        var info = new ZenithLauncher.PluginApi.PluginInstanceInfo
+        {
+            Id = baseInfo.Id,
+            LaunchSessionId = "stress-50k",
+            Name = baseInfo.Name,
+            Version = baseInfo.Version,
+            LoaderType = baseInfo.LoaderType,
+            LoaderVersion = baseInfo.LoaderVersion,
+            Path = baseInfo.Path,
+            Group = baseInfo.Group,
+            IsRunning = true
+        };
+        await plugin.InvokeGameLaunchedAsync(info);
+
+        var crashDir = Directory.CreateDirectory(Path.Combine(inst.Path, "crash-reports"));
+        var fmlPath = Path.Combine(crashDir.FullName, "crash-2026-12-16_17.20.00-fml.txt");
+        var stackFrames = string.Join("\n", Enumerable.Range(0, 100).Select(i => $"    at com.example.modpack.feature{i}.subpkg.Handler{i}.run(Handler{i}.java:{10 + i})"));
+        await File.WriteAllTextAsync(fmlPath, $"""
+            ---- Minecraft Crash Report ----
+            Description: Mod loading error has occurred
+            java.lang.Exception: Mod Loading has failed
+            {stackFrames}
+            Mod ponder requires flywheel 1.0.0 or above, and below 2.0
+            Currently, flywheel is not installed
+            """, TestContext.Current.CancellationToken);
+
+        var longChunk = new string('X', 2500);
+        for (int i = 0; i < 50_000; i++)
+        {
+            var msg = (i % 100 == 0)
+                ? $"[12:00:00] [Server thread/INFO]: chunk tick #{i} {longChunk}"
+                : $"[12:00:00] [Render thread/INFO]: normal minecraft log line #{i} loaded resource";
+            plugin.InvokeGameLog(new ZenithLauncher.PluginApi.PluginLogEntry("stress-50k", inst.Id, DateTimeOffset.UtcNow, "stdout", msg));
+            Assert.Null(runtimeError);
+        }
+
+        await plugin.InvokeGameExitedAsync(new ZenithLauncher.PluginApi.PluginGameExitInfo
+        {
+            Instance = info,
+            ExitCode = 0,
+            LatestLogPath = latestLogPath
+        });
+
+        Assert.Null(runtimeError);
+        var reportPath = GetReportPath(inst.Id);
+        Assert.True(File.Exists(reportPath), "Crash Doctor should still produce a report after 50,000 log lines.");
+        var ruleIds = ReadRuleIds(reportPath);
+        Assert.Contains("mod_missing_dep:flywheel", ruleIds);
+    }
 }

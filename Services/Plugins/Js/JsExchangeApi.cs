@@ -79,27 +79,29 @@ internal static class JsExchangeApi
                     lock (ctx.EngineLock)
                     {
                         if (ctx.IsDisposed || host.LifetimeToken.IsCancellationRequested) return;
-                        engine.Constraints.Reset();
-                        var arg = new JsObject(engine);
-                        arg.Set("kind", kind.ToString());
-                        arg.Set("instanceId", operation.InstanceId);
-                        arg.Set("subject", operation.Subject);
-                        arg.Set("value", operation.Value);
-                        arg.Set("cancel", JsBoolean.False);
-                        var result = engine.Call(callback, arg);
-                        if (result is ObjectInstance obj && obj.Get("then") is Function)
-                            throw new InvalidOperationException("Operation hooks must be synchronous.");
-                        if (edit == null) return;
-                        edit.Cancel = arg.Get("cancel") is JsBoolean b && b.AsBoolean();
-                        edit.CancelReason = ReadJsString(arg.Get("cancelReason"));
-                        var permission = kind switch
+                        ctx.ExecuteWhileHoldingLock(() =>
                         {
-                            PluginOperationKind.JavaSelect => PluginPermissions.JvmAdvanced,
-                            PluginOperationKind.AccountSwitch => PluginPermissions.AccountsManage,
-                            PluginOperationKind.ConfigSave => null,
-                            _ => PluginPermissions.FsInstances
-                        };
-                        if (permission == null || host.HasPermission(permission)) edit.Value = ReadJsString(arg.Get("value")) ?? operation.Value;
+                            var arg = new JsObject(engine);
+                            arg.Set("kind", kind.ToString());
+                            arg.Set("instanceId", operation.InstanceId);
+                            arg.Set("subject", operation.Subject);
+                            arg.Set("value", operation.Value);
+                            arg.Set("cancel", JsBoolean.False);
+                            var result = engine.Call(callback, arg);
+                            if (result is ObjectInstance obj && obj.Get("then") is Function)
+                                throw new InvalidOperationException("Operation hooks must be synchronous.");
+                            if (edit == null) return;
+                            edit.Cancel = arg.Get("cancel") is JsBoolean b && b.AsBoolean();
+                            edit.CancelReason = ReadJsString(arg.Get("cancelReason"));
+                            var permission = kind switch
+                            {
+                                PluginOperationKind.JavaSelect => PluginPermissions.JvmAdvanced,
+                                PluginOperationKind.AccountSwitch => PluginPermissions.AccountsManage,
+                                PluginOperationKind.ConfigSave => null,
+                                _ => PluginPermissions.FsInstances
+                            };
+                            if (permission == null || host.HasPermission(permission)) edit.Value = ReadJsString(arg.Get("value")) ?? operation.Value;
+                        });
                     }
                 }
                 return Handle(method == "before" ? hooks.Before(kind, edit => Invoke(edit.Operation, edit), order)
@@ -115,26 +117,28 @@ internal static class JsExchangeApi
         {
             token.ThrowIfCancellationRequested();
             if (ctx.IsDisposed) throw new ObjectDisposedException(ctx.Manifest.Id);
-            var engine = ctx.Engine;
-            engine.Constraints.Reset();
-            var result = engine.Call(fn, ctx.JsonElementToJsValue(message.Data), new JsString(message.Sender), new JsString(message.Topic));
-            if (result is not ObjectInstance promise || promise.Get("then") is not Function then)
-                return Task.FromResult(ctx.JsValueToJsonElement(result));
-            var completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var resolve = ctx.HostFn("resolve", (_, args) =>
+            return ctx.ExecuteWhileHoldingLock(() =>
             {
-                try { completion.TrySetResult(ctx.JsValueToJsonElement(ArgAt(args, 0))); }
-                catch (Exception ex) { completion.TrySetException(ex); }
-                return JsValue.Undefined;
+                var engine = ctx.Engine;
+                var result = engine.Call(fn, ctx.JsonElementToJsValue(message.Data), new JsString(message.Sender), new JsString(message.Topic));
+                if (result is not ObjectInstance promise || promise.Get("then") is not Function then)
+                    return Task.FromResult(ctx.JsValueToJsonElement(result));
+                var completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var resolve = ctx.HostFn("resolve", (_, args) =>
+                {
+                    try { completion.TrySetResult(ctx.JsValueToJsonElement(ArgAt(args, 0))); }
+                    catch (Exception ex) { completion.TrySetException(ex); }
+                    return JsValue.Undefined;
+                });
+                var reject = ctx.HostFn("reject", (_, args) =>
+                {
+                    completion.TrySetException(new InvalidOperationException(ArgAt(args, 0).ToString()));
+                    return JsValue.Undefined;
+                });
+                engine.Invoke(then, promise, new JsValue[] { resolve, reject });
+                engine.Advanced.ProcessTasks();
+                return completion.Task.WaitAsync(token);
             });
-            var reject = ctx.HostFn("reject", (_, args) =>
-            {
-                completion.TrySetException(new InvalidOperationException(ArgAt(args, 0).ToString()));
-                return JsValue.Undefined;
-            });
-            engine.Invoke(then, promise, new JsValue[] { resolve, reject });
-            engine.Advanced.ProcessTasks();
-            return completion.Task.WaitAsync(token);
         }
     }
 }

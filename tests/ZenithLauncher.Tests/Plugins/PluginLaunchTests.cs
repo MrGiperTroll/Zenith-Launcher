@@ -164,7 +164,7 @@ public class PluginLaunchTests
         // Add an observation point to a private copy, after the real bundled plugin's routing checks.
         var source = File.ReadAllText(Path.Combine(ResolveBundledPluginsDir(), "crash-doctor.js"));
         var js = Path.Combine(scope.Dir, "crash-doctor.js");
-        File.WriteAllText(js, source.Replace("session.lines.push(line);", "session.lines.push(line); api.config.set(session.instanceId, session.lines.join('|'));"));
+        File.WriteAllText(js, source.Replace("pushSessionLine(session, line);", "pushSessionLine(session, line); api.config.set(session.instanceId, readSessionLines(session).join('|'));"));
         Assert.True(await manager.InstallFromFileAsync(js));
         await manager.InvokeGameLaunchedAsync(a, "session-a");
         await manager.InvokeGameLaunchedAsync(b, "session-b");

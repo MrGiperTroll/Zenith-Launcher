@@ -123,11 +123,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
             {
                 if (!JsPluginInstance.IsNullOrUndef(registerExport))
                 {
-                    lock (instance.EngineLock)
-                    {
-                        engine.Constraints.Reset();
-                        engine.Call(registerExport, JsApiBuilder.Build(instance));
-                    }
+                    instance.ExecuteLocked(() => engine.Call(registerExport, JsApiBuilder.Build(instance)));
                 }
             }
             catch

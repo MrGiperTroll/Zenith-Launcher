@@ -5,6 +5,17 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.4] - 2026-12-16
+
+### Changed
+
+- Simplified the update dialog to a cleaner, compact layout showing the version change, a link to full release notes in your browser, download progress, and clear error feedback with a manual download link if anything fails.
+
+### Fixed
+
+- Fixed built-in auto-updates failing on GitHub release downloads and when installing into folders with spaces or non-Latin characters.
+- Improved Crash Doctor to catch Forge and Fabric mod-loading error screens even when the game window is closed cleanly, and to list every missing or incompatible dependency, duplicate mod, and Mixin error from a crash report.
+
 ## [1.3.3] - 2026-12-15
 
 ### Changed

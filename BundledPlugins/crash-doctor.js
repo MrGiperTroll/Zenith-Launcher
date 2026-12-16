@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.3.0",
+  version: "2.4.0",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network", "jvm.advanced"]
@@ -775,7 +775,8 @@ export function register(api) {
   const activeSessions = {};
   const suppressRelaunchUntil = {};
 
-  const LIVE_CRASH_LOG_REGEX = /(?:\bnet\.minecraftforge\.fml\.ModLoadingException\b|\bnet\.neoforged\.fml\.ModLoadingException\b|ModLoadingException:|ModResolutionException:|Missing or unsupported mandatory dependencies:|Incompatible mods found!|Crash report saved to\b|Saved crash report to\b|MixinApplyError|UnsupportedClassVersionError|OutOfMemoryError|Cowardly refusing to send event\s+\S+\s+to a broken mod state|Minecraft has crashed!|Mod loading error has occurred|# A fatal error has been detected by the Java Runtime Environment)/i;
+  const LIVE_CRASH_LOG_REGEX = /(?:\bnet\.minecraftforge\.fml\.ModLoadingException\b|\bnet\.neoforged\.fml\.ModLoadingException\b|ModLoadingException:|ModResolutionException:|Mod Loading has failed|Missing or unsupported mandatory dependencies:|Incompatible mods found!|Incompatible mod set!|Currently,\s+[A-Za-z0-9_.-]+\s+is not installed|Crash report saved to\b|Saved crash report to\b|MixinApplyError|InvalidMixinException|UnsupportedClassVersionError|OutOfMemoryError|Cowardly refusing to send event\s+\S+\s+to a broken mod state|Minecraft has crashed!|Mod loading error has occurred|# A fatal error has been detected by the Java Runtime Environment)/i;
+  const MOD_LOAD_FAILURE_LOG_REGEX = /(?:Mod Loading has failed|Missing or unsupported mandatory dependencies:|Incompatible mods found!|Incompatible mod set!|Mod loading error has occurred|DuplicateModsFoundException|Found duplicate mods|MixinApplyError|InvalidMixinException)/i;
   const CRASH_REPORT_SAVED_REGEX = /(?:Crash report saved to|Saved crash report to)[:\s]+([^\r\n\]<>"]+?\.txt)(?=[\]\r\n<"]|$)/i;
 
   function normalizeLang(code) {
@@ -810,18 +811,43 @@ export function register(api) {
     }
   }
 
-  function findLatestCrashFile(instancePath) {
-    if (!instancePath) return null;
+  function listCrashReportFiles(instancePath) {
+    if (!instancePath) return [];
     try {
       const crashDir = api.fs.join(instancePath, "crash-reports");
-      if (!api.fs.dirExists(crashDir)) return null;
+      if (!api.fs.dirExists(crashDir)) return [];
       const files = api.fs.listDir(crashDir).filter(f => /\.txt$/i.test(f));
-      if (files.length === 0) return null;
       files.sort();
-      return files[files.length - 1];
+      return files;
     } catch (e) {
-      return null;
+      return [];
     }
+  }
+
+  function snapshotCrashFiles(instancePath) {
+    const snap = {};
+    const files = listCrashReportFiles(instancePath);
+    for (let i = 0; i < files.length; i++) {
+      snap[files[i]] = true;
+    }
+    return snap;
+  }
+
+  function findNewCrashFile(instancePath, initialFiles) {
+    if (!instancePath || !initialFiles) return null;
+    const files = listCrashReportFiles(instancePath);
+    let candidate = null;
+    for (let i = 0; i < files.length; i++) {
+      if (!initialFiles[files[i]]) {
+        candidate = files[i];
+      }
+    }
+    return candidate;
+  }
+
+  function findLatestCrashFile(instancePath) {
+    const files = listCrashReportFiles(instancePath);
+    return files.length > 0 ? files[files.length - 1] : null;
   }
 
   function toInstanceRelativePath(instancePath, fullPath) {
@@ -1471,30 +1497,62 @@ export function register(api) {
     // 6. Missing / Incompatible Dependency from logs (excluding system IDs and broken-version mods!)
     if (!addedCauseIds["modpack_mismatch"]) {
       const logDepPairs = [];
-      const fabricDepMatch = /Could not find required mod:\s*([A-Za-z0-9_-]+)\s+requires\s+([^\r\n]+)/i.exec(blob);
-      if (fabricDepMatch) {
-        logDepPairs.push({
-          srcId: cleanId(fabricDepMatch[1]),
-          depId: cleanId(fabricDepMatch[2].replace(/\{|\}|@.*$/g, ""))
-        });
+      const seenLogDeps = {};
+      function addLogDep(srcId, depId, range) {
+        const s = cleanId(srcId);
+        const d = cleanId(depId);
+        if (!d || SYSTEM_IDS[d] || SYSTEM_IDS[s]) return;
+        const key = s + ":" + d;
+        if (seenLogDeps[key]) return;
+        seenLogDeps[key] = true;
+        logDepPairs.push({ srcId: s, depId: d, range: String(range || "").trim() });
       }
-      const modReqMatch = /Mod\s+'([^']+)'\s+\(([A-Za-z0-9_-]+)\)\s+(?:requires|needs)\s+([^\r\n]+)/i.exec(blob);
-      if (modReqMatch) {
+
+      // 6a. Forge / NeoForge FML structured dependency entries (extract ALL)
+      const fmlDepRe = /Mod ID:\s*'([^']+)',\s*Requested by:\s*'([^']+)'(?:,\s*Expected range:\s*'([^']*)')?(?:,\s*Actual version:\s*'([^']*)')?/gi;
+      let fmlMatch;
+      while ((fmlMatch = fmlDepRe.exec(blob)) !== null) {
+        addLogDep(fmlMatch[2], fmlMatch[1], fmlMatch[3] || "");
+      }
+
+      // 6b. Forge / NeoForge prose format: "Mod ponder requires flywheel 1.0.0 or above..." + "Currently, flywheel is not installed"
+      const forgeProseDepRe = /\bMod\s+(?!')(?!loading\b)([A-Za-z0-9_-]+)\s+requires\s+([A-Za-z0-9_-]+)(?:\s+([^\r\n]+))?/gi;
+      let forgeProseMatch;
+      while ((forgeProseMatch = forgeProseDepRe.exec(blob)) !== null) {
+        addLogDep(forgeProseMatch[1], forgeProseMatch[2], forgeProseMatch[3] || "");
+      }
+
+      // 6c. Fabric / Quilt: "Mod 'Iris' (iris) 1.7.0 requires version ... of mod 'Sodium' (sodium), which is missing!"
+      const modReqRe = /Mod\s+'([^']+)'\s+\(([A-Za-z0-9_-]+)\)(?:\s+[^\r\n]{1,40}?)?\s+(?:requires|needs)\s+([^\r\n]+)/gi;
+      let modReqMatch;
+      while ((modReqMatch = modReqRe.exec(blob)) !== null) {
         const rawTarget = String(modReqMatch[3]);
-        const quotedModMatch = /'([A-Za-z0-9_-]+)'/.exec(rawTarget);
-        logDepPairs.push({
-          srcId: cleanId(modReqMatch[2]),
-          depId: cleanId(quotedModMatch ? quotedModMatch[1] : rawTarget.replace(/\{|\}|version.*|or later.*|any version.*/gi, ""))
-        });
+        const namedModMatch = /mod\s+'[^']+'\s+\(([A-Za-z0-9_-]+)\)/i.exec(rawTarget);
+        const parenModMatch = !namedModMatch ? /\(([A-Za-z0-9_-]+)\)/.exec(rawTarget) : null;
+        const quotedModMatch = (!namedModMatch && !parenModMatch) ? /'([A-Za-z0-9_-]+)'/.exec(rawTarget) : null;
+        const extractedDep = namedModMatch ? namedModMatch[1]
+          : (parenModMatch ? parenModMatch[1]
+            : (quotedModMatch ? quotedModMatch[1]
+              : rawTarget.replace(/\{|\}|version.*|or later.*|any version.*/gi, "").trim().split(/\s+/)[0]));
+        addLogDep(modReqMatch[2], extractedDep, "");
       }
-      if (/Missing or unsupported mandatory dependencies:/i.test(blob)) {
-        const fmlDepRe = /Mod ID:\s*'([^']+)',\s*Requested by:\s*'([^']+)'/gi;
-        let fmlMatch;
-        while ((fmlMatch = fmlDepRe.exec(blob)) !== null) {
-          logDepPairs.push({
-            depId: cleanId(fmlMatch[1]),
-            srcId: cleanId(fmlMatch[2])
-          });
+
+      // 6d. Legacy Fabric "Could not find required mod: <src> requires <dep>"
+      const fabricDepRe = /Could not find required mod:\s*([A-Za-z0-9_-]+)\s+requires\s+([^\r\n]+)/gi;
+      let fabricDepMatch;
+      while ((fabricDepMatch = fabricDepRe.exec(blob)) !== null) {
+        addLogDep(fabricDepMatch[1], fabricDepMatch[2].replace(/\{|\}|@.*$/g, ""), "");
+      }
+
+      // 6e. Fabric / Quilt solution bullets: "- Install <dep>, ..." fallback
+      if (/Incompatible mods found!|Incompatible mod set!/i.test(blob)) {
+        const installHintRe = /^\s*-\s+Install\s+([A-Za-z0-9_-]+)(?:,\s*([^\r\n.]+))?/gim;
+        let hintMatch;
+        while ((hintMatch = installHintRe.exec(blob)) !== null) {
+          const depId = cleanId(hintMatch[1]);
+          if (depId && !logDepPairs.some(p => p.depId === depId)) {
+            addLogDep("mod", depId, hintMatch[2] || "");
+          }
         }
       }
 
@@ -1508,12 +1566,13 @@ export function register(api) {
         if (incompatibleModIds[srcId] || (srcMod && incompatibleFiles[srcMod.fileName])) continue;
 
         const srcLabel = srcMod ? srcMod.name : (srcId || "mod");
-        pushMissingDependencyCause(srcLabel, srcMod ? srcMod.fileName : "", srcMod ? srcMod.id : srcId, depId, "");
+        pushMissingDependencyCause(srcLabel, srcMod ? srcMod.fileName : "", srcMod ? srcMod.id : srcId, depId, pair.range || "");
       }
     }
 
     // 7. Duplicate Mods
-    if (/DuplicateModsFoundException|Found duplicate mods|Found a duplicate mod\s+([A-Za-z0-9_-]+)/i.test(blob)) {
+    const dupLogMatch = /DuplicateModsFoundException|Found duplicate mods|Found a duplicate mod\s+([A-Za-z0-9_-]+)|Duplicate mods? found/i.exec(blob);
+    if (dupLogMatch) {
       const idCounts = {};
       enabledMods.forEach(m => {
         const k = cleanId(m.id);
@@ -1526,7 +1585,10 @@ export function register(api) {
       Object.keys(idCounts).forEach(k => {
         if (idCounts[k].length > 1) dupList = dupList.concat(idCounts[k]);
       });
-      const dupLabel = dupList.length > 0 ? dupList[0].id : "mod";
+      const logDupIdMatch = dupLogMatch[1] ? null : /Duplicate mod(?:s)?(?:\s+found)?[^\r\n]*?\b([A-Za-z0-9_-]+)\b/i.exec(blob);
+      const dupLabel = dupList.length > 0
+        ? dupList[0].id
+        : (dupLogMatch[1] || (logDupIdMatch && !SYSTEM_IDS[cleanId(logDupIdMatch[1])] ? logDupIdMatch[1] : "mod"));
       const fixes = [];
       for (let d = 1; d < dupList.length && d < 3; d++) {
         fixes.push({ id: "disable:" + dupList[d].fileName, kind: "disable_mod", modFileName: dupList[d].fileName, modName: dupList[d].fileName, style: d === 1 ? "primary" : "sub", labelKey: "fix_disable_mod", labelArgs: [dupList[d].fileName] });
@@ -1554,7 +1616,7 @@ export function register(api) {
     }
 
     // 9. Mixin / Mod Entrypoint / Stacktrace Suspects
-    const hasHardMixinFailure = /MixinApplyError|MixinTransformerError|Critical injection failure/i.test(blob);
+    const hasHardMixinFailure = /MixinApplyError|InvalidMixinException|MixinTransformerError|Critical injection failure/i.test(blob);
     const hasSpecificModCause = causes.some(c =>
       c.ruleId.indexOf("single_mod_") === 0 ||
       c.ruleId.indexOf("mod_missing_dep") === 0 ||
@@ -2556,6 +2618,7 @@ export function register(api) {
       modalShownLive: false,
       suppressedByRelaunch: false,
       detectedCrashReportPath: null,
+      initialCrashFiles: snapshotCrashFiles(instance.path),
       liveTimerId: null
     };
   }
@@ -2701,18 +2764,30 @@ export function register(api) {
     }
 
     const detectedPath = session ? session.detectedCrashReportPath : null;
+    const newSessionCrashPath = (instance && instance.path && session)
+      ? findNewCrashFile(instance.path, session.initialCrashFiles)
+      : null;
     const sessionLines = session ? session.lines : [];
-    const hasCrashSignals = exitCode !== 0 ||
+    const latestLogPath = d.latestLogPath || (instance && instance.path ? api.fs.join(instance.path, "logs", "latest.log") : null);
+    let hasCrashSignals = exitCode !== 0 ||
       Boolean(d.crashReportPath) ||
       Boolean(d.jvmErrorLogPath) ||
       Boolean(detectedPath) ||
+      Boolean(newSessionCrashPath) ||
       Boolean(session && session.fatalDetected) ||
       containsLiveCrashPattern(d.tailLogs) ||
       containsLiveCrashPattern(sessionLines);
 
+    if (!hasCrashSignals && exitCode === 0 && latestLogPath) {
+      const latestPreview = safeReadLimited(latestLogPath, 45000);
+      if (latestPreview && MOD_LOAD_FAILURE_LOG_REGEX.test(latestPreview)) {
+        hasCrashSignals = true;
+      }
+    }
+
     if (!hasCrashSignals) return;
 
-    const crashReportPath = d.crashReportPath || detectedPath || (exitCode !== 0 ? findLatestCrashFile(instance.path) : null);
+    const crashReportPath = d.crashReportPath || detectedPath || newSessionCrashPath || (exitCode !== 0 ? findLatestCrashFile(instance.path) : null);
     const mergedTailLogs = (Array.isArray(d.tailLogs) && d.tailLogs.length > 0)
       ? d.tailLogs
       : sessionLines;

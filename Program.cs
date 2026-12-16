@@ -139,7 +139,13 @@ class Program
             using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
             client.Connect(5000);
             var launch = args.Length >= 2 && args[0].Equals("--launch", StringComparison.OrdinalIgnoreCase);
-            var command = launch ? "LAUNCH " + Convert.ToBase64String(Encoding.UTF8.GetBytes(args[1])) : "SHOW";
+            var command = "SHOW";
+            if (launch)
+            {
+                command = "LAUNCH " + Convert.ToBase64String(Encoding.UTF8.GetBytes(args[1]));
+                if (args.Length >= 4 && args[2].Equals("--quickPlaySingleplayer", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(args[3]))
+                    command += " " + Convert.ToBase64String(Encoding.UTF8.GetBytes(args[3]));
+            }
             client.Write(Encoding.UTF8.GetBytes(command + "\n"));
             return true;
         }
@@ -158,8 +164,17 @@ class Program
         if (line == null || !line.StartsWith("LAUNCH ", StringComparison.Ordinal)) return null;
         try
         {
-            var target = Encoding.UTF8.GetString(Convert.FromBase64String(line[7..]));
-            return string.IsNullOrWhiteSpace(target) ? null : ["--launch", target];
+            var parts = line[7..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0) return null;
+            var target = Encoding.UTF8.GetString(Convert.FromBase64String(parts[0]));
+            if (string.IsNullOrWhiteSpace(target)) return null;
+            if (parts.Length >= 2)
+            {
+                var world = Encoding.UTF8.GetString(Convert.FromBase64String(parts[1]));
+                if (!string.IsNullOrWhiteSpace(world))
+                    return ["--launch", target, "--quickPlaySingleplayer", world];
+            }
+            return ["--launch", target];
         }
         catch (FormatException) { return null; }
     }

@@ -641,7 +641,15 @@ public partial class LaunchViewModel : ViewModelBase
             return false;
         }
 
-        return await LaunchSpecificInstanceWithResultAsync(match, null);
+        string? extraArgs = null;
+        if (args.Length >= 4 && args[2].Equals("--quickPlaySingleplayer", StringComparison.OrdinalIgnoreCase))
+        {
+            var worldFolder = args[3].Trim('\"');
+            if (!string.IsNullOrWhiteSpace(worldFolder))
+                extraArgs = $"--quickPlaySingleplayer \"{worldFolder}\"";
+        }
+
+        return await LaunchSpecificInstanceWithResultAsync(match, extraArgs);
     }
 
     [RelayCommand]

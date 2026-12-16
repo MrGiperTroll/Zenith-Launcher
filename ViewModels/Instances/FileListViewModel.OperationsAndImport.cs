@@ -135,7 +135,7 @@ public partial class FileListViewModel
                 }
                 catch (Exception ex)
                 {
-                    _reportError($"Failed to delete {entry.Name}: {ex.Message}");
+                    ReportErrorOnUi($"Failed to delete {entry.Name}: {ex.Message}");
                 }
             });
         }

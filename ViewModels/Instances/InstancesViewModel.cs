@@ -334,22 +334,36 @@ public partial class InstancesViewModel : ViewModelBase
         }
     }
 
-    public async void OnInstanceNameLostFocus()
-    {
-        if (SelectedInstance == null) return;
-        var currentName = SelectedInstance.Name;
-        if (string.Equals(currentName, _preRenameName, StringComparison.Ordinal)) return;
+    public async void OnInstanceNameLostFocus() => await OnInstanceNameLostFocusAsync();
 
-        var (ok, error) = await _instanceService.RenameInstanceAsync(SelectedInstance, currentName);
-        if (!ok)
+    internal async Task OnInstanceNameLostFocusAsync()
+    {
+        var target = SelectedInstance;
+        if (target == null) return;
+        var currentName = target.Name;
+        var previousName = _preRenameName;
+        if (string.Equals(currentName, previousName, StringComparison.Ordinal)) return;
+
+        try
         {
-            SelectedInstance.Name = _preRenameName ?? currentName;
-            OnStatusChanged?.Invoke(error ?? "");
+            var (ok, error) = await _instanceService.RenameInstanceAsync(target, currentName);
+            if (!ok)
+            {
+                target.Name = previousName ?? currentName;
+                OnStatusChanged?.Invoke(error ?? "");
+            }
+            else
+            {
+                if (ReferenceEquals(SelectedInstance, target))
+                    _preRenameName = target.Name;
+                RefreshStateRequested?.Invoke();
+            }
         }
-        else
+        catch (Exception ex)
         {
-            _preRenameName = SelectedInstance.Name;
-            RefreshStateRequested?.Invoke();
+            LauncherLog.Error($"Failed to rename profile '{target.Name}' on focus lost", ex);
+            target.Name = previousName ?? currentName;
+            OnStatusChanged?.Invoke(L10n.T("rename_error"));
         }
     }
 

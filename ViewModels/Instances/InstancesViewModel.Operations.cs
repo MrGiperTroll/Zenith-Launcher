@@ -20,10 +20,17 @@ namespace ZenithLauncher.ViewModels.Components;
 public partial class InstancesViewModel
 {
     [RelayCommand]
-    public async Task CreateDesktopShortcutAsync(InstanceModel instance)
+    public Task CreateDesktopShortcutAsync(InstanceModel instance) =>
+        CreateDesktopShortcutAsync(instance, extraLaunchArgs: null, suggestedName: null);
+
+    public async Task CreateDesktopShortcutAsync(InstanceModel instance, string? extraLaunchArgs, string? suggestedName)
     {
         var inst = instance ?? SelectedInstance;
         if (inst == null) return;
+
+        var shortcutLabel = string.IsNullOrWhiteSpace(suggestedName) ? inst.Name : suggestedName.Trim();
+        var safeFileName = string.Concat(shortcutLabel.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim();
+        if (string.IsNullOrWhiteSpace(safeFileName)) safeFileName = inst.Name;
 
         try
         {
@@ -46,7 +53,7 @@ public partial class InstancesViewModel
                 var file = await topLevel.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
                 {
                     Title = L10n.T("btn_shortcut"),
-                    SuggestedFileName = $"{inst.Name}.lnk",
+                    SuggestedFileName = $"{safeFileName}.lnk",
                     DefaultExtension = "lnk",
                     SuggestedStartLocation = desktopDir,
                     FileTypeChoices = new[]
@@ -61,16 +68,16 @@ public partial class InstancesViewModel
             else
             {
                 var desktopPath = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-                shortcutPath = Path.Combine(desktopPath, $"{inst.Name}.lnk");
+                shortcutPath = Path.Combine(desktopPath, $"{safeFileName}.lnk");
             }
 
             var exePath = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName;
             if (string.IsNullOrEmpty(exePath)) return;
             var workDir = AppDomain.CurrentDomain.BaseDirectory;
 
-            var created = InstanceShortcutService.CreateWindowsShortcut(inst, shortcutPath, exePath, workDir);
+            var created = InstanceShortcutService.CreateWindowsShortcut(inst, shortcutPath, exePath, workDir, extraLaunchArgs, shortcutLabel);
             OnStatusChanged?.Invoke(created
-                ? string.Format(L10n.T("mw_status_shortcut_done"), inst.Name)
+                ? string.Format(L10n.T("mw_status_shortcut_done"), shortcutLabel)
                 : L10n.T("mw_status_shortcut_failed"));
         }
         catch (Exception ex)

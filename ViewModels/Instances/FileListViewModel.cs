@@ -249,9 +249,17 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            _reportError($"Unable to read '{_folder}': {ex.Message}");
+            ReportErrorOnUi($"Unable to read '{_folder}': {ex.Message}");
         }
         return entries;
+    }
+
+    private void ReportErrorOnUi(string message)
+    {
+        if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+            _reportError(message);
+        else
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => _reportError(message));
     }
 
     private void Enrich(InstanceFileEntry entry, Dictionary<string, string>? installedMap = null)

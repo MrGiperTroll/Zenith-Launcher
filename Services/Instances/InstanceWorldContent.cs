@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using ZenithLauncher.Models;
 
@@ -163,5 +165,158 @@ internal static class InstanceWorldContent
             quickPlayArg = $"--quickPlaySingleplayer \"{worldFolder}\"";
         }
         return quickPlayArg;
+    }
+
+    /// <summary>
+    /// Updates <c>Data.LevelName</c> inside <c>level.dat</c> losslessly (preserving all unknown/modded NBT tags)
+    /// and writes the updated file atomically.
+    /// </summary>
+    public static void RenameWorld(string worldDir, string newName)
+    {
+        if (string.IsNullOrWhiteSpace(worldDir))
+            throw new ArgumentException("World folder path is required.", nameof(worldDir));
+        var trimmed = (newName ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(trimmed))
+            throw new ArgumentException("World name cannot be empty.", nameof(newName));
+
+        var levelDatPath = Path.Combine(worldDir, "level.dat");
+        if (!File.Exists(levelDatPath))
+            throw new FileNotFoundException("World level.dat was not found.", levelDatPath);
+
+        var rawBytes = File.ReadAllBytes(levelDatPath);
+        var isGzip = rawBytes.Length >= 2 && rawBytes[0] == 0x1F && rawBytes[1] == 0x8B;
+        var nbtBytes = isGzip ? ServersDatService.DecompressAll(rawBytes) : rawBytes;
+
+        var patched = PatchLevelNameNbt(nbtBytes, trimmed);
+        var tempPath = levelDatPath + $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using (var fs = File.Create(tempPath))
+            {
+                if (isGzip)
+                {
+                    using var gz = new GZipStream(fs, CompressionLevel.Optimal);
+                    gz.Write(patched);
+                }
+                else
+                {
+                    fs.Write(patched);
+                }
+            }
+
+            File.Replace(tempPath, levelDatPath, levelDatPath + ".bak");
+        }
+        finally
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); }
+            catch (Exception ex) { LauncherLog.Warn($"World rename temp cleanup failed: {ex.Message}"); }
+        }
+    }
+
+    internal static byte[] PatchLevelNameNbt(byte[] data, string newName)
+    {
+        var newNameBytes = Encoding.UTF8.GetBytes(newName);
+        if (newNameBytes.Length > ushort.MaxValue)
+            throw new InvalidDataException("World name exceeds NBT string length limit.");
+
+        int pos = 0;
+        const int MaxDepth = 64;
+
+        byte U8() => pos < data.Length ? data[pos++] : throw new EndOfStreamException();
+        int U16() => (U8() << 8) | U8();
+        int I32() => (U8() << 24) | (U8() << 16) | (U8() << 8) | U8();
+        string ReadStr()
+        {
+            var len = U16();
+            if (pos + len > data.Length) throw new EndOfStreamException();
+            var s = Encoding.UTF8.GetString(data, pos, len);
+            pos += len;
+            return s;
+        }
+        void SkipBytes(long count)
+        {
+            if (count < 0 || count > data.Length - pos) throw new EndOfStreamException();
+            pos += (int)count;
+        }
+        void SkipPayload(int id, int depth)
+        {
+            if (depth > MaxDepth) throw new InvalidDataException("NBT nesting depth limit exceeded.");
+            switch (id)
+            {
+                case 1: SkipBytes(1); break;
+                case 2: SkipBytes(2); break;
+                case 3:
+                case 5: SkipBytes(4); break;
+                case 4:
+                case 6: SkipBytes(8); break;
+                case 7: SkipBytes(I32()); break;
+                case 8: SkipBytes(U16()); break;
+                case 9:
+                    var elemType = U8();
+                    var count = I32();
+                    if (count < 0) throw new InvalidDataException("Negative NBT list length.");
+                    for (int i = 0; i < count; i++) SkipPayload(elemType, depth + 1);
+                    break;
+                case 10:
+                    while (true)
+                    {
+                        var childId = U8();
+                        if (childId == 0) break;
+                        _ = ReadStr();
+                        SkipPayload(childId, depth + 1);
+                    }
+                    break;
+                case 11: SkipBytes((long)I32() * 4); break;
+                case 12: SkipBytes((long)I32() * 8); break;
+                default: throw new InvalidDataException($"Unknown NBT tag id {id}.");
+            }
+        }
+
+        if (U8() != 10) throw new InvalidDataException("Root NBT tag is not a compound.");
+        _ = ReadStr();
+
+        int valueStart = -1;
+        int valueEnd = -1;
+        while (true)
+        {
+            var rootChildId = U8();
+            if (rootChildId == 0) break;
+            var rootChildName = ReadStr();
+            if (rootChildId == 10 && rootChildName == "Data")
+            {
+                while (true)
+                {
+                    var dataTagId = U8();
+                    if (dataTagId == 0) break;
+                    var dataTagName = ReadStr();
+                    if (dataTagId == 8 && dataTagName == "LevelName")
+                    {
+                        valueStart = pos;
+                        var oldLen = U16();
+                        SkipBytes(oldLen);
+                        valueEnd = pos;
+                    }
+                    else
+                    {
+                        SkipPayload(dataTagId, 1);
+                    }
+                }
+            }
+            else
+            {
+                SkipPayload(rootChildId, 1);
+            }
+        }
+
+        if (valueStart < 0 || valueEnd < valueStart)
+            throw new InvalidDataException("level.dat does not contain Data.LevelName.");
+
+        var result = new byte[valueStart + 2 + newNameBytes.Length + (data.Length - valueEnd)];
+        Buffer.BlockCopy(data, 0, result, 0, valueStart);
+        result[valueStart] = (byte)(newNameBytes.Length >> 8);
+        result[valueStart + 1] = (byte)(newNameBytes.Length & 0xFF);
+        Buffer.BlockCopy(newNameBytes, 0, result, valueStart + 2, newNameBytes.Length);
+        Buffer.BlockCopy(data, valueEnd, result, valueStart + 2 + newNameBytes.Length, data.Length - valueEnd);
+        return result;
     }
 }

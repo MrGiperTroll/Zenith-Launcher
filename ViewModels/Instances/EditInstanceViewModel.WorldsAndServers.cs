@@ -245,14 +245,19 @@ public partial class EditInstanceViewModel
     public void SaveEditWorld()
     {
         if (EditingWorld == null || string.IsNullOrWhiteSpace(EditingWorldName)) return;
+        var world = EditingWorld;
         var newName = EditingWorldName.Trim();
         try
         {
-            EditingWorld.Title = newName;
+            InstanceWorldContent.RenameWorld(world.FullPath, newName);
+            world.Title = newName;
+            _ = WorldList.RefreshAsync();
+            RefreshAvailableWorlds();
         }
         catch (Exception ex)
         {
-            LauncherLog.Error($"Failed to rename world '{EditingWorld.Name}'", ex);
+            LauncherLog.Error($"Failed to rename world '{world.Name}'", ex);
+            ReportError($"Failed to rename world '{world.Title}': {ex.Message}");
         }
         IsEditWorldOpen = false;
         EditingWorld = null;
@@ -276,7 +281,7 @@ public partial class EditInstanceViewModel
     public async Task CreateWorldShortcutAsync(InstanceFileEntry? world)
     {
         if (world == null) return;
-        await _host.CreateDesktopShortcutCommand.ExecuteAsync(Instance);
+        await _host.CreateWorldDesktopShortcutAsync(Instance, world);
     }
 
     [RelayCommand]

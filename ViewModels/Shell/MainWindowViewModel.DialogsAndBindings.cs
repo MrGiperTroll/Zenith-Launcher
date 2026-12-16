@@ -286,6 +286,12 @@ public partial class MainWindowViewModel
     public IRelayCommand<InstanceModel> SelectInstanceCommand => InstancesManager.SelectInstanceCommand;
     public IRelayCommand CloseRightSidebarCommand => InstancesManager.CloseRightSidebarCommand;
     public IAsyncRelayCommand<InstanceModel> CreateDesktopShortcutCommand => InstancesManager.CreateDesktopShortcutCommand;
+    public Task CreateWorldDesktopShortcutAsync(InstanceModel instance, InstanceFileEntry world)
+    {
+        var quickPlayArg = Services.Instances.InstanceWorldContent.QuickPlayArgument(instance.Version, world);
+        var worldLabel = string.IsNullOrWhiteSpace(world.Title) ? world.Name : world.Title;
+        return InstancesManager.CreateDesktopShortcutAsync(instance, quickPlayArg, $"{instance.Name} - {worldLabel}");
+    }
     public IRelayCommand<InstanceModel> EditInstanceCommand => InstancesManager.EditInstanceCommand;
     public IAsyncRelayCommand<InstanceModel> OpenCopyDialogCommand => InstancesManager.OpenCopyDialogCommand;
     public IRelayCommand<InstanceModel> StartRenameInstanceCommand => InstancesManager.StartRenameInstanceCommand;

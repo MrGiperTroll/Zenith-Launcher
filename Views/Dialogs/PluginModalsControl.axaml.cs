@@ -19,7 +19,7 @@ public partial class PluginModalsControl : UserControl
     private void OnSmoothScrollLoaded(object? sender, RoutedEventArgs e)
     {
         if (sender is not ScrollViewer sv || !_attachedSmoothScrolls.Add(sv)) return;
-        SmoothScrollBehavior.Attach(sv, wheelStep: 42.0, damping: 16.0);
+        SmoothScrollBehavior.Attach(sv, wheelStep: 68.0, damping: 16.0);
     }
 
     private void OnPluginModalBackdropPointerPressed(object? sender, PointerPressedEventArgs e)

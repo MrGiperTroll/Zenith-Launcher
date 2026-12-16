@@ -374,6 +374,203 @@ public class ModCompatibilityAuditTests
         Assert.True(File.Exists(bbeJar + ".disabled"));
     }
 
+    [Fact]
+    public async Task AnalyzeDirectory_ForgePlaceholderJarVersion_ResolvesFromManifestAndDoesNotFalsePositive()
+    {
+        using var scope = new TempAppDataScope();
+        var modsDir = Path.Combine(scope.Dir, "mods-forge-placeholder");
+        Directory.CreateDirectory(modsDir);
+
+        await CreateMultiEntryJarAsync(Path.Combine(modsDir, "geckolib-forge-1.20.1-4.8.6.jar"),
+            ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nImplementation-Version: 4.8.6\r\n"),
+            ("META-INF/mods.toml", """
+                modLoader="javafml"
+                loaderVersion="[47,)"
+                [[mods]]
+                modId="geckolib"
+                version="${file.jarVersion}"
+                displayName="GeckoLib 4"
+                [[dependencies.geckolib]]
+                modId="forge"
+                mandatory=true
+                versionRange="[47,)"
+                [[dependencies.geckolib]]
+                modId="minecraft"
+                mandatory=true
+                versionRange="[1.20.1,1.20.2)"
+                """));
+
+        await CreateMultiEntryJarAsync(Path.Combine(modsDir, "cupboard-1.20.1-2.7.jar"),
+            ("META-INF/mods.toml", """
+                modLoader="javafml"
+                loaderVersion="[47,)"
+                [[mods]]
+                modId="cupboard"
+                version="${file.jarVersion}"
+                displayName="Cupboard"
+                [[dependencies.cupboard]]
+                modId="minecraft"
+                mandatory=true
+                versionRange="[1.20.1,1.20.2)"
+                """));
+
+        await CreateMultiEntryJarAsync(Path.Combine(modsDir, "ballistic_frontiers.jar"),
+            ("META-INF/mods.toml", """
+                modLoader="javafml"
+                loaderVersion="[47,)"
+                [[mods]]
+                modId="ballistic_frontiers"
+                version="1.0.0"
+                displayName="Ballistic Frontiers"
+                [[dependencies.ballistic_frontiers]]
+                modId="minecraft"
+                mandatory=true
+                versionRange="[1.20.1,1.20.2)"
+                [[dependencies.ballistic_frontiers]]
+                modId="geckolib"
+                mandatory=true
+                versionRange="[4.2,)"
+                [[dependencies.ballistic_frontiers]]
+                modId="cupboard"
+                mandatory=true
+                versionRange="[2.0,)"
+                """));
+
+        var report = ModCompatibilityAuditService.AnalyzeDirectory(modsDir, "1.20.1", "Forge");
+        Assert.Equal(3, report.TotalEnabledMods);
+        Assert.Empty(report.Issues);
+    }
+
+    [Fact]
+    public async Task AnalyzeDirectory_UniversalMultiLoaderJar_CompatibleWithForgeAndIgnoresFabricOnlyDeps()
+    {
+        using var scope = new TempAppDataScope();
+        var modsDir = Path.Combine(scope.Dir, "mods-multiloader");
+        Directory.CreateDirectory(modsDir);
+
+        await CreateMultiEntryJarAsync(Path.Combine(modsDir, "BadOptimizations-2.1.4-1.20.1.jar"),
+            ("fabric.mod.json", """
+                {
+                  "id": "badoptimizations",
+                  "name": "BadOptimizations",
+                  "version": "2.1.4",
+                  "depends": {
+                    "minecraft": "1.20.1",
+                    "fabric-api": "*"
+                  }
+                }
+                """),
+            ("META-INF/mods.toml", """
+                modLoader="javafml"
+                loaderVersion="[47,)"
+                [[mods]]
+                modId="badoptimizations"
+                version="2.1.4"
+                displayName="BadOptimizations"
+                [[dependencies.badoptimizations]]
+                modId="forge"
+                mandatory=true
+                versionRange="[47,)"
+                [[dependencies.badoptimizations]]
+                modId="minecraft"
+                mandatory=true
+                versionRange="[1.20.1,1.20.2)"
+                """));
+
+        var forgeReport = ModCompatibilityAuditService.AnalyzeDirectory(modsDir, "1.20.1", "Forge");
+        Assert.Equal(1, forgeReport.TotalEnabledMods);
+        Assert.Empty(forgeReport.Issues);
+    }
+
+    [Fact]
+    public async Task AnalyzeDirectory_ForgeJarInJar_SatisfiesMandatoryDependency()
+    {
+        using var scope = new TempAppDataScope();
+        var modsDir = Path.Combine(scope.Dir, "mods-forge-jarjar");
+        Directory.CreateDirectory(modsDir);
+
+        byte[] innerJarBytes;
+        using (var ms = new MemoryStream())
+        {
+            using (var innerZip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                var mf = innerZip.CreateEntry("META-INF/MANIFEST.MF");
+                await using (var w = new StreamWriter(mf.Open(), Encoding.UTF8))
+                    await w.WriteAsync("Manifest-Version: 1.0\r\nImplementation-Version: 5.9.1\r\n");
+
+                var toml = innerZip.CreateEntry("META-INF/mods.toml");
+                await using (var w = new StreamWriter(toml.Open(), Encoding.UTF8))
+                    await w.WriteAsync("""
+                        modLoader="javafml"
+                        [[mods]]
+                        modId="curios"
+                        version="${file.jarVersion}"
+                        """);
+            }
+            innerJarBytes = ms.ToArray();
+        }
+
+        var parentJarPath = Path.Combine(modsDir, "bundle-mod.jar");
+        await using (var fs = new FileStream(parentJarPath, FileMode.Create, FileAccess.Write, FileShare.None))
+        using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+        {
+            var toml = zip.CreateEntry("META-INF/mods.toml");
+            await using (var w = new StreamWriter(toml.Open(), Encoding.UTF8))
+                await w.WriteAsync("""
+                    modLoader="javafml"
+                    [[mods]]
+                    modId="bundle_mod"
+                    version="1.0.0"
+                    [[dependencies.bundle_mod]]
+                    modId="minecraft"
+                    mandatory=true
+                    versionRange="[1.20.1,1.20.2)"
+                    """);
+
+            var meta = zip.CreateEntry("META-INF/jarjar/metadata.json");
+            await using (var w = new StreamWriter(meta.Open(), Encoding.UTF8))
+                await w.WriteAsync("""{"jars":[{"path":"META-INF/jarjar/curios.jar"}]}""");
+
+            var nested = zip.CreateEntry("META-INF/jarjar/curios.jar");
+            await using var ns = nested.Open();
+            await ns.WriteAsync(innerJarBytes, TestContext.Current.CancellationToken);
+        }
+
+        await CreateMultiEntryJarAsync(Path.Combine(modsDir, "artifacts.jar"),
+            ("META-INF/mods.toml", """
+                modLoader="javafml"
+                [[mods]]
+                modId="artifacts"
+                version="9.5.0"
+                displayName="Artifacts"
+                [[dependencies.artifacts]]
+                modId="minecraft"
+                mandatory=true
+                versionRange="[1.20.1,1.20.2)"
+                [[dependencies.artifacts]]
+                modId="curios"
+                mandatory=true
+                versionRange="[5.0,)"
+                """));
+
+        var report = ModCompatibilityAuditService.AnalyzeDirectory(modsDir, "1.20.1", "Forge");
+        Assert.Equal(2, report.TotalEnabledMods);
+        Assert.Empty(report.Issues);
+    }
+
+    private static async Task CreateMultiEntryJarAsync(string fullPath, params (string EntryName, string Content)[] files)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        await using var fs = new FileStream(fullPath, FileMode.Create, FileAccess.Write, FileShare.None);
+        using var zip = new ZipArchive(fs, ZipArchiveMode.Create);
+        foreach (var (name, content) in files)
+        {
+            var entry = zip.CreateEntry(name);
+            await using var writer = new StreamWriter(entry.Open(), Encoding.UTF8);
+            await writer.WriteAsync(content);
+        }
+    }
+
     private static async Task CreateFabricJarWithNestedSubmodulesAsync(
         string fullPath,
         string rootFabricJson,

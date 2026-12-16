@@ -189,7 +189,7 @@ public static class ModCompatibilityAuditService
                 continue;
             }
 
-            foreach (var conflict in m.Dependencies.Where(d => d.Kind == "conflicts"))
+            foreach (var conflict in m.Dependencies.Where(d => d.Kind == "conflicts" && IsDependencyApplicableToLoader(d.TargetLoader, loader)))
             {
                 if (!installedVersions.TryGetValue(conflict.ModId, out var installedConfVer))
                     continue;
@@ -217,7 +217,7 @@ public static class ModCompatibilityAuditService
                 });
             }
 
-            foreach (var dep in m.Dependencies.Where(d => d.IsMandatory && d.Kind == "depends"))
+            foreach (var dep in m.Dependencies.Where(d => d.IsMandatory && d.Kind == "depends" && IsDependencyApplicableToLoader(d.TargetLoader, loader)))
             {
                 if (IsPlatformDependency(dep.ModId))
                     continue;
@@ -241,7 +241,9 @@ public static class ModCompatibilityAuditService
                 }
 
                 if (!string.IsNullOrWhiteSpace(installedDepVer) &&
+                    !installedDepVer.Contains("${", StringComparison.Ordinal) &&
                     !string.IsNullOrWhiteSpace(dep.VersionRange) &&
+                    !dep.VersionRange.Contains("${", StringComparison.Ordinal) &&
                     dep.VersionRange != "*" &&
                     !IsDependencyRangeSatisfied(installedDepVer, dep.VersionRange, m.DetectedLoaders))
                 {
@@ -327,6 +329,9 @@ public static class ModCompatibilityAuditService
 
         return false;
     }
+
+    private static bool IsDependencyApplicableToLoader(string? targetLoader, string instanceLoader) =>
+        string.IsNullOrWhiteSpace(targetLoader) || IsLoaderCompatible(instanceLoader, new[] { targetLoader });
 
     private static bool IsPlatformDependency(string modId) =>
         PlatformDependencyIds.Any(p => p.Equals(modId, StringComparison.OrdinalIgnoreCase));

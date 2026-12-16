@@ -276,4 +276,36 @@ public class CrashDoctorRegressionTests
         var ruleIds = ReadRuleIds(reportPath);
         Assert.Contains("mod_missing_dep:flywheel", ruleIds);
     }
+
+    [AvaloniaFact]
+    public async Task CrashDoctor_ForgeOutdatedLoaderVersion_DetectsLoaderVersionMismatch()
+    {
+        using var scope = new TempAppDataScope();
+        var instances = new InstanceService();
+        var (manager, inst) = await SetupCrashDoctorAsync(instances, "ForgeOutdated", "1.20.1", "Forge");
+        using (manager)
+        {
+            await manager.InvokeGameLaunchedAsync(inst);
+
+            var crashDir = Directory.CreateDirectory(Path.Combine(inst.Path, "crash-reports"));
+            await File.WriteAllTextAsync(Path.Combine(crashDir.FullName, "crash-2026-12-16_18.20.22-fml.txt"), """
+                ---- Minecraft Crash Report ----
+                Description: Mod loading error has occurred
+
+                java.lang.Exception: Mod Loading has failed
+                Mod dnvcarriercube requires forge 47.4.18 or above, and below 48
+                Currently, forge is 47.4.4
+
+                Mod libertad requires forge 47.4.18 or above, and below 48
+                Currently, forge is 47.4.4
+                """, TestContext.Current.CancellationToken);
+
+            await manager.InvokeGameExitedAsync(inst, 0);
+
+            var reportPath = GetReportPath(inst.Id);
+            Assert.True(File.Exists(reportPath), "Crash Doctor should generate a report for outdated Forge version.");
+            var ruleIds = ReadRuleIds(reportPath);
+            Assert.Contains("loader_version:forge", ruleIds);
+        }
+    }
 }

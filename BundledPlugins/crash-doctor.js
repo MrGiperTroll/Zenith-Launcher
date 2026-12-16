@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.4.1",
+  version: "2.4.2",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network", "jvm.advanced"]
@@ -86,6 +86,7 @@ const I18N = {
     fix_enable_mod: "Re-enable {0}",
     fix_reinstall_mod: "Find & reinstall for {0} {1}",
     fix_install_dep: "Install {0}",
+    fix_installed_done: "Installed",
     fix_switch_profile: "Switch profile to {0} {1}",
     fix_bulk_update: "Update mods for {0} {1}",
     fix_bulk_confirm: "Update {0} mod(s) & disable {1}",
@@ -150,6 +151,8 @@ const I18N = {
     r_mod_conflict_d: "Installed mods declare an explicit incompatibility with each other.",
     r_mod_missing_t: "Missing or incompatible mod dependency ({0} -> {1})",
     r_mod_missing_d: "'{0}' cannot start without required library '{1}'. Install it automatically or disable the mod.",
+    r_loader_ver_t: "{0} version is too old (requires {1}, installed {2})",
+    r_loader_ver_d: "Mods ({0}) require a newer {1} build. Update the loader version in Profile settings or disable those mods.",
     r_mod_fabric_sub_t: "'{0}' is incompatible with the installed Fabric API",
     r_mod_fabric_sub_d: "'{0}' requires Fabric API module '{1}', which is not provided by your current Fabric API build for Minecraft {2}. Update or disable '{0}'.",
     r_mod_dup_t: "Duplicate mod installed ({0})",
@@ -206,6 +209,7 @@ const I18N = {
     fix_enable_mod: "Включить {0}",
     fix_reinstall_mod: "Подобрать версию для {0} {1}",
     fix_install_dep: "Установить {0}",
+    fix_installed_done: "Установлено",
     fix_switch_profile: "Переключить сборку на {0} {1}",
     fix_bulk_update: "Обновить моды под {0} {1}",
     fix_bulk_confirm: "Обновить {0} мод(ов) и отключить {1}",
@@ -270,6 +274,8 @@ const I18N = {
     r_mod_conflict_d: "Эти два мода конфликтуют между собой — один нужно отключить.",
     r_mod_missing_t: "Для «{0}» нужна библиотека {1}",
     r_mod_missing_d: "Без мода «{1}» «{0}» не сможет загрузиться. Установите его сейчас или временно отключите «{0}».",
+    r_loader_ver_t: "Устаревшая версия {0} (требуется {1}, установлена {2})",
+    r_loader_ver_d: "Моды ({0}) требуют более новую версию {1}. Обновите загрузчик в настройках профиля или отключите эти моды.",
     r_mod_fabric_sub_t: "«{0}» несовместим с установленным Fabric API",
     r_mod_fabric_sub_d: "Моду «{0}» требуется модуль Fabric API «{1}», которого нет в текущей сборке Fabric API для Minecraft {2}. Обновите или отключите «{0}».",
     r_mod_dup_t: "Установлено две копии мода {0}",
@@ -326,6 +332,7 @@ const I18N = {
     fix_enable_mod: "Увімкнути знову {0}",
     fix_reinstall_mod: "Знайти й перевстановити для {0} {1}",
     fix_install_dep: "Встановити {0}",
+    fix_installed_done: "Встановлено",
     fix_switch_profile: "Перемкнути профіль на {0} {1}",
     fix_bulk_update: "Масово оновити моди для {0} {1}",
     fix_bulk_confirm: "Оновити {0} мод(ів) і вимкнути {1}",
@@ -390,6 +397,8 @@ const I18N = {
     r_mod_conflict_d: "Встановлені моди несумісні один з одним.",
     r_mod_missing_t: "Для «{0}» потрібна бібліотека {1}",
     r_mod_missing_d: "Без «{1}» мод «{0}» не запуститься. Встановіть її зараз або тимчасово вимкніть «{0}».",
+    r_loader_ver_t: "Застаріла версія {0} (потрібна {1}, встановлена {2})",
+    r_loader_ver_d: "Моди ({0}) потребують новішу версію {1}. Оновіть завантажувач у налаштуваннях профілю або вимкніть ці моди.",
     r_mod_fabric_sub_t: "«{0}» несумісний зі встановленим Fabric API",
     r_mod_fabric_sub_d: "Моду «{0}» потрібен модуль Fabric API «{1}», якого немає в поточній збірці Fabric API для Minecraft {2}. Оновіть або вимкніть «{0}».",
     r_mod_dup_t: "Виявлено дублікат мода ({0})",
@@ -446,6 +455,7 @@ const I18N = {
     fix_enable_mod: "{0} wieder aktivieren",
     fix_reinstall_mod: "Passend für {0} {1} installieren",
     fix_install_dep: "{0} installieren",
+    fix_installed_done: "Installiert",
     fix_switch_profile: "Profil auf {0} {1} umstellen",
     fix_bulk_update: "Mods auf {0} {1} aktualisieren",
     fix_bulk_confirm: "{0} Mod(s) aktualisieren & {1} deaktivieren",
@@ -510,6 +520,8 @@ const I18N = {
     r_mod_conflict_d: "Zwei installierte Mods sind miteinander inkompatibel.",
     r_mod_missing_t: "'{0}' benötigt {1}",
     r_mod_missing_d: "'{0}' kann ohne '{1}' nicht starten. Jetzt automatisch installieren oder Mod vorübergehend deaktivieren.",
+    r_loader_ver_t: "{0}-Version zu alt (benötigt {1}, installiert {2})",
+    r_loader_ver_d: "Die Mods ({0}) benötigen eine neuere {1}-Version. Aktualisiere den Loader in den Profileinstellungen oder deaktiviere diese Mods.",
     r_mod_fabric_sub_t: "'{0}' ist mit dem installierten Fabric API inkompatibel",
     r_mod_fabric_sub_d: "'{0}' benötigt das Fabric-API-Modul '{1}', das im aktuellen Fabric API für Minecraft {2} fehlt. Aktualisiere oder deaktiviere '{0}'.",
     r_mod_dup_t: "Doppelter Mod installiert ({0})",
@@ -566,6 +578,7 @@ const I18N = {
     fix_enable_mod: "Réactiver {0}",
     fix_reinstall_mod: "Réinstaller pour {0} {1}",
     fix_install_dep: "Installer {0}",
+    fix_installed_done: "Installé",
     fix_switch_profile: "Basculer le profil vers {0} {1}",
     fix_bulk_update: "Mettre à jour les mods pour {0} {1}",
     fix_bulk_confirm: "Mettre à jour {0} mod(s) & désactiver {1}",
@@ -630,6 +643,8 @@ const I18N = {
     r_mod_conflict_d: "Des mods installés sont incompatibles entre eux.",
     r_mod_missing_t: "'{0}' requiert {1}",
     r_mod_missing_d: "'{0}' ne peut pas démarrer sans '{1}'. Installez-le maintenant ou désactivez temporairement ce mod.",
+    r_loader_ver_t: "Version de {0} trop ancienne (requiert {1}, installée {2})",
+    r_loader_ver_d: "Les mods ({0}) nécessitent une version plus récente de {1}. Mettez à jour le chargeur dans les paramètres du profil ou désactivez ces mods.",
     r_mod_fabric_sub_t: "'{0}' est incompatible avec le Fabric API installé",
     r_mod_fabric_sub_d: "'{0}' requiert le module Fabric API '{1}', absent de la version actuelle de Fabric API pour Minecraft {2}. Mettez à jour ou désactivez '{0}'.",
     r_mod_dup_t: "Mod en double détecté ({0})",
@@ -686,6 +701,7 @@ const I18N = {
     fix_enable_mod: "{0} yeniden etkinleştir",
     fix_reinstall_mod: "{0} {1} için yeniden yükle",
     fix_install_dep: "{0} yükle",
+    fix_installed_done: "Yüklendi",
     fix_switch_profile: "Profili {0} {1} yap",
     fix_bulk_update: "Modları {0} {1} için güncelle",
     fix_bulk_confirm: "{0} modu güncelle ve {1} devre dışı bırak",
@@ -750,6 +766,8 @@ const I18N = {
     r_mod_conflict_d: "Yüklü modlar birbirleriyle uyumsuzdur.",
     r_mod_missing_t: "'{0}' için {1} gerekli",
     r_mod_missing_d: "'{0}' modu '{1}' olmadan başlayamaz. Şimdi otomatik kurun veya modu geçici olarak kapatın.",
+    r_loader_ver_t: "{0} sürümü çok eski ({1} gerekli, yüklü {2})",
+    r_loader_ver_d: "Modlar ({0}) daha yeni bir {1} sürümü gerektiriyor. Profil ayarlarından yükleyiciyi güncelleyin veya bu modları kapatın.",
     r_mod_fabric_sub_t: "'{0}' yüklü Fabric API ile uyumsuz",
     r_mod_fabric_sub_d: "'{0}' modu Minecraft {2} için yüklü Fabric API'de bulunmayan '{1}' modülünü gerektiriyor. '{0}' modunu güncelleyin veya kapatın.",
     r_mod_dup_t: "Yinelenen mod algılandı ({0})",
@@ -1283,6 +1301,87 @@ export function register(api) {
       }
     }
 
+    // 0. Loader version mismatch from logs (e.g. "Mod X requires forge 47.4.18 or above ... Currently, forge is 47.4.4")
+    (function detectLoaderVersionMismatches() {
+      const LOADER_NAMES = {
+        forge: "Forge",
+        neoforge: "NeoForge",
+        neoforged: "NeoForge",
+        fabricloader: "Fabric Loader",
+        "fabric-loader": "Fabric Loader",
+        quilt_loader: "Quilt Loader",
+        "quilt-loader": "Quilt Loader"
+      };
+      const byLoader = Object.create(null);
+      function recordLoaderReq(rawLoader, srcMod, reqRange, curVer) {
+        const lid = cleanId(rawLoader);
+        if (!LOADER_NAMES[lid]) return;
+        const key = lid === "neoforged" ? "neoforge" : (lid === "fabric-loader" ? "fabricloader" : (lid === "quilt-loader" ? "quilt_loader" : lid));
+        const entry = byLoader[key] || (byLoader[key] = { id: key, name: LOADER_NAMES[key], mods: [], seenMods: Object.create(null), required: "", current: "" });
+        const sm = cleanId(srcMod);
+        if (sm && !SYSTEM_IDS[sm] && !entry.seenMods[sm]) {
+          entry.seenMods[sm] = true;
+          entry.mods.push(sm);
+        }
+        const rr = String(reqRange || "").trim();
+        if (rr && (!entry.required || rr.length < entry.required.length)) entry.required = rr;
+        const cv = String(curVer || "").trim();
+        if (cv && !entry.current) entry.current = cv;
+      }
+
+      const fmlLoaderRe = /Mod ID:\s*'(forge|neoforge|neoforged|fabricloader|fabric-loader|quilt_loader|quilt-loader)',\s*Requested by:\s*'([^']+)'(?:,\s*Expected range:\s*'([^']*)')?(?:,\s*Actual version:\s*'([^']*)')?/gi;
+      let m;
+      while ((m = fmlLoaderRe.exec(blob)) !== null) {
+        recordLoaderReq(m[1], m[2], m[3], m[4]);
+      }
+
+      const currentByLoader = Object.create(null);
+      const curRe = /Currently,\s+(forge|neoforge|neoforged|fabricloader|fabric-loader|quilt_loader|quilt-loader)\s+is\s+([^\r\n]+)/gi;
+      while ((m = curRe.exec(blob)) !== null) {
+        const k = cleanId(m[1]);
+        if (!currentByLoader[k]) currentByLoader[k] = String(m[2] || "").trim();
+      }
+
+      const proseLoaderRe = /\bMod\s+(?!')(?!loading\b)([A-Za-z0-9_-]+)\s+requires\s+(forge|neoforge|neoforged)\s+([^\r\n]+)/gi;
+      while ((m = proseLoaderRe.exec(blob)) !== null) {
+        const lid = cleanId(m[2]);
+        recordLoaderReq(lid, m[1], m[3], currentByLoader[lid] || "");
+      }
+
+      const fabricLoaderRe = /Mod\s+'[^']+'\s+\(([A-Za-z0-9_-]+)\)[^\r\n]*?requires\s+version\s+([^\r\n]+?)\s+of\s+(?:'[^']+'\s+\()?(fabricloader|fabric-loader|quilt_loader|quilt-loader)\)?(?:[^\r\n]*?present:\s*([^\r\n!]+))?/gi;
+      while ((m = fabricLoaderRe.exec(blob)) !== null) {
+        recordLoaderReq(m[3], m[1], m[2], m[4] || "");
+      }
+
+      Object.keys(byLoader).forEach(k => {
+        const info = byLoader[k];
+        const modsText = info.mods.length > 0 ? info.mods.slice(0, 4).join(", ") + (info.mods.length > 4 ? "..." : "") : "mods";
+        const reqText = info.required || "newer";
+        const curText = info.current || inst.loaderVersion || "?";
+        const fixes = [
+          { id: "open_settings:loader:" + info.id, kind: "open_settings", tab: "Settings", style: "primary", labelKey: "btn_open_settings", labelArgs: [] }
+        ];
+        if (info.mods.length === 1) {
+          const singleMod = matchMod(info.mods[0], modIndex);
+          if (singleMod) {
+            fixes.push({ id: "disable:" + singleMod.fileName, kind: "disable_mod", modFileName: singleMod.fileName, modName: singleMod.name, style: "sub", labelKey: "fix_disable_mod", labelArgs: [singleMod.name] });
+          } else {
+            fixes.push({ id: "open_mods:loader:" + info.id, kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
+          }
+        } else {
+          fixes.push({ id: "open_mods:loader:" + info.id, kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
+        }
+        pushCause({
+          ruleId: "loader_version:" + info.id,
+          titleKey: "r_loader_ver_t",
+          titleArgs: [info.name, reqText, curText],
+          descKey: "r_loader_ver_d",
+          descArgs: [modsText, info.name],
+          fixes: fixes
+        });
+      });
+    })();
+
     // 1. Mod compatibility audit (Modpack Mismatch vs Single Broken Mods vs Real Dependencies)
     if (audit && audit.isWholeModpackMismatch) {
       const targetMc = audit.dominantMinecraftVersion || inst.version;
@@ -1318,7 +1417,10 @@ export function register(api) {
       });
     } else if (audit && Array.isArray(audit.issues)) {
       const seenFiles = {};
+      const MAX_STATIC_AUDIT_CAUSES = 15;
+      const causesBeforeAudit = causes.length;
       for (let i = 0; i < audit.issues.length; i++) {
+        if (causes.length - causesBeforeAudit >= MAX_STATIC_AUDIT_CAUSES) break;
         const issue = audit.issues[i];
         if (!issue) continue;
         if ((issue.kind === "WrongLoader" || issue.kind === "IncompatibleMinecraftVersion") && !seenFiles[issue.fileName]) {
@@ -1767,6 +1869,7 @@ export function register(api) {
       appliedFixes: [],
       toggledMods: {},
       fixedMods: {},
+      installedDeps: {},
       javaLabels: [],
       javaMap: {},
       selectedJavaLabel: "",
@@ -1985,9 +2088,12 @@ export function register(api) {
         return;
       }
 
+      if (!report.installedDeps) report.installedDeps = {};
+      const installedName = res.installedFileName || depId;
+      report.installedDeps[cleanId(depId)] = installedName;
+      if (resolvedModId) report.installedDeps[cleanId(resolvedModId)] = installedName;
       clearInlineError(report);
       reauditReport(report);
-      const installedName = res.installedFileName || depId;
       recordApplied(report, fix.id, t("toast_installed_dep", installedName));
       api.ui.showToast(t("toast_installed_dep", installedName));
     } catch (err) {
@@ -2489,14 +2595,24 @@ export function register(api) {
 
         const fixButtons = candidateFixes.map((fix, idx) => {
           let label = formatCauseText(fix.labelKey, fix.labelArgs);
+          let style = idx === 0 ? "primary" : "sub";
+          let disabled = isFixBusy(report, fix);
           if (fix.kind === "disable_mod" && report.toggledMods[fix.modFileName]) {
             label = t("fix_enable_mod", fix.modName || fix.modFileName);
+          } else if (fix.kind === "install_dependency" && report.installedDeps && report.installedDeps[cleanId(fix.depModId)]) {
+            label = t("fix_installed_done");
+            style = "sub";
+            disabled = true;
+          } else if (fix.kind === "reinstall_mod" && report.fixedMods && report.fixedMods[fix.modFileName]) {
+            label = t("fix_installed_done");
+            style = "sub";
+            disabled = true;
           }
           return {
             type: "button",
             text: label,
-            style: idx === 0 ? "primary" : "sub",
-            disabled: isFixBusy(report, fix),
+            style: style,
+            disabled: disabled,
             onClick: () => applyFix(report, fix)
           };
         });
@@ -2760,6 +2876,7 @@ export function register(api) {
     refreshed.appliedFixes = existing.appliedFixes || [];
     refreshed.toggledMods = existing.toggledMods || {};
     refreshed.fixedMods = existing.fixedMods || {};
+    refreshed.installedDeps = existing.installedDeps || {};
     refreshed.busyFixIds = existing.busyFixIds || {};
     refreshed.busy = existing.busy || null;
     refreshed.selectedJavaLabel = existing.selectedJavaLabel || refreshed.selectedJavaLabel;
@@ -2897,6 +3014,7 @@ export function register(api) {
         updated.appliedFixes = existing.appliedFixes || [];
         updated.toggledMods = existing.toggledMods || {};
         updated.fixedMods = existing.fixedMods || {};
+        updated.installedDeps = existing.installedDeps || {};
         updated.selectedJavaLabel = existing.selectedJavaLabel || updated.selectedJavaLabel;
       } else {
         updated.exitCode = exitCode;

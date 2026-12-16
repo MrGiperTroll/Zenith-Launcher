@@ -224,7 +224,7 @@
             <Setter Property="Template">
                 <ControlTemplate>
                     <Border Background="Transparent">
-                        <Track x:Name="PART_Track" IsDirectionReversed="True"
+                        <Track x:Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True"
                                Minimum="{TemplateBinding Minimum}"
                                Maximum="{TemplateBinding Maximum}"
                                ViewportSize="{TemplateBinding ViewportSize}"
@@ -250,7 +250,7 @@
             <Setter Property="Template">
                 <ControlTemplate>
                     <Border Background="Transparent">
-                        <Track x:Name="PART_Track"
+                        <Track x:Name="PART_Track" Orientation="Horizontal"
                                Minimum="{TemplateBinding Minimum}"
                                Maximum="{TemplateBinding Maximum}"
                                ViewportSize="{TemplateBinding ViewportSize}"

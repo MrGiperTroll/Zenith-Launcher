@@ -248,7 +248,7 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
             RefreshAccounts();
             OnStatusMessage?.Invoke(microsoft ? L10n.T("acc_status_ms_added") : L10n.T("acc_status_ely_added"));
         }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
             if (!_disposed) OnStatusMessage?.Invoke(L10n.T("acc_status_cancelled"));
         }

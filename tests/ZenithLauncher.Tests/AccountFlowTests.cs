@@ -101,6 +101,28 @@ public class AccountFlowTests
         Assert.Equal("OfflineUser", vm.ActiveAccountName);
     }
 
+    [AvaloniaFact]
+    public async Task WatchdogOperationCanceledResetsSilentlyWithoutErrorBanner()
+    {
+        using var scope = new TempAppDataScope();
+        var auth = new SignIn();
+        using var vm = new AccountsViewModel(new AccountService(auth));
+        var messages = new List<string>();
+        vm.OnStatusMessage = messages.Add;
+
+        var login = vm.LoginMicrosoftAsync();
+        Assert.True(vm.IsAccountsBusy);
+        Assert.False(auth.LastToken.IsCancellationRequested);
+
+        // Simulate BrowserCloseWatchdog cancelling its local linked phaseCts
+        auth.Browser.SetException(new OperationCanceledException("Microsoft sign-in was cancelled."));
+        await login;
+
+        Assert.False(vm.IsAccountsBusy);
+        Assert.Empty(vm.AuthErrorText);
+        Assert.Equal(L10n.T("acc_status_cancelled"), messages[^1]);
+    }
+
     [Fact]
     public async Task LoopbackListenerReturns404ForStrayRequestsAndWaitsForValidState()
     {

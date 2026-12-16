@@ -102,7 +102,6 @@
                     Classes="iconBtn"
                     Content="✕"
                     Command="{Binding DismissCommand}"
-                    IsEnabled="{Binding !IsDownloading}"
                     VerticalAlignment="Center"/>
         </Grid>
 
@@ -179,8 +178,7 @@
                     Margin="0,4,0,0">
             <Button Classes="secondaryBtn"
                     Content="{Binding DismissText}"
-                    Command="{Binding DismissCommand}"
-                    IsEnabled="{Binding !IsDownloading}"/>
+                    Command="{Binding DismissCommand}"/>
             <Button Classes="primaryBtn"
                     Content="{Binding UpdateButtonText}"
                     Command="{Binding UpdateCommand}"

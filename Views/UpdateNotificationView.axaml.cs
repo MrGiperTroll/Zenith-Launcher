@@ -15,6 +15,7 @@ public partial class UpdateNotificationView : UserControl
     public UpdateNotificationView()
     {
         InitializeComponent();
+        Unloaded += (_, _) => (DataContext as UpdateNotificationViewModel)?.CancelDownload();
     }
 }
 
@@ -23,7 +24,7 @@ public partial class UpdateNotificationViewModel : ObservableObject
     private readonly UpdateCheckResult _update;
     internal IUpdateService Updates { get; init; } = new GitHubUpdateService();
     internal Action<string> OpenUrl { get; init; } = OpenUrlInBrowser;
-    private readonly CancellationTokenSource _cts = new();
+    private CancellationTokenSource? _downloadCts;
     private readonly Action? _closeWindow;
 
     [ObservableProperty] private string _titleText = "";
@@ -46,6 +47,7 @@ public partial class UpdateNotificationViewModel : ObservableObject
     partial void OnShowProgressChanged(bool value) => OnPropertyChanged(nameof(ShowIdleStatus));
     partial void OnHasErrorChanged(bool value) => OnPropertyChanged(nameof(ShowIdleStatus));
     partial void OnStatusTextChanged(string value) => OnPropertyChanged(nameof(ShowIdleStatus));
+    partial void OnIsDownloadingChanged(bool value) => DismissText = value ? L10n.T("btn_cancel") : L10n.T("update_later");
 
     public UpdateNotificationViewModel(UpdateCheckResult update, Action? closeWindow = null)
     {
@@ -121,25 +123,38 @@ public partial class UpdateNotificationViewModel : ObservableObject
             a.Equals("--mock-update", StringComparison.OrdinalIgnoreCase));
         if (isMockUpdateRun && _update.DownloadUrl.Contains("tag/v1.3.0", StringComparison.OrdinalIgnoreCase))
         {
+            using var mockCts = new CancellationTokenSource();
+            _downloadCts = mockCts;
             IsDownloading = true;
             ShowProgress = true;
             DownloadPercent = 0;
             StatusText = L10n.T("update_downloading");
             UpdateButtonText = "...";
 
-            for (int i = 0; i <= 100; i += 5)
+            try
             {
-                if (_cts.IsCancellationRequested) break;
-                await Task.Delay(50);
-                ReportProgress(new DownloadProgress(i, (long)(i * 450000), 45000000));
-            }
+                for (int i = 0; i <= 100; i += 5)
+                {
+                    mockCts.Token.ThrowIfCancellationRequested();
+                    await Task.Delay(50, mockCts.Token);
+                    ReportProgress(new DownloadProgress(i, (long)(i * 450000), 45000000));
+                }
 
-            StatusText = L10n.T("update_installing");
-            await Task.Delay(1200);
-            IsDownloading = false;
-            ShowProgress = false;
-            StatusText = L10n.T("update_uptodate");
-            UpdateButtonText = L10n.T("update_download");
+                StatusText = L10n.T("update_installing");
+                await Task.Delay(1200, mockCts.Token);
+                IsDownloading = false;
+                ShowProgress = false;
+                StatusText = L10n.T("update_uptodate");
+                UpdateButtonText = L10n.T("update_download");
+            }
+            catch (OperationCanceledException)
+            {
+                ResetAfterCancel();
+            }
+            finally
+            {
+                if (ReferenceEquals(_downloadCts, mockCts)) _downloadCts = null;
+            }
             return;
         }
 
@@ -159,6 +174,8 @@ public partial class UpdateNotificationViewModel : ObservableObject
             return;
         }
 
+        using var cts = new CancellationTokenSource();
+        _downloadCts = cts;
         IsDownloading = true;
         ShowProgress = true;
         DownloadPercent = 0;
@@ -170,7 +187,7 @@ public partial class UpdateNotificationViewModel : ObservableObject
         {
             var service = Updates;
             var progress = new Progress<DownloadProgress>(ReportProgress);
-            var success = await service.DownloadAndApplyAsync(_update, _cts.Token, progress);
+            var success = await service.DownloadAndApplyAsync(_update, cts.Token, progress);
 
             if (success)
             {
@@ -196,6 +213,10 @@ public partial class UpdateNotificationViewModel : ObservableObject
                 ShowFailure(service.LastFailureKind);
             }
         }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            ResetAfterCancel();
+        }
         catch (OperationCanceledException)
         {
             ShowFailure(UpdateFailureKind.NetworkError);
@@ -205,12 +226,38 @@ public partial class UpdateNotificationViewModel : ObservableObject
             LauncherLog.Error("Unexpected error during update.", ex);
             ShowFailure(UpdateFailureKind.NetworkError);
         }
+        finally
+        {
+            if (ReferenceEquals(_downloadCts, cts)) _downloadCts = null;
+        }
+    }
+
+    private void ResetAfterCancel()
+    {
+        IsDownloading = false;
+        ShowProgress = false;
+        StatusText = "";
+        DownloadLine = "";
+        ErrorText = "";
+        HasError = false;
+        UpdateButtonText = L10n.T("update_download");
+    }
+
+    public void CancelDownload()
+    {
+        try { _downloadCts?.Cancel(); }
+        catch (ObjectDisposedException) { }
     }
 
     [RelayCommand]
     private void Dismiss()
     {
-        if (IsDownloading) return;
+        if (IsDownloading)
+        {
+            CancelDownload();
+            return;
+        }
+        CancelDownload();
         _closeWindow?.Invoke();
     }
 }

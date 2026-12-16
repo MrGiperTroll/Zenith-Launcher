@@ -71,4 +71,56 @@ public class UpdateNotificationViewModelTests
         vm.OpenReleasePageCommand.Execute(null);
         Assert.Equal("https://github.com/MrGiperTroll/Zenith-Launcher/releases/tag/v1.3.4", openedUrl);
     }
+
+    private sealed class CancellableUpdateService : IUpdateService
+    {
+        public TaskCompletionSource DownloadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public UpdateFailureKind LastFailureKind => UpdateFailureKind.None;
+
+        public Task<UpdateCheckOutcome> CheckForUpdatesAsync(CancellationToken ct = default)
+            => Task.FromResult(new UpdateCheckOutcome(UpdateCheckStatus.UpToDate));
+
+        public async Task<bool> DownloadAndApplyAsync(UpdateCheckResult update, CancellationToken ct = default, IProgress<DownloadProgress>? progress = null)
+        {
+            DownloadStarted.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            return true;
+        }
+    }
+
+    [Fact]
+    public async Task DismissCommand_CancelsActiveDownloadAndResetsWithoutError()
+    {
+        var release = new UpdateCheckResult(
+            Version: "v1.3.7",
+            DownloadUrl: "https://github.com/MrGiperTroll/Zenith-Launcher/releases/download/v1.3.7/ZenithLauncher_Setup_v1.3.7.exe",
+            ReleaseNotes: "",
+            IsNewerThanCurrent: true);
+
+        bool closed = false;
+        var stub = new CancellableUpdateService();
+        var vm = new UpdateNotificationViewModel(release, () => closed = true) { Updates = stub };
+
+        Assert.Equal(L10n.T("update_later"), vm.DismissText);
+
+        var updateTask = vm.UpdateCommand.ExecuteAsync(null);
+        await stub.DownloadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.True(vm.IsDownloading);
+        Assert.Equal(L10n.T("btn_cancel"), vm.DismissText);
+
+        // Clicking Cancel/Dismiss during download aborts download cleanly
+        vm.DismissCommand.Execute(null);
+        await updateTask;
+
+        Assert.False(vm.IsDownloading);
+        Assert.False(vm.ShowProgress);
+        Assert.False(vm.HasError);
+        Assert.False(closed);
+        Assert.Equal(L10n.T("update_later"), vm.DismissText);
+
+        // Clicking Dismiss again when idle closes the dialog
+        vm.DismissCommand.Execute(null);
+        Assert.True(closed);
+    }
 }

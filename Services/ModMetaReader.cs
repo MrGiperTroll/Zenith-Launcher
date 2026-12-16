@@ -335,16 +335,37 @@ public static class ModMetaReader
         string? modId = null, disp = null, ver = null, loaderVersion = null, modLoaderHeader = null;
         var extraModBlocks = new List<(string Id, string? Version)>();
         string? curExtraId = null, curExtraVer = null;
-        var rawDeps = new List<(string ModId, string Range, string Kind, bool Mandatory)>();
-        var mcRanges = new List<string>();
+        var rawDeps = new List<(string? OwnerModId, string ModId, string Range, string Kind, bool Mandatory)>();
+        var rawMcRanges = new List<(string? OwnerModId, string Range)>();
         string? loaderRange = null;
         bool hasNeoForgeDep = forceNeoForge;
         bool hasForgeDep = false;
 
         string currentSection = string.Empty;
+        string? currentDepOwner = null;
         int modsBlockIndex = 0;
+        bool inInlineModsArray = false;
         string? curDepModId = null, curDepType = null, curDepRange = null;
         bool? curDepMandatory = null;
+
+        void RegisterInlineModEntry(string inlineLine)
+        {
+            var inlineId = ExtractInlineTomlField(inlineLine, "modId");
+            if (string.IsNullOrWhiteSpace(inlineId))
+                return;
+            var inlineVer = ExtractInlineTomlField(inlineLine, "version");
+            var inlineDisp = ExtractInlineTomlField(inlineLine, "displayName");
+            if (string.IsNullOrWhiteSpace(modId))
+            {
+                modId = inlineId;
+                disp ??= inlineDisp;
+                ver ??= inlineVer;
+            }
+            else
+            {
+                extraModBlocks.Add((inlineId.Trim().ToLowerInvariant(), ResolveTomlVersion(zip, inlineVer)));
+            }
+        }
 
         void FlushExtraModBlock()
         {
@@ -368,7 +389,7 @@ public static class ModMetaReader
             if (cleanId == "minecraft")
             {
                 if (mandatory && range != "*")
-                    mcRanges.Add(range);
+                    rawMcRanges.Add((currentDepOwner, range));
             }
             else if (cleanId == "neoforge")
             {
@@ -385,7 +406,7 @@ public static class ModMetaReader
                 var kind = string.Equals(curDepType, "incompatible", StringComparison.OrdinalIgnoreCase)
                     ? "conflicts"
                     : (mandatory ? "depends" : "recommends");
-                rawDeps.Add((cleanId, range, kind, mandatory));
+                rawDeps.Add((currentDepOwner, cleanId, range, kind, mandatory));
             }
 
             curDepModId = curDepType = curDepRange = null;
@@ -398,6 +419,15 @@ public static class ModMetaReader
             if (line.Length == 0)
                 continue;
 
+            if (inInlineModsArray)
+            {
+                if (line.Contains('{'))
+                    RegisterInlineModEntry(line);
+                if (line.Contains(']'))
+                    inInlineModsArray = false;
+                continue;
+            }
+
             if (line.StartsWith("[[", StringComparison.Ordinal) || line.StartsWith("[", StringComparison.Ordinal))
             {
                 if (currentSection.StartsWith("dependencies", StringComparison.OrdinalIgnoreCase))
@@ -406,9 +436,36 @@ public static class ModMetaReader
                     FlushExtraModBlock();
 
                 currentSection = line.Trim('[', ']', ' ');
+                currentDepOwner = null;
                 if (currentSection.Equals("mods", StringComparison.OrdinalIgnoreCase))
+                {
                     modsBlockIndex++;
+                }
+                else if (currentSection.StartsWith("dependencies.", StringComparison.OrdinalIgnoreCase))
+                {
+                    var owner = currentSection["dependencies.".Length..].Trim().Trim('"', '\'');
+                    if (owner.Length > 0)
+                        currentDepOwner = owner.ToLowerInvariant();
+                }
                 continue;
+            }
+
+            if (currentSection.Length == 0 &&
+                line.StartsWith("mods", StringComparison.OrdinalIgnoreCase))
+            {
+                var eqIdx = line.IndexOf('=');
+                if (eqIdx > 0 && line[..eqIdx].Trim().Equals("mods", StringComparison.OrdinalIgnoreCase))
+                {
+                    var rhs = line[(eqIdx + 1)..].Trim();
+                    if (rhs.StartsWith('['))
+                    {
+                        if (rhs.Contains('{'))
+                            RegisterInlineModEntry(rhs);
+                        if (!rhs.Contains(']'))
+                            inInlineModsArray = true;
+                        continue;
+                    }
+                }
             }
 
             var eq = line.IndexOf('=');
@@ -461,6 +518,22 @@ public static class ModMetaReader
         var primaryModId = modId.Trim().ToLowerInvariant();
         var resolvedVer = ResolveTomlVersion(zip, ver);
 
+        var declaredModIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { primaryModId };
+        foreach (var (extraId, _) in extraModBlocks)
+        {
+            if (!string.IsNullOrWhiteSpace(extraId))
+                declaredModIds.Add(extraId);
+        }
+
+        bool IsDeclaredDepOwner(string? owner) =>
+            string.IsNullOrWhiteSpace(owner) || declaredModIds.Contains(owner);
+
+        var mcRanges = rawMcRanges
+            .Where(r => IsDeclaredDepOwner(r.OwnerModId))
+            .Select(r => r.Range)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
         var loaders = new List<string>();
         if (hasNeoForgeDep || (modLoaderHeader?.Contains("neoforge", StringComparison.OrdinalIgnoreCase) ?? false))
             loaders.Add("NeoForge");
@@ -469,6 +542,7 @@ public static class ModMetaReader
         var distinctLoaders = loaders.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         string? depTargetLoader = distinctLoaders.Count == 1 ? distinctLoaders[0] : null;
         var deps = rawDeps
+            .Where(d => IsDeclaredDepOwner(d.OwnerModId))
             .Select(d => new ModDependencyRequirement(d.ModId, d.Range, d.Kind, d.Mandatory, depTargetLoader))
             .ToList();
 
@@ -485,8 +559,18 @@ public static class ModMetaReader
             }
         }
 
-        var jarJarPaths = ReadForgeJarJarPaths(zip);
+        var (jarJarPaths, jarJarArtifacts) = ReadForgeJarJarMetadata(zip);
         CollectNestedJarProvides(zip, primaryModId, jarJarPaths, provides, providedVersions);
+        foreach (var (artifactId, artifactVer) in jarJarArtifacts)
+        {
+            if (!string.Equals(artifactId, primaryModId, StringComparison.OrdinalIgnoreCase) &&
+                !provides.Contains(artifactId, StringComparer.OrdinalIgnoreCase))
+            {
+                provides.Add(artifactId);
+            }
+            if (IsUsableVersion(artifactVer))
+                providedVersions.TryAdd(artifactId, artifactVer!);
+        }
 
         metadata = new ModDetailedMetadata
         {
@@ -602,15 +686,33 @@ public static class ModMetaReader
         return null;
     }
 
+    private static string? ExtractInlineTomlField(string inlineLine, string fieldName)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(
+            inlineLine,
+            $@"\b{System.Text.RegularExpressions.Regex.Escape(fieldName)}\s*=\s*(?:""([^""]*)""|'([^']*)')",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (!match.Success) return null;
+        return match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
+    }
+
     private static string StripTomlComment(string raw)
     {
-        bool inQuotes = false;
+        char quoteChar = '\0';
         for (int i = 0; i < raw.Length; i++)
         {
-            if (raw[i] == '"' && (i == 0 || raw[i - 1] != '\\'))
-                inQuotes = !inQuotes;
-            else if (raw[i] == '#' && !inQuotes)
-                return raw[..i];
+            char c = raw[i];
+            if (quoteChar == '\0')
+            {
+                if (c is '"' or '\'')
+                    quoteChar = c;
+                else if (c == '#')
+                    return raw[..i];
+            }
+            else if (c == quoteChar && (quoteChar == '\'' || i == 0 || raw[i - 1] != '\\'))
+            {
+                quoteChar = '\0';
+            }
         }
         return raw;
     }
@@ -811,29 +913,49 @@ public static class ModMetaReader
         }
     }
 
-    private static List<string> ReadForgeJarJarPaths(ZipArchive zip)
+    private static (List<string> Paths, List<(string ArtifactId, string? Version)> Artifacts) ReadForgeJarJarMetadata(ZipArchive zip)
     {
         var paths = new List<string>();
+        var artifacts = new List<(string ArtifactId, string? Version)>();
         var metaEntry = FindEntry(zip, "META-INF/jarjar/metadata.json");
         if (metaEntry == null)
-            return paths;
+            return (paths, artifacts);
 
         try
         {
             using var s = metaEntry.Open();
             using var doc = JsonDocument.Parse(s);
             if (!doc.RootElement.TryGetProperty("jars", out var jarsEl) || jarsEl.ValueKind != JsonValueKind.Array)
-                return paths;
+                return (paths, artifacts);
 
             foreach (var item in jarsEl.EnumerateArray())
             {
-                if (item.ValueKind == JsonValueKind.Object &&
-                    item.TryGetProperty("path", out var pathEl) &&
-                    pathEl.ValueKind == JsonValueKind.String)
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                if (item.TryGetProperty("path", out var pathEl) && pathEl.ValueKind == JsonValueKind.String)
                 {
                     var p = pathEl.GetString()?.Trim().TrimStart('/');
                     if (!string.IsNullOrEmpty(p))
                         paths.Add(p);
+                }
+
+                if (item.TryGetProperty("identifier", out var idObj) &&
+                    idObj.ValueKind == JsonValueKind.Object &&
+                    idObj.TryGetProperty("artifact", out var artEl) &&
+                    artEl.ValueKind == JsonValueKind.String)
+                {
+                    var art = artEl.GetString()?.Trim().ToLowerInvariant();
+                    if (!string.IsNullOrEmpty(art))
+                    {
+                        string? artVer = null;
+                        if (item.TryGetProperty("version", out var verObj) &&
+                            verObj.ValueKind == JsonValueKind.Object &&
+                            verObj.TryGetProperty("artifactVersion", out var avEl) &&
+                            avEl.ValueKind == JsonValueKind.String)
+                        {
+                            artVer = avEl.GetString()?.Trim();
+                        }
+                        artifacts.Add((art, artVer));
+                    }
                 }
             }
         }
@@ -842,7 +964,7 @@ public static class ModMetaReader
             // Ignore malformed jarjar metadata
         }
 
-        return paths;
+        return (paths, artifacts);
     }
 
     private static void CollectNestedJarProvides(

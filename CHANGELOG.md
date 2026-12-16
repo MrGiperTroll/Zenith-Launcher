@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed Crash Doctor false positives on Forge modpacks (space-separated SemVer ranges like `>=1.20 <=1.20.1`, Modrinth inline `mods = [{ ... }]` TOML tables, orphaned `[[dependencies.<other>]]` blocks, MC-prefixed mod versions, duplicate/coexisting JAR versions, and Jar-in-Jar artifact provides) and deferred static-audit cards when crash logs already identify an explicit root cause (Crash Doctor `2.4.3`).
 - Fixed Forge **Latest (Auto)** selecting older builds instead of the newest numeric version (for example, `47.4.10` over `47.4.9`).
 - Fixed window resolution drifting when typing dimensions with **Lock aspect ratio** enabled.
 - Fixed CurseForge maps leaving raw `.zip` archives or overwriting files in `saves/` — worlds now extract cleanly into their own folder across all install flows.

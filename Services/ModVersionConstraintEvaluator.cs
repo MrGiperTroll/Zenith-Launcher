@@ -119,6 +119,11 @@ public static class ModVersionConstraintEvaluator
 
         if (!IsMavenSyntax(raw))
         {
+            // Some Forge/NeoForge mods (e.g. Noisium) write SemVer comparator ranges like ">=1.20 <=1.20.1"
+            // inside mods.toml instead of Maven bracket syntax; evaluate those with the SemVer predicate engine.
+            if (LooksLikeSemVerPredicate(raw))
+                return IsFabricRangeSatisfied(actualVersion, raw);
+
             // Bare version in Forge/NeoForge mods.toml acts as Maven soft requirement (>= version)
             // unless exact comparison requested; evaluate as >= soft lower bound.
             return CompareVersions(actualVersion, raw) >= 0;
@@ -216,6 +221,11 @@ public static class ModVersionConstraintEvaluator
 
     private static bool IsMavenSyntax(string s) =>
         s.StartsWith('[') || s.StartsWith('(') || s.Contains(',') && (s.Contains('[') || s.Contains('(') || s.Contains(']') || s.Contains(')'));
+
+    private static bool LooksLikeSemVerPredicate(string s) =>
+        s.StartsWith('>') || s.StartsWith('<') || s.StartsWith('=') || s.StartsWith('~') || s.StartsWith('^') ||
+        s.Contains("||", StringComparison.Ordinal) || s.Contains(' ') ||
+        s.EndsWith(".x", StringComparison.OrdinalIgnoreCase) || s.EndsWith(".*", StringComparison.OrdinalIgnoreCase);
 
     private static bool EvaluateFabricPredicate(string actual, string predicate)
     {

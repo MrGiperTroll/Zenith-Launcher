@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.4.2",
+  version: "2.4.3",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network", "jvm.advanced"]
@@ -1382,7 +1382,9 @@ export function register(api) {
       });
     })();
 
-    // 1. Mod compatibility audit (Modpack Mismatch vs Single Broken Mods vs Real Dependencies)
+    // 1. Whole-modpack mismatch (run before log rules because wrong loader/MC makes all log errors noise).
+    // Individual static-audit issues are deferred until after log-based crash detectors so explicit crash
+    // causes (like outdated Forge/Fabric loader or FML dependency errors) aren't buried under unrelated cards.
     if (audit && audit.isWholeModpackMismatch) {
       const targetMc = audit.dominantMinecraftVersion || inst.version;
       const targetLoader = audit.dominantLoader || inst.loaderType;
@@ -1415,79 +1417,6 @@ export function register(api) {
           }
         ]
       });
-    } else if (audit && Array.isArray(audit.issues)) {
-      const seenFiles = {};
-      const MAX_STATIC_AUDIT_CAUSES = 15;
-      const causesBeforeAudit = causes.length;
-      for (let i = 0; i < audit.issues.length; i++) {
-        if (causes.length - causesBeforeAudit >= MAX_STATIC_AUDIT_CAUSES) break;
-        const issue = audit.issues[i];
-        if (!issue) continue;
-        if ((issue.kind === "WrongLoader" || issue.kind === "IncompatibleMinecraftVersion") && !seenFiles[issue.fileName]) {
-          seenFiles[issue.fileName] = true;
-          const modLabel = issue.modName || issue.fileName;
-          const isLoader = issue.kind === "WrongLoader";
-          const detected = isLoader
-            ? ((issue.detectedLoaders && issue.detectedLoaders.length > 0) ? issue.detectedLoaders.join("/") : "Other")
-            : ((issue.expectedMinecraftRanges && issue.expectedMinecraftRanges.length > 0) ? issue.expectedMinecraftRanges.join(" | ") : "Other");
-          const expected = isLoader ? inst.loaderType : inst.version;
-
-          const ruleId = (isLoader ? "single_mod_loader:" : "single_mod_ver:") + issue.fileName;
-          pushCause({
-            ruleId: ruleId,
-            titleKey: isLoader ? "r_mod_loader_t" : "r_mod_version_t",
-            titleArgs: [modLabel, detected, expected],
-            descKey: isLoader ? "r_mod_loader_d" : "r_mod_version_d",
-            descArgs: [modLabel, detected, expected],
-            fixes: [
-              {
-                id: "reinstall:" + issue.fileName,
-                causeRuleId: ruleId,
-                kind: "reinstall_mod",
-                modFileName: issue.fileName,
-                modId: issue.modId || "",
-                modName: modLabel,
-                style: "primary",
-                labelKey: "fix_reinstall_mod",
-                labelArgs: [inst.version, inst.loaderType]
-              },
-              {
-                id: "disable:" + issue.fileName,
-                causeRuleId: ruleId,
-                kind: "disable_mod",
-                modFileName: issue.fileName,
-                modName: modLabel,
-                style: "sub",
-                labelKey: "fix_disable_mod",
-                labelArgs: [modLabel]
-              }
-            ]
-          });
-        } else if ((issue.kind === "MissingDependency" || issue.kind === "BrokenDependencyConstraint") &&
-          issue.requiredModId &&
-          !SYSTEM_IDS[cleanId(issue.requiredModId)] &&
-          !incompatibleFiles[issue.fileName] &&
-          !incompatibleModIds[cleanId(issue.modId)]) {
-          const modLabel = issue.modName || issue.fileName;
-          pushMissingDependencyCause(modLabel, issue.fileName, issue.modId || "", issue.requiredModId, issue.requiredVersionRange || "");
-        } else if (issue.kind === "IncompatibleModConflict" && issue.requiredModId && !SYSTEM_IDS[cleanId(issue.requiredModId)]) {
-          const conflictMod = (issue.conflictingFileName && enabledMods.find(m => m.fileName === issue.conflictingFileName))
-            || matchMod(issue.requiredModId, modIndex);
-          const fixes = [];
-          if (conflictMod) {
-            fixes.push({ id: "disable:" + conflictMod.fileName, kind: "disable_mod", modFileName: conflictMod.fileName, modName: conflictMod.name, style: "primary", labelKey: "fix_disable_mod", labelArgs: [conflictMod.name] });
-          }
-          fixes.push({ id: "disable:" + issue.fileName, kind: "disable_mod", modFileName: issue.fileName, modName: issue.modName || issue.fileName, style: conflictMod ? "sub" : "primary", labelKey: "fix_disable_mod", labelArgs: [issue.modName || issue.fileName] });
-          pushCause({
-            ruleId: "mod_conflict:" + issue.fileName + ":" + cleanId(issue.requiredModId),
-            titleKey: "r_mod_conflict_t",
-            titleArgs: [issue.modName || issue.fileName, conflictMod ? conflictMod.name : issue.requiredModId],
-            descKey: "r_mod_conflict_d",
-            descArgs: [],
-            fixes: fixes
-          });
-        }
-      }
     }
 
     // 2. Java compatibility / OpenJ9 / 32-bit / Invalid JVM flag
@@ -1814,6 +1743,83 @@ export function register(api) {
       }
       fixes.push({ id: "open_logs:gl", kind: "open_logs", style: fixes.length === 0 ? "primary" : "sub", labelKey: "btn_open_logs", labelArgs: [] });
       pushCause({ ruleId: "gl_driver", titleKey: "r_gl_driver_t", titleArgs: [], descKey: "r_gl_driver_d", descArgs: [], fixes: fixes.slice(0, 2) });
+    }
+
+    // 10b. Per-mod static audit issues (placed after log-based crash detectors so explicit crash
+    // causes always appear first at the top of the dialog).
+    if (audit && !audit.isWholeModpackMismatch && Array.isArray(audit.issues)) {
+      const seenFiles = {};
+      const MAX_STATIC_AUDIT_CAUSES = 15;
+      const causesBeforeAudit = causes.length;
+      for (let i = 0; i < audit.issues.length; i++) {
+        if (causes.length - causesBeforeAudit >= MAX_STATIC_AUDIT_CAUSES) break;
+        const issue = audit.issues[i];
+        if (!issue) continue;
+        if ((issue.kind === "WrongLoader" || issue.kind === "IncompatibleMinecraftVersion") && !seenFiles[issue.fileName]) {
+          seenFiles[issue.fileName] = true;
+          const modLabel = issue.modName || issue.fileName;
+          const isLoader = issue.kind === "WrongLoader";
+          const detected = isLoader
+            ? ((issue.detectedLoaders && issue.detectedLoaders.length > 0) ? issue.detectedLoaders.join("/") : "Other")
+            : ((issue.expectedMinecraftRanges && issue.expectedMinecraftRanges.length > 0) ? issue.expectedMinecraftRanges.join(" | ") : "Other");
+          const expected = isLoader ? inst.loaderType : inst.version;
+
+          const ruleId = (isLoader ? "single_mod_loader:" : "single_mod_ver:") + issue.fileName;
+          pushCause({
+            ruleId: ruleId,
+            titleKey: isLoader ? "r_mod_loader_t" : "r_mod_version_t",
+            titleArgs: [modLabel, detected, expected],
+            descKey: isLoader ? "r_mod_loader_d" : "r_mod_version_d",
+            descArgs: [modLabel, detected, expected],
+            fixes: [
+              {
+                id: "reinstall:" + issue.fileName,
+                causeRuleId: ruleId,
+                kind: "reinstall_mod",
+                modFileName: issue.fileName,
+                modId: issue.modId || "",
+                modName: modLabel,
+                style: "primary",
+                labelKey: "fix_reinstall_mod",
+                labelArgs: [inst.version, inst.loaderType]
+              },
+              {
+                id: "disable:" + issue.fileName,
+                causeRuleId: ruleId,
+                kind: "disable_mod",
+                modFileName: issue.fileName,
+                modName: modLabel,
+                style: "sub",
+                labelKey: "fix_disable_mod",
+                labelArgs: [modLabel]
+              }
+            ]
+          });
+        } else if ((issue.kind === "MissingDependency" || issue.kind === "BrokenDependencyConstraint") &&
+          issue.requiredModId &&
+          !SYSTEM_IDS[cleanId(issue.requiredModId)] &&
+          !incompatibleFiles[issue.fileName] &&
+          !incompatibleModIds[cleanId(issue.modId)]) {
+          const modLabel = issue.modName || issue.fileName;
+          pushMissingDependencyCause(modLabel, issue.fileName, issue.modId || "", issue.requiredModId, issue.requiredVersionRange || "");
+        } else if (issue.kind === "IncompatibleModConflict" && issue.requiredModId && !SYSTEM_IDS[cleanId(issue.requiredModId)]) {
+          const conflictMod = (issue.conflictingFileName && enabledMods.find(m => m.fileName === issue.conflictingFileName))
+            || matchMod(issue.requiredModId, modIndex);
+          const fixes = [];
+          if (conflictMod) {
+            fixes.push({ id: "disable:" + conflictMod.fileName, kind: "disable_mod", modFileName: conflictMod.fileName, modName: conflictMod.name, style: "primary", labelKey: "fix_disable_mod", labelArgs: [conflictMod.name] });
+          }
+          fixes.push({ id: "disable:" + issue.fileName, kind: "disable_mod", modFileName: issue.fileName, modName: issue.modName || issue.fileName, style: conflictMod ? "sub" : "primary", labelKey: "fix_disable_mod", labelArgs: [issue.modName || issue.fileName] });
+          pushCause({
+            ruleId: "mod_conflict:" + issue.fileName + ":" + cleanId(issue.requiredModId),
+            titleKey: "r_mod_conflict_t",
+            titleArgs: [issue.modName || issue.fileName, conflictMod ? conflictMod.name : issue.requiredModId],
+            descKey: "r_mod_conflict_d",
+            descArgs: [],
+            fixes: fixes
+          });
+        }
+      }
     }
 
     // 11. Generic fallback

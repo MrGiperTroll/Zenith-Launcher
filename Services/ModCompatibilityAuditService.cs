@@ -126,22 +126,34 @@ public static class ModCompatibilityAuditService
             };
         }
 
-        // Index installed enabled mod IDs and aliases ("provides" + Fabric/Quilt JiJ submodules) for dependency validation
-        var installedVersions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // Index installed enabled mod IDs and aliases ("provides" + Fabric/Quilt/Forge JiJ submodules) for dependency validation.
+        // Keep ALL versions per modId so duplicate/coexisting jars never hide a newer compatible version.
+        var installedVersions = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         var installedFilesByModId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        void AddInstalled(string id, string version, string fileName)
+        {
+            if (string.IsNullOrWhiteSpace(id)) return;
+            if (!installedVersions.TryGetValue(id, out var list))
+            {
+                list = new List<string>(1);
+                installedVersions[id] = list;
+            }
+            if (!list.Contains(version, StringComparer.OrdinalIgnoreCase))
+                list.Add(version);
+            installedFilesByModId.TryAdd(id, fileName);
+        }
+
         foreach (var e in entries)
         {
             var ver = e.Metadata.Version ?? string.Empty;
-            installedVersions.TryAdd(e.Metadata.ModId, ver);
-            installedFilesByModId.TryAdd(e.Metadata.ModId, e.FileName);
+            AddInstalled(e.Metadata.ModId, ver, e.FileName);
             foreach (var alias in e.Metadata.Provides)
             {
                 var aliasVer = e.Metadata.ProvidedVersions.TryGetValue(alias, out var providedVer) &&
                                !string.IsNullOrWhiteSpace(providedVer)
                     ? providedVer
                     : ver;
-                installedVersions.TryAdd(alias, aliasVer);
-                installedFilesByModId.TryAdd(alias, e.FileName);
+                AddInstalled(alias, aliasVer, e.FileName);
             }
         }
 
@@ -191,10 +203,12 @@ public static class ModCompatibilityAuditService
 
             foreach (var conflict in m.Dependencies.Where(d => d.Kind == "conflicts" && IsDependencyApplicableToLoader(d.TargetLoader, loader)))
             {
-                if (!installedVersions.TryGetValue(conflict.ModId, out var installedConfVer))
+                if (!installedVersions.TryGetValue(conflict.ModId, out var installedConfVers))
                     continue;
 
-                if (!ModVersionConstraintEvaluator.IsFabricRangeSatisfied(installedConfVer, conflict.VersionRange))
+                var matchedConfVer = installedConfVers.FirstOrDefault(v =>
+                    ModVersionConstraintEvaluator.IsFabricRangeSatisfied(v, conflict.VersionRange));
+                if (matchedConfVer == null)
                     continue;
 
                 installedFilesByModId.TryGetValue(conflict.ModId, out var conflictingFileName);
@@ -210,7 +224,7 @@ public static class ModCompatibilityAuditService
                     ModName = displayName,
                     InstalledVersion = m.Version ?? string.Empty,
                     Kind = CompatibilityIssueKind.IncompatibleModConflict,
-                    Reason = $"Mod '{displayName}' conflicts with installed mod '{conflict.ModId}' ({conflict.VersionRange}; installed '{installedConfVer}').",
+                    Reason = $"Mod '{displayName}' conflicts with installed mod '{conflict.ModId}' ({conflict.VersionRange}; installed '{matchedConfVer}').",
                     DetectedLoaders = m.DetectedLoaders,
                     RequiredModId = conflict.ModId,
                     RequiredVersionRange = conflict.VersionRange
@@ -222,7 +236,7 @@ public static class ModCompatibilityAuditService
                 if (IsPlatformDependency(dep.ModId))
                     continue;
 
-                if (!installedVersions.TryGetValue(dep.ModId, out var installedDepVer))
+                if (!installedVersions.TryGetValue(dep.ModId, out var installedDepVers))
                 {
                     incompatibleFiles.Add(e.FileName);
                     issues.Add(new ModCompatibilityIssue
@@ -240,27 +254,33 @@ public static class ModCompatibilityAuditService
                     break;
                 }
 
-                if (!string.IsNullOrWhiteSpace(installedDepVer) &&
-                    !installedDepVer.Contains("${", StringComparison.Ordinal) &&
-                    !string.IsNullOrWhiteSpace(dep.VersionRange) &&
+                if (!string.IsNullOrWhiteSpace(dep.VersionRange) &&
                     !dep.VersionRange.Contains("${", StringComparison.Ordinal) &&
-                    dep.VersionRange != "*" &&
-                    !IsDependencyRangeSatisfied(installedDepVer, dep.VersionRange, m.DetectedLoaders))
+                    dep.VersionRange != "*")
                 {
-                    incompatibleFiles.Add(e.FileName);
-                    issues.Add(new ModCompatibilityIssue
+                    bool anySatisfies = installedDepVers.Any(v =>
+                        string.IsNullOrWhiteSpace(v) ||
+                        v.Contains("${", StringComparison.Ordinal) ||
+                        IsDependencyRangeSatisfied(v, dep.VersionRange, m.DetectedLoaders, gameVer));
+
+                    if (!anySatisfies)
                     {
-                        FileName = e.FileName,
-                        ModId = m.ModId,
-                        ModName = displayName,
-                        InstalledVersion = m.Version ?? string.Empty,
-                        Kind = CompatibilityIssueKind.BrokenDependencyConstraint,
-                        Reason = $"Mod '{displayName}' requires '{dep.ModId}' ({dep.VersionRange}), installed '{installedDepVer}'.",
-                        DetectedLoaders = m.DetectedLoaders,
-                        RequiredModId = dep.ModId,
-                        RequiredVersionRange = dep.VersionRange
-                    });
-                    break;
+                        var shownVer = installedDepVers.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? string.Empty;
+                        incompatibleFiles.Add(e.FileName);
+                        issues.Add(new ModCompatibilityIssue
+                        {
+                            FileName = e.FileName,
+                            ModId = m.ModId,
+                            ModName = displayName,
+                            InstalledVersion = m.Version ?? string.Empty,
+                            Kind = CompatibilityIssueKind.BrokenDependencyConstraint,
+                            Reason = $"Mod '{displayName}' requires '{dep.ModId}' ({dep.VersionRange}), installed '{shownVer}'.",
+                            DetectedLoaders = m.DetectedLoaders,
+                            RequiredModId = dep.ModId,
+                            RequiredVersionRange = dep.VersionRange
+                        });
+                        break;
+                    }
                 }
             }
         }
@@ -336,15 +356,40 @@ public static class ModCompatibilityAuditService
     private static bool IsPlatformDependency(string modId) =>
         PlatformDependencyIds.Any(p => p.Equals(modId, StringComparison.OrdinalIgnoreCase));
 
-    private static bool IsDependencyRangeSatisfied(string installedVer, string rangeSpec, IReadOnlyList<string> loaders)
+    private static bool IsDependencyRangeSatisfied(string installedVer, string rangeSpec, IReadOnlyList<string> loaders, string? gameVer = null)
     {
         bool preferMaven = loaders.Any(l =>
             l.Equals("Forge", StringComparison.OrdinalIgnoreCase) ||
             l.Equals("NeoForge", StringComparison.OrdinalIgnoreCase));
 
-        return preferMaven
-            ? ModVersionConstraintEvaluator.IsMavenRangeSatisfied(installedVer, rangeSpec)
-            : ModVersionConstraintEvaluator.IsFabricRangeSatisfied(installedVer, rangeSpec);
+        bool Check(string candidate) => preferMaven
+            ? ModVersionConstraintEvaluator.IsMavenRangeSatisfied(candidate, rangeSpec)
+            : ModVersionConstraintEvaluator.IsFabricRangeSatisfied(candidate, rangeSpec);
+
+        if (Check(installedVer))
+            return true;
+
+        // Many Forge mods prefix their version with the Minecraft version (e.g. "1.20.1-3.16.3" for Iron's Spellbooks
+        // or "1.20.1-1.2.0-hotfix2" for TACZ) while dependents check "[3.14.0,)" or "[1.1.7,)".
+        var trimmed = installedVer.Trim();
+        if (!string.IsNullOrWhiteSpace(gameVer) &&
+            trimmed.StartsWith(gameVer + "-", StringComparison.OrdinalIgnoreCase) &&
+            trimmed.Length > gameVer.Length + 1 &&
+            char.IsDigit(trimmed[gameVer.Length + 1]))
+        {
+            if (Check(trimmed[(gameVer.Length + 1)..]))
+                return true;
+        }
+
+        var dashIdx = trimmed.IndexOf('-');
+        if (dashIdx > 0 && dashIdx + 1 < trimmed.Length && char.IsDigit(trimmed[dashIdx + 1]))
+        {
+            var prefix = trimmed[..dashIdx];
+            if (prefix.StartsWith("1.", StringComparison.Ordinal) && Check(trimmed[(dashIdx + 1)..]))
+                return true;
+        }
+
+        return false;
     }
 
     private static (string? Loader, double Share) ComputeDominantLoader(IReadOnlyList<ScannedModEntry> entries)

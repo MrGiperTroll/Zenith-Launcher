@@ -636,6 +636,7 @@ public static class CurseForgeApiService
             Description = summary,
             Body = desc,
             ProjectType = pType,
+            Source = ContentSource.CurseForge,
             Author = authorName,
             Downloads = dl,
             IconUrl = iconUrl,

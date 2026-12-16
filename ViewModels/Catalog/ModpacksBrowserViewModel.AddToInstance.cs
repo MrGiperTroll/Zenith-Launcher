@@ -169,7 +169,10 @@ public partial class ModpacksBrowserViewModel
     }
 
     [RelayCommand]
-    public void OpenAddToInstanceModal(ModrinthProjectItemViewModel? project)
+    public void OpenAddToInstanceModal(ModrinthProjectItemViewModel? project) =>
+        OpenAddToInstanceModalWithVersion(project, null);
+
+    internal void OpenAddToInstanceModalWithVersion(ModrinthProjectItemViewModel? project, ModrinthProjectVersion? preselectVersion)
     {
         if (project == null) return;
 
@@ -218,10 +221,10 @@ public partial class ModpacksBrowserViewModel
         OnPropertyChanged(nameof(AddToInstanceSummaryText));
 
         IsAddToInstanceOpen = true;
-        _ = LoadAddVersionsAsync(project, _addVersionCts.Token);
+        _ = LoadAddVersionsAsync(project, preselectVersion, _addVersionCts.Token);
     }
 
-    private async Task LoadAddVersionsAsync(ModrinthProjectItemViewModel project, CancellationToken ct)
+    private async Task LoadAddVersionsAsync(ModrinthProjectItemViewModel project, ModrinthProjectVersion? preselectVersion, CancellationToken ct)
     {
         IsLoadingAddVersions = true;
         try
@@ -236,6 +239,18 @@ public partial class ModpacksBrowserViewModel
                 AvailableAddVersions.Clear();
                 if (auto != null) AvailableAddVersions.Add(auto);
                 foreach (var item in fetched) AvailableAddVersions.Add(item);
+
+                if (preselectVersion != null)
+                {
+                    var match = AvailableAddVersions.FirstOrDefault(v =>
+                        !v.IsAuto && string.Equals(v.Id, preselectVersion.Id, StringComparison.OrdinalIgnoreCase))
+                        ?? AvailableAddVersions.FirstOrDefault(v =>
+                            !v.IsAuto && !string.IsNullOrWhiteSpace(preselectVersion.VersionNumber) &&
+                            string.Equals(v.Label, preselectVersion.VersionNumber, StringComparison.OrdinalIgnoreCase));
+                    if (match != null)
+                        SelectedAddVersion = match;
+                }
+
                 if (SelectedAddVersion == null && auto != null) SelectedAddVersion = auto;
             });
         }

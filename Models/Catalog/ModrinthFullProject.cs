@@ -16,6 +16,7 @@ public class ModrinthFullProject : IDisposable
     public string Description { get; init; } = "";
     public string Body { get; init; } = "";
     public string ProjectType { get; init; } = "";
+    public ContentSource Source { get; init; } = ContentSource.Modrinth;
     public string Author { get; init; } = "";
     public string AuthorAvatarUrl { get; init; } = "";
     public long Downloads { get; init; }

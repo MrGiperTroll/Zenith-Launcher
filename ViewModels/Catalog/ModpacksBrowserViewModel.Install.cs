@@ -31,7 +31,9 @@ public partial class ModpacksBrowserViewModel
                 Description = FullProject.Description,
                 IconUrl = FullProject.IconUrl,
                 Slug = FullProject.Slug,
-                Author = FullProject.Author
+                Author = FullProject.Author,
+                ProjectType = FullProject.ProjectType,
+                Source = FullProject.Source
             };
         }
         if (SelectedProject == null) return;
@@ -49,7 +51,7 @@ public partial class ModpacksBrowserViewModel
         }
         if (IsDataPacksTab || string.Equals(project.ProjectType, "datapack", StringComparison.OrdinalIgnoreCase))
         {
-            OpenAddToInstanceModal(project);
+            OpenAddToInstanceModalWithVersion(project, version);
             return;
         }
         await RunInstallAsync(project, null, version);
@@ -109,7 +111,6 @@ public partial class ModpacksBrowserViewModel
     {
         project.IsInstalled = true;
         if (result.Version != null) project.InstalledVersion = result.Version;
-        if (result.Destination == CatalogDestination.SelectedProfile) return;
         if (result.Destination == CatalogDestination.TargetWorld) RefreshTargetInstanceWorlds();
         if (result.Destination is CatalogDestination.TargetWorld or CatalogDestination.TargetContent)
         {

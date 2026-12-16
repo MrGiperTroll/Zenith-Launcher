@@ -642,7 +642,7 @@ public partial class ModpacksBrowserViewModel
                     Id = project.ProjectId, Title = project.Title, Description = project.Description, Body = project.Description,
                     Author = project.Author, GameVersions = project.GameVersions, Loaders = project.Loaders,
                     DateModified = project.Updated, Downloads = project.Downloads, IconUrl = project.IconUrl,
-                    ProjectType = project.ProjectType, SourceUrl = origin.ProjectUrl
+                    ProjectType = project.ProjectType, Source = project.Source, SourceUrl = origin.ProjectUrl
                 };
                 ApplyLoadedProjectImmediate(full);
                 var versions = await Providers.VersionsAsync(CatalogFirstPageCache.Snapshot(project), token);

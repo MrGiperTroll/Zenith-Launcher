@@ -94,6 +94,48 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         {
             var file = PrimaryFile(selected);
             if (file == null) return;
+            if (IsWorldProject(project))
+            {
+                var targetInstance = instances.GetSelectedInstance();
+                if (targetInstance == null)
+                {
+                    status(L10n.T("mp_select_profile_first"));
+                    return;
+                }
+                started();
+                status(L10n.T("mp_downloading_map"));
+                await DownloadAndExtractWorldAsync(
+                    project,
+                    targetInstance,
+                    file.Url,
+                    file.Filename,
+                    CatalogDestination.SelectedProfile,
+                    selected.VersionNumber,
+                    string.Format(L10n.T("mp_installed_to"), project.Title, targetInstance.Name),
+                    token);
+                return;
+            }
+            if (!IsModpackProject(project) && IsModProject(project))
+            {
+                var targetInstance = instances.GetSelectedInstance();
+                if (targetInstance == null)
+                {
+                    status(L10n.T("mp_select_profile_first"));
+                    return;
+                }
+                var download = new ModrinthVersionDownload
+                {
+                    Id = selected.Id,
+                    VersionNumber = selected.VersionNumber,
+                    FileName = file.Filename,
+                    FileUrl = file.Url,
+                    GameVersions = selected.GameVersions,
+                    Loaders = selected.Loaders,
+                    Dependencies = selected.Dependencies
+                };
+                await InstallModGraphAsync(project, targetInstance, download, token, CatalogDestination.SelectedProfile);
+                return;
+            }
             await InstallVersionAsync(project, file.Url, file.Filename, selected.VersionNumber, token);
             return;
         }
@@ -102,12 +144,12 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             var apiKey = getApiKey?.Invoke() ?? "";
             started();
 
-            if (project.ProjectType == "world" || projectType() == "world")
+            if (IsWorldProject(project))
             {
                 await InstallCurseForgeWorldAsync(project, apiKey, token);
                 return;
             }
-            if (project.ProjectType == "modpack" || projectType() == "modpack")
+            if (IsModpackProject(project))
             {
                 status(string.Format(L10n.T("mp_fetching_modpack"), project.Title));
                 var fileInfo = await CurseForgeApiService.GetLatestProjectFileAsync(project.ProjectId, selectedVersion(), null, apiKey, token);
@@ -130,13 +172,25 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             return;
         }
 
-        if (project.ProjectType == "world" || projectType() == "world")
+        if (IsWorldProject(project))
         {
             var worldVersion = await ModrinthApiService.GetLatestVersionAsync(project.ProjectId, selectedVersion(), Array.Empty<string>(), token);
             if (worldVersion == null)
             {
                 status(string.Format(L10n.T("mp_no_compat_ver"), project.Title));
             }
+            return;
+        }
+
+        if (!IsModpackProject(project) && IsModProject(project))
+        {
+            var targetInstance = instances.GetSelectedInstance();
+            if (targetInstance == null)
+            {
+                status(L10n.T("mp_select_profile_first"));
+                return;
+            }
+            await InstallModGraphAsync(project, targetInstance, null, token, CatalogDestination.SelectedProfile);
             return;
         }
 
@@ -150,6 +204,18 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             await InstallVersionAsync(project, version.FileUrl, version.FileName, version.VersionNumber, token);
     }
 
+    internal bool IsModpackProject(CatalogHit project) =>
+        string.Equals(project.ProjectType, "modpack", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(projectType(), "modpack", StringComparison.OrdinalIgnoreCase);
+
+    private bool IsWorldProject(CatalogHit project) =>
+        string.Equals(project.ProjectType, "world", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(projectType(), "world", StringComparison.OrdinalIgnoreCase);
+
+    private bool IsModProject(CatalogHit project) =>
+        CatalogProjectLookup.ResolveTargetContentType(
+            string.IsNullOrWhiteSpace(project.ProjectType) ? projectType() : project.ProjectType) == ContentType.Mod;
+
     private static ModrinthVersionFile? PrimaryFile(ModrinthProjectVersion version)
     {
         var file = version.Files.FirstOrDefault(f => f.IsPrimary) ?? version.Files.FirstOrDefault();
@@ -160,9 +226,92 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
     {
         started();
         status(L10n.T("mi_installing"));
-        return projectType() == "modpack"
+        return IsModpackProject(project)
             ? DownloadAndInstallModpackArchiveAsync(project, url, name, version, token)
             : InstallContentFileToSelectedAsync(project, url, name, cacheIcon: false, token);
+    }
+
+    internal static async Task<string> ExtractWorldArchiveAsync(
+        string zipPath,
+        string savesDir,
+        string mapTitle,
+        CancellationToken token)
+    {
+        Directory.CreateDirectory(savesDir);
+        var mapDirName = CatalogDownloadHelper.SanitizeFolderName(mapTitle);
+        var destMapDir = Path.Combine(savesDir, mapDirName);
+        if (Directory.Exists(destMapDir))
+        {
+            int counter = 1;
+            while (Directory.Exists($"{destMapDir} ({counter})")) counter++;
+            destMapDir = $"{destMapDir} ({counter})";
+        }
+        Directory.CreateDirectory(destMapDir);
+
+        await Task.Run(() =>
+        {
+            ZipHelper.SafeExtractZip(zipPath, destMapDir, overwriteFiles: true);
+            var subDirs = Directory.GetDirectories(destMapDir);
+            var rootFiles = Directory.GetFiles(destMapDir);
+            if (subDirs.Length == 1 && rootFiles.Length == 0 && File.Exists(Path.Combine(subDirs[0], "level.dat")))
+            {
+                var nested = subDirs[0];
+                foreach (var f in Directory.GetFiles(nested))
+                    File.Move(f, Path.Combine(destMapDir, Path.GetFileName(f)), true);
+                foreach (var d in Directory.GetDirectories(nested))
+                    Directory.Move(d, Path.Combine(destMapDir, Path.GetFileName(d)));
+                Directory.Delete(nested);
+            }
+        }, token);
+
+        return destMapDir;
+    }
+
+    private async Task<bool> DownloadAndExtractWorldAsync(
+        CatalogHit project,
+        InstanceModel target,
+        string downloadUrl,
+        string fileName,
+        CatalogDestination destination,
+        string? installedVersion,
+        string successMessage,
+        CancellationToken token)
+    {
+        var savesDir = Path.Combine(target.Path, "saves");
+        var safeFileName = SanitizeTempFileName(fileName, "map.zip");
+        var tempZip = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}_{safeFileName}");
+        try
+        {
+            var downloaded = await StreamDownloadAsync(new[] { downloadUrl }, tempZip, safeFileName, token);
+            if (token.IsCancellationRequested || !downloaded)
+            {
+                if (!token.IsCancellationRequested)
+                    status(string.Format(L10n.T("cb_failed_map"), project.Title));
+                return false;
+            }
+
+            status(L10n.T("cb_extracting_map"));
+            string destMapDir;
+            try
+            {
+                destMapDir = await ExtractWorldArchiveAsync(tempZip, savesDir, project.Title, token);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LauncherLog.Error("Failed to extract map", ex);
+                status(string.Format(L10n.T("cb_failed_map"), project.Title));
+                return false;
+            }
+
+            ContentInstalledRegistry.MarkInstalled(target.Path, project.ProjectId, Path.GetFileName(destMapDir), project.Source);
+            installed(new(destination, installedVersion, successMessage));
+            return true;
+        }
+        finally
+        {
+            try { if (File.Exists(tempZip)) File.Delete(tempZip); }
+            catch (Exception ex) { LauncherLog.Error($"Failed to clean temp map archive '{tempZip}': {ex.Message}"); }
+        }
     }
 
     private async Task InstallCurseForgeWorldAsync(CatalogHit project, string apiKey, CancellationToken token)
@@ -181,36 +330,15 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             status(L10n.T("mp_select_profile_first"));
             return;
         }
-        var savesDir = Path.Combine(targetInstance.Path, "saves");
-        Directory.CreateDirectory(savesDir);
-        var safeFileName = SanitizeTempFileName(fileInfo.FileName, "map.zip");
-        var tempZip = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}_{safeFileName}");
-        try
-        {
-            var mapDownloaded = await StreamDownloadAsync(new[] { fileInfo.DownloadUrl }, tempZip, safeFileName, token);
-            if (!mapDownloaded)
-            {
-                status(L10n.T("mp_download_failed_plain"));
-                return;
-            }
-            status(L10n.T("mp_extracting_map"));
-            try
-            {
-                ZipHelper.SafeExtractZip(tempZip, savesDir, overwriteFiles: true);
-            }
-            catch (Exception ex)
-            {
-                LauncherLog.Error("Failed to extract map", ex);
-                status(string.Format(L10n.T("cb_failed_map"), project.Title));
-                return;
-            }
-        }
-        finally
-        {
-            try { if (File.Exists(tempZip)) File.Delete(tempZip); } catch { }
-        }
-        installed(new(CatalogDestination.SelectedProfile));
-        status(string.Format(L10n.T("mp_installed_to"), project.Title, targetInstance.Name));
+        await DownloadAndExtractWorldAsync(
+            project,
+            targetInstance,
+            fileInfo.DownloadUrl,
+            fileInfo.FileName,
+            CatalogDestination.SelectedProfile,
+            null,
+            string.Format(L10n.T("mp_installed_to"), project.Title, targetInstance.Name),
+            token);
     }
 
     internal static string SanitizeTempFileName(string? fileName, string fallback = "download.bin")
@@ -230,6 +358,12 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         if (targetInstance == null)
         {
             status(L10n.T("mp_select_profile_first"));
+            return;
+        }
+
+        if (IsModProject(project))
+        {
+            await InstallModGraphAsync(project, targetInstance, null, token, CatalogDestination.SelectedProfile);
             return;
         }
 
@@ -279,8 +413,10 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         {
             await CatalogDownloadHelper.CacheProjectIconAsync(project.IconUrl, project.ProjectId, destPath, includeFileNameKey: true, token);
         }
-        installed(new(CatalogDestination.SelectedProfile));
-        status(string.Format(L10n.T("mp_installed_to"), project.Title, targetInstance.Name));
+        ContentInstalledRegistry.MarkInstalled(targetInstance.Path, project.ProjectId, Path.GetFileName(destPath), project.Source);
+        var msg = string.Format(L10n.T("mp_installed_to"), project.Title, targetInstance.Name);
+        installed(new(CatalogDestination.SelectedProfile, Message: msg));
+        status(msg);
     }
 
     internal async Task InstallToTargetAsync(CatalogHit project, InstanceModel target, string effectiveVersion,
@@ -319,6 +455,8 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             };
             if (itemType == ContentType.Mod)
                 await InstallModGraphAsync(project, target, download, token);
+            else if (itemType == ContentType.World)
+                await DownloadAndExtractWorldAsync(project, target, file.Url, file.Filename, CatalogDestination.TargetWorld, selected.VersionNumber, string.Format(L10n.T("cb_installed_worlds"), project.Title), token);
             else
                 await InstallTargetFileAsync(project, target, itemType, world, download, false, token);
             return;
@@ -400,56 +538,15 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         }
 
         status(string.Format(L10n.T("cb_downloading_item"), project.Title));
-        var savesDir = Path.Combine(target.Path, "saves");
-        Directory.CreateDirectory(savesDir);
-
-        var tempZip = Path.Combine(Path.GetTempPath(), $"{project.ProjectId}_{fileInfo.FileId}.zip");
-        try
-        {
-            var downloaded = await StreamDownloadAsync(new[] { fileInfo.DownloadUrl }, tempZip, fileInfo.FileName, token);
-            if (token.IsCancellationRequested || !downloaded)
-            {
-                if (!token.IsCancellationRequested)
-                    status(string.Format(L10n.T("cb_failed_map"), project.Title));
-                return;
-            }
-
-            status(L10n.T("cb_extracting_map"));
-            var mapDirName = CatalogDownloadHelper.SanitizeFolderName(project.Title);
-            var destMapDir = Path.Combine(savesDir, mapDirName);
-            if (Directory.Exists(destMapDir))
-            {
-                int counter = 1;
-                while (Directory.Exists($"{destMapDir} ({counter})")) counter++;
-                destMapDir = $"{destMapDir} ({counter})";
-            }
-            Directory.CreateDirectory(destMapDir);
-
-            await Task.Run(() =>
-            {
-                ZipHelper.SafeExtractZip(tempZip, destMapDir, overwriteFiles: true);
-                var subDirs = Directory.GetDirectories(destMapDir);
-                var rootFiles = Directory.GetFiles(destMapDir);
-                if (subDirs.Length == 1 && rootFiles.Length == 0 && File.Exists(Path.Combine(subDirs[0], "level.dat")))
-                {
-                    var nested = subDirs[0];
-                    foreach (var f in Directory.GetFiles(nested))
-                        File.Move(f, Path.Combine(destMapDir, Path.GetFileName(f)), true);
-                    foreach (var d in Directory.GetDirectories(nested))
-                        Directory.Move(d, Path.Combine(destMapDir, Path.GetFileName(d)));
-                    Directory.Delete(nested);
-                }
-            }, token);
-
-            ContentInstalledRegistry.MarkInstalled(target.Path, project.ProjectId, Path.GetFileName(destMapDir), project.Source);
-        }
-        finally
-        {
-            try { if (File.Exists(tempZip)) File.Delete(tempZip); }
-            catch (Exception ex) { LauncherLog.Error($"Failed to clean temp map archive '{tempZip}': {ex.Message}"); }
-        }
-
-        installed(new(CatalogDestination.TargetWorld, Message: string.Format(L10n.T("cb_installed_worlds"), project.Title)));
+        await DownloadAndExtractWorldAsync(
+            project,
+            target,
+            fileInfo.DownloadUrl,
+            fileInfo.FileName,
+            CatalogDestination.TargetWorld,
+            null,
+            string.Format(L10n.T("cb_installed_worlds"), project.Title),
+            token);
     }
 
     private async Task InstallCurseForgeContentToTargetAsync(
@@ -539,14 +636,15 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
     }
 
     private async Task InstallModGraphAsync(CatalogHit project, InstanceModel target,
-        ModrinthVersionDownload? selected, CancellationToken token)
+        ModrinthVersionDownload? selected, CancellationToken token,
+        CatalogDestination destination = CatalogDestination.TargetFile)
     {
         started();
         DiscordPresenceService.SetInstallingContent(project.Title);
-        var (result, version, _) = await InstallModGraphCoreAsync(
+        var (result, version, message) = await InstallModGraphCoreAsync(
             project, target, selected, getApiKey, status, token,
             downloadOverride: (file, path, ct) => StreamDownloadAsync([file.FileUrl], path, file.FileName, ct));
         if (result.Status != ModInstallStatus.Installed) return;
-        installed(new(CatalogDestination.TargetFile, version!.VersionNumber));
+        installed(new(destination, version!.VersionNumber, message));
     }
 }

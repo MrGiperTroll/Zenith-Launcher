@@ -5,6 +5,19 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.7] - 2026-12-16
+
+### Fixed
+
+- Fixed Forge **Latest (Auto)** selecting older builds instead of the newest numeric version (for example, `47.4.10` over `47.4.9`).
+- Fixed window resolution drifting when typing dimensions with **Lock aspect ratio** enabled.
+- Fixed CurseForge maps leaving raw `.zip` archives or overwriting files in `saves/` — worlds now extract cleanly into their own folder across all install flows.
+- Fixed installing catalog mods and content into the selected profile so required mod dependencies are installed automatically, installed status updates immediately, and chosen versions (including data packs and modpacks) are preserved.
+- Fixed renaming a world in profile settings not saving to `level.dat`, and fixed desktop world shortcuts to launch directly into the chosen singleplayer world.
+- Fixed profile renaming safety when switching profiles mid-edit and prevented background file-operation errors from crashing the UI.
+- Fixed closing the browser during sign-in showing a red error banner — sign-in now cancels quietly.
+- Added the ability to cancel an in-progress launcher update download cleanly from the update dialog.
+
 ## [1.3.6] - 2026-12-16
 
 ### Fixed

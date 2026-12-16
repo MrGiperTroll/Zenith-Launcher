@@ -116,8 +116,13 @@ try {
 
 $exe = Join-Path $outputDir "ZenithLauncher_Setup_v$Version.exe"
 if (Test-Path -LiteralPath $exe) {
+    $exeName = Split-Path -Leaf $exe
+    $sha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+    $sumsPath = Join-Path $outputDir 'SHA256SUMS.txt'
+    [System.IO.File]::WriteAllText($sumsPath, "$sha256  $exeName`n", [System.Text.UTF8Encoding]::new($false))
     $mb = [math]::Round((Get-Item -LiteralPath $exe).Length / 1MB, 2)
     Write-Host "`nDONE: $exe ($mb MB)" -ForegroundColor Green
+    Write-Host "SHA256SUMS: $sumsPath ($sha256)" -ForegroundColor Green
 } else {
     throw "Expected output not found: $exe"
 }

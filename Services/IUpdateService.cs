@@ -30,6 +30,8 @@ public sealed record DownloadProgress(
 
 public enum UpdateCheckStatus { Available, UpToDate, NetworkError, HttpError, Timeout, InvalidResponse }
 
+public enum UpdateFailureKind { None, UntrustedUrl, ChecksumUnavailable, ChecksumMismatch, NetworkError, LaunchFailed }
+
 public sealed record UpdateCheckOutcome(UpdateCheckStatus Status, UpdateCheckResult? Release = null);
 
 public interface IUpdateService
@@ -37,8 +39,11 @@ public interface IUpdateService
     /// <summary>Only a valid release response can establish that the app is up to date.</summary>
     Task<UpdateCheckOutcome> CheckForUpdatesAsync(CancellationToken ct = default);
 
-    /// <summary>Reserved for the future auto-update flow (not activated).</summary>
+    /// <summary>Downloads, verifies, and launches the silent update installer.</summary>
     Task<bool> DownloadAndApplyAsync(UpdateCheckResult update, CancellationToken ct = default, IProgress<DownloadProgress>? progress = null);
+
+    /// <summary>Classifies the last failure returned by <see cref="DownloadAndApplyAsync"/>.</summary>
+    UpdateFailureKind LastFailureKind => UpdateFailureKind.None;
 }
 
 /// <summary>
@@ -72,13 +77,28 @@ public sealed class GitHubUpdateService : IUpdateService
     private readonly HttpClient _downloadHttp;
     private readonly Action<ProcessStartInfo> _startProcess;
 
-    public GitHubUpdateService() : this(SharedHttp, DownloadHttp, static psi => Process.Start(psi)) { }
-    internal GitHubUpdateService(HttpClient http) : this(http, http, static psi => Process.Start(psi)) { }
+    public UpdateFailureKind LastFailureKind { get; private set; }
+
+    public GitHubUpdateService() : this(SharedHttp, DownloadHttp, StartProcessOrThrow) { }
+    internal GitHubUpdateService(HttpClient http) : this(http, http, StartProcessOrThrow) { }
     internal GitHubUpdateService(HttpClient http, HttpClient downloadHttp, Action<ProcessStartInfo> startProcess)
     {
         _http = http;
         _downloadHttp = downloadHttp;
         _startProcess = startProcess;
+    }
+
+    private static void StartProcessOrThrow(ProcessStartInfo psi)
+    {
+        using var proc = Process.Start(psi);
+        if (proc is null)
+            throw new InvalidOperationException($"Failed to start process '{psi.FileName}'.");
+    }
+
+    public static string GetReleasePageUrl(string? version)
+    {
+        var clean = (version ?? string.Empty).Trim().TrimStart('v', 'V');
+        return string.IsNullOrEmpty(clean) ? $"{Releases}/latest" : $"{Releases}/tag/v{clean}";
     }
 
     public async Task<UpdateCheckOutcome> CheckForUpdatesAsync(CancellationToken ct = default)
@@ -171,7 +191,7 @@ public sealed class GitHubUpdateService : IUpdateService
 
         // HttpClient follows GitHub's redirect. Only accept a stable tag from this repository.
         const string prefix = Releases + "/tag/v";
-        var url = response.RequestMessage?.RequestUri?.AbsoluteUri;
+        var url = response.RequestMessage?.RequestUri?.GetLeftPart(UriPartial.Path).TrimEnd('/');
         if (url == null || !url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
             !Version.TryParse(url[prefix.Length..], out var version) || version.Build < 0 ||
             version.Revision >= 0 || url[prefix.Length..] != version.ToString())
@@ -183,19 +203,24 @@ public sealed class GitHubUpdateService : IUpdateService
     private static UpdateCheckOutcome CreateOutcome(string tagName, string? assetUrl, string? notes)
     {
         var current = typeof(GitHubUpdateService).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
-        var isNewer = CompareVersions(tagName.TrimStart('v', 'V'), current) > 0;
-        var download = assetUrl ?? $"{Releases}/download/{tagName}/ZenithLauncher_Setup_{tagName}.exe";
+        var cleanVer = tagName.Trim().TrimStart('v', 'V');
+        var normalizedTag = "v" + cleanVer;
+        var isNewer = CompareVersions(cleanVer, current) > 0;
+        var download = assetUrl ?? $"{Releases}/download/{normalizedTag}/ZenithLauncher_Setup_{normalizedTag}.exe";
         return new(isNewer ? UpdateCheckStatus.Available : UpdateCheckStatus.UpToDate,
-            new UpdateCheckResult(tagName, download, notes ?? "", isNewer));
+            new UpdateCheckResult(normalizedTag, download, notes ?? "", isNewer));
     }
 
     public async Task<bool> DownloadAndApplyAsync(UpdateCheckResult update, CancellationToken ct = default, IProgress<DownloadProgress>? progress = null)
     {
+        LastFailureKind = UpdateFailureKind.None;
         string? tempFile = null;
+        string? helperScript = null;
         try
         {
             if (!IsTrustedDownloadUrl(update.DownloadUrl))
             {
+                LastFailureKind = UpdateFailureKind.UntrustedUrl;
                 LauncherLog.Error($"Rejected untrusted update download URL: '{update.DownloadUrl}'.");
                 return false;
             }
@@ -203,6 +228,7 @@ public sealed class GitHubUpdateService : IUpdateService
             var (sumsUrl, expectedAssetName) = ResolveChecksumSource(update.DownloadUrl, update.Version);
             if (string.IsNullOrEmpty(sumsUrl) || !IsTrustedDownloadUrl(sumsUrl) || string.IsNullOrEmpty(expectedAssetName))
             {
+                LastFailureKind = UpdateFailureKind.ChecksumUnavailable;
                 LauncherLog.Error($"Could not resolve trusted SHA256SUMS.txt URL for update '{update.Version}'.");
                 return false;
             }
@@ -210,6 +236,7 @@ public sealed class GitHubUpdateService : IUpdateService
             var expectedSha256 = await FetchExpectedSha256Async(sumsUrl, expectedAssetName, ct).ConfigureAwait(false);
             if (string.IsNullOrEmpty(expectedSha256))
             {
+                LastFailureKind = UpdateFailureKind.ChecksumUnavailable;
                 LauncherLog.Error($"Missing or invalid SHA-256 entry for '{expectedAssetName}' in '{sumsUrl}'.");
                 return false;
             }
@@ -226,6 +253,7 @@ public sealed class GitHubUpdateService : IUpdateService
                 var finalUri = response.RequestMessage?.RequestUri?.AbsoluteUri;
                 if (!string.IsNullOrEmpty(finalUri) && !IsTrustedDownloadUrl(finalUri))
                 {
+                    LastFailureKind = UpdateFailureKind.UntrustedUrl;
                     LauncherLog.Error($"Rejected untrusted redirect URL during update download: '{finalUri}'.");
                     return false;
                 }
@@ -253,6 +281,7 @@ public sealed class GitHubUpdateService : IUpdateService
             if (!File.Exists(tempFile) || new FileInfo(tempFile).Length == 0)
             {
                 TryDeleteFile(tempFile);
+                LastFailureKind = UpdateFailureKind.NetworkError;
                 LauncherLog.Error("Downloaded setup file is missing or empty.");
                 return false;
             }
@@ -261,6 +290,7 @@ public sealed class GitHubUpdateService : IUpdateService
             if (!string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
             {
                 TryDeleteFile(tempFile);
+                LastFailureKind = UpdateFailureKind.ChecksumMismatch;
                 LauncherLog.Error($"Update installer SHA-256 mismatch for '{expectedAssetName}'. Expected {expectedSha256}, got {actualSha256}.");
                 return false;
             }
@@ -276,8 +306,8 @@ public sealed class GitHubUpdateService : IUpdateService
                 exePath = Path.Combine(appDir, "Zenith Launcher.exe");
             }
 
-            var helperScript = Path.Combine(Path.GetTempPath(), $"zenith_updater_{Guid.NewGuid():N}.ps1");
-            await File.WriteAllTextAsync(helperScript, UpdaterHelperScriptBody, new UTF8Encoding(false), ct).ConfigureAwait(false);
+            helperScript = Path.Combine(Path.GetTempPath(), $"zenith_updater_{Guid.NewGuid():N}.ps1");
+            await File.WriteAllTextAsync(helperScript, UpdaterHelperScriptBody, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), ct).ConfigureAwait(false);
 
             var psi = BuildUpdaterProcessStartInfo(helperScript, currentPid, tempFile, appDir, exePath);
             _startProcess(psi);
@@ -287,17 +317,22 @@ public sealed class GitHubUpdateService : IUpdateService
         catch (OperationCanceledException)
         {
             TryDeleteFile(tempFile);
+            TryDeleteFile(helperScript);
             throw;
         }
         catch (Exception ex)
         {
             TryDeleteFile(tempFile);
+            TryDeleteFile(helperScript);
+            LastFailureKind = helperScript is not null
+                ? UpdateFailureKind.LaunchFailed
+                : UpdateFailureKind.NetworkError;
             LauncherLog.Error("Update download/launch failed.", ex);
             return false;
         }
     }
 
-    private const string UpdaterHelperScriptBody = """
+    internal const string UpdaterHelperScriptBody = """"
         param(
             [Parameter(Mandatory=$true)][int]$WaitPid,
             [Parameter(Mandatory=$true)][string]$InstallerPath,
@@ -307,7 +342,7 @@ public sealed class GitHubUpdateService : IUpdateService
         try {
             $proc = Get-Process -Id $WaitPid -ErrorAction SilentlyContinue
             if ($null -ne $proc) {
-                $proc.WaitForExit()
+                $null = $proc.WaitForExit(30000)
             }
         } catch {}
         Start-Sleep -Milliseconds 500
@@ -316,17 +351,17 @@ public sealed class GitHubUpdateService : IUpdateService
             '/SUPPRESSMSGBOXES',
             '/SP-',
             '/NORESTART',
-            "/DIR=$InstallDir"
+            "/DIR=""$InstallDir"""
         )
         $p = Start-Process -FilePath $InstallerPath -ArgumentList $installArgs -Wait -PassThru
         if ($null -ne $p -and $p.ExitCode -eq 0 -and (Test-Path -LiteralPath $RelaunchExePath)) {
             Start-Sleep -Milliseconds 500
-            Start-Process -FilePath $RelaunchExePath
+            Start-Process -FilePath $RelaunchExePath -WorkingDirectory $InstallDir
         }
         Start-Sleep -Seconds 2
         Remove-Item -LiteralPath $InstallerPath -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
-        """;
+        """";
 
     internal static ProcessStartInfo BuildUpdaterProcessStartInfo(
         string helperScriptPath,
@@ -344,6 +379,8 @@ public sealed class GitHubUpdateService : IUpdateService
         };
         psi.ArgumentList.Add("-NoProfile");
         psi.ArgumentList.Add("-NonInteractive");
+        psi.ArgumentList.Add("-WindowStyle");
+        psi.ArgumentList.Add("Hidden");
         psi.ArgumentList.Add("-ExecutionPolicy");
         psi.ArgumentList.Add("Bypass");
         psi.ArgumentList.Add("-File");
@@ -384,7 +421,10 @@ public sealed class GitHubUpdateService : IUpdateService
             return path.StartsWith(allowedPrefix, StringComparison.OrdinalIgnoreCase) && path.Length > allowedPrefix.Length;
         }
 
-        return string.Equals(uri.Host, "objects.githubusercontent.com", StringComparison.OrdinalIgnoreCase) && path.Length > 1;
+        return (string.Equals(uri.Host, "objects.githubusercontent.com", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(uri.Host, "release-assets.githubusercontent.com", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(uri.Host, "github-releases.githubusercontent.com", StringComparison.OrdinalIgnoreCase)) &&
+               path.Length > 1;
     }
 
     private static (string? SumsUrl, string? AssetFileName) ResolveChecksumSource(string downloadUrl, string version)
@@ -429,8 +469,20 @@ public sealed class GitHubUpdateService : IUpdateService
         if (!response.IsSuccessStatusCode)
             return null;
 
-        var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        var text = DecodeChecksumText(bytes);
         return TryParseExpectedSha256(text, expectedAssetName);
+    }
+
+    internal static string DecodeChecksumText(byte[] bytes)
+    {
+        if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+            return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+        if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+            return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+            return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+        return Encoding.UTF8.GetString(bytes);
     }
 
     internal static string? TryParseExpectedSha256(string content, string expectedAssetName)
@@ -440,7 +492,7 @@ public sealed class GitHubUpdateService : IUpdateService
 
         foreach (var rawLine in content.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
         {
-            var line = rawLine.Trim();
+            var line = rawLine.Trim().TrimStart('\uFEFF').Trim();
             if (line.Length < 65 || line.StartsWith('#'))
                 continue;
 

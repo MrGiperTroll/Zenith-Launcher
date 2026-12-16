@@ -3,10 +3,8 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Services;
 using System;
-using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
-using System.Net;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -24,148 +22,47 @@ public partial class UpdateNotificationViewModel : ObservableObject
 {
     private readonly UpdateCheckResult _update;
     internal IUpdateService Updates { get; init; } = new GitHubUpdateService();
+    internal Action<string> OpenUrl { get; init; } = OpenUrlInBrowser;
     private readonly CancellationTokenSource _cts = new();
     private readonly Action? _closeWindow;
 
     [ObservableProperty] private string _titleText = "";
     [ObservableProperty] private string _statusText = "";
+    [ObservableProperty] private string _errorText = "";
+    [ObservableProperty] private bool _hasError;
     [ObservableProperty] private string _updateButtonText = "";
     [ObservableProperty] private string _dismissText = "";
     [ObservableProperty] private bool _isDownloading;
     [ObservableProperty] private string _currentVersionText = "";
     [ObservableProperty] private string _newVersionText = "";
-    [ObservableProperty] private string _releaseNotesShort = "";
     [ObservableProperty] private double _downloadPercent;
     [ObservableProperty] private string _downloadLine = "";
     [ObservableProperty] private bool _showProgress;
+
+    public string ReleasePageUrl { get; }
+
+    public bool ShowIdleStatus => !ShowProgress && !HasError && !string.IsNullOrWhiteSpace(StatusText);
+
+    partial void OnShowProgressChanged(bool value) => OnPropertyChanged(nameof(ShowIdleStatus));
+    partial void OnHasErrorChanged(bool value) => OnPropertyChanged(nameof(ShowIdleStatus));
+    partial void OnStatusTextChanged(string value) => OnPropertyChanged(nameof(ShowIdleStatus));
 
     public UpdateNotificationViewModel(UpdateCheckResult update, Action? closeWindow = null)
     {
         _update = update;
         _closeWindow = closeWindow;
-        TitleText = $"{L10n.T("update_title")} {update.Version}";
+        TitleText = L10n.T("update_title");
         UpdateButtonText = L10n.T("update_download");
         DismissText = L10n.T("update_later");
-        var current = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version?.ToString(3) ?? "0.0.0";
+        var current = typeof(UpdateNotificationViewModel).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
         CurrentVersionText = "v" + current.TrimStart('v', 'V');
         NewVersionText = "v" + update.Version.Trim().TrimStart('v', 'V');
-        ReleaseNotesShort = ShortenNotes(SanitizeReleaseNotes(SelectLocalizedNotes(update.ReleaseNotes, L10n.CurrentLanguage)));
+        ReleasePageUrl = GitHubUpdateService.GetReleasePageUrl(update.Version);
     }
 
-    /// <summary>
-    /// Picks the release-notes section matching the current UI language.
-    /// Release body convention (written once on the GitHub release page):
-    /// <code>
-    /// ## en
-    /// English notes…
-    /// ## ru
-    /// Русские заметки…
-    /// </code>
-    /// Falls back to English, then to plain (header-less) text, then to anything.
-    /// </summary>
-    public static string SelectLocalizedNotes(string body, string langCode)
+    private static void OpenUrlInBrowser(string url)
     {
-        if (string.IsNullOrWhiteSpace(body)) return "";
-        var sections = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<string>>(System.StringComparer.OrdinalIgnoreCase);
-        string? current = null;
-        foreach (var rawLine in body.Split('\n'))
-        {
-            var line = rawLine.TrimEnd('\r');
-            var t = line.Trim();
-            if (t.StartsWith("#"))
-            {
-                var code = t.TrimStart('#').Trim().Split(new[] { ' ', '\t' }, 2)[0].ToLowerInvariant();
-                if (code is "en" or "ru" or "uk" or "tr" or "de" or "fr")
-                {
-                    current = code;
-                    if (!sections.ContainsKey(code)) sections[code] = new System.Collections.Generic.List<string>();
-                    continue;
-                }
-                if (current == null) continue;
-            }
-            var bucket = current ?? "";
-            if (!sections.TryGetValue(bucket, out var list)) { list = new System.Collections.Generic.List<string>(); sections[bucket] = list; }
-            list.Add(line);
-        }
-        static string Text(System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<string>> s, string code)
-            => s.TryGetValue(code, out var l) ? string.Join("\n", l).Trim() : "";
-        var plain = Text(sections, "");
-        var hit = Text(sections, langCode);
-        string source = "lang";
-        if (string.IsNullOrWhiteSpace(hit)) { hit = Text(sections, "en"); source = "en"; }
-        if (string.IsNullOrWhiteSpace(hit)) { hit = plain; source = "plain"; }
-        if (string.IsNullOrWhiteSpace(hit))
-        {
-            foreach (var kv in sections)
-            {
-                var any = string.Join("\n", kv.Value).Trim();
-                if (!string.IsNullOrWhiteSpace(any)) { hit = any; break; }
-            }
-            source = "any";
-        }
-        // Lines before the first header (e.g. a Full Changelog link) are shown always.
-        if (source != "plain" && !string.IsNullOrWhiteSpace(plain))
-            hit = (hit + "\n\n" + plain).Trim();
-        return hit;
-    }
-
-    private static readonly Regex HtmlCommentRegex = new(@"<!--.*?-->", RegexOptions.Singleline | RegexOptions.Compiled);
-    private static readonly Regex LinkedImageRegex = new(@"<a\b[^>]*>\s*<img\b[^>]*?/?>\s*</a>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
-    private static readonly Regex ImgTagRegex = new(@"<img\b[^>]*?/?>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
-    private static readonly Regex LineBreakRegex = new(@"<br\s*/?>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex ListItemOpenRegex = new(@"<li\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex BlockTagRegex = new(@"</?(?:p|div|section|article|header|footer|ul|ol|li|h[1-6]|tr|blockquote)\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex AnyHtmlTagRegex = new(@"</?[a-zA-Z][^>]*>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
-
-    /// <summary>
-    /// Strips raw HTML markup (such as linked download badges, &lt;img&gt;, &lt;p&gt;, &lt;br&gt;),
-    /// decodes HTML entities, and collapses redundant blank lines while preserving readable text and lists.
-    /// </summary>
-    public static string SanitizeReleaseNotes(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return "";
-
-        var text = raw.Replace("\r\n", "\n").Replace('\r', '\n');
-        text = HtmlCommentRegex.Replace(text, "");
-        text = LinkedImageRegex.Replace(text, "");
-        text = ImgTagRegex.Replace(text, "");
-        text = LineBreakRegex.Replace(text, "\n");
-        text = ListItemOpenRegex.Replace(text, "\n- ");
-        text = BlockTagRegex.Replace(text, "\n");
-        text = AnyHtmlTagRegex.Replace(text, "");
-        text = WebUtility.HtmlDecode(text).Replace('\u00A0', ' ');
-
-        var result = new List<string>();
-        bool previousBlank = true;
-        foreach (var rawLine in text.Split('\n'))
-        {
-            var trimmed = rawLine.Trim();
-            if (trimmed.Length == 0)
-            {
-                if (!previousBlank)
-                {
-                    result.Add("");
-                    previousBlank = true;
-                }
-                continue;
-            }
-
-            result.Add(trimmed);
-            previousBlank = false;
-        }
-
-        while (result.Count > 0 && result[^1].Length == 0)
-            result.RemoveAt(result.Count - 1);
-
-        return string.Join(Environment.NewLine, result);
-    }
-
-    private static string ShortenNotes(string notes)
-    {
-        if (string.IsNullOrWhiteSpace(notes)) return "";
-        var lines = notes.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-        var joined = string.Join(Environment.NewLine, lines).Trim();
-        return joined.Length > 600 ? joined.Substring(0, 600).TrimEnd() + "…" : joined;
+        Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
     }
 
     private void ReportProgress(DownloadProgress p)
@@ -177,10 +74,45 @@ public partial class UpdateNotificationViewModel : ObservableObject
             : $"{dlMb:F1} MB • {DownloadPercent:0}%";
     }
 
+    private void ShowFailure(UpdateFailureKind kind)
+    {
+        IsDownloading = false;
+        ShowProgress = false;
+        StatusText = "";
+        UpdateButtonText = L10n.T("update_download");
+        ErrorText = kind switch
+        {
+            UpdateFailureKind.ChecksumUnavailable or UpdateFailureKind.ChecksumMismatch => L10n.T("update_failed_checksum"),
+            UpdateFailureKind.LaunchFailed => L10n.T("update_failed_launch"),
+            _ => L10n.T("update_failed")
+        };
+        HasError = true;
+    }
+
+    [RelayCommand]
+    private void OpenReleasePage()
+    {
+        try
+        {
+            OpenUrl(ReleasePageUrl);
+            if (!HasError)
+                StatusText = L10n.T("update_browser");
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"Failed to open release page '{ReleasePageUrl}': {ex.Message}");
+            ErrorText = L10n.T("update_failed");
+            HasError = true;
+        }
+    }
+
     [RelayCommand]
     private async Task UpdateAsync()
     {
         if (IsDownloading) return;
+
+        HasError = false;
+        ErrorText = "";
 
         // Visual simulation for explicit --test-update / --mock-update runs only
         var cmdArgs = Environment.GetCommandLineArgs();
@@ -217,11 +149,12 @@ public partial class UpdateNotificationViewModel : ObservableObject
             try
             {
                 StatusText = L10n.T("update_browser");
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_update.DownloadUrl) { UseShellExecute = true });
+                OpenUrl(_update.DownloadUrl);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                StatusText = L10n.T("update_failed");
+                LauncherLog.Warn($"Failed to open update fallback URL '{_update.DownloadUrl}': {ex.Message}");
+                ShowFailure(UpdateFailureKind.NetworkError);
             }
             return;
         }
@@ -260,29 +193,24 @@ public partial class UpdateNotificationViewModel : ObservableObject
             }
             else
             {
-                IsDownloading = false;
-                ShowProgress = false;
-                StatusText = L10n.T("update_failed");
-                UpdateButtonText = L10n.T("update_download");
+                ShowFailure(service.LastFailureKind);
             }
         }
         catch (OperationCanceledException)
         {
-            IsDownloading = false;
-            StatusText = L10n.T("update_failed");
-            UpdateButtonText = L10n.T("update_download");
+            ShowFailure(UpdateFailureKind.NetworkError);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            IsDownloading = false;
-            StatusText = L10n.T("update_failed");
-            UpdateButtonText = L10n.T("update_download");
+            LauncherLog.Error("Unexpected error during update.", ex);
+            ShowFailure(UpdateFailureKind.NetworkError);
         }
     }
 
     [RelayCommand]
     private void Dismiss()
     {
+        if (IsDownloading) return;
         _closeWindow?.Invoke();
     }
 }

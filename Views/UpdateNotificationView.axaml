@@ -3,7 +3,9 @@
              x:Class="ZenithLauncher.Views.UpdateNotificationView"
              x:DataType="vms:UpdateNotificationViewModel"
              xmlns:vms="clr-namespace:ZenithLauncher.Views"
-             xmlns:l10n="using:ZenithLauncher.Extensions">
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             UseLayoutRounding="True"
+             FontFamily="{DynamicResource AppFontFamily}">
 
     <UserControl.Styles>
         <Style Selector="Button.primaryBtn">
@@ -11,11 +13,17 @@
             <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="Padding" Value="18,9"/>
+            <Setter Property="Padding" Value="18,0"/>
+            <Setter Property="Height" Value="34"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Button.primaryBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentBrushHover}"/>
         </Style>
         <Style Selector="Button.primaryBtn:disabled /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Opacity" Value="0.65"/>
@@ -25,11 +33,32 @@
             <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="CornerRadius" Value="8"/>
-            <Setter Property="Padding" Value="18,9"/>
+            <Setter Property="Padding" Value="16,0"/>
+            <Setter Property="Height" Value="34"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Button.secondaryBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        </Style>
+        <Style Selector="Button.linkBtn">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="4,2"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Button.linkBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
         </Style>
         <Style Selector="Button.iconBtn">
             <Setter Property="Background" Value="Transparent"/>
@@ -47,7 +76,7 @@
         <Style Selector="Button.iconBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
         </Style>
-        <Style Selector="Button.primaryBtn:pressed, Button.secondaryBtn:pressed, Button.iconBtn:pressed">
+        <Style Selector="Button.primaryBtn:pressed, Button.secondaryBtn:pressed, Button.linkBtn:pressed, Button.iconBtn:pressed">
             <Setter Property="RenderTransform" Value="none"/>
         </Style>
         <Style Selector="ProgressBar.upbar">
@@ -58,56 +87,103 @@
         </Style>
     </UserControl.Styles>
 
-    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="12" Width="400">
-        <!-- Header: title, version flow, close -->
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="12" Width="380">
+        <!-- Header: localized title + close button -->
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="12" VerticalAlignment="Center">
-            <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
-                <TextBlock Text="{Binding TitleText}" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center">
-                    <Run Text="{Binding CurrentVersionText}"/><Run Text="  →  "/><Run Text="{Binding NewVersionText}"/>
-                </TextBlock>
-            </StackPanel>
-            <Button Grid.Column="1" Classes="iconBtn" Content="✕" Command="{Binding DismissCommand}" VerticalAlignment="Top"/>
+            <TextBlock Grid.Column="0"
+                       Text="{Binding TitleText}"
+                       FontFamily="{DynamicResource AppFontFamily}"
+                       FontSize="15"
+                       FontWeight="Bold"
+                       Foreground="{DynamicResource TextPrimaryBrush}"
+                       TextTrimming="CharacterEllipsis"
+                       VerticalAlignment="Center"/>
+            <Button Grid.Column="1"
+                    Classes="iconBtn"
+                    Content="✕"
+                    Command="{Binding DismissCommand}"
+                    IsEnabled="{Binding !IsDownloading}"
+                    VerticalAlignment="Center"/>
         </Grid>
 
-        <!-- Release notes -->
-        <StackPanel Grid.Row="1" Spacing="6" IsVisible="{Binding ReleaseNotesShort, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-            <TextBlock Text="{l10n:Tr Key=update_whatsnew}" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextSecondaryBrush}" Opacity="0.8"/>
-            <Border Background="{DynamicResource FieldBrush}" CornerRadius="8" Padding="10,8">
-                <ScrollViewer MaxHeight="110" VerticalScrollBarVisibility="Auto">
-                    <TextBlock Text="{Binding ReleaseNotesShort}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
-                </ScrollViewer>
-            </Border>
-        </StackPanel>
+        <!-- Version line + external release notes link -->
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8" VerticalAlignment="Center">
+            <TextBlock Grid.Column="0"
+                       FontFamily="{DynamicResource AppFontFamily}"
+                       FontSize="13"
+                       FontWeight="SemiBold"
+                       VerticalAlignment="Center">
+                <Run Text="{Binding CurrentVersionText}" Foreground="{DynamicResource TextSecondaryBrush}"/><Run Text="  →  " Foreground="{DynamicResource TextMutedBrush}"/><Run Text="{Binding NewVersionText}" Foreground="{DynamicResource AccentBrush}"/>
+            </TextBlock>
+            <Button Grid.Column="1"
+                    Classes="linkBtn"
+                    Content="{l10n:Tr Key=update_release_notes}"
+                    Command="{Binding OpenReleasePageCommand}"
+                    VerticalAlignment="Center"/>
+        </Grid>
 
         <!-- Download progress -->
         <StackPanel Grid.Row="2" Spacing="6" IsVisible="{Binding ShowProgress}">
             <ProgressBar Classes="upbar" Minimum="0" Maximum="100" Value="{Binding DownloadPercent}"/>
-            <TextBlock Text="{Binding DownloadLine}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Right"/>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBlock Grid.Column="0"
+                           Text="{Binding StatusText}"
+                           FontFamily="{DynamicResource AppFontFamily}"
+                           FontSize="12"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
+                           TextTrimming="CharacterEllipsis"/>
+                <TextBlock Grid.Column="1"
+                           Text="{Binding DownloadLine}"
+                           FontFamily="{DynamicResource AppFontFamily}"
+                           FontSize="12"
+                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+            </Grid>
         </StackPanel>
 
-        <!-- Status -->
-        <TextBlock Grid.Row="3" Classes="sectionHint"
-                   Text="{Binding StatusText}"
-                   IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+        <!-- Error panel with manual download link -->
+        <Border Grid.Row="3"
+                IsVisible="{Binding HasError}"
+                Background="{DynamicResource DangerBgDeepBrush}"
+                BorderBrush="{DynamicResource DangerBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="10,8">
+            <StackPanel Spacing="6">
+                <TextBlock Text="{Binding ErrorText}"
+                           FontFamily="{DynamicResource AppFontFamily}"
+                           FontSize="12"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           TextWrapping="Wrap"/>
+                <Button Classes="linkBtn"
+                        Content="{l10n:Tr Key=update_download_manual}"
+                        Command="{Binding OpenReleasePageCommand}"
+                        HorizontalAlignment="Left"
+                        Padding="0,2"/>
+            </StackPanel>
+        </Border>
 
-        <!-- Buttons -->
+        <!-- Non-error status hint when not downloading (e.g. opening browser) -->
+        <TextBlock Grid.Row="3"
+                   Text="{Binding StatusText}"
+                   FontFamily="{DynamicResource AppFontFamily}"
+                   FontSize="12"
+                   Foreground="{DynamicResource TextSecondaryBrush}"
+                   TextWrapping="Wrap"
+                   IsVisible="{Binding ShowIdleStatus}"/>
+
+        <!-- Action buttons -->
         <StackPanel Grid.Row="4"
                     Orientation="Horizontal"
                     HorizontalAlignment="Right"
                     Spacing="8"
-                    Margin="0,6,0,0">
+                    Margin="0,4,0,0">
             <Button Classes="secondaryBtn"
                     Content="{Binding DismissText}"
                     Command="{Binding DismissCommand}"
-                    Height="34" Padding="16,0"
-                    VerticalContentAlignment="Center" HorizontalContentAlignment="Center"
                     IsEnabled="{Binding !IsDownloading}"/>
             <Button Classes="primaryBtn"
                     Content="{Binding UpdateButtonText}"
                     Command="{Binding UpdateCommand}"
-                    Height="34" Padding="18,0"
-                    VerticalContentAlignment="Center" HorizontalContentAlignment="Center"
                     IsEnabled="{Binding !IsDownloading}"/>
         </StackPanel>
     </Grid>

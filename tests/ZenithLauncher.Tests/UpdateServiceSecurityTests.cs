@@ -24,7 +24,11 @@ public class UpdateServiceSecurityTests
     [Theory]
     [InlineData("https://github.com/MrGiperTroll/Zenith-Launcher/releases/download/v1.3.3/ZenithLauncher_Setup_v1.3.3.exe", true)]
     [InlineData("https://objects.githubusercontent.com/github-production-release-asset-2e65be/12345/ZenithLauncher_Setup_v1.3.3.exe", true)]
+    [InlineData("https://release-assets.githubusercontent.com/github-production-release-asset/1346466204/6de58f0a-24fb-4109-ad62-ab1f9fe54fef?sp=r", true)]
+    [InlineData("https://github-releases.githubusercontent.com/1346466204/ZenithLauncher_Setup_v1.3.3.exe", true)]
     [InlineData("http://github.com/MrGiperTroll/Zenith-Launcher/releases/download/v1.3.3/ZenithLauncher_Setup_v1.3.3.exe", false)]
+    [InlineData("http://release-assets.githubusercontent.com/github-production-release-asset/123/file.exe", false)]
+    [InlineData("https://evil-release-assets.githubusercontent.com/file.exe", false)]
     [InlineData("https://github.com/OtherUser/Zenith-Launcher/releases/download/v1.3.3/ZenithLauncher_Setup_v1.3.3.exe", false)]
     [InlineData("https://evil.example.com/ZenithLauncher_Setup_v1.3.3.exe", false)]
     [InlineData("https://github.com/MrGiperTroll/Zenith-Launcher/releases/download/../evil.exe", false)]
@@ -32,6 +36,151 @@ public class UpdateServiceSecurityTests
     public void IsTrustedDownloadUrl_EnforcesStrictGitHubAllowlist(string url, bool expected)
     {
         Assert.Equal(expected, GitHubUpdateService.IsTrustedDownloadUrl(url));
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesAsync_PrimaryApiPathReturnsSetupUrl()
+    {
+        const string json = """
+            {
+              "tag_name": "v9.9.9",
+              "body": "Release notes",
+              "assets": [
+                {
+                  "name": "SHA256SUMS.txt",
+                  "browser_download_url": "https://github.com/MrGiperTroll/Zenith-Launcher/releases/download/v9.9.9/SHA256SUMS.txt"
+                },
+                {
+                  "name": "ZenithLauncher_Setup_v9.9.9.exe",
+                  "browser_download_url": "https://github.com/MrGiperTroll/Zenith-Launcher/releases/download/v9.9.9/ZenithLauncher_Setup_v9.9.9.exe"
+                }
+              ]
+            }
+            """;
+
+        using var http = new HttpClient(new StubHandler(req => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            RequestMessage = req
+        }));
+
+        var svc = new GitHubUpdateService(http);
+        var outcome = await svc.CheckForUpdatesAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(UpdateCheckStatus.Available, outcome.Status);
+        Assert.NotNull(outcome.Release);
+        Assert.Equal("v9.9.9", outcome.Release!.Version);
+        Assert.Equal("https://github.com/MrGiperTroll/Zenith-Launcher/releases/download/v9.9.9/ZenithLauncher_Setup_v9.9.9.exe", outcome.Release.DownloadUrl);
+        Assert.True(outcome.Release.IsNewerThanCurrent);
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesAsync_FallsBackToReleasesLatestOnRateLimit()
+    {
+        using var http = new HttpClient(new StubHandler(req =>
+        {
+            var url = req.RequestUri?.AbsoluteUri ?? "";
+            if (url.Contains("api.github.com", StringComparison.OrdinalIgnoreCase))
+                return new HttpResponseMessage(HttpStatusCode.Forbidden) { RequestMessage = req };
+
+            if (url.EndsWith("/releases/latest", StringComparison.OrdinalIgnoreCase))
+            {
+                var redirectedReq = new HttpRequestMessage(HttpMethod.Get, "https://github.com/MrGiperTroll/Zenith-Launcher/releases/tag/v9.8.7");
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    RequestMessage = redirectedReq
+                };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = req };
+        }));
+
+        var svc = new GitHubUpdateService(http);
+        var outcome = await svc.CheckForUpdatesAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(UpdateCheckStatus.Available, outcome.Status);
+        Assert.NotNull(outcome.Release);
+        Assert.Equal("v9.8.7", outcome.Release!.Version);
+        Assert.Equal("https://github.com/MrGiperTroll/Zenith-Launcher/releases/download/v9.8.7/ZenithLauncher_Setup_v9.8.7.exe", outcome.Release.DownloadUrl);
+    }
+
+    [Fact]
+    public void TryParseExpectedSha256_HandlesBuildInstallerFormatBomUppercaseAndBinaryPrefix()
+    {
+        var hashLower = "d4698c22d355b93fbb1043805a1038fedf0c4e8f00c57749a51b6fd8e4f98baf";
+        var hashUpper = hashLower.ToUpperInvariant();
+        const string fileName = "ZenithLauncher_Setup_v1.3.4.exe";
+
+        // Exact Build-Installer.ps1 format (UTF-8 no BOM, lowercase, two spaces)
+        Assert.Equal(hashLower, GitHubUpdateService.TryParseExpectedSha256($"{hashLower}  {fileName}\n", fileName));
+
+        // UTF-8 with BOM (\uFEFF) at start of line
+        Assert.Equal(hashLower, GitHubUpdateService.TryParseExpectedSha256($"\uFEFF{hashUpper}  *{fileName}\r\n", fileName));
+
+        // Relative path prefix + tab separator
+        Assert.Equal(hashLower, GitHubUpdateService.TryParseExpectedSha256($"{hashUpper}\t.\\{fileName}\n", fileName));
+
+        // UTF-8 BOM raw bytes
+        var utf8BomBytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true).GetPreamble();
+        var utf8Payload = Combine(utf8BomBytes, Encoding.UTF8.GetBytes($"{hashLower}  {fileName}\n"));
+        Assert.Equal(hashLower, GitHubUpdateService.TryParseExpectedSha256(GitHubUpdateService.DecodeChecksumText(utf8Payload), fileName));
+
+        // UTF-16LE BOM raw bytes (PowerShell Out-File / > default in PS 5.1)
+        var utf16LeBytes = Combine(Encoding.Unicode.GetPreamble(), Encoding.Unicode.GetBytes($"{hashUpper}  {fileName}\r\n"));
+        Assert.Equal(hashLower, GitHubUpdateService.TryParseExpectedSha256(GitHubUpdateService.DecodeChecksumText(utf16LeBytes), fileName));
+
+        // UTF-16BE BOM raw bytes
+        var utf16BeBytes = Combine(Encoding.BigEndianUnicode.GetPreamble(), Encoding.BigEndianUnicode.GetBytes($"{hashLower} *{fileName}\n"));
+        Assert.Equal(hashLower, GitHubUpdateService.TryParseExpectedSha256(GitHubUpdateService.DecodeChecksumText(utf16BeBytes), fileName));
+    }
+
+    [Fact]
+    public async Task DownloadAndApplyAsync_AllowsReleaseAssetsRedirectHostAndUtf8BomChecksums()
+    {
+        const string exeUrl = "https://github.com/MrGiperTroll/Zenith-Launcher/releases/download/v1.3.4/ZenithLauncher_Setup_v1.3.4.exe";
+        const string sumsUrl = "https://github.com/MrGiperTroll/Zenith-Launcher/releases/download/v1.3.4/SHA256SUMS.txt";
+        var payload = "REAL-RELEASE-ASSET-PAYLOAD"u8.ToArray();
+        var expectedHash = Convert.ToHexStringLower(SHA256.HashData(payload));
+        var sumsBytes = Combine(new UTF8Encoding(true).GetPreamble(), Encoding.UTF8.GetBytes($"{expectedHash.ToUpperInvariant()}  ZenithLauncher_Setup_v1.3.4.exe\n"));
+
+        ProcessStartInfo? started = null;
+        using var http = new HttpClient(new StubHandler(req =>
+        {
+            var url = req.RequestUri?.AbsoluteUri;
+            if (url == sumsUrl)
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(sumsBytes),
+                    RequestMessage = new HttpRequestMessage(HttpMethod.Get, "https://release-assets.githubusercontent.com/github-production-release-asset/1346466204/sums-guid")
+                };
+            }
+            if (url == exeUrl)
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(payload),
+                    RequestMessage = new HttpRequestMessage(HttpMethod.Get, "https://release-assets.githubusercontent.com/github-production-release-asset/1346466204/exe-guid")
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = req };
+        }));
+
+        var svc = new GitHubUpdateService(http, http, psi => started = psi);
+        try
+        {
+            var ok = await svc.DownloadAndApplyAsync(
+                new UpdateCheckResult("v1.3.4", exeUrl, "", true),
+                TestContext.Current.CancellationToken);
+
+            Assert.True(ok);
+            Assert.Equal(UpdateFailureKind.None, svc.LastFailureKind);
+            Assert.NotNull(started);
+        }
+        finally
+        {
+            CleanupStartedTempFiles(started);
+        }
     }
 
     [Fact]
@@ -51,6 +200,7 @@ public class UpdateServiceSecurityTests
             TestContext.Current.CancellationToken);
 
         Assert.False(ok);
+        Assert.Equal(UpdateFailureKind.UntrustedUrl, svc.LastFailureKind);
         Assert.Equal(0, httpCalls);
         Assert.Null(started);
     }
@@ -94,6 +244,7 @@ public class UpdateServiceSecurityTests
             TestContext.Current.CancellationToken);
 
         Assert.False(ok);
+        Assert.Equal(UpdateFailureKind.ChecksumMismatch, svc.LastFailureKind);
         Assert.Null(started);
 
         var afterTempFiles = Directory.GetFiles(Path.GetTempPath(), "Zenith_Setup_1.3.3_*.exe");
@@ -143,6 +294,11 @@ public class UpdateServiceSecurityTests
             Assert.NotNull(started);
             Assert.Equal("powershell.exe", started!.FileName);
             Assert.Equal(string.Empty, started.Arguments);
+            Assert.Contains("-NoProfile", started.ArgumentList);
+            Assert.Contains("-WindowStyle", started.ArgumentList);
+            Assert.Contains("Hidden", started.ArgumentList);
+            Assert.Contains("-ExecutionPolicy", started.ArgumentList);
+            Assert.Contains("Bypass", started.ArgumentList);
             Assert.Contains("-File", started.ArgumentList);
             Assert.Contains("-InstallerPath", started.ArgumentList);
 
@@ -156,39 +312,91 @@ public class UpdateServiceSecurityTests
             Assert.True(File.Exists(installerPath));
             var scriptText = await File.ReadAllTextAsync(scriptPath, TestContext.Current.CancellationToken);
             Assert.DoesNotContain(installerPath, scriptText, StringComparison.OrdinalIgnoreCase);
-
-            // Cleanup temp files created during test
-            File.Delete(scriptPath);
-            File.Delete(installerPath);
+            Assert.Contains("\"/DIR=\"\"$InstallDir\"\"\"", scriptText, StringComparison.Ordinal);
         }
-        catch
+        finally
         {
-            if (started != null)
-            {
-                var sIdx = started.ArgumentList.IndexOf("-File");
-                if (sIdx >= 0 && File.Exists(started.ArgumentList[sIdx + 1])) File.Delete(started.ArgumentList[sIdx + 1]);
-                var iIdx = started.ArgumentList.IndexOf("-InstallerPath");
-                if (iIdx >= 0 && File.Exists(started.ArgumentList[iIdx + 1])) File.Delete(started.ArgumentList[iIdx + 1]);
-            }
-            throw;
+            CleanupStartedTempFiles(started);
         }
     }
 
     [Fact]
-    public void BuildUpdaterProcessStartInfo_PreservesCmdMetacharactersVerbatimInArgumentList()
+    public async Task DownloadAndApplyAsync_CleansUpTempFilesAndSetsLaunchFailedWhenProcessStartThrows()
     {
-        const string trickyDir = @"C:\Users\A&B %TEMP% ^!)\Zenith";
-        const string trickyExe = @"C:\Users\A&B %TEMP% ^!)\Zenith\Zenith Launcher.exe";
-        const string trickyInstaller = @"C:\Temp\Zenith_Setup &^!%.exe";
-        const string helperScript = @"C:\Temp\zenith_updater.ps1";
+        const string exeUrl = "https://github.com/MrGiperTroll/Zenith-Launcher/releases/download/v1.3.4/ZenithLauncher_Setup_v1.3.4.exe";
+        const string sumsUrl = "https://github.com/MrGiperTroll/Zenith-Launcher/releases/download/v1.3.4/SHA256SUMS.txt";
+        var payload = "LAUNCH-FAIL-PAYLOAD"u8.ToArray();
+        var expectedHash = Convert.ToHexStringLower(SHA256.HashData(payload));
+
+        string? seenScript = null;
+        string? seenInstaller = null;
+        using var http = new HttpClient(new StubHandler(req =>
+        {
+            var url = req.RequestUri?.AbsoluteUri;
+            if (url == sumsUrl)
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($"{expectedHash}  ZenithLauncher_Setup_v1.3.4.exe\n"), RequestMessage = req };
+            if (url == exeUrl)
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload), RequestMessage = req };
+            return new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = req };
+        }));
+
+        var svc = new GitHubUpdateService(http, http, psi =>
+        {
+            seenScript = psi.ArgumentList[psi.ArgumentList.IndexOf("-File") + 1];
+            seenInstaller = psi.ArgumentList[psi.ArgumentList.IndexOf("-InstallerPath") + 1];
+            throw new InvalidOperationException("Simulated start failure");
+        });
+
+        var ok = await svc.DownloadAndApplyAsync(
+            new UpdateCheckResult("v1.3.4", exeUrl, "", true),
+            TestContext.Current.CancellationToken);
+
+        Assert.False(ok);
+        Assert.Equal(UpdateFailureKind.LaunchFailed, svc.LastFailureKind);
+        Assert.NotNull(seenScript);
+        Assert.NotNull(seenInstaller);
+        Assert.False(File.Exists(seenScript!));
+        Assert.False(File.Exists(seenInstaller!));
+    }
+
+    [Fact]
+    public void BuildUpdaterProcessStartInfo_PreservesSpacesCyrillicAndMetacharactersVerbatim()
+    {
+        const string trickyDir = @"C:\Users\Иван Иванов\AppData\Local\Zenith Launcher &^!%)";
+        const string trickyExe = @"C:\Users\Иван Иванов\AppData\Local\Zenith Launcher &^!%)\Zenith Launcher.exe";
+        const string trickyInstaller = @"C:\Users\Иван Иванов\AppData\Local\Temp\Zenith_Setup &^!%.exe";
+        const string helperScript = @"C:\Users\Иван Иванов\AppData\Local\Temp\zenith_updater.ps1";
 
         var psi = GitHubUpdateService.BuildUpdaterProcessStartInfo(helperScript, 4242, trickyInstaller, trickyDir, trickyExe);
 
         Assert.Equal("powershell.exe", psi.FileName);
         Assert.Equal(string.Empty, psi.Arguments);
+        Assert.Contains("-NoProfile", psi.ArgumentList);
+        Assert.Contains("-WindowStyle", psi.ArgumentList);
+        Assert.Contains("Hidden", psi.ArgumentList);
+        Assert.Contains("-ExecutionPolicy", psi.ArgumentList);
+        Assert.Contains("Bypass", psi.ArgumentList);
         Assert.Contains(trickyDir, psi.ArgumentList);
         Assert.Contains(trickyExe, psi.ArgumentList);
         Assert.Contains(trickyInstaller, psi.ArgumentList);
         Assert.Contains("4242", psi.ArgumentList);
+        Assert.Contains("\"/DIR=\"\"$InstallDir\"\"\"", GitHubUpdateService.UpdaterHelperScriptBody, StringComparison.Ordinal);
+    }
+
+    private static byte[] Combine(byte[] first, byte[] second)
+    {
+        var combined = new byte[first.Length + second.Length];
+        Buffer.BlockCopy(first, 0, combined, 0, first.Length);
+        Buffer.BlockCopy(second, 0, combined, first.Length, second.Length);
+        return combined;
+    }
+
+    private static void CleanupStartedTempFiles(ProcessStartInfo? started)
+    {
+        if (started == null) return;
+        var sIdx = started.ArgumentList.IndexOf("-File");
+        if (sIdx >= 0 && File.Exists(started.ArgumentList[sIdx + 1])) File.Delete(started.ArgumentList[sIdx + 1]);
+        var iIdx = started.ArgumentList.IndexOf("-InstallerPath");
+        if (iIdx >= 0 && File.Exists(started.ArgumentList[iIdx + 1])) File.Delete(started.ArgumentList[iIdx + 1]);
     }
 }

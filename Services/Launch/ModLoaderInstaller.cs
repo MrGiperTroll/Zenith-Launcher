@@ -360,7 +360,7 @@ internal static class ModLoaderInstaller
         return (type, patch);
     }
 
-    private static string? ResolveForgeBuildFromList(string json, string gameVersion)
+    internal static string? ResolveForgeBuildFromList(string json, string gameVersion)
     {
         var prefix = gameVersion + "-";
         try
@@ -381,7 +381,10 @@ internal static class ModLoaderInstaller
                     .Select(s => s![prefix.Length..])
                     .ToList();
                 if (builds.Count > 0)
-                    return builds.OrderByDescending(s => s, StringComparer.OrdinalIgnoreCase).First();
+                {
+                    builds.Sort((a, b) => ModLoaderService.CompareBuildTokens(b, a));
+                    return builds[0];
+                }
             }
 
             if (doc.RootElement.ValueKind == JsonValueKind.Object &&
@@ -397,7 +400,10 @@ internal static class ModLoaderInstaller
                     .Select(s => s![prefix.Length..])
                     .ToList();
                 if (builds.Count > 0)
-                    return builds.OrderByDescending(s => s, StringComparer.OrdinalIgnoreCase).First();
+                {
+                    builds.Sort((a, b) => ModLoaderService.CompareBuildTokens(b, a));
+                    return builds[0];
+                }
             }
 
             var perGameBuilds = new List<string>();
@@ -416,7 +422,10 @@ internal static class ModLoaderInstaller
                 catch { }
             }
             if (perGameBuilds.Count > 0)
-                return perGameBuilds.OrderByDescending(s => s, StringComparer.OrdinalIgnoreCase).First();
+            {
+                perGameBuilds.Sort((a, b) => ModLoaderService.CompareBuildTokens(b, a));
+                return perGameBuilds[0];
+            }
         }
         catch { }
         return null;

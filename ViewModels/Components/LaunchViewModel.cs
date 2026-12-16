@@ -143,20 +143,50 @@ public partial class LaunchViewModel : ViewModelBase
     public ObservableCollection<string> LaunchBehaviors { get; } = new() { "KeepOpen", "Hide", "Close" };
     partial void OnSelectedLaunchBehaviorChanged(string value) => SaveLauncherConfigRequested?.Invoke();
 
+    private bool _updatingResolution;
+
     [ObservableProperty] private int _gameWidth = 1280;
     partial void OnGameWidthChanged(int value)
     {
-        if (value < 800) { GameWidth = 800; return; }
-        if (value > 7680) { GameWidth = 7680; return; }
-        if (IsLockAspectRatio && value > 0) GameHeight = value * 9 / 16;
+        if (_updatingResolution) return;
+        _updatingResolution = true;
+        try
+        {
+            var clamped = Math.Clamp(value, 800, 7680);
+            if (clamped != value)
+            {
+                GameWidth = clamped;
+                value = clamped;
+            }
+            if (IsLockAspectRatio && value > 0)
+                GameHeight = Math.Clamp(value * 9 / 16, 600, 4320);
+        }
+        finally
+        {
+            _updatingResolution = false;
+        }
     }
 
     [ObservableProperty] private int _gameHeight = 720;
     partial void OnGameHeightChanged(int value)
     {
-        if (value < 600) { GameHeight = 600; return; }
-        if (value > 4320) { GameHeight = 4320; return; }
-        if (IsLockAspectRatio && value > 0) GameWidth = value * 16 / 9;
+        if (_updatingResolution) return;
+        _updatingResolution = true;
+        try
+        {
+            var clamped = Math.Clamp(value, 600, 4320);
+            if (clamped != value)
+            {
+                GameHeight = clamped;
+                value = clamped;
+            }
+            if (IsLockAspectRatio && value > 0)
+                GameWidth = Math.Clamp(value * 16 / 9, 800, 7680);
+        }
+        finally
+        {
+            _updatingResolution = false;
+        }
     }
 
     [ObservableProperty] private bool _isFullscreen = false;

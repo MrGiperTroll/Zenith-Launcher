@@ -5,6 +5,13 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.5] - 2026-12-16
+
+### Fixed
+
+- Fixed Crash Doctor hitting its memory limit and stopping with an error on large modpacks (300+ mods) and long game sessions.
+- Fixed Crash Doctor not reading newly generated Forge FML crash report files reliably when diagnosing mod-loading errors.
+
 ## [1.3.4] - 2026-12-16
 
 ### Changed

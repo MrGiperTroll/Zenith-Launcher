@@ -5,6 +5,15 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.6] - 2026-12-16
+
+### Fixed
+
+- Fixed Crash Doctor reporting false missing-dependency and wrong-loader errors on Forge modpacks (including mods using `${file.jarVersion}`, universal multi-loader JARs, and bundled Forge Jar-in-Jar libraries).
+- Added detection for outdated Forge, NeoForge, Fabric Loader, and Quilt Loader versions in Crash Doctor so the real loader-version error is shown clearly at the top.
+- Fixed Crash Doctor install buttons staying active after a dependency or mod has already been installed — they now switch to a disabled "Installed" state.
+- Fixed vertical scrollbar dragging across the launcher and improved modal scrolling responsiveness.
+
 ## [1.3.5] - 2026-12-16
 
 ### Fixed

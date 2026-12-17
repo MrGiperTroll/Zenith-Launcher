@@ -189,6 +189,30 @@ public sealed partial class CatalogModResolverService
 
             ct.ThrowIfCancellationRequested();
 
+            ModDetailedMetadata? downloadedMeta = null;
+            bool hasDownloadedMeta = ModMetaReader.TryReadDetailedMetadata(partPath, out downloadedMeta);
+
+            if (!string.IsNullOrWhiteSpace(request.ModId))
+            {
+                if (!hasDownloadedMeta || !MatchesRequestedModId(downloadedMeta, request.ModId))
+                {
+                    var foundId = hasDownloadedMeta && !string.IsNullOrWhiteSpace(downloadedMeta.ModId)
+                        ? downloadedMeta.ModId
+                        : "unknown";
+                    return FailInstall(instance.Id, $"Downloaded archive '{fileName}' does not contain mod '{request.ModId}' (found '{foundId}').");
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.VersionRange))
+            {
+                var actualVer = hasDownloadedMeta ? downloadedMeta.Version : null;
+                if (string.IsNullOrWhiteSpace(actualVer) ||
+                    !CatalogProviderHttpQueries.MatchesVersionConstraint(actualVer, request.VersionRange, instance.LoaderType, instance.Version))
+                {
+                    return FailInstall(instance.Id, $"Downloaded archive '{fileName}' version '{actualVer ?? "unknown"}' does not satisfy '{request.VersionRange}'.");
+                }
+            }
+
             // Backups strictly reside outside mods/ so ModConflictAudit never detects stale duplicates.
             var backupDir = Path.Combine(instanceRoot, ".zenith_backups", "mods");
             if (!string.IsNullOrWhiteSpace(request.ReplaceFileName))
@@ -199,6 +223,15 @@ public sealed partial class CatalogModResolverService
 
                 if (BackupExistingMod(modsDir, backupDir, replaceName) is { } primaryBackup)
                     backups.Add(primaryBackup);
+            }
+
+            var effectiveModId = !string.IsNullOrWhiteSpace(request.ModId)
+                ? request.ModId.Trim()
+                : (hasDownloadedMeta && !string.IsNullOrWhiteSpace(downloadedMeta.ModId) ? downloadedMeta.ModId.Trim() : null);
+
+            if (!string.IsNullOrWhiteSpace(effectiveModId))
+            {
+                BackupAllModsByModId(modsDir, backupDir, effectiveModId, partPath, backups);
             }
 
             if (File.Exists(destPath))
@@ -318,10 +351,62 @@ public sealed partial class CatalogModResolverService
         };
     }
 
+    private static bool MatchesRequestedModId(ModDetailedMetadata meta, string expectedModId)
+    {
+        var expected = expectedModId.Trim();
+        if (string.Equals(meta.ModId, expected, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (string.Equals(expected, "fabric-api", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(meta.ModId, "fabric", StringComparison.OrdinalIgnoreCase))
+            return true;
+        return meta.Provides.Any(p => string.Equals(p, expected, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static void BackupAllModsByModId(
+        string modsDir,
+        string backupDir,
+        string modId,
+        string skipPath,
+        List<(string OriginalPath, string BackupPath)> backups)
+    {
+        if (!Directory.Exists(modsDir))
+            return;
+
+        var fullSkip = Path.GetFullPath(skipPath);
+        foreach (var existingFile in Directory.EnumerateFiles(modsDir, "*", SearchOption.TopDirectoryOnly))
+        {
+            var fullExisting = Path.GetFullPath(existingFile);
+            if (string.Equals(fullExisting, fullSkip, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var name = Path.GetFileName(fullExisting);
+            if (!name.EndsWith(".jar", StringComparison.OrdinalIgnoreCase) &&
+                !name.EndsWith(".jar.disabled", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (!ModMetaReader.TryReadDetailedMetadata(fullExisting, out var meta) ||
+                string.IsNullOrWhiteSpace(meta.ModId))
+                continue;
+
+            if (!string.Equals(meta.ModId.Trim(), modId, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (BackupExistingModPath(modsDir, backupDir, fullExisting) is { } backup)
+                backups.Add(backup);
+        }
+    }
+
     private static (string OriginalPath, string BackupPath)? BackupExistingMod(string modsDir, string backupDir, string candidateFileName)
     {
         var candidatePath = ResolveExistingModCandidate(modsDir, candidateFileName);
-        if (candidatePath == null || !IsDirectChildOfDirectory(candidatePath, modsDir))
+        if (candidatePath == null)
+            return null;
+        return BackupExistingModPath(modsDir, backupDir, candidatePath);
+    }
+
+    private static (string OriginalPath, string BackupPath)? BackupExistingModPath(string modsDir, string backupDir, string candidatePath)
+    {
+        if (!File.Exists(candidatePath) || !IsDirectChildOfDirectory(candidatePath, modsDir))
             return null;
 
         Directory.CreateDirectory(backupDir);

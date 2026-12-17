@@ -62,6 +62,8 @@ public sealed class PluginCatalogInstallRequest
     public string? ExpectedSha512 { get; init; }
     public string? ExpectedSha1 { get; init; }
     public string? ReplaceFileName { get; init; }
+    public string? ModId { get; init; }
+    public string? VersionRange { get; init; }
 }
 
 public sealed class PluginCatalogInstallResult

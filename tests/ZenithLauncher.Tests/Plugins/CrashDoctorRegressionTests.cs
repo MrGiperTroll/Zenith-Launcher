@@ -1,11 +1,17 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Net.Http;
+using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Headless.XUnit;
 using Xunit;
 using ZenithLauncher.Models;
+using ZenithLauncher.PluginApi;
 using ZenithLauncher.Services;
 using ZenithLauncher.Services.Plugins;
 using static ZenithLauncher.Tests.PluginTestHelpers;
@@ -307,5 +313,133 @@ public class CrashDoctorRegressionTests
             var ruleIds = ReadRuleIds(reportPath);
             Assert.Contains("loader_version:forge", ruleIds);
         }
+    }
+
+    private static byte[] BuildForgeModJarBytes(string modId, string version)
+    {
+        using var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            var entry = zip.CreateEntry("META-INF/mods.toml");
+            using var writer = new StreamWriter(entry.Open(), Encoding.UTF8);
+            writer.Write($"""
+                modLoader="javafml"
+                loaderVersion="[47,)"
+                license="MIT"
+                [[mods]]
+                modId="{modId}"
+                version="{version}"
+                displayName="{modId}"
+                """);
+        }
+        return ms.ToArray();
+    }
+
+    private sealed class FakeCatalogDownloadHttpClient : ICatalogHttpClient
+    {
+        private readonly Dictionary<string, byte[]> _downloads = new(StringComparer.OrdinalIgnoreCase);
+
+        public void RegisterDownload(string url, byte[] bytes) => _downloads[url] = bytes;
+
+        public Task<(int StatusCode, string Body)> SendAsync(
+            HttpMethod method,
+            string url,
+            string? jsonBody = null,
+            IReadOnlyDictionary<string, string>? headers = null,
+            CancellationToken ct = default)
+            => Task.FromResult((404, string.Empty));
+
+        public async Task DownloadToStreamAsync(
+            string url,
+            Stream destination,
+            IProgress<double>? progress = null,
+            CancellationToken ct = default)
+        {
+            var bytes = _downloads[url];
+            await destination.WriteAsync(bytes, ct);
+            progress?.Report(1d);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task CatalogModResolver_InstallResolvedModAsync_DeduplicatesModIdJarsAndValidatesRange()
+    {
+        using var scope = new TempAppDataScope();
+        var instances = new InstanceService();
+        var inst = await instances.CreateInstanceAsync("TaczDedupe", "1.20.1", "Forge");
+        Assert.NotNull(inst);
+
+        var modsDir = Directory.CreateDirectory(Path.Combine(inst!.Path, "mods"));
+        await File.WriteAllBytesAsync(
+            Path.Combine(modsDir.FullName, "tacz-forge-1.20.1-1.2.0-hotfix2.jar"),
+            BuildForgeModJarBytes("tacz", "1.2.0"),
+            TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(
+            Path.Combine(modsDir.FullName, "tacz-1.20.1-1.1.7-hotfix2.jar"),
+            BuildForgeModJarBytes("tacz", "1.1.7"),
+            TestContext.Current.CancellationToken);
+
+        var http = new FakeCatalogDownloadHttpClient();
+        const string validUrl = "https://example.test/tacz-1.20.1-1.1.6-hotfix.jar";
+        http.RegisterDownload(validUrl, BuildForgeModJarBytes("tacz", "1.1.6-hotfix"));
+
+        var resolver = new CatalogModResolverService(http);
+        var result = await resolver.InstallResolvedModAsync(
+            inst,
+            new PluginCatalogInstallRequest
+            {
+                InstanceId = inst.Id,
+                ModId = "tacz",
+                VersionRange = "[1.1.4, 1.1.7)",
+                FileName = "tacz-1.20.1-1.1.6-hotfix.jar",
+                DownloadUrl = validUrl
+            },
+            ct: TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success, result.Error);
+        var remainingJars = Directory.GetFiles(modsDir.FullName, "*.jar")
+            .Select(Path.GetFileName)
+            .ToArray();
+        Assert.Equal(new[] { "tacz-1.20.1-1.1.6-hotfix.jar" }, remainingJars);
+
+        var backupDir = Path.Combine(inst.Path, ".zenith_backups", "mods");
+        Assert.True(Directory.Exists(backupDir));
+        var backupNames = Directory.GetFiles(backupDir).Select(Path.GetFileName).ToArray();
+        Assert.Contains(backupNames, n => n != null && n.EndsWith("_tacz-forge-1.20.1-1.2.0-hotfix2.jar", StringComparison.Ordinal));
+        Assert.Contains(backupNames, n => n != null && n.EndsWith("_tacz-1.20.1-1.1.7-hotfix2.jar", StringComparison.Ordinal));
+    }
+
+    [AvaloniaFact]
+    public async Task CrashDoctor_AggregatesMultipleRequirementsForSameModId_SelectsStrictestRange()
+    {
+        using var scope = new TempAppDataScope();
+        var instances = new InstanceService();
+        var (manager, inst) = await SetupCrashDoctorAsync(instances, "StrictestRange", "1.20.1", "Forge");
+        using var _ = manager;
+
+        await manager.InvokeGameLaunchedAsync(inst);
+
+        var crashDir = Directory.CreateDirectory(Path.Combine(inst.Path, "crash-reports"));
+        await File.WriteAllTextAsync(Path.Combine(crashDir.FullName, "crash-2026-12-17_17.30.12-fml.txt"), """
+            ---- Minecraft Crash Report ----
+            Description: Mod loading error has occurred
+
+            java.lang.Exception: Mod Loading has failed
+            Mod ID: 'twilightforest', Requested by: 'tfthreadsafetyaddon', Expected range: '*', Actual version: '[MISSING]'
+            Mod ID: 'twilightforest', Requested by: 'twilightdelight', Expected range: '4.3.2145', Actual version: '[MISSING]'
+            Mod ID: 'twilightforest', Requested by: 'twilighttweaks', Expected range: '[4.3.1735,)', Actual version: '[MISSING]'
+            Mod ID: 'twilightforest', Requested by: 'twilightcompat', Expected range: '[4.3.2145,)', Actual version: '[MISSING]'
+            """, TestContext.Current.CancellationToken);
+
+        await manager.InvokeGameExitedAsync(inst, 0);
+
+        var reportPath = GetReportPath(inst.Id);
+        Assert.True(File.Exists(reportPath));
+        using var doc = JsonDocument.Parse(File.ReadAllText(reportPath));
+        var tfCause = doc.RootElement.GetProperty("causes").EnumerateArray()
+            .First(c => c.GetProperty("ruleId").GetString() == "mod_missing_dep:twilightforest");
+        var installFix = tfCause.GetProperty("fixes").EnumerateArray()
+            .First(f => f.GetProperty("kind").GetString() == "install_dependency");
+        Assert.Equal("4.3.2145", installFix.GetProperty("versionRange").GetString());
     }
 }

@@ -200,12 +200,14 @@ internal sealed partial class CatalogProviderHttpQueries
                 Loaders = loader != null ? new[] { loader } : Array.Empty<string>()
             };
 
-            fallback ??= info;
-            if (string.IsNullOrWhiteSpace(versionRange) || MatchesVersionConstraint(versionText, versionRange, loader) || MatchesVersionConstraint(fileName, versionRange, loader))
+            var matched = string.IsNullOrWhiteSpace(versionRange)
+                || MatchesVersionConstraint(versionText, versionRange, loader, gameVersion)
+                || MatchesVersionConstraint(fileName, versionRange, loader, gameVersion);
+            if (matched)
                 return info;
         }
 
-        return fallback;
+        return string.IsNullOrWhiteSpace(versionRange) ? fallback : null;
     }
 
     private IReadOnlyDictionary<string, string>? BuildCurseForgeHeaders()

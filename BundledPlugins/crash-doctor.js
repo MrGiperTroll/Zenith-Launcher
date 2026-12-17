@@ -995,6 +995,95 @@ export function register(api) {
     return c === "fabric-api-base" || c === "fabric-api-deprecated" || c === "fabric-renderer-indigo" || /^fabric-[a-z0-9-]+-v\d+$/.test(c);
   }
 
+  function parseNumericVersionTuple(raw) {
+    const m = /(\d+(?:\.\d+)*)/.exec(String(raw || ""));
+    if (!m) return [];
+    return m[1].split(".").map(n => parseInt(n, 10) || 0);
+  }
+
+  function compareNumericTuples(a, b) {
+    const len = Math.max(a.length, b.length);
+    for (let i = 0; i < len; i++) {
+      const av = i < a.length ? a[i] : 0;
+      const bv = i < b.length ? b[i] : 0;
+      if (av !== bv) return av - bv;
+    }
+    return 0;
+  }
+
+  function scoreVersionRangeSpecificity(rawRange) {
+    const s = String(rawRange || "").trim();
+    if (!s || s === "*" || s.toLowerCase() === "any" || s.toLowerCase() === "any version") {
+      return { rank: 0, tuple: [] };
+    }
+
+    // Exact Maven pin [1.2.3] or plain version 4.3.2145 or =4.3.2145
+    if (/^\[[^,\]]+\]$/.test(s) || /^=?\s*\d+(?:\.\d+)*(?:-[A-Za-z0-9.+_-]+)?$/.test(s)) {
+      return { rank: 4, tuple: parseNumericVersionTuple(s) };
+    }
+
+    // Bounded Maven interval [1.1.4, 1.1.7) or (1.0, 2.0]
+    const mavenInterval = /^([\[(])\s*([^,\s\])]*)\s*,\s*([^,\s\])]*)\s*([\])])$/.exec(s);
+    if (mavenInterval) {
+      const hasLow = Boolean(mavenInterval[2]);
+      const hasHigh = Boolean(mavenInterval[3]);
+      if (hasLow && hasHigh) {
+        return { rank: 3, tuple: parseNumericVersionTuple(mavenInterval[2]) };
+      }
+      if (hasLow || hasHigh) {
+        return { rank: 2, tuple: parseNumericVersionTuple(mavenInterval[2] || mavenInterval[3]) };
+      }
+    }
+
+    // SemVer / Fabric compound bounds: ">=1.1.4 <1.1.7" vs ">=4.3.2145"
+    const hasLower = /(?:>=|>|\^|~)\s*\d/.test(s);
+    const hasUpper = /(?:<=|<)\s*\d/.test(s);
+    if (hasLower && hasUpper) {
+      return { rank: 3, tuple: parseNumericVersionTuple(s) };
+    }
+    if (hasLower || hasUpper) {
+      return { rank: 2, tuple: parseNumericVersionTuple(s) };
+    }
+
+    return { rank: 1, tuple: parseNumericVersionTuple(s) };
+  }
+
+  function pickStrictestVersionRange(ranges) {
+    if (!Array.isArray(ranges) || ranges.length === 0) return "";
+    let best = "";
+    let bestScore = { rank: -1, tuple: [] };
+    for (let i = 0; i < ranges.length; i++) {
+      const cand = String(ranges[i] || "").trim();
+      if (!cand) continue;
+      const sc = scoreVersionRangeSpecificity(cand);
+      if (sc.rank > bestScore.rank) {
+        best = cand;
+        bestScore = sc;
+      } else if (sc.rank === bestScore.rank) {
+        const cmp = compareNumericTuples(sc.tuple, bestScore.tuple);
+        if (cmp > 0 || (cmp === 0 && (!best || cand.length < best.length))) {
+          best = cand;
+          bestScore = sc;
+        }
+      }
+    }
+    return best;
+  }
+
+  function buildModIdFileMap(enabledMods) {
+    const map = Object.create(null);
+    if (!Array.isArray(enabledMods)) return map;
+    for (let i = 0; i < enabledMods.length; i++) {
+      const m = enabledMods[i];
+      if (!m) continue;
+      const id = cleanId(m.id);
+      if (!id || SYSTEM_IDS[id]) continue;
+      if (!map[id]) map[id] = [];
+      map[id].push(m);
+    }
+    return map;
+  }
+
   function hasFabricApiInstalled(enabledMods) {
     if (!Array.isArray(enabledMods)) return false;
     for (let i = 0; i < enabledMods.length; i++) {
@@ -1261,14 +1350,85 @@ export function register(api) {
     }
 
     const modIndex = buildModIndex(enabledMods);
+    const modIdFileMap = buildModIdFileMap(enabledMods);
     const fabricApiInstalled = hasFabricApiInstalled(enabledMods);
     const seenMissingDepInstallIds = {};
+    const pendingDepsByModId = Object.create(null);
     const incompatibleFiles = {};
     const incompatibleModIds = {};
 
-    function pushMissingDependencyCause(srcLabel, srcFileName, srcModId, rawDepId, versionRange) {
+    function queueMissingDependency(srcLabel, srcFileName, srcModId, rawDepId, versionRange, actualVersion) {
       const depId = cleanId(rawDepId);
       if (!depId || SYSTEM_IDS[depId]) return;
+
+      const resolvedKey = isFabricApiSubmodule(depId) && !fabricApiInstalled ? "fabric-api" : depId;
+      let entry = pendingDepsByModId[resolvedKey];
+      if (!entry) {
+        entry = {
+          depId: depId,
+          resolvedKey: resolvedKey,
+          requesters: [],
+          seenRequesters: Object.create(null),
+          ranges: [],
+          actualVersions: [],
+          primarySrcLabel: srcLabel,
+          primarySrcFileName: srcFileName || "",
+          primarySrcModId: srcModId || ""
+        };
+        pendingDepsByModId[resolvedKey] = entry;
+      }
+
+      const reqKey = (srcFileName || srcModId || srcLabel || "mod").toLowerCase();
+      if (!entry.seenRequesters[reqKey]) {
+        entry.seenRequesters[reqKey] = true;
+        entry.requesters.push({ label: srcLabel, fileName: srcFileName || "", modId: srcModId || "" });
+      }
+      if (versionRange && String(versionRange).trim()) {
+        entry.ranges.push(String(versionRange).trim());
+      }
+      if (actualVersion && String(actualVersion).trim()) {
+        entry.actualVersions.push(String(actualVersion).trim());
+      }
+      if (!entry.primarySrcFileName && srcFileName) {
+        entry.primarySrcFileName = srcFileName;
+        entry.primarySrcLabel = srcLabel;
+        entry.primarySrcModId = srcModId || "";
+      }
+    }
+
+    function flushMissingDependencies() {
+      const keys = Object.keys(pendingDepsByModId);
+      for (let i = 0; i < keys.length; i++) {
+        const entry = pendingDepsByModId[keys[i]];
+        const strictestRange = pickStrictestVersionRange(entry.ranges);
+        const requesterLabels = entry.requesters.map(r => r.label).filter(Boolean);
+        const srcSummary = requesterLabels.length > 1
+          ? requesterLabels.slice(0, 2).join(", ") + (requesterLabels.length > 2 ? " +" + (requesterLabels.length - 2) : "")
+          : (entry.primarySrcLabel || "mod");
+
+        const installedList = modIdFileMap[entry.resolvedKey] || [];
+        const installedHint = installedList.length > 0
+          ? " (" + entry.resolvedKey + " -> " + installedList.map(m => m.fileName + (m.version ? " [" + m.version + "]" : "")).join(", ") + ")"
+          : (entry.actualVersions.length > 0 ? " (installed: " + entry.actualVersions[0] + ")" : "");
+        const depDisplay = strictestRange && strictestRange !== "*"
+          ? entry.depId + " " + strictestRange + installedHint
+          : entry.depId + installedHint;
+
+        pushMissingDependencyCause(
+          srcSummary,
+          entry.primarySrcFileName,
+          entry.primarySrcModId,
+          entry.depId,
+          strictestRange,
+          depDisplay
+        );
+      }
+    }
+
+    function pushMissingDependencyCause(srcLabel, srcFileName, srcModId, rawDepId, versionRange, depDisplayOverride) {
+      const depId = cleanId(rawDepId);
+      if (!depId || SYSTEM_IDS[depId]) return;
+      const depDisplay = depDisplayOverride || (versionRange && versionRange !== "*" ? depId + " " + versionRange : depId);
 
       if (isFabricApiSubmodule(depId)) {
         if (fabricApiInstalled) {
@@ -1371,7 +1531,7 @@ export function register(api) {
         titleKey: "r_mod_missing_t",
         titleArgs: [srcLabel, depId],
         descKey: "r_mod_missing_d",
-        descArgs: [srcLabel, depId],
+        descArgs: [srcLabel, depDisplay],
         fixes: fixes
       });
     }
@@ -1639,9 +1799,12 @@ export function register(api) {
       pushCause({ ruleId: "oom_heap", titleKey: "r_oom_heap_t", titleArgs: [], descKey: "r_oom_heap_d", descArgs: [curRam, sysMb], fixes: fixes.slice(0, 2) });
     }
 
-    // 4. OptiFine incompatibility
+    // 4. OptiFine / Sodium / Embeddium / Rubidium incompatibility
+    const hasOptiFineMod = enabledMods.some(m => /optifine|optifabric/i.test((m.id || "") + " " + (m.fileName || "")));
+    const hasSodiumFamilyMod = enabledMods.some(m => /^(?:sodium|iris|embeddium|rubidium|oculus)$/i.test(cleanId(m.id)) || /(?:sodium|iris|embeddium|rubidium|oculus)/i.test(m.fileName || ""));
     if (/Invalid Services found OptiFine/i.test(blob) ||
-      (/OptiFine/i.test(blob) && /(InvalidLauncherSetupException|Sodium|Iris|SpriteContents|RenderSystem\.getBackendDescription|BakedQuad|ProxyTicketManager|Jade|Performant)/i.test(blob))) {
+      (/OptiFine/i.test(blob) && /(InvalidLauncherSetupException|Sodium|Iris|Embeddium|Rubidium|Oculus|SpriteContents|RenderSystem\.getBackendDescription|BakedQuad|ProxyTicketManager|Jade|Performant)/i.test(blob)) ||
+      (hasOptiFineMod && hasSodiumFamilyMod)) {
       const optiMod = enabledMods.find(m => /optifine|optifabric/i.test(m.id + " " + m.fileName));
       const partnerMod = enabledMods.find(m => /sodium|iris|embeddium|rubidium|oculus|jade|twilightforest/i.test(m.id + " " + m.fileName));
       const fixes = [];
@@ -1677,21 +1840,21 @@ export function register(api) {
     if (!addedCauseIds["modpack_mismatch"]) {
       const logDepPairs = [];
       const seenLogDeps = {};
-      function addLogDep(srcId, depId, range) {
+      function addLogDep(srcId, depId, range, actualVer) {
         const s = cleanId(srcId);
         const d = cleanId(depId);
         if (!d || SYSTEM_IDS[d] || SYSTEM_IDS[s]) return;
-        const key = s + ":" + d;
+        const key = s + ":" + d + ":" + String(range || "").trim();
         if (seenLogDeps[key]) return;
         seenLogDeps[key] = true;
-        logDepPairs.push({ srcId: s, depId: d, range: String(range || "").trim() });
+        logDepPairs.push({ srcId: s, depId: d, range: String(range || "").trim(), actual: String(actualVer || "").trim() });
       }
 
       // 6a. Forge / NeoForge FML structured dependency entries (extract ALL)
       const fmlDepRe = /Mod ID:\s*'([^']+)',\s*Requested by:\s*'([^']+)'(?:,\s*Expected range:\s*'([^']*)')?(?:,\s*Actual version:\s*'([^']*)')?/gi;
       let fmlMatch;
       while ((fmlMatch = fmlDepRe.exec(blob)) !== null) {
-        addLogDep(fmlMatch[2], fmlMatch[1], fmlMatch[3] || "");
+        addLogDep(fmlMatch[2], fmlMatch[1], fmlMatch[3] || "", fmlMatch[4] || "");
       }
 
       // 6b. Forge / NeoForge prose format: "Mod ponder requires flywheel 1.0.0 or above..." + "Currently, flywheel is not installed"
@@ -1745,43 +1908,47 @@ export function register(api) {
         if (incompatibleModIds[srcId] || (srcMod && incompatibleFiles[srcMod.fileName])) continue;
 
         const srcLabel = srcMod ? srcMod.name : (srcId || "mod");
-        pushMissingDependencyCause(srcLabel, srcMod ? srcMod.fileName : "", srcMod ? srcMod.id : srcId, depId, pair.range || "");
+        queueMissingDependency(srcLabel, srcMod ? srcMod.fileName : "", srcMod ? srcMod.id : srcId, depId, pair.range || "", pair.actual || "");
       }
+      flushMissingDependencies();
     }
 
-    // 7. Duplicate Mods
+    // 7. Duplicate Mods (from log OR proactive modId -> .jar scan)
+    const dupModIds = Object.keys(modIdFileMap).filter(k => modIdFileMap[k].length > 1);
     const dupLogMatch = /DuplicateModsFoundException|Found duplicate mods|Found a duplicate mod\s+([A-Za-z0-9_-]+)|Duplicate mods? found/i.exec(blob);
-    if (dupLogMatch) {
-      const idCounts = {};
-      enabledMods.forEach(m => {
-        const k = cleanId(m.id);
-        if (k) {
-          idCounts[k] = idCounts[k] || [];
-          idCounts[k].push(m);
+    if (dupModIds.length > 0) {
+      for (let dIdx = 0; dIdx < dupModIds.length; dIdx++) {
+        const dupId = dupModIds[dIdx];
+        const copies = modIdFileMap[dupId].slice();
+        const fixes = [];
+        for (let d = 1; d < copies.length && fixes.length < 2; d++) {
+          fixes.push({
+            id: "disable:" + copies[d].fileName,
+            kind: "disable_mod",
+            modFileName: copies[d].fileName,
+            modName: copies[d].fileName,
+            style: fixes.length === 0 ? "primary" : "sub",
+            labelKey: "fix_disable_mod",
+            labelArgs: [copies[d].fileName]
+          });
         }
-      });
-      let dupList = [];
-      Object.keys(idCounts).forEach(k => {
-        if (idCounts[k].length > 1) dupList = dupList.concat(idCounts[k]);
-      });
-      const logDupIdMatch = dupLogMatch[1] ? null : /Duplicate mod(?:s)?(?:\s+found)?[^\r\n]*?\b([A-Za-z0-9_-]+)\b/i.exec(blob);
-      const dupLabel = dupList.length > 0
-        ? dupList[0].id
-        : (dupLogMatch[1] || (logDupIdMatch && !SYSTEM_IDS[cleanId(logDupIdMatch[1])] ? logDupIdMatch[1] : "mod"));
-      const fixes = [];
-      for (let d = 1; d < dupList.length && d < 3; d++) {
-        fixes.push({ id: "disable:" + dupList[d].fileName, kind: "disable_mod", modFileName: dupList[d].fileName, modName: dupList[d].fileName, style: d === 1 ? "primary" : "sub", labelKey: "fix_disable_mod", labelArgs: [dupList[d].fileName] });
+        if (fixes.length < 2) fixes.push({ id: "open_mods:dup:" + dupId, kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
+        const jarList = dupId + " -> " + copies.map(c => c.fileName).join(", ");
+        pushCause({ ruleId: "duplicate_mod:" + dupId, titleKey: "r_mod_dup_t", titleArgs: [jarList], descKey: "r_mod_dup_d", descArgs: [], fixes: fixes.slice(0, 2) });
       }
-      if (fixes.length < 2) fixes.push({ id: "open_mods:dup", kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
-      pushCause({ ruleId: "duplicate_mod", titleKey: "r_mod_dup_t", titleArgs: [dupLabel], descKey: "r_mod_dup_d", descArgs: [], fixes: fixes.slice(0, 2) });
+    } else if (dupLogMatch) {
+      const logDupIdMatch = dupLogMatch[1] ? null : /Duplicate mod(?:s)?(?:\s+found)?[^\r\n]*?\b([A-Za-z0-9_-]+)\b/i.exec(blob);
+      const dupLabel = dupLogMatch[1] || (logDupIdMatch && !SYSTEM_IDS[cleanId(logDupIdMatch[1])] ? logDupIdMatch[1] : "mod");
+      pushCause({ ruleId: "duplicate_mod", titleKey: "r_mod_dup_t", titleArgs: [dupLabel], descKey: "r_mod_dup_d", descArgs: [], fixes: [{ id: "open_mods:dup", kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] }] });
     }
 
     // 8. Corrupted Config (NightConfig / TOML)
-    const cfgMatch = /Failed loading config file ([^\r\n]+?) of type [^\r\n]+? for modid ([A-Za-z0-9_-]+)/i.exec(blob);
-    const nightCfgMatch = !cfgMatch && /ParsingException:\s*Not enough data available/i.test(blob);
+    const cfgMatch = /Failed loading config file ([^\r\n]+?) of type [^\r\n]+? for modid ([A-Za-z0-9_-]+)/i.exec(blob)
+      || /Failed to parse config(?:uration)?(?: file)?\s+([^\r\n]+\.toml)/i.exec(blob);
+    const nightCfgMatch = !cfgMatch && (/com\.electronwill\.nightconfig\.core\.io\.ParsingException|ConfigLoadingException|ParsingException:\s*Not enough data available/i.test(blob));
     if (cfgMatch || nightCfgMatch) {
       const rawCfg = cfgMatch ? cfgMatch[1].trim() : "config";
-      const cfgModId = cfgMatch ? cfgMatch[2].trim() : "";
+      const cfgModId = (cfgMatch && cfgMatch[2]) ? cfgMatch[2].trim() : "";
       const mod = cfgModId ? matchMod(cfgModId, modIndex) : null;
       const fixes = [];
       if (cfgMatch) {
@@ -1886,7 +2053,7 @@ export function register(api) {
           !incompatibleFiles[issue.fileName] &&
           !incompatibleModIds[cleanId(issue.modId)]) {
           const modLabel = issue.modName || issue.fileName;
-          pushMissingDependencyCause(modLabel, issue.fileName, issue.modId || "", issue.requiredModId, issue.requiredVersionRange || "");
+          queueMissingDependency(modLabel, issue.fileName, issue.modId || "", issue.requiredModId, issue.requiredVersionRange || "", "");
         } else if (issue.kind === "IncompatibleModConflict" && issue.requiredModId && !SYSTEM_IDS[cleanId(issue.requiredModId)]) {
           const conflictMod = (issue.conflictingFileName && enabledMods.find(m => m.fileName === issue.conflictingFileName))
             || matchMod(issue.requiredModId, modIndex);
@@ -1905,6 +2072,7 @@ export function register(api) {
           });
         }
       }
+      flushMissingDependencies();
     }
 
     // 11. Generic fallback
@@ -2117,10 +2285,13 @@ export function register(api) {
         return;
       }
 
+      const resolvedModIdForInstall = fix.modId || (identified ? identified.modId : undefined);
       const res = await api.catalog.installMod({
         instanceId: inst.id,
         version: compatible,
-        replaceFileName: fix.modFileName
+        replaceFileName: fix.modFileName,
+        modId: resolvedModIdForInstall || undefined,
+        versionRange: fix.versionRange || undefined
       });
 
       clearFixBusySilent(report, fix);
@@ -2152,17 +2323,49 @@ export function register(api) {
       const requesterFilePath = fix.requesterFileName ? api.fs.join(inst.path, "mods", fix.requesterFileName) : undefined;
       const resolvedModId = isFabricApiSubmodule(depId) ? "fabric-api" : depId;
       const resolvedProjectId = fix.projectId || (resolvedModId === "fabric-api" ? FABRIC_API_MODRINTH_ID : undefined);
-      const compatible = await api.catalog.findCompatibleVersion({
-        projectId: resolvedProjectId,
-        modId: resolvedModId,
-        query: resolvedModId,
-        requesterFilePath: requesterFilePath,
-        versionRange: resolvedModId === "fabric-api" ? undefined : (fix.versionRange || undefined),
-        gameVersion: inst.version,
-        loader: inst.loaderType
-      });
+      const effectiveRange = resolvedModId === "fabric-api" ? undefined : (fix.versionRange || undefined);
 
-      if (!compatible) {
+      const sourcesToTry = ["auto"];
+      let res = null;
+      let chosenVersion = null;
+      let triedFirstSource = "";
+
+      for (let sIdx = 0; sIdx < sourcesToTry.length; sIdx++) {
+        const compatible = await api.catalog.findCompatibleVersion({
+          projectId: resolvedProjectId,
+          modId: resolvedModId,
+          query: resolvedModId,
+          source: sourcesToTry[sIdx],
+          requesterFilePath: requesterFilePath,
+          versionRange: effectiveRange,
+          gameVersion: inst.version,
+          loader: inst.loaderType
+        });
+
+        if (!compatible) {
+          continue;
+        }
+
+        chosenVersion = compatible;
+        triedFirstSource = String(compatible.source || "").toLowerCase();
+        res = await api.catalog.installMod({
+          instanceId: inst.id,
+          version: compatible,
+          modId: resolvedModId,
+          versionRange: effectiveRange
+        });
+
+        if (res && res.success) {
+          break;
+        }
+
+        // If verification rejected the downloaded archive (wrong modId or versionRange), try the alternate source once.
+        if (sIdx === 0 && !resolvedProjectId && (triedFirstSource === "modrinth" || triedFirstSource === "curseforge")) {
+          sourcesToTry.push(triedFirstSource === "modrinth" ? "curseforge" : "modrinth");
+        }
+      }
+
+      if (!chosenVersion) {
         clearFixBusySilent(report, fix);
         setInlineError(
           report,
@@ -2173,11 +2376,6 @@ export function register(api) {
         );
         return;
       }
-
-      const res = await api.catalog.installMod({
-        instanceId: inst.id,
-        version: compatible
-      });
 
       clearFixBusySilent(report, fix);
       if (!res || !res.success) {

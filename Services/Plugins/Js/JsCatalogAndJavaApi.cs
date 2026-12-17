@@ -122,7 +122,9 @@ internal static class JsCatalogAndJavaApi
                     DownloadUrl = JsPluginInstance.ReadJsString(reqObj.Get("downloadUrl")),
                     ExpectedSha512 = JsPluginInstance.ReadJsString(reqObj.Get("expectedSha512")),
                     ExpectedSha1 = JsPluginInstance.ReadJsString(reqObj.Get("expectedSha1")),
-                    ReplaceFileName = JsPluginInstance.ReadJsString(reqObj.Get("replaceFileName"))
+                    ReplaceFileName = JsPluginInstance.ReadJsString(reqObj.Get("replaceFileName")),
+                    ModId = JsPluginInstance.ReadJsString(reqObj.Get("modId")),
+                    VersionRange = JsPluginInstance.ReadJsString(reqObj.Get("versionRange"))
                 };
             }
             else

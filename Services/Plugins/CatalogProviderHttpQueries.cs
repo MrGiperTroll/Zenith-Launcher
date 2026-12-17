@@ -398,21 +398,39 @@ internal sealed partial class CatalogProviderHttpQueries
         return new string(chars);
     }
 
-    internal static bool MatchesVersionConstraint(string? candidateVersion, string versionRange, string? loader)
+    internal static bool MatchesVersionConstraint(string? candidateVersion, string versionRange, string? loader, string? gameVersion = null)
     {
         if (string.IsNullOrWhiteSpace(candidateVersion) || string.IsNullOrWhiteSpace(versionRange))
             return true;
 
+        var loaderList = string.IsNullOrWhiteSpace(loader) ? null : new[] { loader };
+        var rangeList = new[] { versionRange };
+
         // Strip trailing '+1.20.1' / '-forge' build tags when testing Maven/SemVer ranges
         var normalized = candidateVersion.Trim();
+        if (normalized.EndsWith(".jar", StringComparison.OrdinalIgnoreCase))
+            normalized = normalized[..^4];
         int plusIdx = normalized.IndexOf('+');
         if (plusIdx > 0)
             normalized = normalized[..plusIdx];
 
-        return ModVersionConstraintEvaluator.IsMinecraftSatisfied(
-            normalized,
-            new[] { versionRange },
-            string.IsNullOrWhiteSpace(loader) ? null : new[] { loader });
+        if (ModVersionConstraintEvaluator.IsMinecraftSatisfied(normalized, rangeList, loaderList))
+            return true;
+
+        // CurseForge displayName/fileName often embeds mod name and MC version (e.g., "tacz-1.20.1-1.1.6-hotfix").
+        var tokens = System.Text.RegularExpressions.Regex.Matches(normalized, @"\d+\.\d+(?:\.\d+)*(?:-[A-Za-z0-9.]+)?");
+        for (int i = tokens.Count - 1; i >= 0; i--)
+        {
+            var token = tokens[i].Value;
+            if (!string.IsNullOrWhiteSpace(gameVersion) &&
+                string.Equals(token, gameVersion.Trim(), StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (ModVersionConstraintEvaluator.IsMinecraftSatisfied(token, rangeList, loaderList))
+                return true;
+        }
+
+        return false;
     }
 
     private static bool TrySelectModrinthPrimaryFile(

@@ -231,10 +231,9 @@
         <Setter Property="Height" Value="24"/>
         <Setter Property="MinWidth" Value="24"/>
         <Setter Property="CornerRadius" Value="12"/>
-        <Setter Property="Padding" Value="5,0"/>
+        <Setter Property="Padding" Value="6,0"/>
         <Setter Property="Background" Value="{DynamicResource AccentDimBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="HorizontalContentAlignment" Value="Center"/>
@@ -242,23 +241,19 @@
     </Style>
     <Style Selector="Button.titleUpdateBtn /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="CornerRadius" Value="{TemplateBinding CornerRadius}"/>
-        <Setter Property="BorderBrush" Value="{TemplateBinding BorderBrush}"/>
-        <Setter Property="BorderThickness" Value="{TemplateBinding BorderThickness}"/>
+        <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="Background" Value="{TemplateBinding Background}"/>
         <Setter Property="Transitions">
             <Transitions>
-                <BrushTransition Property="Background" Duration="0:0:0.15"/>
-                <BrushTransition Property="BorderBrush" Duration="0:0:0.15"/>
+                <BrushTransition Property="Background" Duration="0:0:0.18"/>
             </Transitions>
         </Setter>
     </Style>
     <Style Selector="Button.titleUpdateBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.titleUpdateBtn:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
     </Style>
     <Style Selector="Button.titleUpdateBtn:pressed /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{DynamicResource AccentDimBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
     </Style>
     <Style Selector="Button.titleUpdateBtn PathIcon">
         <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
@@ -268,21 +263,15 @@
     </Style>
     <Style Selector="Border.titleUpdateLabelHost">
         <Setter Property="ClipToBounds" Value="True"/>
-        <Setter Property="MaxWidth" Value="0"/>
-        <Setter Property="Opacity" Value="0"/>
         <Setter Property="Transitions">
             <Transitions>
-                <DoubleTransition Property="MaxWidth" Duration="0:0:0.18" Easing="CubicEaseOut"/>
-                <DoubleTransition Property="Opacity" Duration="0:0:0.14"/>
+                <DoubleTransition Property="Width" Duration="0:0:0.22" Easing="CubicEaseOut"/>
+                <DoubleTransition Property="Opacity" Duration="0:0:0.18" Easing="CubicEaseOut"/>
             </Transitions>
         </Setter>
     </Style>
-    <Style Selector="Button.titleUpdateBtn:pointerover Border.titleUpdateLabelHost, Button.titleUpdateBtn:focus-visible Border.titleUpdateLabelHost">
-        <Setter Property="MaxWidth" Value="140"/>
-        <Setter Property="Opacity" Value="1"/>
-    </Style>
     <Style Selector="TextBlock.titleUpdateLabel">
-        <Setter Property="Margin" Value="5,0,2,0"/>
+        <Setter Property="Margin" Value="4,0,6,0"/>
         <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}"/>
         <Setter Property="FontSize" Value="11"/>
         <Setter Property="FontWeight" Value="SemiBold"/>

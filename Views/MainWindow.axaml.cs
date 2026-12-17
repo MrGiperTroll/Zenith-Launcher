@@ -49,6 +49,10 @@ public partial class MainWindow : Window
         DataContextChanged += OnMainDataContextChanged;
         Activated += OnMainWindowActivated;
         Closed += OnMainWindowClosed;
+        TitleUpdateBtn.PointerEntered += (_, _) => SetTitleUpdateExpanded(true);
+        TitleUpdateBtn.PointerExited += (_, _) => SetTitleUpdateExpanded(false);
+        TitleUpdateBtn.GotFocus += (_, _) => SetTitleUpdateExpanded(true);
+        TitleUpdateBtn.LostFocus += (_, _) => SetTitleUpdateExpanded(false);
         ParticleOverlay.HasModalOverlay = () => HasVisibleModalOverlay(ConsoleDrawer) || HasVisibleModalOverlay(ModalsHost);
 
         PropertyChanged += (s, e) =>
@@ -58,6 +62,20 @@ public partial class MainWindow : Window
                 UpdateWindowChromeState();
             }
         };
+    }
+
+    private void SetTitleUpdateExpanded(bool expanded)
+    {
+        if (expanded || TitleUpdateBtn.IsPointerOver || TitleUpdateBtn.IsFocused)
+        {
+            TitleUpdateLabel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            TitleUpdateLabelHost.Width = Math.Ceiling(TitleUpdateLabel.DesiredSize.Width);
+            TitleUpdateLabelHost.Opacity = 1;
+            return;
+        }
+
+        TitleUpdateLabelHost.Width = 0;
+        TitleUpdateLabelHost.Opacity = 0;
     }
 
     private Control[] GetAllPagePanes() =>

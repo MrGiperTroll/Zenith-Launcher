@@ -5,16 +5,22 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.2] - 2026-12-17
+
+### Changed
+
+- Redesigned Crash Doctor into a compact two-stage window that starts small while analyzing, expands smoothly once ready, places **Fix All** and **AI / Offline** in the bottom bar, and displays error lines in a clean console-style log box.
+
+### Fixed
+
+- Fixed Crash Doctor mod lookup and duplicate cleanup so it reliably activates AI diagnosis when available, searches both Modrinth and CurseForge with `.jar` verification (including container mods like Essential and OptiFine), and moves duplicate mod files safely into backups.
+- Removed the inner border around inline fix error messages inside Crash Doctor cards and eliminated modal height jumps after applying fixes.
+
 ## [1.4.1] - 2026-12-17
 
 ### Fixed
 
 - Fixed `Access is denied` errors on Windows when deleting, renaming, or changing the Minecraft version of profiles after opening their settings, mods, or other tabs.
-- Fixed Crash Doctor mod lookup and duplicate cleanup so it reliably activates AI diagnosis when available, searches both Modrinth and CurseForge with `.jar` verification, and moves duplicate mod files safely into backups.
-
-### Changed
-
-- Redesigned Crash Doctor into a compact two-stage window that starts small while analyzing, smoothly expands to fit fixes, profile summary, and console-style error lines, and places **Fix All** and **AI / Offline** in the bottom bar.
 
 ## [1.4.0] - 2026-12-17
 

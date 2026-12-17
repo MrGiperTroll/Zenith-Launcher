@@ -267,6 +267,9 @@ internal static partial class PluginDeclarativeBlockRenderers
 
     private static Control RenderCode(PluginUiBlock block)
     {
+        if (block.ConsoleStyle)
+            return RenderConsoleCode(block);
+
         var title = new TextBlock
         {
             Text = block.Title,
@@ -310,12 +313,127 @@ internal static partial class PluginDeclarativeBlockRenderers
         border.Tag = new RenderedBlockTag
         {
             BlockType = "code",
+            Compact = false,
             ContainerBorder = border,
             PrimaryText = title,
             CodeBlock = codeText,
             CodeScroll = scroll
         };
         return border;
+    }
+
+    private static Control RenderConsoleCode(PluginUiBlock block)
+    {
+        var linesStack = new StackPanel
+        {
+            Spacing = 1,
+            Margin = new Thickness(0, 0, block.OnClick != null ? 32 : 0, 0)
+        };
+        PopulateConsoleLines(linesStack, block.Text);
+
+        var scroll = new ScrollViewer
+        {
+            MaxHeight = block.MaxHeight > 0 ? block.MaxHeight : 165,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            Content = linesStack
+        };
+
+        var panel = new Panel();
+        panel.Children.Add(scroll);
+
+        Button? copyBtn = null;
+        RenderedBlockTag tag;
+        if (block.OnClick != null)
+        {
+            copyBtn = new Button
+            {
+                Width = 26,
+                Height = 26,
+                Padding = new Thickness(0),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                ZIndex = 2,
+                Content = new PathIcon
+                {
+                    Data = Geometry.Parse("M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"),
+                    Width = 12,
+                    Height = 12
+                }
+            };
+            copyBtn.Classes.Add("subBtn");
+            if (!string.IsNullOrWhiteSpace(block.ActionText))
+                ToolTip.SetTip(copyBtn, block.ActionText);
+            panel.Children.Add(copyBtn);
+        }
+
+        var border = new Border
+        {
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 8),
+            ClipToBounds = true,
+            Child = panel
+        };
+        border[!Border.BackgroundProperty] = new DynamicResourceExtension("SidebarBgBrush");
+        border[!Border.BorderBrushProperty] = new DynamicResourceExtension("BorderDarkBrush");
+
+        tag = new RenderedBlockTag
+        {
+            BlockType = "code",
+            Compact = true,
+            ContainerBorder = border,
+            InnerStack = linesStack,
+            CodeScroll = scroll,
+            ActionButton = copyBtn,
+            OnClick = block.OnClick
+        };
+        if (copyBtn != null)
+            copyBtn.Click += (_, _) => tag.OnClick?.Invoke();
+
+        border.Tag = tag;
+        return border;
+    }
+
+    internal static void PopulateConsoleLines(StackPanel stack, string? text)
+    {
+        stack.Children.Clear();
+        if (string.IsNullOrEmpty(text))
+            return;
+
+        var lines = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        foreach (var line in lines)
+        {
+            var fgKey = ResolveConsoleLineBrushKey(line);
+            var tb = new SelectableTextBlock
+            {
+                Text = line,
+                FontFamily = MonospaceFont,
+                FontSize = 11,
+                LineHeight = 16,
+                TextWrapping = TextWrapping.Wrap
+            };
+            tb[!TextBlock.ForegroundProperty] = new DynamicResourceExtension(fgKey);
+            stack.Children.Add(tb);
+        }
+    }
+
+    private static string ResolveConsoleLineBrushKey(string line)
+    {
+        if (line.Contains("ERROR", StringComparison.OrdinalIgnoreCase) ||
+            line.Contains("FATAL", StringComparison.OrdinalIgnoreCase) ||
+            line.Contains("Exception", StringComparison.OrdinalIgnoreCase) ||
+            line.Contains("Caused by:", StringComparison.OrdinalIgnoreCase) ||
+            line.Contains("FAILURE", StringComparison.OrdinalIgnoreCase) ||
+            line.Contains("[MISSING]", StringComparison.OrdinalIgnoreCase))
+        {
+            return "DangerLightBrush";
+        }
+
+        if (line.Contains("WARN", StringComparison.OrdinalIgnoreCase))
+            return "WarningBrush";
+
+        return "TextSoftBrush";
     }
 
     private static Control RenderKv(PluginUiBlock block)

@@ -169,7 +169,27 @@ internal static class PluginDeclarativeReconciler
 
     private static bool UpdateCode(RenderedBlockTag tag, PluginUiBlock block)
     {
-        if (tag.PrimaryText == null || tag.CodeBlock == null || tag.CodeScroll == null)
+        if (tag.Compact != block.ConsoleStyle || tag.CodeScroll == null)
+            return false;
+
+        if (block.ConsoleStyle)
+        {
+            if (tag.InnerStack == null)
+                return false;
+            PluginDeclarativeBlockRenderers.PopulateConsoleLines(tag.InnerStack, block.Text);
+            tag.InnerStack.Margin = new Thickness(0, 0, block.OnClick != null ? 32 : 0, 0);
+            tag.CodeScroll.MaxHeight = block.MaxHeight > 0 ? block.MaxHeight : 165;
+            tag.OnClick = block.OnClick;
+            if (tag.ActionButton != null)
+            {
+                tag.ActionButton.IsVisible = block.OnClick != null;
+                if (!string.IsNullOrWhiteSpace(block.ActionText))
+                    ToolTip.SetTip(tag.ActionButton, block.ActionText);
+            }
+            return true;
+        }
+
+        if (tag.PrimaryText == null || tag.CodeBlock == null)
             return false;
 
         tag.PrimaryText.Text = block.Title;

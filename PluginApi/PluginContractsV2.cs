@@ -47,6 +47,7 @@ public sealed class PluginModalActionDescriptor
     public string Style { get; init; } = "sub";
     public bool IsEnabled { get; init; } = true;
     public bool ClosesModal { get; init; } = true;
+    public string Align { get; init; } = "right";
     public Func<IPluginModalHandle, Task>? OnClick { get; init; }
 }
 
@@ -60,6 +61,7 @@ public sealed class PluginNativeModalRequest
     public bool CloseOnBackdrop { get; init; } = true;
     public bool CloseOnEscape { get; init; } = true;
     public bool FixedHeight { get; init; }
+    public bool DisableOuterScroll { get; init; }
     public Func<IPluginModalHandle, Control?> ContentFactory { get; init; } = static _ => null;
     public IReadOnlyList<PluginModalActionDescriptor> Actions { get; init; } = Array.Empty<PluginModalActionDescriptor>();
 }
@@ -81,6 +83,7 @@ public interface IPluginModalHandle
     string ModalId { get; }
     CancellationToken CancellationToken { get; }
     void UpdateHeader(string? title, string? subtitle = null);
+    void UpdateSize(double? width = null, double? maxHeight = null);
     void SetCanClose(bool canClose);
     void UpdateActions(IReadOnlyList<PluginModalActionDescriptor> actions);
     void Close(string? actionId = null, object? payload = null);

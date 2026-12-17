@@ -523,6 +523,8 @@ internal static class JsUiAndEventsApi
         var wrap = JsPluginInstance.IsNullOrUndef(obj.Get("wrap")) || TypeConverter.ToBoolean(obj.Get("wrap"));
         var compact = !JsPluginInstance.IsNullOrUndef(obj.Get("compact")) && TypeConverter.ToBoolean(obj.Get("compact"));
         var fill = !JsPluginInstance.IsNullOrUndef(obj.Get("fill")) && TypeConverter.ToBoolean(obj.Get("fill"));
+        var consoleStyle = !JsPluginInstance.IsNullOrUndef(obj.Get("consoleStyle")) && TypeConverter.ToBoolean(obj.Get("consoleStyle"));
+        var actionText = JsPluginInstance.ReadJsString(obj.Get("actionText")) ?? string.Empty;
         var justify = JsPluginInstance.ReadJsString(obj.Get("justify")) ?? string.Empty;
         var columnWidths = JsPluginInstance.ReadJsString(obj.Get("columnWidths")) ?? JsPluginInstance.ReadJsString(obj.Get("ratios")) ?? string.Empty;
 
@@ -602,6 +604,8 @@ internal static class JsUiAndEventsApi
             Wrap = wrap,
             Compact = compact,
             Fill = fill,
+            ConsoleStyle = consoleStyle,
+            ActionText = actionText,
             Justify = justify,
             ColumnWidths = columnWidths,
             Options = options,

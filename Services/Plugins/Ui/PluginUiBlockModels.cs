@@ -24,6 +24,8 @@ internal sealed class PluginUiBlock
     public bool Wrap { get; init; } = true;
     public bool Compact { get; init; }
     public bool Fill { get; init; }
+    public bool ConsoleStyle { get; init; }
+    public string ActionText { get; init; } = string.Empty;
     public string Justify { get; init; } = string.Empty;
     public string ColumnWidths { get; init; } = string.Empty;
     public bool IsEnabled { get; init; } = true;

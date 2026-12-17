@@ -81,32 +81,66 @@
                                             HorizontalAlignment="Stretch"/>
                         </ScrollViewer>
 
-                        <ItemsControl Grid.Row="2"
-                                      Margin="0,12,0,0"
-                                      IsVisible="{Binding PluginModals.HasActions}"
-                                      ItemsSource="{Binding PluginModals.Actions}"
-                                      HorizontalAlignment="Right">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <StackPanel Orientation="Horizontal" Spacing="8"/>
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="dialogs:PluginModalFooterButton">
-                                    <Button IsEnabled="{Binding IsEnabled}"
-                                            Classes.primaryBtn="{Binding IsPrimary}"
-                                            Classes.dangerBtn="{Binding IsDanger}"
-                                            Classes.subBtn="{Binding IsSub}"
-                                            Height="34"
-                                            Padding="16,0"
-                                            FontFamily="{DynamicResource AppFontFamily}"
-                                            Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).PluginModals.ExecuteActionCommand}"
-                                            CommandParameter="{Binding}">
-                                        <TextBlock Text="{Binding Text}" VerticalAlignment="Center"/>
-                                    </Button>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                        <Grid Grid.Row="2"
+                              ColumnDefinitions="Auto,*"
+                              ColumnSpacing="12"
+                              Margin="0,12,0,0"
+                              IsVisible="{Binding PluginModals.HasActions}">
+                            <ItemsControl Grid.Column="0"
+                                          IsVisible="{Binding PluginModals.HasLeftActions}"
+                                          ItemsSource="{Binding PluginModals.LeftActions}"
+                                          HorizontalAlignment="Left"
+                                          VerticalAlignment="Center">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal" Spacing="6"/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="dialogs:PluginModalFooterButton">
+                                        <Button IsEnabled="{Binding IsEnabled}"
+                                                Classes.primaryBtn="{Binding IsPrimary}"
+                                                Classes.dangerBtn="{Binding IsDanger}"
+                                                Classes.subBtn="{Binding IsSub}"
+                                                Height="32"
+                                                Padding="12,0"
+                                                FontSize="12"
+                                                FontFamily="{DynamicResource AppFontFamily}"
+                                                Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).PluginModals.ExecuteActionCommand}"
+                                                CommandParameter="{Binding}">
+                                            <TextBlock Text="{Binding Text}" VerticalAlignment="Center"/>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <ItemsControl Grid.Column="1"
+                                          IsVisible="{Binding PluginModals.HasRightActions}"
+                                          ItemsSource="{Binding PluginModals.RightActions}"
+                                          HorizontalAlignment="Right"
+                                          VerticalAlignment="Center">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal" Spacing="8"/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="dialogs:PluginModalFooterButton">
+                                        <Button IsEnabled="{Binding IsEnabled}"
+                                                Classes.primaryBtn="{Binding IsPrimary}"
+                                                Classes.dangerBtn="{Binding IsDanger}"
+                                                Classes.subBtn="{Binding IsSub}"
+                                                Height="34"
+                                                Padding="16,0"
+                                                FontFamily="{DynamicResource AppFontFamily}"
+                                                Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).PluginModals.ExecuteActionCommand}"
+                                                CommandParameter="{Binding}">
+                                            <TextBlock Text="{Binding Text}" VerticalAlignment="Center"/>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Grid>
                     </Grid>
 
                     <Button Classes="rowActionBtn"

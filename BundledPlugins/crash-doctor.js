@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.5.3",
+  version: "2.5.4",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network", "jvm.advanced"]
@@ -3431,41 +3431,25 @@ export function register(api) {
     };
   }
 
-  function buildReportBodyBlocks(report) {
-    const blocks = [];
+  function isCompactAiLoading(report) {
+    return Boolean(report && report.aiAvailable && report.aiMode && report.aiLoading && !report.aiDiagnosis);
+  }
 
-    if (report.aiAvailable) {
-      blocks.push({
-        type: "row",
-        wrap: false,
-        justify: "between",
-        spacing: 8,
-        children: [
-          { type: "text", text: "" },
-          {
-            type: "row",
-            wrap: false,
-            spacing: 6,
-            children: [
-              {
-                type: "button",
-                text: t("mode_ai"),
-                compact: true,
-                style: report.aiMode ? "primary" : "sub",
-                onClick: () => switchAiMode(report, true)
-              },
-              {
-                type: "button",
-                text: t("mode_offline"),
-                compact: true,
-                style: !report.aiMode ? "primary" : "sub",
-                onClick: () => switchAiMode(report, false)
-              }
-            ]
-          }
-        ]
-      });
+  function buildReportBodyBlocks(report) {
+    if (isCompactAiLoading(report)) {
+      return [
+        {
+          type: "card",
+          compact: true,
+          children: [
+            { type: "text", text: t("ai_loading"), muted: false },
+            { type: "progress", value: 0, max: 100, indeterminate: true }
+          ]
+        }
+      ];
     }
+
+    const blocks = [];
 
     if (report.busy) {
       blocks.push({
@@ -3524,99 +3508,70 @@ export function register(api) {
     let inlineRenderedInCard = false;
     const fb = report.inlineFeedback;
 
-    if (report.aiAvailable && report.aiMode) {
-      if (report.aiLoading && !report.aiDiagnosis) {
-        leftColumn.push({
-          type: "card",
-          compact: true,
-          title: t("ai_card_title"),
-          children: [
-            {
-              type: "progress",
-              label: t("ai_loading"),
-              value: 0,
-              max: 100,
-              indeterminate: true
-            }
-          ]
-        });
-        if (report.causes.length > 0) {
-          leftColumn.push({
-            type: "card",
-            compact: true,
-            title: t("card_causes"),
-            children: [{
-              type: "list",
-              compact: true,
-              items: report.causes.map(c => ({ title: formatCauseText(c.titleKey, c.titleArgs) }))
-            }]
-          });
-        }
-      } else if (report.aiDiagnosis) {
-        const diag = report.aiDiagnosis;
-        leftColumn.push({
-          type: "card",
-          compact: true,
-          title: t("ai_card_title"),
-          children: [{ type: "text", text: diag.summary, muted: false }]
-        });
+    if (report.aiAvailable && report.aiMode && report.aiDiagnosis) {
+      const diag = report.aiDiagnosis;
+      leftColumn.push({
+        type: "card",
+        compact: true,
+        title: t("ai_card_title"),
+        children: [{ type: "text", text: diag.summary, muted: false }]
+      });
 
-        const rawActions = Array.isArray(diag.actions) ? diag.actions : [];
-        const mappedFixes = rawActions.map((act, idx) => aiActionToFix(report, act, idx)).filter(Boolean);
-        if (mappedFixes.length === 0) {
+      const rawActions = Array.isArray(diag.actions) ? diag.actions : [];
+      const mappedFixes = rawActions.map((act, idx) => aiActionToFix(report, act, idx)).filter(Boolean);
+      if (mappedFixes.length === 0) {
+        leftColumn.push({
+          type: "card",
+          compact: true,
+          title: t("card_fixes_title"),
+          children: [{ type: "text", text: t("ai_no_actions"), muted: true }]
+        });
+      } else {
+        mappedFixes.forEach(fix => {
+          const btnState = resolveAiFixButtonState(report, fix);
+          const children = [];
+          if (fb && fb.causeRuleId && fb.causeRuleId === fix.causeRuleId) {
+            inlineRenderedInCard = true;
+            children.push({
+              type: "callout",
+              tone: "accent",
+              title: fb.title,
+              text: fb.text
+            });
+          }
+          const btnBlock = {
+            type: "button",
+            text: btnState.label,
+            compact: true,
+            style: btnState.style,
+            disabled: btnState.disabled,
+            onClick: () => applyFix(report, fix)
+          };
+          if (fix.reason) {
+            children.push({
+              type: "row",
+              wrap: false,
+              justify: "between",
+              spacing: 8,
+              children: [
+                { type: "text", text: fix.reason, muted: true },
+                btnBlock
+              ]
+            });
+          } else {
+            children.push({
+              type: "row",
+              spacing: 6,
+              children: [btnBlock]
+            });
+          }
           leftColumn.push({
             type: "card",
             compact: true,
-            title: t("card_fixes_title"),
-            children: [{ type: "text", text: t("ai_no_actions"), muted: true }]
+            title: fix.title,
+            children: children
           });
-        } else {
-          mappedFixes.forEach(fix => {
-            const btnState = resolveAiFixButtonState(report, fix);
-            const children = [];
-            if (fb && fb.causeRuleId && fb.causeRuleId === fix.causeRuleId) {
-              inlineRenderedInCard = true;
-              children.push({
-                type: "callout",
-                tone: "accent",
-                title: fb.title,
-                text: fb.text
-              });
-            }
-            const btnBlock = {
-              type: "button",
-              text: btnState.label,
-              compact: true,
-              style: btnState.style,
-              disabled: btnState.disabled,
-              onClick: () => applyFix(report, fix)
-            };
-            if (fix.reason) {
-              children.push({
-                type: "row",
-                wrap: false,
-                justify: "between",
-                spacing: 8,
-                children: [
-                  { type: "text", text: fix.reason, muted: true },
-                  btnBlock
-                ]
-              });
-            } else {
-              children.push({
-                type: "row",
-                spacing: 6,
-                children: [btnBlock]
-              });
-            }
-            leftColumn.push({
-              type: "card",
-              compact: true,
-              title: fix.title,
-              children: children
-            });
-          });
-        }
+        });
       }
     } else if (report.causes.length === 0) {
       leftColumn.push({
@@ -3686,31 +3641,12 @@ export function register(api) {
     const detectedLines = formatDetectedIssueLines(report);
     if (detectedLines.length > 0) {
       rightColumn.push({
-        type: "card",
-        compact: true,
-        title: t("card_evidence"),
-        children: [
-          {
-            type: "code",
-            compact: true,
-            text: detectedLines.join("\n"),
-            maxHeight: 130
-          },
-          {
-            type: "row",
-            wrap: false,
-            spacing: 6,
-            children: [
-              {
-                type: "button",
-                text: t("btn_copy_short"),
-                compact: true,
-                style: "sub",
-                onClick: () => copySummary(report)
-              }
-            ]
-          }
-        ]
+        type: "code",
+        consoleStyle: true,
+        maxHeight: 165,
+        text: detectedLines.join("\n"),
+        actionText: t("btn_copy_short"),
+        onClick: () => copySummary(report)
       });
     }
 
@@ -3729,6 +3665,27 @@ export function register(api) {
   }
 
   function buildModalActions(report) {
+    if (isCompactAiLoading(report)) {
+      return [
+        {
+          id: "mode_offline",
+          text: t("mode_offline"),
+          style: "sub",
+          align: "left",
+          disabled: false,
+          closesModal: false,
+          onClick: () => switchAiMode(report, false)
+        },
+        {
+          id: "close",
+          text: t("btn_close"),
+          style: "sub",
+          align: "right",
+          closesModal: true
+        }
+      ];
+    }
+
     const inst = api.instances.getById(report.instanceId);
     const rootPath = (inst && inst.path) || report.instancePath;
     const hasCrashFile = Boolean(
@@ -3742,11 +3699,33 @@ export function register(api) {
     const hasPendingFixes = pendingFixes.length >= 1;
     const actions = [];
 
+    if (report.aiAvailable) {
+      actions.push({
+        id: "mode_ai",
+        text: t("mode_ai"),
+        style: report.aiMode ? "primary" : "sub",
+        align: "left",
+        disabled: busy,
+        closesModal: false,
+        onClick: () => switchAiMode(report, true)
+      });
+      actions.push({
+        id: "mode_offline",
+        text: t("mode_offline"),
+        style: !report.aiMode ? "primary" : "sub",
+        align: "left",
+        disabled: busy,
+        closesModal: false,
+        onClick: () => switchAiMode(report, false)
+      });
+    }
+
     if (hasPendingFixes) {
       actions.push({
         id: "fix_all",
         text: t("btn_fix_all"),
         style: "primary",
+        align: "right",
         disabled: busy,
         closesModal: false,
         onClick: () => runApplyAllFixes(report, pendingFixes)
@@ -3758,6 +3737,7 @@ export function register(api) {
         id: "open_report",
         text: t("btn_open_crash_file"),
         style: "sub",
+        align: "right",
         disabled: false,
         closesModal: false,
         onClick: () => openPreferredCrashFile(report)
@@ -3768,6 +3748,7 @@ export function register(api) {
       id: "relaunch",
       text: t("btn_launch_again"),
       style: hasPendingFixes ? "sub" : "primary",
+      align: "right",
       disabled: busy,
       closesModal: true,
       onClick: () => {
@@ -3797,6 +3778,7 @@ export function register(api) {
       id: "close",
       text: t("btn_close"),
       style: "sub",
+      align: "right",
       closesModal: true
     });
 
@@ -3826,9 +3808,9 @@ export function register(api) {
     const modal = api.ui.showModal({
       title: formatModalTitle(report),
       subtitle: formatModalSubtitle(report),
-      width: 820,
+      width: isCompactAiLoading(report) ? 420 : 820,
       maxHeight: 560,
-      fixedHeight: true,
+      disableOuterScroll: true,
       showCloseButton: false,
       closeOnBackdrop: true,
       closeOnEscape: true,
@@ -3882,6 +3864,8 @@ export function register(api) {
         activeModal.update({
           title: formatModalTitle(report),
           subtitle: formatModalSubtitle(report),
+          width: isCompactAiLoading(report) ? 420 : 820,
+          maxHeight: 560,
           blocks: buildReportBodyBlocks(report),
           actions: buildModalActions(report)
         });

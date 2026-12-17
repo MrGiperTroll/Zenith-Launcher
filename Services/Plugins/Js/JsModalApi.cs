@@ -25,6 +25,8 @@ internal static class JsModalApi
         private IReadOnlyList<PluginModalActionDescriptor> _pendingActions;
         private string? _pendingTitle;
         private string? _pendingSubtitle;
+        private double? _pendingWidth;
+        private double? _pendingMaxHeight;
         private bool? _pendingCanClose;
         private bool _closeRequested;
         private string? _pendingCloseActionId;
@@ -47,6 +49,8 @@ internal static class JsModalApi
             PluginDeclarativeSurface surface;
             string? title;
             string? subtitle;
+            double? width;
+            double? maxHeight;
             bool? canClose;
             IReadOnlyList<PluginModalActionDescriptor> actions;
             bool closeEarly;
@@ -60,6 +64,8 @@ internal static class JsModalApi
                 surface = _surface;
                 title = _pendingTitle;
                 subtitle = _pendingSubtitle;
+                width = _pendingWidth;
+                maxHeight = _pendingMaxHeight;
                 canClose = _pendingCanClose;
                 actions = _pendingActions;
                 closeEarly = _closeRequested;
@@ -69,6 +75,8 @@ internal static class JsModalApi
 
             if (title != null || subtitle != null)
                 handle.UpdateHeader(title, subtitle);
+            if (width.HasValue || maxHeight.HasValue)
+                handle.UpdateSize(width, maxHeight);
             if (canClose.HasValue)
                 handle.SetCanClose(canClose.Value);
             handle.UpdateActions(actions);
@@ -82,6 +90,8 @@ internal static class JsModalApi
         public void ApplyUpdate(
             string? title,
             string? subtitle,
+            double? width,
+            double? maxHeight,
             bool? canClose,
             IReadOnlyList<PluginUiBlock>? blocks,
             IReadOnlyList<PluginModalActionDescriptor>? actions)
@@ -95,6 +105,10 @@ internal static class JsModalApi
                     _pendingTitle = title;
                 if (subtitle != null)
                     _pendingSubtitle = subtitle;
+                if (width.HasValue)
+                    _pendingWidth = width;
+                if (maxHeight.HasValue)
+                    _pendingMaxHeight = maxHeight;
                 if (canClose.HasValue)
                     _pendingCanClose = canClose;
                 if (blocks != null)
@@ -108,6 +122,8 @@ internal static class JsModalApi
 
             if (native != null && (title != null || subtitle != null))
                 native.UpdateHeader(title, subtitle);
+            if (native != null && (width.HasValue || maxHeight.HasValue))
+                native.UpdateSize(width, maxHeight);
             if (native != null && canClose.HasValue)
                 native.SetCanClose(canClose.Value);
             if (native != null && actions != null)
@@ -153,6 +169,7 @@ internal static class JsModalApi
         var closeBackdrop = JsPluginInstance.IsNullOrUndef(opts.Get("closeOnBackdrop")) || TypeConverter.ToBoolean(opts.Get("closeOnBackdrop"));
         var closeEscape = JsPluginInstance.IsNullOrUndef(opts.Get("closeOnEscape")) || TypeConverter.ToBoolean(opts.Get("closeOnEscape"));
         var fixedHeight = !JsPluginInstance.IsNullOrUndef(opts.Get("fixedHeight")) && TypeConverter.ToBoolean(opts.Get("fixedHeight"));
+        var disableOuterScroll = !JsPluginInstance.IsNullOrUndef(opts.Get("disableOuterScroll")) && TypeConverter.ToBoolean(opts.Get("disableOuterScroll"));
         var onCloseFn = opts.Get("onClose");
 
         var handleObj = new JsObject(ctx.Engine);
@@ -168,7 +185,7 @@ internal static class JsModalApi
             if (arg.IsArray())
             {
                 var updatedBlocks = JsUiAndEventsApi.ParseUiBlocksSafe(ctx, arg);
-                session.ApplyUpdate(title: null, subtitle: null, canClose: null, updatedBlocks, actions: null);
+                session.ApplyUpdate(title: null, subtitle: null, width: null, maxHeight: null, canClose: null, updatedBlocks, actions: null);
                 return JsValue.Undefined;
             }
 
@@ -176,6 +193,10 @@ internal static class JsModalApi
             {
                 var nextTitle = JsPluginInstance.ReadJsString(updObj.Get("title"));
                 var nextSub = JsPluginInstance.ReadJsString(updObj.Get("subtitle"));
+                var widthVal = updObj.Get("width");
+                double? nextWidth = widthVal.IsNumber() ? widthVal.AsNumber() : null;
+                var maxHVal = updObj.Get("maxHeight");
+                double? nextMaxH = maxHVal.IsNumber() ? maxHVal.AsNumber() : null;
                 var canCloseVal = updObj.Get("canClose");
                 bool? nextCanClose = JsPluginInstance.IsNullOrUndef(canCloseVal) ? null : TypeConverter.ToBoolean(canCloseVal);
 
@@ -189,7 +210,7 @@ internal static class JsModalApi
                     ? ParseModalActions(ctx, actionsVal, handleObj)
                     : null;
 
-                session.ApplyUpdate(nextTitle, nextSub, nextCanClose, nextBlocks, nextActions);
+                session.ApplyUpdate(nextTitle, nextSub, nextWidth, nextMaxH, nextCanClose, nextBlocks, nextActions);
             }
 
             return JsValue.Undefined;
@@ -219,6 +240,7 @@ internal static class JsModalApi
             CloseOnBackdrop = closeBackdrop,
             CloseOnEscape = closeEscape,
             FixedHeight = fixedHeight,
+            DisableOuterScroll = disableOuterScroll || fixedHeight,
             ContentFactory = session.BuildContent,
             Actions = initialActions
         };
@@ -295,6 +317,7 @@ internal static class JsModalApi
             var id = JsPluginInstance.ReadJsString(obj.Get("id")) ?? $"action_{idx}";
             var text = JsPluginInstance.ReadJsString(obj.Get("text")) ?? id;
             var style = JsPluginInstance.ReadJsString(obj.Get("style")) ?? "sub";
+            var align = JsPluginInstance.ReadJsString(obj.Get("align")) ?? "right";
             var disabledVal = obj.Get("disabled");
             var isEnabled = JsPluginInstance.IsNullOrUndef(disabledVal) || !TypeConverter.ToBoolean(disabledVal);
             var closesVal = obj.Get("closesModal");
@@ -306,6 +329,7 @@ internal static class JsModalApi
                 Id = id,
                 Text = text,
                 Style = style,
+                Align = align,
                 IsEnabled = isEnabled,
                 ClosesModal = closesModal,
                 OnClick = JsPluginInstance.IsNullOrUndef(onClick)

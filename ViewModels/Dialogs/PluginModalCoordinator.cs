@@ -24,6 +24,7 @@ public sealed partial class PluginModalFooterButton : ObservableObject
     [ObservableProperty] private bool _isEnabled = true;
     [ObservableProperty] private bool _closesModal = true;
     [ObservableProperty] private bool _isBusy;
+    public bool IsLeft { get; init; }
 
     internal Func<IPluginModalHandle, Task>? Callback { get; init; }
     internal bool BaseEnabled { get; init; } = true;
@@ -45,6 +46,7 @@ public sealed partial class PluginModalFooterButton : ObservableObject
             IsEnabled = descriptor.IsEnabled,
             BaseEnabled = descriptor.IsEnabled,
             ClosesModal = descriptor.ClosesModal,
+            IsLeft = string.Equals(descriptor.Align, "left", StringComparison.OrdinalIgnoreCase),
             Callback = descriptor.OnClick
         };
     }
@@ -110,6 +112,20 @@ public sealed partial class PluginModalCoordinator : ObservableObject
             });
         }
 
+        public void UpdateSize(double? width = null, double? maxHeight = null)
+        {
+            PluginUiDispatch.Run(() =>
+            {
+                if (!ReferenceEquals(_owner._current, _entry))
+                    return;
+
+                if (width.HasValue && width.Value > 0)
+                    _owner.ModalWidth = Math.Clamp(width.Value, 320, 960);
+                if (maxHeight.HasValue && maxHeight.Value > 0)
+                    _owner.ModalMaxHeight = Math.Clamp(maxHeight.Value, 260, 860);
+            });
+        }
+
         public void SetCanClose(bool canClose)
         {
             PluginUiDispatch.Run(() =>
@@ -157,13 +173,14 @@ public sealed partial class PluginModalCoordinator : ObservableObject
     public bool ShowFloatingCloseButton => !HasHeaderText && ShowCloseButton;
     [ObservableProperty] private double _modalWidth = 540;
     [ObservableProperty] private double _modalMaxHeight = 640;
+    [ObservableProperty] private bool _isFixedHeight;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(OuterScrollBarVisibility))]
     [NotifyPropertyChangedFor(nameof(OuterContentMargin))]
-    private bool _isFixedHeight;
+    private bool _disableOuterScroll;
 
-    public ScrollBarVisibility OuterScrollBarVisibility => IsFixedHeight ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
-    public Thickness OuterContentMargin => IsFixedHeight ? new Thickness(0) : new Thickness(0, 0, 10, 0);
+    public ScrollBarVisibility OuterScrollBarVisibility => DisableOuterScroll ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
+    public Thickness OuterContentMargin => DisableOuterScroll ? new Thickness(0) : new Thickness(0, 0, 10, 0);
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowFloatingCloseButton))]
     private bool _showCloseButton = true;
@@ -171,8 +188,12 @@ public sealed partial class PluginModalCoordinator : ObservableObject
     [ObservableProperty] private bool _closeOnEscape = true;
     [ObservableProperty] private Control? _activeContent;
     [ObservableProperty] private bool _hasActions;
+    [ObservableProperty] private bool _hasLeftActions;
+    [ObservableProperty] private bool _hasRightActions;
 
     public ObservableCollection<PluginModalFooterButton> Actions { get; } = new();
+    public ObservableCollection<PluginModalFooterButton> LeftActions { get; } = new();
+    public ObservableCollection<PluginModalFooterButton> RightActions { get; } = new();
 
     public IPluginModalService CreateScopedService(string pluginId, PluginLifecycleScope? scope = null)
     {
@@ -340,6 +361,7 @@ public sealed partial class PluginModalCoordinator : ObservableObject
         ModalWidth = Math.Clamp(entry.Request.Width > 0 ? entry.Request.Width : 540, 320, 960);
         ModalMaxHeight = Math.Clamp(entry.Request.MaxHeight > 0 ? entry.Request.MaxHeight : 640, 260, 860);
         IsFixedHeight = entry.Request.FixedHeight;
+        DisableOuterScroll = entry.Request.DisableOuterScroll || entry.Request.FixedHeight;
         ShowCloseButton = entry.CanClose;
         CloseOnBackdrop = entry.CloseOnBackdrop;
         CloseOnEscape = entry.CloseOnEscape;
@@ -351,13 +373,24 @@ public sealed partial class PluginModalCoordinator : ObservableObject
     private void ApplyActions(IReadOnlyList<PluginModalActionDescriptor>? actions)
     {
         Actions.Clear();
+        LeftActions.Clear();
+        RightActions.Clear();
         if (actions != null)
         {
             foreach (var action in actions)
-                Actions.Add(PluginModalFooterButton.FromDescriptor(action));
+            {
+                var btn = PluginModalFooterButton.FromDescriptor(action);
+                Actions.Add(btn);
+                if (btn.IsLeft)
+                    LeftActions.Add(btn);
+                else
+                    RightActions.Add(btn);
+            }
         }
 
         HasActions = Actions.Count > 0;
+        HasLeftActions = LeftActions.Count > 0;
+        HasRightActions = RightActions.Count > 0;
     }
 
     private void DismissEntryOnUi(

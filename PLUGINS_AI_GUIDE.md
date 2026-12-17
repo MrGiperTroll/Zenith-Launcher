@@ -356,7 +356,8 @@ api.ui.removeSlot(slotId);
      subtitle: "Необязательный подзаголовок",
      width: 560,               // 320..960, по умолчанию 540
      maxHeight: 640,           // 260..860, по умолчанию 640
-     fixedHeight: false,       // true = фиксирует высоту под окно и отключает общий внешний скролл (удобно с `fill` + `"scroll"`)
+     fixedHeight: false,       // true = фиксирует высоту под окно и отключает общий внешний скролл
+     disableOuterScroll: false,// true = авто-высота по контенту до maxHeight без внешнего скролла (удобно с `fill` + `"scroll"`)
      showCloseButton: true,    // крестик в шапке
      closeOnBackdrop: true,
      closeOnEscape: true,
@@ -366,6 +367,7 @@ api.ui.removeSlot(slotId);
          id: "fix",
          text: "Исправить",
          style: "primary",     // "sub" | "primary" | "danger"
+         align: "right",       // "left" | "right"
          disabled: false,
          closesModal: false,   // false = не закрывать после клика (для шага/прогресса)
          onClick: async (handle) => {
@@ -379,7 +381,7 @@ api.ui.removeSlot(slotId);
    });
 
    // Возвращает JsModalHandle:
-   modal.update([ ...newBlocks ]); // или modal.update({ title?, subtitle?, canClose?, blocks?, actions? })
+   modal.update([ ...newBlocks ]); // или modal.update({ title?, subtitle?, width?, maxHeight?, canClose?, blocks?, actions? })
    modal.close("custom-id", { fixed: true });
    const res = await modal.result;
    // res = { actionId: string | null, closedBy: "action" | "closeButton" | "backdrop" | "escape" | "pluginCall" | "pluginUnloaded" | "cancelled", cancelled: boolean, payload: any }
@@ -395,7 +397,7 @@ api.ui.removeSlot(slotId);
 | `"text"` | `text: string`, `muted?: boolean` |
 | `"badge"` | `text: string`, `tone?: "neutral" \| "accent" \| "info"` (другие тона мягко нормализуются в нейтральную палитру темы без жёлтых/красных плашек) |
 | `"callout"` | `tone?: "neutral" \| "accent" \| "info"`, `title?: string`, `text?: string` (рендерится на базе `SurfaceBrush`/`PanelBrush`/`BorderDarkBrush`/`AccentBrush`) |
-| `"code"` | `title?: string`, `text: string`, `maxHeight?: number` (по умолчанию `260`, прокручиваемый моноширинный `SelectableTextBlock`), `compact?: boolean` |
+| `"code"` | `title?: string`, `text: string`, `maxHeight?: number` (по умолчанию `260`, прокручиваемый моноширинный `SelectableTextBlock`), `compact?: boolean`, `consoleStyle?: boolean` (подсветка `ERROR`/`WARN` в стиле консоли лаунчера), `actionText?: string`, `onClick?: () => void` (кнопка действия в правом верхнем углу) |
 | `"kv"` | `title?: string`, `entries: [{ key: string, value: string, tone?: "neutral" \| "accent" \| "info" }]`, `compact?: boolean` |
 | `"divider"` | визуальный разделитель `1px` (`BorderSoftBrush`) |
 | `"card"` | `title?: string`, `subtitle?: string`, `compact?: boolean`, `children: Block[]` |

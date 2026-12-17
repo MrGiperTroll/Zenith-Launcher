@@ -316,15 +316,17 @@ public class AiCrashDoctorTests
                            FindControls<ProgressBar>(mainVm.PluginModals.ActiveContent!).Any(pb => pb.IsIndeterminate);
                 });
 
+                Assert.Equal(420, mainVm.PluginModals.ModalWidth);
                 Assert.Contains("Analyzing crash report and mod list...", ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!));
 
-                // Clicking Offline while AI request is still in-flight must switch immediately
-                var offlineBtn = FindControls<Button>(mainVm.PluginModals.ActiveContent!).First(b => ReadButtonText(b) == "Offline");
-                TriggerButtonClick(offlineBtn);
+                // Clicking Offline while AI request is still in-flight must switch immediately and expand to 820px
+                var offlineAction = mainVm.PluginModals.LeftActions.First(a => a.Text == "Offline");
+                mainVm.PluginModals.ExecuteActionCommand.Execute(offlineAction);
                 await WaitUntilAsync(() =>
                 {
                     Dispatcher.UIThread.RunJobs();
                     return !FindControls<ProgressBar>(mainVm.PluginModals.ActiveContent!).Any() &&
+                           mainVm.PluginModals.ModalWidth == 820 &&
                            ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!).Any(t => t.Contains("requires Java 21", StringComparison.Ordinal));
                 });
                 Assert.Empty(FindControls<ProgressBar>(mainVm.PluginModals.ActiveContent!));
@@ -341,7 +343,7 @@ public class AiCrashDoctorTests
                 Dispatcher.UIThread.RunJobs();
                 Assert.Contains(ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!), t => t.Contains("requires Java 21", StringComparison.Ordinal));
 
-                TriggerButtonClick(FindControls<Button>(mainVm.PluginModals.ActiveContent!).First(b => ReadButtonText(b) == "AI"));
+                mainVm.PluginModals.ExecuteActionCommand.Execute(mainVm.PluginModals.LeftActions.First(a => a.Text == "AI"));
                 await WaitUntilAsync(() =>
                 {
                     Dispatcher.UIThread.RunJobs();
@@ -448,8 +450,9 @@ public class AiCrashDoctorTests
                 Assert.DoesNotContain("Zenith Launcher", capturedDiagnosePayload!, StringComparison.Ordinal);
 
                 var buttons = FindControls<Button>(mainVm.PluginModals.ActiveContent!).ToList();
-                Assert.Contains(buttons, b => ReadButtonText(b) == "AI");
-                Assert.Contains(buttons, b => ReadButtonText(b) == "Offline");
+                var leftFooterTexts = mainVm.PluginModals.LeftActions.Select(a => a.Text).ToArray();
+                Assert.Contains("AI", leftFooterTexts);
+                Assert.Contains("Offline", leftFooterTexts);
                 Assert.Contains(buttons, b => ReadButtonText(b) == "Disable brokenmod");
                 Assert.Contains(buttons, b => ReadButtonText(b) == "Increase RAM to 6144 MB");
                 Assert.DoesNotContain(buttons, b => ReadButtonText(b) == "Malicious action");
@@ -484,14 +487,14 @@ public class AiCrashDoctorTests
                 await WaitUntilAsync(() => instances.GetInstances().First(i => i.Id == inst.Id).RamMb == 6144);
 
                 // Switch from AI to Offline and back
-                TriggerButtonClick(FindControls<Button>(mainVm.PluginModals.ActiveContent!).First(b => ReadButtonText(b) == "Offline"));
+                mainVm.PluginModals.ExecuteActionCommand.Execute(mainVm.PluginModals.LeftActions.First(a => a.Text == "Offline"));
                 await WaitUntilAsync(() =>
                 {
                     Dispatcher.UIThread.RunJobs();
                     return ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!).Any(t => t.Contains("Java Heap Space", StringComparison.Ordinal));
                 });
 
-                TriggerButtonClick(FindControls<Button>(mainVm.PluginModals.ActiveContent!).First(b => ReadButtonText(b) == "AI"));
+                mainVm.PluginModals.ExecuteActionCommand.Execute(mainVm.PluginModals.LeftActions.First(a => a.Text == "AI"));
                 await WaitUntilAsync(() =>
                 {
                     Dispatcher.UIThread.RunJobs();
@@ -577,9 +580,9 @@ public class AiCrashDoctorTests
                            ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!).Any(t => t.Contains("requires Java 21", StringComparison.Ordinal));
                 });
 
-                var buttons = FindControls<Button>(mainVm.PluginModals.ActiveContent!).Select(ReadButtonText).ToArray();
-                Assert.DoesNotContain("AI", buttons);
-                Assert.DoesNotContain("Offline", buttons);
+                var leftButtons = mainVm.PluginModals.LeftActions.Select(a => a.Text).ToArray();
+                Assert.DoesNotContain("AI", leftButtons);
+                Assert.DoesNotContain("Offline", leftButtons);
                 Assert.DoesNotContain("AI Diagnosis", ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!));
 
                 // Also verify fresh launch with available: false never shows AI toggle or AI badge
@@ -597,9 +600,9 @@ public class AiCrashDoctorTests
                            ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!).Any(t => t.Contains("requires Java 21", StringComparison.Ordinal));
                 });
 
-                var freshButtons = FindControls<Button>(mainVm.PluginModals.ActiveContent!).Select(ReadButtonText).ToArray();
-                Assert.DoesNotContain("AI", freshButtons);
-                Assert.DoesNotContain("Offline", freshButtons);
+                var freshLeftButtons = mainVm.PluginModals.LeftActions.Select(a => a.Text).ToArray();
+                Assert.DoesNotContain("AI", freshLeftButtons);
+                Assert.DoesNotContain("Offline", freshLeftButtons);
                 Assert.DoesNotContain("AI Diagnosis", ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!));
             }
             finally
@@ -766,9 +769,9 @@ public class AiCrashDoctorTests
 
                 Assert.True(Volatile.Read(ref statusCalls) >= 1);
                 Assert.Equal(1, Volatile.Read(ref diagnoseCalls));
-                var buttons = FindControls<Button>(mainVm.PluginModals.ActiveContent!).Select(ReadButtonText).ToArray();
-                Assert.Contains("AI", buttons);
-                Assert.Contains("Offline", buttons);
+                var leftFooterTexts = mainVm.PluginModals.LeftActions.Select(a => a.Text).ToArray();
+                Assert.Contains("AI", leftFooterTexts);
+                Assert.Contains("Offline", leftFooterTexts);
             }
             finally
             {
@@ -862,7 +865,8 @@ public class AiCrashDoctorTests
                     return fixAllFooterBtn != null;
                 });
 
-                Assert.True(mainVm.PluginModals.IsFixedHeight);
+                Assert.True(mainVm.PluginModals.DisableOuterScroll);
+                Assert.False(mainVm.PluginModals.IsFixedHeight);
                 Assert.True(fixAllFooterBtn!.IsPrimary);
                 var relaunchBefore = mainVm.PluginModals.Actions.First(a => a.Id == "relaunch");
                 Assert.False(relaunchBefore.IsPrimary);

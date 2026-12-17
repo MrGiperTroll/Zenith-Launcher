@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -20,7 +22,11 @@ public partial class PluginModalsControl : UserControl
         InitializeComponent();
         PluginModalBackdrop.SizeChanged += OnBackdropSizeChanged;
         DataContextChanged += OnDataContextChanged;
-        AttachedToVisualTree += (_, _) => UpdateAdaptiveModalBounds();
+        AttachedToVisualTree += (_, _) =>
+        {
+            UpdateWidthTransition();
+            UpdateAdaptiveModalBounds();
+        };
         DetachedFromVisualTree += (_, _) => DetachCoordinator();
     }
 
@@ -57,6 +63,7 @@ public partial class PluginModalsControl : UserControl
             or nameof(PluginModalCoordinator.IsFixedHeight)
             or nameof(PluginModalCoordinator.IsOpen))
         {
+            UpdateWidthTransition();
             UpdateAdaptiveModalBounds();
         }
     }
@@ -64,6 +71,33 @@ public partial class PluginModalsControl : UserControl
     private void OnBackdropSizeChanged(object? sender, SizeChangedEventArgs e)
     {
         UpdateAdaptiveModalBounds();
+    }
+
+    private void UpdateWidthTransition()
+    {
+        if (PluginModalCard == null)
+            return;
+
+        bool animate = ZenithMotion.IsEnabled && (_observedCoordinator?.IsOpen ?? false);
+        if (animate)
+        {
+            if (PluginModalCard.Transitions == null || PluginModalCard.Transitions.Count == 0)
+            {
+                PluginModalCard.Transitions = new Transitions
+                {
+                    new DoubleTransition
+                    {
+                        Property = WidthProperty,
+                        Duration = TimeSpan.FromMilliseconds(220),
+                        Easing = new CubicEaseOut()
+                    }
+                };
+            }
+        }
+        else if (PluginModalCard.Transitions != null && PluginModalCard.Transitions.Count > 0)
+        {
+            PluginModalCard.Transitions = null;
+        }
     }
 
     private void UpdateAdaptiveModalBounds()

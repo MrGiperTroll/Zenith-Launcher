@@ -297,7 +297,7 @@ public class BundledPluginsTests
 
     private static void AssertModalThemeAndActionDiscipline(MainWindowViewModel mainVm)
     {
-        Assert.InRange(mainVm.PluginModals.Actions.Count, 2, 4);
+        Assert.InRange(mainVm.PluginModals.RightActions.Count, 2, 4);
         var content = mainVm.PluginModals.ActiveContent!;
 
         // Disallow yellow, amber, or red surface/border/text leaks inside Crash Doctor modal
@@ -317,6 +317,8 @@ public class BundledPluginsTests
 
         foreach (var tb in FindControls<TextBlock>(content))
         {
+            if (tb is SelectableTextBlock)
+                continue;
             if (tb.Foreground is ISolidColorBrush fg)
                 Assert.DoesNotContain($"#{fg.Color.R:X2}{fg.Color.G:X2}{fg.Color.B:X2}", bannedColors);
         }

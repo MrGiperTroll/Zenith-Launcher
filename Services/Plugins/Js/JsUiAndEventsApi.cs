@@ -521,6 +521,9 @@ internal static class JsUiAndEventsApi
         double maxVal = obj.Get("max").IsNumber() ? obj.Get("max").AsNumber() : 100.0;
         double spacing = obj.Get("spacing").IsNumber() ? obj.Get("spacing").AsNumber() : 8.0;
         bool wrap = JsPluginInstance.IsNullOrUndef(obj.Get("wrap")) || TypeConverter.ToBoolean(obj.Get("wrap"));
+        bool compact = !JsPluginInstance.IsNullOrUndef(obj.Get("compact")) && TypeConverter.ToBoolean(obj.Get("compact"));
+        var justify = JsPluginInstance.ReadJsString(obj.Get("justify")) ?? string.Empty;
+        var columnWidths = JsPluginInstance.ReadJsString(obj.Get("columnWidths")) ?? JsPluginInstance.ReadJsString(obj.Get("ratios")) ?? string.Empty;
 
         var options = new List<string>();
         if (obj.Get("options") is JsArray optArr)
@@ -596,6 +599,9 @@ internal static class JsUiAndEventsApi
             MaxValue = maxVal,
             Spacing = spacing,
             Wrap = wrap,
+            Compact = compact,
+            Justify = justify,
+            ColumnWidths = columnWidths,
             Options = options,
             Items = items,
             Entries = entries,

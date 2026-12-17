@@ -52,6 +52,8 @@ internal static partial class PluginDeclarativeBlockRenderers
             "divider" => RenderDivider(),
             "card" => RenderCard(block, ref inputOrdinal),
             "row" => RenderRow(block, ref inputOrdinal),
+            "columns" => RenderColumns(block, ref inputOrdinal),
+            "stack" => RenderStack(block, ref inputOrdinal),
             "list" => RenderList(block),
             "input" => RenderInput(block, ref inputOrdinal),
             "toggle" => RenderToggle(block),
@@ -267,11 +269,11 @@ internal static partial class PluginDeclarativeBlockRenderers
         var border = new Border
         {
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(14, 12),
+            CornerRadius = new CornerRadius(block.Compact ? 8 : 10),
+            Padding = block.Compact ? new Thickness(12, 9) : new Thickness(14, 12),
             Child = new StackPanel
             {
-                Spacing = 8,
+                Spacing = block.Compact ? 5 : 8,
                 Children = { title, scroll }
             }
         };
@@ -290,27 +292,29 @@ internal static partial class PluginDeclarativeBlockRenderers
 
     private static Control RenderKv(PluginUiBlock block)
     {
-        var stack = new StackPanel { Spacing = 6 };
-        PopulateKvRows(stack, block.Entries);
+        var stack = new StackPanel { Spacing = block.Compact ? 4 : 6 };
+        PopulateKvRows(stack, block.Entries, block.Compact);
 
         var border = new Border
         {
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(14, 12),
-            Child = stack,
-            Tag = new RenderedBlockTag
-            {
-                BlockType = "kv",
-                InnerStack = stack
-            }
+            CornerRadius = new CornerRadius(block.Compact ? 8 : 10),
+            Padding = block.Compact ? new Thickness(12, 8) : new Thickness(14, 12),
+            Child = stack
+        };
+        border.Tag = new RenderedBlockTag
+        {
+            BlockType = "kv",
+            Compact = block.Compact,
+            ContainerBorder = border,
+            InnerStack = stack
         };
         border[!Border.BackgroundProperty] = new DynamicResourceExtension("FieldBrush");
         border[!Border.BorderBrushProperty] = new DynamicResourceExtension("BorderDarkBrush");
         return border;
     }
 
-    internal static void PopulateKvRows(StackPanel stack, IReadOnlyList<PluginUiKvEntry> entries)
+    internal static void PopulateKvRows(StackPanel stack, IReadOnlyList<PluginUiKvEntry> entries, bool compact = false)
     {
         stack.Children.Clear();
         foreach (var entry in entries)
@@ -319,7 +323,7 @@ internal static partial class PluginDeclarativeBlockRenderers
             {
                 Text = entry.Key,
                 FontSize = 11.5,
-                MinWidth = 110,
+                MinWidth = compact ? 76 : 110,
                 VerticalAlignment = VerticalAlignment.Top
             };
             ApplyDynamicFont(keyBlock);
@@ -339,7 +343,7 @@ internal static partial class PluginDeclarativeBlockRenderers
             var row = new Grid
             {
                 ColumnDefinitions = new ColumnDefinitions("Auto,*"),
-                ColumnSpacing = 12,
+                ColumnSpacing = compact ? 10 : 12,
                 Children = { keyBlock, valBlock }
             };
             Grid.SetColumn(keyBlock, 0);

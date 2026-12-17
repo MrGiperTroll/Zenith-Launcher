@@ -14,17 +14,38 @@ internal static partial class PluginDeclarativeBlockRenderers
 {
     private static Control RenderCard(PluginUiBlock block, ref int inputOrdinal)
     {
-        var inner = new StackPanel { Spacing = 10 };
+        var inner = new StackPanel { Spacing = block.Compact ? 6 : 10 };
         var header = new TextBlock
         {
             Text = block.Title,
-            FontSize = 13.5,
+            FontSize = block.Compact ? 12.5 : 13.5,
             FontWeight = FontWeight.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
             IsVisible = !string.IsNullOrWhiteSpace(block.Title)
         };
         ApplyDynamicFont(header);
         header[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("TextPrimaryBrush");
-        inner.Children.Add(header);
+
+        var sub = new TextBlock
+        {
+            Text = block.Subtitle,
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsVisible = !string.IsNullOrWhiteSpace(block.Subtitle)
+        };
+        ApplyDynamicFont(sub);
+        sub[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("TextMutedBrush");
+
+        var headerGrid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            ColumnSpacing = 8,
+            IsVisible = !string.IsNullOrWhiteSpace(block.Title) || !string.IsNullOrWhiteSpace(block.Subtitle),
+            Children = { header, sub }
+        };
+        Grid.SetColumn(header, 0);
+        Grid.SetColumn(sub, 1);
+        inner.Children.Add(headerGrid);
 
         foreach (var child in block.Children)
         {
@@ -36,15 +57,19 @@ internal static partial class PluginDeclarativeBlockRenderers
         var card = new Border
         {
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(16, 14),
-            Child = inner,
-            Tag = new RenderedBlockTag
-            {
-                BlockType = "card",
-                PrimaryText = header,
-                InnerStack = inner
-            }
+            CornerRadius = new CornerRadius(block.Compact ? 8 : 10),
+            Padding = block.Compact ? new Thickness(12, 10) : new Thickness(16, 14),
+            Child = inner
+        };
+        card.Tag = new RenderedBlockTag
+        {
+            BlockType = "card",
+            Compact = block.Compact,
+            ContainerBorder = card,
+            HeaderContainer = headerGrid,
+            PrimaryText = header,
+            SecondaryText = sub,
+            InnerStack = inner
         };
         card[!Border.BackgroundProperty] = new DynamicResourceExtension("FieldBrush");
         card[!Border.BorderBrushProperty] = new DynamicResourceExtension("BorderDarkBrush");
@@ -53,6 +78,38 @@ internal static partial class PluginDeclarativeBlockRenderers
 
     private static Control RenderRow(PluginUiBlock block, ref int inputOrdinal)
     {
+        if (!block.Wrap &&
+            string.Equals(block.Justify, "between", StringComparison.OrdinalIgnoreCase) &&
+            block.Children.Count > 0)
+        {
+            var defs = block.Children.Count == 1
+                ? "*"
+                : string.Join(",", Enumerable.Repeat("*", block.Children.Count - 1)) + ",Auto";
+            var grid = new Grid
+            {
+                ColumnDefinitions = ColumnDefinitions.Parse(defs),
+                ColumnSpacing = block.Spacing
+            };
+            grid.Tag = new RenderedBlockTag
+            {
+                BlockType = "row",
+                Wrap = false,
+                Justify = "between",
+                RowPanel = grid
+            };
+            for (int i = 0; i < block.Children.Count; i++)
+            {
+                var ctrl = RenderBlock(block.Children[i], ref inputOrdinal);
+                if (ctrl != null)
+                {
+                    ctrl.VerticalAlignment = VerticalAlignment.Center;
+                    Grid.SetColumn(ctrl, i);
+                    grid.Children.Add(ctrl);
+                }
+            }
+            return grid;
+        }
+
         if (block.Wrap)
         {
             var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
@@ -95,19 +152,94 @@ internal static partial class PluginDeclarativeBlockRenderers
         return row;
     }
 
+    internal static string ResolveColumnWidthsSpec(string? raw, int columnCount)
+    {
+        if (!string.IsNullOrWhiteSpace(raw))
+            return raw.Trim();
+        int count = Math.Max(1, columnCount);
+        return string.Join(",", Enumerable.Repeat("*", count));
+    }
+
+    internal static ColumnDefinitions ParseColumnDefinitionsSafe(string spec, int minColumns)
+    {
+        ColumnDefinitions defs;
+        try
+        {
+            defs = ColumnDefinitions.Parse(spec);
+        }
+        catch (Exception)
+        {
+            defs = ColumnDefinitions.Parse(string.Join(",", Enumerable.Repeat("*", Math.Max(1, minColumns))));
+        }
+
+        while (defs.Count < minColumns)
+            defs.Add(new ColumnDefinition(1, GridUnitType.Star));
+        return defs;
+    }
+
+    private static Control RenderColumns(PluginUiBlock block, ref int inputOrdinal)
+    {
+        int colCount = Math.Max(1, block.Children.Count);
+        var spec = ResolveColumnWidthsSpec(block.ColumnWidths, colCount);
+        var grid = new Grid
+        {
+            ColumnDefinitions = ParseColumnDefinitionsSafe(spec, colCount),
+            ColumnSpacing = block.Spacing > 0 ? block.Spacing : 12.0
+        };
+        grid.Tag = new RenderedBlockTag
+        {
+            BlockType = "columns",
+            ColumnWidths = spec,
+            RowPanel = grid
+        };
+        for (int i = 0; i < block.Children.Count; i++)
+        {
+            var ctrl = RenderBlock(block.Children[i], ref inputOrdinal);
+            if (ctrl != null)
+            {
+                Grid.SetColumn(ctrl, i);
+                grid.Children.Add(ctrl);
+            }
+        }
+        return grid;
+    }
+
+    private static Control RenderStack(PluginUiBlock block, ref int inputOrdinal)
+    {
+        var stack = new StackPanel
+        {
+            Orientation = Orientation.Vertical,
+            Spacing = block.Spacing > 0 ? block.Spacing : (block.Compact ? 6.0 : 8.0)
+        };
+        stack.Tag = new RenderedBlockTag
+        {
+            BlockType = "stack",
+            Compact = block.Compact,
+            InnerStack = stack
+        };
+        foreach (var child in block.Children)
+        {
+            var ctrl = RenderBlock(child, ref inputOrdinal);
+            if (ctrl != null)
+                stack.Children.Add(ctrl);
+        }
+        return stack;
+    }
+
     private static Control RenderList(PluginUiBlock block)
     {
-        var list = new StackPanel { Spacing = 6 };
-        PopulateListRows(list, block.Items);
+        var list = new StackPanel { Spacing = block.Compact ? 4 : 6 };
+        PopulateListRows(list, block.Items, block.Compact);
         list.Tag = new RenderedBlockTag
         {
             BlockType = "list",
+            Compact = block.Compact,
             InnerStack = list
         };
         return list;
     }
 
-    internal static void PopulateListRows(StackPanel list, IReadOnlyList<PluginUiListItem> items)
+    internal static void PopulateListRows(StackPanel list, IReadOnlyList<PluginUiListItem> items, bool compact = false)
     {
         list.Children.Clear();
         foreach (var item in items)
@@ -180,8 +312,8 @@ internal static partial class PluginDeclarativeBlockRenderers
             var rowBorder = new Border
             {
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(12, 9),
+                CornerRadius = new CornerRadius(compact ? 7 : 8),
+                Padding = compact ? new Thickness(10, 6) : new Thickness(12, 9),
                 Child = grid
             };
             rowBorder[!Border.BackgroundProperty] = new DynamicResourceExtension("SurfaceBrush");
@@ -333,9 +465,10 @@ internal static partial class PluginDeclarativeBlockRenderers
             SelectedItem = !string.IsNullOrEmpty(block.Text) && block.Options.Contains(block.Text)
                 ? block.Text
                 : (block.Options.Count > 0 ? block.Options[0] : null),
-            Height = 34,
-            MinWidth = 180,
-            FontSize = 12.5,
+            Height = block.Compact ? 30 : 34,
+            MinWidth = 140,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            FontSize = block.Compact ? 12 : 12.5,
             IsEnabled = block.IsEnabled
         };
         combo.Classes.Add("darkCombo");
@@ -344,6 +477,7 @@ internal static partial class PluginDeclarativeBlockRenderers
         var tag = new RenderedBlockTag
         {
             BlockType = "select",
+            Compact = block.Compact,
             PrimaryText = lbl,
             SelectControl = combo,
             OnChange = block.OnChange
@@ -368,6 +502,8 @@ internal static partial class PluginDeclarativeBlockRenderers
         var label = new TextBlock
         {
             Text = block.Text,
+            FontSize = block.Compact ? 12 : 13,
+            TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
         ApplyDynamicFont(label);
@@ -375,8 +511,8 @@ internal static partial class PluginDeclarativeBlockRenderers
         var btn = new Button
         {
             Content = label,
-            Height = 32,
-            Padding = new Thickness(12, 0),
+            Height = block.Compact ? 28 : 32,
+            Padding = block.Compact ? new Thickness(10, 0) : new Thickness(12, 0),
             HorizontalAlignment = HorizontalAlignment.Left,
             IsEnabled = block.IsEnabled
         };
@@ -386,6 +522,7 @@ internal static partial class PluginDeclarativeBlockRenderers
         var tag = new RenderedBlockTag
         {
             BlockType = "button",
+            Compact = block.Compact,
             PrimaryText = label,
             ActionButton = btn,
             OnClick = block.OnClick

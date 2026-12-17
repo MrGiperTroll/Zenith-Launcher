@@ -394,16 +394,18 @@ api.ui.removeSlot(slotId);
 | `"text"` | `text: string`, `muted?: boolean` |
 | `"badge"` | `text: string`, `tone?: "neutral" \| "accent" \| "info"` (другие тона мягко нормализуются в нейтральную палитру темы без жёлтых/красных плашек) |
 | `"callout"` | `tone?: "neutral" \| "accent" \| "info"`, `title?: string`, `text?: string` (рендерится на базе `SurfaceBrush`/`PanelBrush`/`BorderDarkBrush`/`AccentBrush`) |
-| `"code"` | `title?: string`, `text: string`, `maxHeight?: number` (по умолчанию `260`, прокручиваемый моноширинный `SelectableTextBlock`) |
-| `"kv"` | `entries: [{ key: string, value: string, tone?: "neutral" \| "accent" \| "info" }]` |
+| `"code"` | `title?: string`, `text: string`, `maxHeight?: number` (по умолчанию `260`, прокручиваемый моноширинный `SelectableTextBlock`), `compact?: boolean` |
+| `"kv"` | `entries: [{ key: string, value: string, tone?: "neutral" \| "accent" \| "info" }]`, `compact?: boolean` |
 | `"divider"` | визуальный разделитель `1px` (`BorderSoftBrush`) |
-| `"card"` | `title?: string`, `children: Block[]` |
-| `"row"` | `spacing?: number` (по умолчанию `8`), `wrap?: boolean` (по умолчанию `true`), `children: Block[]` |
-| `"list"` | `items: [{ title: string, subtitle?: string, rightText?: string, actionText?: string, actionStyle?: "sub" \| "primary" \| "danger", onClick?: () => void, onActionClick?: () => void }]` |
+| `"card"` | `title?: string`, `subtitle?: string`, `compact?: boolean`, `children: Block[]` |
+| `"row"` | `spacing?: number` (по умолчанию `8`), `wrap?: boolean` (по умолчанию `true`), `justify?: "start" \| "between"` (при `wrap: false`), `children: Block[]` |
+| `"columns"` | `columnWidths?: string` (например `"1.35*,0.95*"`, по умолчанию `"*,*"`), `spacing?: number` (по умолчанию `12`), `children: Block[]` |
+| `"stack"` | `spacing?: number`, `compact?: boolean`, `children: Block[]` |
+| `"list"` | `compact?: boolean`, `items: [{ title: string, subtitle?: string, rightText?: string, actionText?: string, actionStyle?: "sub" \| "primary" \| "danger", onClick?: () => void, onActionClick?: () => void }]` |
 | `"input"` | `id?: string`, `label?: string`, `value?: string` (или `text`), `placeholder?: string`, `disabled?: boolean`, `onChange?: (text: string) => void` |
 | `"toggle"` | `label: string`, `subtitle?: string` (или `description`), `value?: boolean`, `disabled?: boolean`, `onChange?: (checked: boolean) => void` |
-| `"select"` | `label?: string`, `options: string[]`, `value?: string` (или `text`), `disabled?: boolean`, `onChange?: (selected: string) => void` |
-| `"button"` | `text: string`, `style?: "sub" \| "primary" \| "danger"`, `disabled?: boolean`, `onClick?: () => void` |
+| `"select"` | `label?: string`, `options: string[]`, `value?: string` (или `text`), `compact?: boolean`, `disabled?: boolean`, `onChange?: (selected: string) => void` |
+| `"button"` | `text: string`, `style?: "sub" \| "primary" \| "danger"`, `compact?: boolean`, `disabled?: boolean`, `onClick?: () => void` |
 | `"progress"` | `label?: string`, `value: number`, `max?: number` (по умолчанию `100`), `indeterminate?: boolean` (при `false` отображает проценты с `+tnum`) |
 
 ### 3.15. Переопределение темы (`api.theme`)

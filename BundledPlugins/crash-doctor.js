@@ -2879,28 +2879,43 @@ export function register(api) {
         });
       }
     }
+
     if (report.aiAvailable) {
+      const modsInfo = report.audit && report.audit.totalEnabledMods > 0
+        ? " · " + t("kv_mods_summary", report.audit.compatibleModsCount, report.audit.incompatibleModsCount, report.audit.totalEnabledMods)
+        : "";
+      const headerLine = [report.instanceName, report.instanceVersion + " " + report.loaderType].filter(Boolean).join(" · ") + modsInfo;
       blocks.push({
         type: "row",
-        spacing: 6,
+        wrap: false,
+        justify: "between",
+        spacing: 10,
         children: [
+          { type: "text", text: headerLine, muted: true },
           {
-            type: "button",
-            text: t("mode_ai"),
-            style: report.aiMode ? "primary" : "sub",
-            onClick: () => switchAiMode(report, true)
-          },
-          {
-            type: "button",
-            text: t("mode_offline"),
-            style: !report.aiMode ? "primary" : "sub",
-            onClick: () => switchAiMode(report, false)
+            type: "row",
+            wrap: false,
+            spacing: 6,
+            children: [
+              {
+                type: "button",
+                text: t("mode_ai"),
+                compact: true,
+                style: report.aiMode ? "primary" : "sub",
+                onClick: () => switchAiMode(report, true)
+              },
+              {
+                type: "button",
+                text: t("mode_offline"),
+                compact: true,
+                style: !report.aiMode ? "primary" : "sub",
+                onClick: () => switchAiMode(report, false)
+              }
+            ]
           }
         ]
       });
     }
-
-    blocks.push({ type: "kv", entries: kvEntries });
 
     if (report.busy) {
       blocks.push({
@@ -2916,26 +2931,38 @@ export function register(api) {
       const pv = report.bulkPreview;
       blocks.push({
         type: "card",
+        compact: true,
         title: t("preview_title", pv.targetMc, pv.targetLoader),
         children: [
-          { type: "text", text: t("preview_summary", pv.willUpdate.length, pv.willDisable.length), muted: true },
           {
             type: "row",
+            wrap: false,
+            justify: "between",
             spacing: 8,
             children: [
+              { type: "text", text: t("preview_summary", pv.willUpdate.length, pv.willDisable.length), muted: true },
               {
-                type: "button",
-                text: t("fix_bulk_confirm", pv.willUpdate.length, pv.willDisable.length),
-                style: "primary",
-                disabled: Boolean(report.busy),
-                onClick: () => applyFix(report, { kind: "bulk_update_confirm" })
-              },
-              {
-                type: "button",
-                text: t("btn_cancel"),
-                style: "sub",
-                disabled: Boolean(report.busy),
-                onClick: () => applyFix(report, { kind: "bulk_update_cancel" })
+                type: "row",
+                wrap: false,
+                spacing: 6,
+                children: [
+                  {
+                    type: "button",
+                    text: t("fix_bulk_confirm", pv.willUpdate.length, pv.willDisable.length),
+                    compact: true,
+                    style: "primary",
+                    disabled: Boolean(report.busy),
+                    onClick: () => applyFix(report, { kind: "bulk_update_confirm" })
+                  },
+                  {
+                    type: "button",
+                    text: t("btn_cancel"),
+                    compact: true,
+                    style: "sub",
+                    disabled: Boolean(report.busy),
+                    onClick: () => applyFix(report, { kind: "bulk_update_cancel" })
+                  }
+                ]
               }
             ]
           }
@@ -2943,13 +2970,15 @@ export function register(api) {
       });
     }
 
+    const leftColumn = [];
     let inlineRenderedInCard = false;
     const fb = report.inlineFeedback;
 
     if (report.aiAvailable && report.aiMode) {
       if (report.aiLoading && !report.aiDiagnosis) {
-        blocks.push({
+        leftColumn.push({
           type: "card",
+          compact: true,
           title: t("ai_card_title"),
           children: [{ type: "text", text: t("ai_loading"), muted: true }]
         });
@@ -2958,8 +2987,9 @@ export function register(api) {
         const confKey = diag.confidence === "high"
           ? "ai_confidence_high"
           : (diag.confidence === "low" ? "ai_confidence_low" : "ai_confidence_medium");
-        blocks.push({
+        leftColumn.push({
           type: "card",
+          compact: true,
           title: t("ai_card_title"),
           subtitle: t(confKey),
           children: [{ type: "text", text: diag.summary, muted: false }]
@@ -2968,8 +2998,9 @@ export function register(api) {
         const rawActions = Array.isArray(diag.actions) ? diag.actions : [];
         const mappedFixes = rawActions.map((act, idx) => aiActionToFix(report, act, idx)).filter(Boolean);
         if (mappedFixes.length === 0) {
-          blocks.push({
+          leftColumn.push({
             type: "card",
+            compact: true,
             title: t("card_fixes_title"),
             children: [{ type: "text", text: t("ai_no_actions"), muted: true }]
           });
@@ -2977,9 +3008,6 @@ export function register(api) {
           mappedFixes.forEach(fix => {
             const btnState = resolveAiFixButtonState(report, fix);
             const children = [];
-            if (fix.reason) {
-              children.push({ type: "text", text: fix.reason, muted: true });
-            }
             if (fb && fb.causeRuleId && fb.causeRuleId === fix.causeRuleId) {
               inlineRenderedInCard = true;
               children.push({
@@ -2989,19 +3017,35 @@ export function register(api) {
                 text: fb.text
               });
             }
-            children.push({
-              type: "row",
-              spacing: 8,
-              children: [{
-                type: "button",
-                text: btnState.label,
-                style: btnState.style,
-                disabled: btnState.disabled,
-                onClick: () => applyFix(report, fix)
-              }]
-            });
-            blocks.push({
+            const btnBlock = {
+              type: "button",
+              text: btnState.label,
+              compact: true,
+              style: btnState.style,
+              disabled: btnState.disabled,
+              onClick: () => applyFix(report, fix)
+            };
+            if (fix.reason) {
+              children.push({
+                type: "row",
+                wrap: false,
+                justify: "between",
+                spacing: 8,
+                children: [
+                  { type: "text", text: fix.reason, muted: true },
+                  btnBlock
+                ]
+              });
+            } else {
+              children.push({
+                type: "row",
+                spacing: 6,
+                children: [btnBlock]
+              });
+            }
+            leftColumn.push({
               type: "card",
+              compact: true,
               title: fix.title,
               children: children
             });
@@ -3009,8 +3053,9 @@ export function register(api) {
         }
       }
     } else if (report.causes.length === 0) {
-      blocks.push({
+      leftColumn.push({
         type: "card",
+        compact: true,
         title: t("badge_no_errors"),
         children: [{ type: "text", text: t("no_causes_desc"), muted: true }]
       });
@@ -3038,6 +3083,7 @@ export function register(api) {
         if (hasJavaPicker) {
           cardChildren.push({
             type: "select",
+            compact: true,
             label: t("label_java_picker"),
             options: report.javaLabels,
             value: report.selectedJavaLabel,
@@ -3056,6 +3102,7 @@ export function register(api) {
           const applySelectedBtn = {
             type: "button",
             text: t("fix_apply_java"),
+            compact: true,
             style: "sub",
             disabled: Boolean(report.busy),
             onClick: () => applyFix(report, { kind: "apply_selected_java" })
@@ -3066,6 +3113,7 @@ export function register(api) {
             javaButtons.push({
               type: "button",
               text: formatCauseText(resetFix.labelKey, resetFix.labelArgs),
+              compact: true,
               style: "primary",
               disabled: Boolean(report.busy),
               onClick: () => applyFix(report, resetFix)
@@ -3075,6 +3123,7 @@ export function register(api) {
             javaButtons.push({
               type: "button",
               text: formatCauseText(downloadFix.labelKey, downloadFix.labelArgs),
+              compact: true,
               style: "primary",
               disabled: Boolean(report.busy),
               onClick: () => applyFix(report, downloadFix)
@@ -3082,9 +3131,10 @@ export function register(api) {
             javaButtons.push(applySelectedBtn);
           }
           if (javaButtons.length > 0) {
-            cardChildren.push({ type: "row", spacing: 8, children: javaButtons.slice(0, 2) });
-            blocks.push({
+            cardChildren.push({ type: "row", spacing: 6, children: javaButtons.slice(0, 2) });
+            leftColumn.push({
               type: "card",
+              compact: true,
               title: formatCauseText(c.titleKey, c.titleArgs),
               children: cardChildren
             });
@@ -3110,15 +3160,17 @@ export function register(api) {
           return {
             type: "button",
             text: label,
+            compact: true,
             style: style,
             disabled: disabled,
             onClick: () => applyFix(report, fix)
           };
         });
 
-        cardChildren.push({ type: "row", spacing: 8, children: fixButtons });
-        blocks.push({
+        cardChildren.push({ type: "row", spacing: 6, children: fixButtons });
+        leftColumn.push({
           type: "card",
+          compact: true,
           title: formatCauseText(c.titleKey, c.titleArgs),
           children: cardChildren
         });
@@ -3126,7 +3178,7 @@ export function register(api) {
     }
 
     if (fb && !inlineRenderedInCard) {
-      blocks.splice(report.busy ? 2 : 1, 0, {
+      leftColumn.unshift({
         type: "callout",
         tone: "accent",
         title: fb.title,
@@ -3134,25 +3186,42 @@ export function register(api) {
       });
     }
 
+    const rightColumn = [
+      { type: "kv", compact: true, entries: kvEntries }
+    ];
+
     if (report.appliedFixes.length > 0) {
-      blocks.push({
+      rightColumn.push({
         type: "card",
+        compact: true,
         title: t("card_applied"),
         children: [{
           type: "list",
+          compact: true,
           items: report.appliedFixes.map(a => ({ title: a.text, rightText: t("applied_note") }))
         }]
       });
     }
 
     if (report.keyLines.length > 0) {
-      blocks.push({
+      rightColumn.push({
         type: "code",
+        compact: true,
         title: t("card_evidence"),
         text: report.keyLines.join("\n"),
-        maxHeight: 150
+        maxHeight: 220
       });
     }
+
+    blocks.push({
+      type: "columns",
+      columnWidths: "1.35*,0.95*",
+      spacing: 10,
+      children: [
+        { type: "stack", spacing: 6, compact: true, children: leftColumn },
+        { type: "stack", spacing: 6, compact: true, children: rightColumn }
+      ]
+    });
 
     return blocks;
   }
@@ -3240,8 +3309,8 @@ export function register(api) {
     const modal = api.ui.showModal({
       title: formatModalTitle(report),
       subtitle: formatModalSubtitle(report),
-      width: 660,
-      maxHeight: 680,
+      width: 820,
+      maxHeight: 560,
       showCloseButton: false,
       closeOnBackdrop: true,
       closeOnEscape: true,

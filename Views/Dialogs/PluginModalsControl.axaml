@@ -9,12 +9,14 @@
              xmlns:plugins="using:ZenithLauncher.Services.Plugins"
              xmlns:dialogs="using:ZenithLauncher.ViewModels.Dialogs"
              mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="780"
+             UseLayoutRounding="True"
              x:Class="ZenithLauncher.Views.Dialogs.PluginModalsControl"
              x:DataType="vm:MainWindowViewModel">
 
     <Panel>
         <!-- MODAL: Dynamic Plugin Modal v2 -->
-        <Border IsVisible="False"
+        <Border x:Name="PluginModalBackdrop"
+                IsVisible="False"
                 anim:ZenithMotion.ModalOpen="{Binding PluginModals.IsOpen}"
                 ui:PluginSurface.Target="modal/plugin"
                 Background="{DynamicResource OverlayBrush}"
@@ -22,13 +24,13 @@
                 VerticalAlignment="Stretch"
                 ZIndex="980"
                 PointerPressed="OnPluginModalBackdropPointerPressed">
-            <Border Background="{DynamicResource CardBrush}"
+            <Border x:Name="PluginModalCard"
+                    UseLayoutRounding="True"
+                    Background="{DynamicResource CardBrush}"
                     BorderBrush="{DynamicResource BorderStrongBrush}"
                     BorderThickness="1"
-                    CornerRadius="14"
-                    Width="{Binding PluginModals.ModalWidth}"
-                    MaxHeight="{Binding PluginModals.ModalMaxHeight}"
-                    Padding="22"
+                    CornerRadius="12"
+                    Padding="20,16"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     PointerPressed="OnPluginModalCardPointerPressed">

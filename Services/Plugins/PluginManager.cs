@@ -226,6 +226,9 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         return _host!;
     }
 
+    internal void AttachAiCrashDoctorService(AiCrashDoctorService? service) =>
+        (_host as PluginHostBridge)?.AttachAiCrashDoctorService(service);
+
     private void RollbackScopeLocked(string pluginId)
     {
         var bridge = _host as PluginHostBridge;

@@ -22,6 +22,9 @@ internal sealed class PluginUiBlock
     public double Spacing { get; init; } = 8.0;
     public double MaxHeight { get; init; }
     public bool Wrap { get; init; } = true;
+    public bool Compact { get; init; }
+    public string Justify { get; init; } = string.Empty;
+    public string ColumnWidths { get; init; } = string.Empty;
     public bool IsEnabled { get; init; } = true;
     public bool IsIndeterminate { get; init; }
     public IReadOnlyList<string> Options { get; init; } = Array.Empty<string>();
@@ -55,6 +58,10 @@ internal sealed class RenderedBlockTag
     public string BlockType { get; init; } = string.Empty;
     public string InputKey { get; init; } = string.Empty;
     public bool Wrap { get; init; }
+    public bool Compact { get; init; }
+    public string Justify { get; init; } = string.Empty;
+    public string ColumnWidths { get; init; } = string.Empty;
+    public Control? HeaderContainer { get; init; }
     public TextBox? InputBox { get; init; }
     public TextBlock? PrimaryText { get; init; }
     public TextBlock? SecondaryText { get; init; }

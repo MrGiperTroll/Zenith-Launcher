@@ -1,19 +1,86 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using System.Collections.Generic;
 using ZenithLauncher.UI.Animations;
 using ZenithLauncher.ViewModels;
+using ZenithLauncher.ViewModels.Dialogs;
 
 namespace ZenithLauncher.Views.Dialogs;
 
 public partial class PluginModalsControl : UserControl
 {
     private readonly HashSet<ScrollViewer> _attachedSmoothScrolls = new();
+    private PluginModalCoordinator? _observedCoordinator;
 
     public PluginModalsControl()
     {
         InitializeComponent();
+        PluginModalBackdrop.SizeChanged += OnBackdropSizeChanged;
+        DataContextChanged += OnDataContextChanged;
+        AttachedToVisualTree += (_, _) => UpdateAdaptiveModalBounds();
+        DetachedFromVisualTree += (_, _) => DetachCoordinator();
+    }
+
+    private void OnDataContextChanged(object? sender, EventArgs e)
+    {
+        AttachCoordinator((DataContext as MainWindowViewModel)?.PluginModals);
+        UpdateAdaptiveModalBounds();
+    }
+
+    private void AttachCoordinator(PluginModalCoordinator? coordinator)
+    {
+        if (ReferenceEquals(_observedCoordinator, coordinator))
+            return;
+
+        DetachCoordinator();
+        _observedCoordinator = coordinator;
+        if (_observedCoordinator != null)
+            _observedCoordinator.PropertyChanged += OnCoordinatorPropertyChanged;
+    }
+
+    private void DetachCoordinator()
+    {
+        if (_observedCoordinator != null)
+        {
+            _observedCoordinator.PropertyChanged -= OnCoordinatorPropertyChanged;
+            _observedCoordinator = null;
+        }
+    }
+
+    private void OnCoordinatorPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(PluginModalCoordinator.ModalWidth)
+            or nameof(PluginModalCoordinator.ModalMaxHeight)
+            or nameof(PluginModalCoordinator.IsOpen))
+        {
+            UpdateAdaptiveModalBounds();
+        }
+    }
+
+    private void OnBackdropSizeChanged(object? sender, SizeChangedEventArgs e)
+    {
+        UpdateAdaptiveModalBounds();
+    }
+
+    private void UpdateAdaptiveModalBounds()
+    {
+        if (PluginModalCard == null)
+            return;
+
+        double requestedW = _observedCoordinator?.ModalWidth ?? 560.0;
+        double requestedH = _observedCoordinator?.ModalMaxHeight ?? 620.0;
+        double availW = PluginModalBackdrop.Bounds.Width;
+        double availH = PluginModalBackdrop.Bounds.Height;
+
+        PluginModalCard.Width = availW > 120.0
+            ? Math.Max(300.0, Math.Min(requestedW, availW - 32.0))
+            : requestedW;
+        PluginModalCard.MaxHeight = availH > 120.0
+            ? Math.Max(260.0, Math.Min(requestedH, availH - 28.0))
+            : requestedH;
     }
 
     private void OnSmoothScrollLoaded(object? sender, RoutedEventArgs e)

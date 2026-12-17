@@ -39,7 +39,8 @@ internal static class PluginDeclarativeReconciler
         ref int inputOrdinal,
         bool isWrapRow,
         double wrapSpacing,
-        int childOffset = 0)
+        int childOffset = 0,
+        bool assignGridColumns = false)
     {
         for (int i = 0; i < blocks.Count; i++)
         {
@@ -51,6 +52,8 @@ internal static class PluginDeclarativeReconciler
             {
                 if (isWrapRow)
                     panel.Children[slotIdx].Margin = new Thickness(0, 0, wrapSpacing, 4);
+                if (assignGridColumns)
+                    Grid.SetColumn(panel.Children[slotIdx], i);
                 continue;
             }
 
@@ -60,6 +63,8 @@ internal static class PluginDeclarativeReconciler
 
             if (isWrapRow)
                 rendered.Margin = new Thickness(0, 0, wrapSpacing, 4);
+            if (assignGridColumns)
+                Grid.SetColumn(rendered, i);
 
             if (slotIdx < panel.Children.Count)
                 panel.Children[slotIdx] = rendered;
@@ -97,6 +102,8 @@ internal static class PluginDeclarativeReconciler
             "list" => UpdateList(tag, block),
             "card" => UpdateCard(tag, block, ref inputOrdinal),
             "row" => UpdateRow(tag, block, ref inputOrdinal),
+            "columns" => UpdateColumns(tag, block, ref inputOrdinal),
+            "stack" => UpdateStack(tag, block, ref inputOrdinal),
             _ => false
         };
     }
@@ -170,16 +177,16 @@ internal static class PluginDeclarativeReconciler
 
     private static bool UpdateKv(RenderedBlockTag tag, PluginUiBlock block)
     {
-        if (tag.InnerStack == null)
+        if (tag.InnerStack == null || tag.Compact != block.Compact)
             return false;
 
-        PluginDeclarativeBlockRenderers.PopulateKvRows(tag.InnerStack, block.Entries);
+        PluginDeclarativeBlockRenderers.PopulateKvRows(tag.InnerStack, block.Entries, block.Compact);
         return true;
     }
 
     private static bool UpdateButton(RenderedBlockTag tag, PluginUiBlock block)
     {
-        if (tag.ActionButton == null)
+        if (tag.ActionButton == null || tag.Compact != block.Compact)
             return false;
 
         var btn = tag.ActionButton;
@@ -255,7 +262,7 @@ internal static class PluginDeclarativeReconciler
 
     private static bool UpdateSelect(RenderedBlockTag tag, PluginUiBlock block)
     {
-        if (tag.PrimaryText == null || tag.SelectControl == null)
+        if (tag.PrimaryText == null || tag.SelectControl == null || tag.Compact != block.Compact)
             return false;
 
         tag.PrimaryText.Text = block.Label;
@@ -324,33 +331,85 @@ internal static class PluginDeclarativeReconciler
 
     private static bool UpdateList(RenderedBlockTag tag, PluginUiBlock block)
     {
-        if (tag.InnerStack == null)
+        if (tag.InnerStack == null || tag.Compact != block.Compact)
             return false;
 
-        PluginDeclarativeBlockRenderers.PopulateListRows(tag.InnerStack, block.Items);
+        PluginDeclarativeBlockRenderers.PopulateListRows(tag.InnerStack, block.Items, block.Compact);
         return true;
     }
 
     private static bool UpdateCard(RenderedBlockTag tag, PluginUiBlock block, ref int inputOrdinal)
     {
-        if (tag.InnerStack == null || tag.PrimaryText == null)
+        if (tag.InnerStack == null || tag.PrimaryText == null || tag.Compact != block.Compact)
             return false;
 
         tag.PrimaryText.Text = block.Title;
         tag.PrimaryText.IsVisible = !string.IsNullOrWhiteSpace(block.Title);
+        if (tag.SecondaryText != null)
+        {
+            tag.SecondaryText.Text = block.Subtitle;
+            tag.SecondaryText.IsVisible = !string.IsNullOrWhiteSpace(block.Subtitle);
+        }
+        if (tag.HeaderContainer != null)
+        {
+            tag.HeaderContainer.IsVisible =
+                !string.IsNullOrWhiteSpace(block.Title) || !string.IsNullOrWhiteSpace(block.Subtitle);
+        }
         ReconcilePanelChildren(tag.InnerStack, block.Children, ref inputOrdinal, isWrapRow: false, wrapSpacing: 0, childOffset: 1);
         return true;
     }
 
     private static bool UpdateRow(RenderedBlockTag tag, PluginUiBlock block, ref int inputOrdinal)
     {
-        if (tag.RowPanel == null || tag.Wrap != block.Wrap)
+        if (tag.RowPanel == null || tag.Wrap != block.Wrap ||
+            !string.Equals(tag.Justify, block.Justify ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+        {
             return false;
+        }
+
+        if (tag.RowPanel is Grid betweenGrid)
+        {
+            if (betweenGrid.ColumnDefinitions.Count != block.Children.Count)
+                return false;
+            betweenGrid.ColumnSpacing = block.Spacing;
+            ReconcilePanelChildren(betweenGrid, block.Children, ref inputOrdinal, isWrapRow: false, wrapSpacing: 0, assignGridColumns: true);
+            foreach (var child in betweenGrid.Children)
+                child.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center;
+            return true;
+        }
 
         if (tag.RowPanel is StackPanel sp)
             sp.Spacing = block.Spacing;
 
         ReconcilePanelChildren(tag.RowPanel, block.Children, ref inputOrdinal, isWrapRow: block.Wrap, wrapSpacing: block.Spacing);
+        return true;
+    }
+
+    private static bool UpdateColumns(RenderedBlockTag tag, PluginUiBlock block, ref int inputOrdinal)
+    {
+        if (tag.RowPanel is not Grid grid)
+            return false;
+
+        int colCount = Math.Max(1, block.Children.Count);
+        var desiredSpec = PluginDeclarativeBlockRenderers.ResolveColumnWidthsSpec(block.ColumnWidths, colCount);
+        if (!string.Equals(tag.ColumnWidths, desiredSpec, StringComparison.Ordinal) ||
+            grid.ColumnDefinitions.Count < colCount)
+        {
+            return false;
+        }
+
+        grid.ColumnSpacing = block.Spacing > 0 ? block.Spacing : 12.0;
+        ReconcilePanelChildren(grid, block.Children, ref inputOrdinal, isWrapRow: false, wrapSpacing: 0, assignGridColumns: true);
+        return true;
+    }
+
+    private static bool UpdateStack(RenderedBlockTag tag, PluginUiBlock block, ref int inputOrdinal)
+    {
+        if (tag.InnerStack == null || tag.Compact != block.Compact)
+            return false;
+
+        tag.InnerStack.Spacing = block.Spacing > 0 ? block.Spacing : (block.Compact ? 6.0 : 8.0);
+        ReconcilePanelChildren(tag.InnerStack, block.Children, ref inputOrdinal, isWrapRow: false, wrapSpacing: 0);
         return true;
     }
 

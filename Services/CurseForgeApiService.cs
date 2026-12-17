@@ -73,6 +73,19 @@ public static class CurseForgeApiService
         CancellationToken token = default)
         => await SearchProjectsAsync(query, "world", gameVersion, null, offset, pageSize, "Downloads", apiKey, token);
 
+    internal static int ResolveSearchClassId(string? projectType) =>
+        (projectType?.Trim().ToLowerInvariant()) switch
+        {
+            "modpack" => 4471,
+            "mod" => 6,
+            "resourcepack" => 12,
+            "world" => 17,
+            "shader" => 6552,
+            "datapack" => 6945,
+            "plugin" => 5,
+            _ => 6
+        };
+
     public static async Task<CurseForgeSearchResult?> SearchProjectsAsync(
         string query,
         string? projectType,
@@ -90,16 +103,7 @@ public static class CurseForgeApiService
             return new CurseForgeSearchResult(new List<CatalogHit>(), 0, offset, pageSize);
         }
 
-        var classId = (projectType?.ToLowerInvariant()) switch
-        {
-            "modpack" => 4471,
-            "mod" => 6,
-            "resourcepack" => 12,
-            "world" => 17,
-            "shader" => 6552,
-            "plugin" => 5,
-            _ => 6
-        };
+        var classId = ResolveSearchClassId(projectType);
 
         var sortField = (sortOption?.ToLowerInvariant()) switch
         {
@@ -343,7 +347,11 @@ public static class CurseForgeApiService
                         !versions.Contains(gameVersion, StringComparer.OrdinalIgnoreCase)) ||
                         (loaders.Length > 0 && !string.IsNullOrWhiteSpace(loader) && !loaders.Contains(loader, StringComparer.OrdinalIgnoreCase))))
                         continue;
-                    return new CurseForgeFileInfo(fileId, fileName, dlUrl) { Dependencies = RequiredDependencies(f) };
+                    var displayName = f.TryGetProperty("displayName", out var dn) ? dn.GetString() ?? "" : "";
+                    return new CurseForgeFileInfo(fileId, fileName, dlUrl, !string.IsNullOrWhiteSpace(displayName) ? displayName : fileName)
+                    {
+                        Dependencies = RequiredDependencies(f)
+                    };
                 }
             }
         }
@@ -439,9 +447,10 @@ public static class CurseForgeApiService
                         {
                             dlUrl = $"https://edge.forgecdn.net/files/{fileId / 1000}/{fileId % 1000}/{Uri.EscapeDataString(fileName)}";
                         }
+                        var displayName = f.TryGetProperty("displayName", out var dn) ? dn.GetString() ?? "" : "";
                         if (fileId > 0 && !string.IsNullOrWhiteSpace(fileName) && !string.IsNullOrWhiteSpace(dlUrl))
                         {
-                            result.Add(new CurseForgeFileInfo(fileId, fileName, dlUrl));
+                            result.Add(new CurseForgeFileInfo(fileId, fileName, dlUrl, !string.IsNullOrWhiteSpace(displayName) ? displayName : fileName));
                         }
                     }
                 }
@@ -672,7 +681,7 @@ public record CurseForgeSearchResult(
     int Consumed = 0
 );
 
-public record CurseForgeFileInfo(long FileId, string FileName, string DownloadUrl)
+public record CurseForgeFileInfo(long FileId, string FileName, string DownloadUrl, string DisplayName = "")
 {
     public List<ModrinthDependency> Dependencies { get; init; } = new();
 }

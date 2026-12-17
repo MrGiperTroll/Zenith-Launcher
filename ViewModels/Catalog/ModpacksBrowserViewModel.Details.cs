@@ -654,7 +654,7 @@ public partial class ModpacksBrowserViewModel
                 ApplyLoadedVersionFilters(new(games, platforms, platform));
                 return;
             }
-            if (project.Source == ContentSource.CurseForge || project.ProjectType == "world")
+            if (project.Source == ContentSource.CurseForge)
             {
                 var apiKey = GetCurseForgeApiKey?.Invoke() ?? "";
                 var (_, versions, filters) = await CatalogProjectDetailsHelper.LoadCurseForgeDetailsAsync(

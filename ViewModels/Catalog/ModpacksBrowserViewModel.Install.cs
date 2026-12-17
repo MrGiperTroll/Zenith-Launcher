@@ -49,7 +49,8 @@ public partial class ModpacksBrowserViewModel
             await RunInstallAsync(project, TargetInstance, version);
             return;
         }
-        if (IsDataPacksTab || string.Equals(project.ProjectType, "datapack", StringComparison.OrdinalIgnoreCase))
+        var effectiveType = string.IsNullOrWhiteSpace(project.ProjectType) ? SelectedProjectType : project.ProjectType;
+        if (string.Equals(effectiveType, "datapack", StringComparison.OrdinalIgnoreCase))
         {
             OpenAddToInstanceModalWithVersion(project, version);
             return;

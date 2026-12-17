@@ -14,7 +14,8 @@ internal sealed record CatalogInstallation(CatalogDestination Destination, strin
 // A separate operation per command: concurrent downloads never share progress or completion callbacks.
 internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func<string>? getApiKey,
     Func<string> selectedVersion, Func<string> projectType, Action<string> status,
-    Action started, Action<CatalogInstallation> installed, ContentProviders? providers = null, ICatalogDownloadService? downloads = null)
+    Action started, Action<CatalogInstallation> installed, ContentProviders? providers = null, ICatalogDownloadService? downloads = null,
+    Func<string, string, IReadOnlyList<string>, CancellationToken, Task<ModrinthVersionDownload?>>? resolveModrinthLatest = null)
 {
     private readonly ICatalogDownloadService _downloads = downloads ?? new CatalogDownloadService();
     private Task<bool> StreamDownloadAsync(
@@ -174,11 +175,29 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
 
         if (IsWorldProject(project))
         {
-            var worldVersion = await ModrinthApiService.GetLatestVersionAsync(project.ProjectId, selectedVersion(), Array.Empty<string>(), token);
-            if (worldVersion == null)
+            var targetInstance = instances.GetSelectedInstance();
+            if (targetInstance == null)
+            {
+                status(L10n.T("mp_select_profile_first"));
+                return;
+            }
+            var worldVersion = await ResolveModrinthLatestAsync(project.ProjectId, selectedVersion(), Array.Empty<string>(), token);
+            if (worldVersion == null || string.IsNullOrWhiteSpace(worldVersion.FileUrl))
             {
                 status(string.Format(L10n.T("mp_no_compat_ver"), project.Title));
+                return;
             }
+            started();
+            status(L10n.T("mp_downloading_map"));
+            await DownloadAndExtractWorldAsync(
+                project,
+                targetInstance,
+                worldVersion.FileUrl,
+                worldVersion.FileName,
+                CatalogDestination.SelectedProfile,
+                worldVersion.VersionNumber,
+                string.Format(L10n.T("mp_installed_to"), project.Title, targetInstance.Name),
+                token);
             return;
         }
 
@@ -194,7 +213,7 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             return;
         }
 
-        var version = await ModrinthApiService.GetLatestVersionAsync(project.ProjectId, selectedVersion(), Array.Empty<string>(), token);
+        var version = await ResolveModrinthLatestAsync(project.ProjectId, selectedVersion(), Array.Empty<string>(), token);
         if (version == null)
         {
             status(string.Format(L10n.T("mp_no_compat_ver"), project.Title));
@@ -204,17 +223,22 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             await InstallVersionAsync(project, version.FileUrl, version.FileName, version.VersionNumber, token);
     }
 
+    private Task<ModrinthVersionDownload?> ResolveModrinthLatestAsync(string projectId, string gameVersion, IReadOnlyList<string> loaders, CancellationToken token) =>
+        resolveModrinthLatest != null
+            ? resolveModrinthLatest(projectId, gameVersion, loaders, token)
+            : ModrinthApiService.GetLatestVersionAsync(projectId, gameVersion, loaders, token);
+
+    private string ResolveProjectType(CatalogHit project) =>
+        string.IsNullOrWhiteSpace(project.ProjectType) ? projectType() : project.ProjectType;
+
     internal bool IsModpackProject(CatalogHit project) =>
-        string.Equals(project.ProjectType, "modpack", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(projectType(), "modpack", StringComparison.OrdinalIgnoreCase);
+        string.Equals(ResolveProjectType(project), "modpack", StringComparison.OrdinalIgnoreCase);
 
     private bool IsWorldProject(CatalogHit project) =>
-        string.Equals(project.ProjectType, "world", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(projectType(), "world", StringComparison.OrdinalIgnoreCase);
+        string.Equals(ResolveProjectType(project), "world", StringComparison.OrdinalIgnoreCase);
 
     private bool IsModProject(CatalogHit project) =>
-        CatalogProjectLookup.ResolveTargetContentType(
-            string.IsNullOrWhiteSpace(project.ProjectType) ? projectType() : project.ProjectType) == ContentType.Mod;
+        CatalogProjectLookup.ResolveTargetContentType(ResolveProjectType(project)) == ContentType.Mod;
 
     private static ModrinthVersionFile? PrimaryFile(ModrinthProjectVersion version)
     {
@@ -228,7 +252,7 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         status(L10n.T("mi_installing"));
         return IsModpackProject(project)
             ? DownloadAndInstallModpackArchiveAsync(project, url, name, version, token)
-            : InstallContentFileToSelectedAsync(project, url, name, cacheIcon: false, token);
+            : InstallContentFileToSelectedAsync(project, url, name, version, cacheIcon: false, token);
     }
 
     internal static async Task<string> ExtractWorldArchiveAsync(
@@ -248,21 +272,37 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         }
         Directory.CreateDirectory(destMapDir);
 
-        await Task.Run(() =>
+        try
         {
-            ZipHelper.SafeExtractZip(zipPath, destMapDir, overwriteFiles: true);
-            var subDirs = Directory.GetDirectories(destMapDir);
-            var rootFiles = Directory.GetFiles(destMapDir);
-            if (subDirs.Length == 1 && rootFiles.Length == 0 && File.Exists(Path.Combine(subDirs[0], "level.dat")))
+            await Task.Run(() =>
             {
-                var nested = subDirs[0];
-                foreach (var f in Directory.GetFiles(nested))
-                    File.Move(f, Path.Combine(destMapDir, Path.GetFileName(f)), true);
-                foreach (var d in Directory.GetDirectories(nested))
-                    Directory.Move(d, Path.Combine(destMapDir, Path.GetFileName(d)));
-                Directory.Delete(nested);
-            }
-        }, token);
+                token.ThrowIfCancellationRequested();
+                ZipHelper.SafeExtractZip(zipPath, destMapDir, overwriteFiles: true);
+                token.ThrowIfCancellationRequested();
+                var macOsxDir = Path.Combine(destMapDir, "__MACOSX");
+                if (Directory.Exists(macOsxDir))
+                    Directory.Delete(macOsxDir, recursive: true);
+                var subDirs = Directory.GetDirectories(destMapDir)
+                    .Where(d => !string.Equals(Path.GetFileName(d), "__MACOSX", StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+                var rootFiles = Directory.GetFiles(destMapDir);
+                if (subDirs.Length == 1 && rootFiles.Length == 0 && File.Exists(Path.Combine(subDirs[0], "level.dat")))
+                {
+                    var stagedNested = Path.Combine(destMapDir, $"__unwrap_{Guid.NewGuid():N}");
+                    Directory.Move(subDirs[0], stagedNested);
+                    foreach (var f in Directory.GetFiles(stagedNested))
+                        File.Move(f, Path.Combine(destMapDir, Path.GetFileName(f)), true);
+                    foreach (var d in Directory.GetDirectories(stagedNested))
+                        Directory.Move(d, Path.Combine(destMapDir, Path.GetFileName(d)));
+                    Directory.Delete(stagedNested);
+                }
+            }, token);
+        }
+        catch
+        {
+            try { if (Directory.Exists(destMapDir)) Directory.Delete(destMapDir, recursive: true); } catch { }
+            throw;
+        }
 
         return destMapDir;
     }
@@ -379,14 +419,18 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             return;
         }
 
+        var cfVersion = !string.IsNullOrWhiteSpace(fileInfo.DisplayName)
+            ? fileInfo.DisplayName
+            : (fileInfo.FileId > 0 ? fileInfo.FileId.ToString() : fileInfo.FileName);
         status(string.Format(L10n.T("mp_downloading"), fileInfo.FileName));
-        await InstallContentFileToSelectedAsync(project, fileInfo.DownloadUrl, fileInfo.FileName, cacheIcon: true, token);
+        await InstallContentFileToSelectedAsync(project, fileInfo.DownloadUrl, fileInfo.FileName, cfVersion, cacheIcon: true, token);
     }
 
     private async Task InstallContentFileToSelectedAsync(
         CatalogHit project,
         string downloadUrl,
         string fileName,
+        string? version,
         bool cacheIcon,
         CancellationToken token)
     {
@@ -397,8 +441,13 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             return;
         }
         var targetDir = InstanceContentService.ResolveProjectTargetDir(targetInstance, project.ProjectType, projectType());
-        var operation = Path.GetFileName(targetDir) == "mods" ? Plugins.PluginOperations.BeginMod(targetInstance, project.ProjectId, fileName) : null;
-        fileName = operation?.Value ?? fileName;
+        var sanitizedFileName = CatalogDownloadHelper.SanitizeFileName(fileName);
+        if (string.IsNullOrWhiteSpace(sanitizedFileName) || sanitizedFileName is "." or "..")
+            throw new InvalidDataException($"Invalid target file name: '{fileName}'");
+        var operation = Path.GetFileName(targetDir) == "mods" ? Plugins.PluginOperations.BeginMod(targetInstance, project.ProjectId, sanitizedFileName) : null;
+        fileName = CatalogDownloadHelper.SanitizeFileName(operation?.Value ?? sanitizedFileName);
+        if (string.IsNullOrWhiteSpace(fileName) || fileName is "." or "..")
+            throw new InvalidDataException($"Invalid target file name: '{fileName}'");
         Directory.CreateDirectory(targetDir);
         var destPath = Path.Combine(targetDir, fileName);
         var downloaded = await StreamDownloadAsync(new[] { downloadUrl }, destPath, fileName, token);
@@ -415,7 +464,7 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         }
         ContentInstalledRegistry.MarkInstalled(targetInstance.Path, project.ProjectId, Path.GetFileName(destPath), project.Source);
         var msg = string.Format(L10n.T("mp_installed_to"), project.Title, targetInstance.Name);
-        installed(new(CatalogDestination.SelectedProfile, Message: msg));
+        installed(new(CatalogDestination.SelectedProfile, version, Message: msg));
         status(msg);
     }
 
@@ -470,7 +519,31 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         var gameVersion = !string.IsNullOrWhiteSpace(effectiveVersion) ? effectiveVersion : (target.Version ?? "");
         if (itemType == ContentType.World)
         {
-            await InstallCurseForgeWorldToTargetAsync(project, target, gameVersion, token);
+            if (project.Source == ContentSource.CurseForge)
+            {
+                await InstallCurseForgeWorldToTargetAsync(project, target, gameVersion, token);
+                return;
+            }
+
+            started();
+            DiscordPresenceService.SetInstallingContent(project.Title);
+            status(string.Format(L10n.T("cb_resolving_for"), project.Title));
+            var worldVersion = await ResolveModrinthLatestAsync(project.ProjectId, gameVersion, Array.Empty<string>(), token);
+            if (worldVersion == null || string.IsNullOrWhiteSpace(worldVersion.FileUrl))
+            {
+                status(string.Format(L10n.T("mp_no_compat_ver"), project.Title));
+                return;
+            }
+            status(string.Format(L10n.T("cb_downloading_item"), project.Title));
+            await DownloadAndExtractWorldAsync(
+                project,
+                target,
+                worldVersion.FileUrl,
+                worldVersion.FileName,
+                CatalogDestination.TargetWorld,
+                worldVersion.VersionNumber,
+                string.Format(L10n.T("cb_installed_worlds"), project.Title),
+                token);
             return;
         }
 
@@ -485,7 +558,7 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         status(string.Format(L10n.T("cb_resolving_for"), project.Title));
 
         var loaders = Array.Empty<string>();
-        var version = await ModrinthApiService.GetLatestVersionAsync(project.ProjectId, gameVersion, loaders, token);
+        var version = await ResolveModrinthLatestAsync(project.ProjectId, gameVersion, loaders, token);
         if (version == null || string.IsNullOrWhiteSpace(version.FileUrl))
         {
             status(string.Format(L10n.T("mp_no_compat_ver"), project.Title));

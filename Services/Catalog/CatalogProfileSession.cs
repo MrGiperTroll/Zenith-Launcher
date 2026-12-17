@@ -174,8 +174,50 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
             TrackInstalledFile(targetFolder, project.ProjectId, mod.FileName);
             return;
         }
-        var resolvedType = CatalogProjectLookup.ResolveTargetContentType(
-            string.IsNullOrWhiteSpace(project.ProjectType) ? fallback : project.ProjectType);
+
+
+
+        var effectiveType = string.IsNullOrWhiteSpace(project.ProjectType) ? fallback : project.ProjectType;
+        var resolvedType = CatalogProjectLookup.ResolveTargetContentType(effectiveType);
+
+        if (world == null && resolvedType == ContentType.World)
+        {
+            var savesDir = ContentType.World.InstallFolder(instance.Path);
+            string? tempZip = null;
+            try
+            {
+                var (_, downloadedZip) = await InstanceContentService.DownloadProjectArtifactToFileAsync(
+                    project,
+                    instance,
+                    includeLoaderFilter: false,
+                    version,
+                    apiKey,
+                    status,
+                    name =>
+                    {
+                        var safe = CatalogInstallCoordinator.SanitizeTempFileName(name, "map.zip");
+                        tempZip = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}_{safe}");
+                        return tempZip;
+                    },
+                    ct,
+                    downloads);
+
+                status(L10n.T("cb_extracting_map"));
+                var destMapDir = await CatalogInstallCoordinator.ExtractWorldArchiveAsync(downloadedZip, savesDir, project.Title, ct);
+                var worldFolderName = Path.GetFileName(destMapDir);
+                ContentInstalledRegistry.MarkInstalled(instance.Path, project.ProjectId, worldFolderName, project.Source);
+                TrackInstalledFile(savesDir, project.ProjectId, worldFolderName);
+            }
+            finally
+            {
+                if (!string.IsNullOrEmpty(tempZip))
+                {
+                    try { if (File.Exists(tempZip)) File.Delete(tempZip); }
+                    catch (Exception ex) { LauncherLog.Error($"Failed to clean temp map archive '{tempZip}': {ex.Message}"); }
+                }
+            }
+            return;
+        }
 
         if (world == null && resolvedType == ContentType.Mod)
         {
@@ -210,12 +252,12 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
             return;
         }
 
-        var includeLoader = world == null && (project.ProjectType ?? fallback) is "mod" or "modpack";
+        var includeLoader = world == null && effectiveType is "mod" or "modpack";
         Directory.CreateDirectory(targetFolder);
-        var (fileName, dest) = await InstanceContentService.DownloadProjectArtifactToFileAsync(
-            project, instance, includeLoader, version, apiKey, status, name => Path.Combine(targetFolder, name), ct, downloads);
-        ContentInstalledRegistry.MarkInstalled(instance.Path, project.ProjectId, fileName, project.Source, world ?? "");
-        TrackInstalledFile(targetFolder, project.ProjectId, fileName);
+        var (_, dest) = await InstanceContentService.DownloadProjectArtifactToFileAsync(
+            project, instance, includeLoader, version, apiKey, status, name => Path.Combine(targetFolder, CatalogDownloadHelper.SanitizeFileName(name)), ct, downloads);
+        ContentInstalledRegistry.MarkInstalled(instance.Path, project.ProjectId, Path.GetFileName(dest), project.Source, world ?? "");
+        TrackInstalledFile(targetFolder, project.ProjectId, Path.GetFileName(dest));
         if (world == null)
             await CatalogDownloadHelper.CacheProjectIconAsync(project.IconUrl, project.ProjectId, dest,
                 includeFileNameKey: true, ct);

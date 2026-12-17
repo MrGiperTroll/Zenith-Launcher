@@ -172,7 +172,8 @@ public partial class ModpacksBrowserViewModel
             _ = InstallToTargetInstanceLatestAsync(project);
             return;
         }
-        if (project.ProjectType != "modpack" && SelectedProjectType != "modpack")
+        var effectiveType = string.IsNullOrWhiteSpace(project.ProjectType) ? SelectedProjectType : project.ProjectType;
+        if (!string.Equals(effectiveType, "modpack", StringComparison.OrdinalIgnoreCase))
         {
             OpenAddToInstanceModal(project);
             return;

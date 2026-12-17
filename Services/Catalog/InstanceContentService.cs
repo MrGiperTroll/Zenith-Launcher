@@ -119,7 +119,8 @@ public static class InstanceContentService
                      verPool.Any(v => v.Equals(mcVer, StringComparison.OrdinalIgnoreCase));
         if (!verOk) return false;
 
-        var typeLower = (project.ProjectType ?? selectedProjectType ?? "").ToLowerInvariant();
+        var resolvedType = string.IsNullOrWhiteSpace(project.ProjectType) ? selectedProjectType : project.ProjectType;
+        var typeLower = (resolvedType ?? "").ToLowerInvariant();
         if (typeLower is "mod" or "modpack")
         {
             var loaderPool = selectedAddVersion is { IsAuto: false, Loaders.Length: > 0 }
@@ -350,11 +351,13 @@ public static class InstanceContentService
 
     public static string ResolveProjectTargetDir(InstanceModel instance, string? projectType, string? fallbackType)
     {
-        var subDir = (projectType ?? fallbackType) switch
+        var resolved = string.IsNullOrWhiteSpace(projectType) ? fallbackType : projectType;
+        var subDir = CatalogProjectLookup.NormalizeProjectTypeKey(resolved) switch
         {
             "resourcepack" => "resourcepacks",
             "shader" => "shaderpacks",
             "datapack" => Path.Combine("saves", "datapacks"),
+            "world" => "saves",
             _ => "mods"
         };
         return Path.Combine(instance.Path, subDir);

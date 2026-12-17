@@ -270,8 +270,8 @@ public partial class ModpacksBrowserViewModel
 
         var targetGen = Interlocked.Increment(ref _targetInstancesGeneration);
         TargetInstances.Clear();
-        bool isDatapack = SelectedProjectType == "datapack" ||
-                          string.Equals(targetProject.ProjectType, "datapack", StringComparison.OrdinalIgnoreCase);
+        var effectiveType = string.IsNullOrWhiteSpace(targetProject.ProjectType) ? SelectedProjectType : targetProject.ProjectType;
+        bool isDatapack = string.Equals(effectiveType, "datapack", StringComparison.OrdinalIgnoreCase);
 
         var modalVersionNames = AvailableAddVersions
             .Select(v => v.FileName)

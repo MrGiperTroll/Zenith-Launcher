@@ -338,6 +338,7 @@ internal static partial class PluginDeclarativeBlockRenderers
 
         var scroll = new ScrollViewer
         {
+            MinHeight = block.MinHeight > 0 ? block.MinHeight : 0,
             MaxHeight = block.MaxHeight > 0 ? block.MaxHeight : 165,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
@@ -467,21 +468,32 @@ internal static partial class PluginDeclarativeBlockRenderers
 
         var border = new Border
         {
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(block.Compact ? 8 : 10),
-            Padding = block.Compact ? new Thickness(12, 10) : new Thickness(14, 12),
+            BorderThickness = new Thickness(block.Borderless ? 0 : 1),
+            CornerRadius = new CornerRadius(block.Borderless ? 0 : (block.Compact ? 8 : 10)),
+            Padding = block.Borderless
+                ? new Thickness(2, 0)
+                : (block.Compact ? new Thickness(12, 10) : new Thickness(14, 12)),
             Child = outer
         };
         border.Tag = new RenderedBlockTag
         {
             BlockType = "kv",
             Compact = block.Compact,
+            Wrap = block.Borderless,
             ContainerBorder = border,
             PrimaryText = title,
             InnerStack = rowsStack
         };
-        border[!Border.BackgroundProperty] = new DynamicResourceExtension("FieldBrush");
-        border[!Border.BorderBrushProperty] = new DynamicResourceExtension("BorderDarkBrush");
+        if (block.Borderless)
+        {
+            border.Background = Brushes.Transparent;
+            border.BorderBrush = Brushes.Transparent;
+        }
+        else
+        {
+            border[!Border.BackgroundProperty] = new DynamicResourceExtension("FieldBrush");
+            border[!Border.BorderBrushProperty] = new DynamicResourceExtension("BorderDarkBrush");
+        }
         return border;
     }
 

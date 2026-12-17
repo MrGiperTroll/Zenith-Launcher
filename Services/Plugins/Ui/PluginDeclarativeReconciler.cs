@@ -181,6 +181,7 @@ internal static class PluginDeclarativeReconciler
                 return false;
             PluginDeclarativeBlockRenderers.PopulateConsoleLines(tag.InnerStack, block.Text);
             tag.InnerStack.Margin = new Thickness(0, 0, block.OnClick != null ? 32 : 0, 0);
+            tag.CodeScroll.MinHeight = block.MinHeight > 0 ? block.MinHeight : 0;
             tag.CodeScroll.MaxHeight = block.MaxHeight > 0 ? block.MaxHeight : 165;
             tag.OnClick = block.OnClick;
             if (tag.ActionButton != null)
@@ -206,7 +207,7 @@ internal static class PluginDeclarativeReconciler
 
     private static bool UpdateKv(RenderedBlockTag tag, PluginUiBlock block)
     {
-        if (tag.InnerStack == null || tag.Compact != block.Compact)
+        if (tag.InnerStack == null || tag.Compact != block.Compact || tag.Wrap != block.Borderless)
             return false;
 
         if (tag.PrimaryText != null)
@@ -233,13 +234,7 @@ internal static class PluginDeclarativeReconciler
 
         var desiredClass = PluginDeclarativeBlockRenderers.ResolveButtonClass(block.Style);
         if (!btn.Classes.Contains(desiredClass))
-        {
-            btn.Classes.Remove("primaryBtn");
-            btn.Classes.Remove("dangerBtn");
-            btn.Classes.Remove("subBtn");
-            btn.Classes.Remove("ghostBtn");
-            btn.Classes.Add(desiredClass);
-        }
+            return false;
 
         return true;
     }

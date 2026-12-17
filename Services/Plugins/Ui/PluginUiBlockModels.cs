@@ -20,11 +20,13 @@ internal sealed class PluginUiBlock
     public double NumberValue { get; init; }
     public double MaxValue { get; init; } = 100.0;
     public double Spacing { get; init; } = 8.0;
+    public double MinHeight { get; init; }
     public double MaxHeight { get; init; }
     public bool Wrap { get; init; } = true;
     public bool Compact { get; init; }
     public bool Fill { get; init; }
     public bool ConsoleStyle { get; init; }
+    public bool Borderless { get; init; }
     public string ActionText { get; init; } = string.Empty;
     public string Justify { get; init; } = string.Empty;
     public string ColumnWidths { get; init; } = string.Empty;

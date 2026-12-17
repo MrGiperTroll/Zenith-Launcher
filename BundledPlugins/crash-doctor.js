@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.5.7",
+  version: "2.5.8",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network", "jvm.advanced"]
@@ -171,7 +171,7 @@ const I18N = {
     r_unknown_t: "Unexpected game exit (code {0})",
     r_unknown_d: "Game closed with an error without a known signature. Review key log lines below.",
     mode_ai: "AI",
-    mode_offline: "Offline",
+    mode_offline: "Offline (Very alpha)",
     ai_card_title: "AI Diagnosis",
     ai_loading: "Analyzing crash report and mod list...",
     ai_confidence_high: "High confidence",
@@ -316,7 +316,7 @@ const I18N = {
     r_unknown_t: "Неизвестный сбой при запуске (код {0})",
     r_unknown_d: "Конкретная причина автоматически не определилась. Проверьте детали лога ниже или откройте полный отчёт.",
     mode_ai: "AI",
-    mode_offline: "Офлайн",
+    mode_offline: "Офлайн (Very alpha)",
     ai_card_title: "AI-диагностика",
     ai_loading: "Анализирую отчёт о сбое и список модов...",
     ai_confidence_high: "Высокая точность",
@@ -461,7 +461,7 @@ const I18N = {
     r_unknown_t: "Аварійне завершення гри (код {0})",
     r_unknown_d: "Гра завершилася з невідомою помилкою. Перевірте рядки журналу нижче.",
     mode_ai: "AI",
-    mode_offline: "Офлайн",
+    mode_offline: "Офлайн (Very alpha)",
     ai_card_title: "AI-діагностика",
     ai_loading: "Аналізую звіт про збій та список модів...",
     ai_confidence_high: "Висока точність",
@@ -606,7 +606,7 @@ const I18N = {
     r_unknown_t: "Unerwartetes Spielende (Code {0})",
     r_unknown_d: "Das Spiel wurde ohne bekanntes Absturzmuster beendet.",
     mode_ai: "AI",
-    mode_offline: "Offline",
+    mode_offline: "Offline (Very alpha)",
     ai_card_title: "KI-Diagnose",
     ai_loading: "Absturzbericht und Modliste werden analysiert...",
     ai_confidence_high: "Hohe Sicherheit",
@@ -751,7 +751,7 @@ const I18N = {
     r_unknown_t: "Arrêt inattendu du jeu (code {0})",
     r_unknown_d: "Le jeu s'est fermé avec une erreur sans signature reconnue.",
     mode_ai: "AI",
-    mode_offline: "Hors ligne",
+    mode_offline: "Hors ligne (Very alpha)",
     ai_card_title: "Diagnostic IA",
     ai_loading: "Analyse du rapport de plantage et des mods...",
     ai_confidence_high: "Confiance élevée",
@@ -896,7 +896,7 @@ const I18N = {
     r_unknown_t: "Beklenmeyen oyun çıkışı (kod {0})",
     r_unknown_d: "Oyun bilinen bir imza olmadan hatayla kapandı.",
     mode_ai: "AI",
-    mode_offline: "Çevrimdışı",
+    mode_offline: "Çevrimdışı (Very alpha)",
     ai_card_title: "Yapay Zeka Tanısı",
     ai_loading: "Çökme raporu ve mod listesi inceleniyor...",
     ai_confidence_high: "Yüksek güven",
@@ -1326,7 +1326,7 @@ export function register(api) {
         if (!seen[dedupKey]) {
           seen[dedupKey] = true;
           hits.push(clipped);
-          if (hits.length >= 8) break;
+          if (hits.length >= 12) break;
         }
       }
     }
@@ -2183,6 +2183,7 @@ export function register(api) {
       toggledMods: {},
       fixedMods: {},
       installedDeps: {},
+      completedModKeys: {},
       javaLabels: [],
       javaMap: {},
       selectedJavaLabel: "",
@@ -2373,7 +2374,15 @@ export function register(api) {
         return false;
       }
 
+      const baseOld = stripDisabledJarSuffix(fix.modFileName);
       report.fixedMods[fix.modFileName] = res.installedFileName || fix.modFileName;
+      if (baseOld) report.fixedMods[baseOld] = res.installedFileName || fix.modFileName;
+      if (res.installedFileName) {
+        report.fixedMods[res.installedFileName] = res.installedFileName;
+        const baseNew = stripDisabledJarSuffix(res.installedFileName);
+        if (baseNew) report.fixedMods[baseNew] = res.installedFileName;
+      }
+      markModCompleted(report, fix, res.installedFileName);
       clearInlineError(report);
       reauditReport(report);
       recordApplied(report, fix.id, t("toast_reinstalled_mod", res.installedFileName || modName));
@@ -2466,6 +2475,7 @@ export function register(api) {
       const installedName = res.installedFileName || depId;
       report.installedDeps[cleanId(depId)] = installedName;
       if (resolvedModId) report.installedDeps[cleanId(resolvedModId)] = installedName;
+      markModCompleted(report, fix, installedName);
       clearInlineError(report);
       reauditReport(report);
       recordApplied(report, fix.id, t("toast_installed_dep", installedName));
@@ -2805,7 +2815,17 @@ export function register(api) {
       const targetEnabled = currentlyDisabled;
       return api.instances.setModEnabled(inst.id, fix.modFileName, targetEnabled).then(ok => {
         if (ok) {
+          const baseFile = stripDisabledJarSuffix(fix.modFileName);
           report.toggledMods[fix.modFileName] = !currentlyDisabled;
+          if (baseFile) {
+            report.toggledMods[baseFile] = !currentlyDisabled;
+            report.toggledMods[baseFile + ".disabled"] = !currentlyDisabled;
+          }
+          if (!currentlyDisabled) {
+            markModCompleted(report, fix);
+          } else if (report.completedModKeys) {
+            delete report.completedModKeys[getFixTargetModKey(fix)];
+          }
           const msg = targetEnabled
             ? t("toast_fix_mod_on", fix.modName || fix.modFileName)
             : t("toast_fix_mod_off", fix.modName || fix.modFileName);
@@ -2869,6 +2889,54 @@ export function register(api) {
     return 4;
   }
 
+  function normalizeModKey(raw) {
+    const s = stripDisabledJarSuffix(String(raw || "").trim())
+      .replace(/\.jar$/i, "")
+      .replace(/[-_](?:v?\d+(?:[._-]\d+)+.*|v?\d+\.\d+.*|mc\d+.*|fabric.*|forge.*|neoforge.*|quilt.*)$/i, "");
+    return cleanId(s || raw);
+  }
+
+  function getFixTargetModKey(fix) {
+    if (!fix) return "";
+    if (fix.targetModKey) return fix.targetModKey;
+    return normalizeModKey(fix.modId || fix.depModId || fix.modFileName || "");
+  }
+
+  function markModCompleted(report, fix, installedFileName) {
+    if (!report) return;
+    if (!report.completedModKeys) report.completedModKeys = {};
+    const keys = [
+      fix && fix.targetModKey,
+      fix && fix.modId ? normalizeModKey(fix.modId) : "",
+      fix && fix.depModId ? normalizeModKey(fix.depModId) : "",
+      fix && fix.modFileName ? normalizeModKey(fix.modFileName) : "",
+      installedFileName ? normalizeModKey(installedFileName) : ""
+    ];
+    for (let i = 0; i < keys.length; i++) {
+      if (keys[i]) report.completedModKeys[keys[i]] = true;
+    }
+  }
+
+  function isFixCompleted(report, fix) {
+    if (!report || !fix) return false;
+    if (report.completedFixIds && fix.id && report.completedFixIds[fix.id]) return true;
+    const modKey = getFixTargetModKey(fix);
+    if (modKey && report.completedModKeys && report.completedModKeys[modKey]) return true;
+    const baseFile = fix.modFileName ? stripDisabledJarSuffix(fix.modFileName) : "";
+    if (fix.kind === "disable_mod" && report.toggledMods &&
+        (report.toggledMods[fix.modFileName] || (baseFile && report.toggledMods[baseFile]))) {
+      return true;
+    }
+    if (fix.kind === "install_dependency" && report.installedDeps && report.installedDeps[cleanId(fix.depModId)]) {
+      return true;
+    }
+    if (fix.kind === "reinstall_mod" && report.fixedMods &&
+        (report.fixedMods[fix.modFileName] || (baseFile && report.fixedMods[baseFile]))) {
+      return true;
+    }
+    return false;
+  }
+
   function isAutoActionableFix(report, fix) {
     if (!fix || !fix.kind) return false;
     if (fix.kind === "open_mods" || fix.kind === "open_settings" || fix.kind === "open_logs" ||
@@ -2876,10 +2944,7 @@ export function register(api) {
         fix.kind === "bulk_update_confirm" || fix.kind === "bulk_update_cancel") {
       return false;
     }
-    if (report.completedFixIds && fix.id && report.completedFixIds[fix.id]) return false;
-    if (fix.kind === "disable_mod" && report.toggledMods && report.toggledMods[fix.modFileName]) return false;
-    if (fix.kind === "install_dependency" && report.installedDeps && report.installedDeps[cleanId(fix.depModId)]) return false;
-    if (fix.kind === "reinstall_mod" && report.fixedMods && report.fixedMods[fix.modFileName]) return false;
+    if (isFixCompleted(report, fix)) return false;
     return true;
   }
 
@@ -2981,6 +3046,7 @@ export function register(api) {
         id: "ai_install:" + cleanId(action.modId),
         kind: "install_dependency",
         depModId: action.modId,
+        targetModKey: normalizeModKey(action.modId),
         queryHint: extractModQueryHint(action.label, action.modId),
         versionRange: action.versionRange || "",
         causeRuleId: ruleId,
@@ -2999,6 +3065,7 @@ export function register(api) {
           id: "ai_reinstall:" + baseFile,
           kind: "reinstall_mod",
           modId: matched.id || action.modId,
+          targetModKey: normalizeModKey(matched.id || action.modId || baseFile),
           modName: display,
           modFileName: matched.fileName,
           queryHint: extractModQueryHint(action.label, display),
@@ -3013,6 +3080,7 @@ export function register(api) {
         id: "ai_install:" + cleanId(action.modId),
         kind: "install_dependency",
         depModId: action.modId,
+        targetModKey: normalizeModKey(action.modId),
         queryHint: extractModQueryHint(action.label, action.modId),
         versionRange: action.versionRange || "",
         causeRuleId: ruleId,
@@ -3030,6 +3098,8 @@ export function register(api) {
         return {
           id: "ai_disable:" + baseFile,
           kind: "disable_mod",
+          modId: matched.id || action.modId,
+          targetModKey: normalizeModKey(matched.id || action.modId || baseFile),
           modFileName: matched.fileName,
           modName: display,
           causeRuleId: ruleId,
@@ -3097,11 +3167,7 @@ export function register(api) {
     let label = fix.buttonLabel;
     let style = "primary";
     let disabled = isFixBusy(report, fix);
-    const baseFile = fix.modFileName ? stripDisabledJarSuffix(fix.modFileName) : "";
-    if ((report.completedFixIds && fix.id && report.completedFixIds[fix.id]) ||
-        (fix.kind === "disable_mod" && report.toggledMods && (report.toggledMods[fix.modFileName] || (baseFile && report.toggledMods[baseFile]))) ||
-        (fix.kind === "install_dependency" && report.installedDeps && report.installedDeps[cleanId(fix.depModId)]) ||
-        (fix.kind === "reinstall_mod" && report.fixedMods && (report.fixedMods[fix.modFileName] || (baseFile && report.fixedMods[baseFile])))) {
+    if (isFixCompleted(report, fix)) {
       label = t("fix_done_badge");
       style = "sub";
       disabled = true;
@@ -3278,9 +3344,18 @@ export function register(api) {
       if (seen[key]) continue;
       seen[key] = true;
       out.push(line);
-      if (out.length >= 5) break;
+      if (out.length >= 10) break;
     }
     return out;
+  }
+
+  function aiPendingSelectionRank(kind) {
+    if (kind === "reinstall_mod" || kind === "install_dependency") return 1;
+    if (kind === "update_loader") return 2;
+    if (kind === "change_java") return 3;
+    if (kind === "set_ram") return 4;
+    if (kind === "disable_mod") return 5;
+    return 6;
   }
 
   function getPendingFixes(report) {
@@ -3288,9 +3363,36 @@ export function register(api) {
     if (report.aiAvailable && report.aiMode) {
       if (!report.aiDiagnosis) return [];
       const rawActions = Array.isArray(report.aiDiagnosis.actions) ? report.aiDiagnosis.actions : [];
-      return rawActions
+      const actionable = rawActions
         .map((act, idx) => aiActionToFix(report, act, idx))
         .filter(fx => Boolean(fx) && isAutoActionableFix(report, fx));
+
+      // Keep at most one priority action per mod (e.g. prefer update_mod over disable_mod for the same modId)
+      const byModKey = {};
+      actionable.forEach(fx => {
+        const key = getFixTargetModKey(fx);
+        if (!key) return;
+        const prev = byModKey[key];
+        if (!prev || aiPendingSelectionRank(fx.kind) < aiPendingSelectionRank(prev.kind)) {
+          byModKey[key] = fx;
+        }
+      });
+
+      const result = [];
+      const usedModKeys = {};
+      actionable.forEach(fx => {
+        const key = getFixTargetModKey(fx);
+        if (!key) {
+          result.push(fx);
+          return;
+        }
+        if (usedModKeys[key]) return;
+        if (byModKey[key] === fx) {
+          usedModKeys[key] = true;
+          result.push(fx);
+        }
+      });
+      return result;
     }
 
     const pending = [];
@@ -3635,32 +3737,16 @@ export function register(api) {
     });
 
     const rightColumn = [
-      { type: "kv", compact: true, entries: kvEntries }
+      { type: "kv", compact: true, borderless: true, entries: kvEntries }
     ];
-
-    if (report.appliedFixes.length > 0) {
-      rightColumn.push({
-        type: "card",
-        compact: true,
-        title: t("card_applied"),
-        children: [{
-          type: "list",
-          compact: true,
-          items: report.appliedFixes.map(a => ({ title: a.text, rightText: t("applied_note") }))
-        }]
-      });
-    }
 
     const detectedLines = formatDetectedIssueLines(report);
     if (detectedLines.length > 0) {
-      const appliedCount = report.appliedFixes.length;
-      const logMaxHeight = appliedCount > 0
-        ? Math.max(84, 165 - (36 + Math.min(appliedCount, 3) * 28))
-        : 165;
       rightColumn.push({
         type: "code",
         consoleStyle: true,
-        maxHeight: logMaxHeight,
+        minHeight: 150,
+        maxHeight: 260,
         text: detectedLines.join("\n"),
         actionText: t("btn_copy_short"),
         onClick: () => copySummary(report)
@@ -3984,6 +4070,8 @@ export function register(api) {
     refreshed.toggledMods = existing.toggledMods || {};
     refreshed.fixedMods = existing.fixedMods || {};
     refreshed.installedDeps = existing.installedDeps || {};
+    refreshed.completedModKeys = existing.completedModKeys || {};
+    refreshed.completedFixIds = existing.completedFixIds || {};
     refreshed.busyFixIds = existing.busyFixIds || {};
     refreshed.busy = existing.busy || null;
     refreshed.selectedJavaLabel = existing.selectedJavaLabel || refreshed.selectedJavaLabel;
@@ -4128,6 +4216,8 @@ export function register(api) {
         updated.toggledMods = existing.toggledMods || {};
         updated.fixedMods = existing.fixedMods || {};
         updated.installedDeps = existing.installedDeps || {};
+        updated.completedModKeys = existing.completedModKeys || {};
+        updated.completedFixIds = existing.completedFixIds || {};
         updated.selectedJavaLabel = existing.selectedJavaLabel || updated.selectedJavaLabel;
         updated.aiAvailable = Boolean(existing.aiAvailable);
         updated.aiMode = Boolean(existing.aiMode);

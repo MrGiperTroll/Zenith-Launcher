@@ -321,7 +321,7 @@ public class AiCrashDoctorTests
                 Assert.Contains("Analyzing crash report and mod list...", ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!));
 
                 // Clicking Offline while AI request is still in-flight must switch immediately and expand to 820px
-                var offlineBtn = FindControls<Button>(mainVm.PluginModals.ActiveContent!).First(b => ReadButtonText(b) == "Offline");
+                var offlineBtn = FindControls<Button>(mainVm.PluginModals.ActiveContent!).First(b => ReadButtonText(b) == "Offline (Very alpha)");
                 TriggerButtonClick(offlineBtn);
                 await WaitUntilAsync(() =>
                 {
@@ -454,7 +454,7 @@ public class AiCrashDoctorTests
                 var buttons = FindControls<Button>(mainVm.PluginModals.ActiveContent!).ToList();
                 var leftFooterTexts = mainVm.PluginModals.LeftActions.Select(a => a.Text).ToArray();
                 Assert.Contains("AI", leftFooterTexts);
-                Assert.Contains("Offline", leftFooterTexts);
+                Assert.Contains("Offline (Very alpha)", leftFooterTexts);
                 Assert.Contains(buttons, b => ReadButtonText(b) == "Disable brokenmod");
                 Assert.Contains(buttons, b => ReadButtonText(b) == "Increase RAM to 6144 MB");
                 Assert.DoesNotContain(buttons, b => ReadButtonText(b) == "Malicious action");
@@ -489,7 +489,7 @@ public class AiCrashDoctorTests
                 await WaitUntilAsync(() => instances.GetInstances().First(i => i.Id == inst.Id).RamMb == 6144);
 
                 // Switch from AI to Offline and back
-                mainVm.PluginModals.ExecuteActionCommand.Execute(mainVm.PluginModals.LeftActions.First(a => a.Text == "Offline"));
+                mainVm.PluginModals.ExecuteActionCommand.Execute(mainVm.PluginModals.LeftActions.First(a => a.Text == "Offline (Very alpha)"));
                 await WaitUntilAsync(() =>
                 {
                     Dispatcher.UIThread.RunJobs();
@@ -584,7 +584,7 @@ public class AiCrashDoctorTests
 
                 var leftButtons = mainVm.PluginModals.LeftActions.Select(a => a.Text).ToArray();
                 Assert.DoesNotContain("AI", leftButtons);
-                Assert.DoesNotContain("Offline", leftButtons);
+                Assert.DoesNotContain("Offline (Very alpha)", leftButtons);
                 Assert.DoesNotContain("AI Diagnosis", ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!));
 
                 // Also verify fresh launch with available: false never shows AI toggle or AI badge
@@ -604,7 +604,7 @@ public class AiCrashDoctorTests
 
                 var freshLeftButtons = mainVm.PluginModals.LeftActions.Select(a => a.Text).ToArray();
                 Assert.DoesNotContain("AI", freshLeftButtons);
-                Assert.DoesNotContain("Offline", freshLeftButtons);
+                Assert.DoesNotContain("Offline (Very alpha)", freshLeftButtons);
                 Assert.DoesNotContain("AI Diagnosis", ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!));
             }
             finally
@@ -773,7 +773,7 @@ public class AiCrashDoctorTests
                 Assert.Equal(1, Volatile.Read(ref diagnoseCalls));
                 var leftFooterTexts = mainVm.PluginModals.LeftActions.Select(a => a.Text).ToArray();
                 Assert.Contains("AI", leftFooterTexts);
-                Assert.Contains("Offline", leftFooterTexts);
+                Assert.Contains("Offline (Very alpha)", leftFooterTexts);
             }
             finally
             {
@@ -891,6 +891,106 @@ public class AiCrashDoctorTests
                 Assert.False(remainingApplyAll);
                 var relaunchAfter = mainVm.PluginModals.Actions.First(a => a.Id == "relaunch");
                 Assert.True(relaunchAfter.IsPrimary);
+            }
+            finally
+            {
+                window.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+        }
+        finally
+        {
+            ZenithMotion.SetEnabled(prevMotion);
+            L10n.ApplyDisplay(prevLang);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ConflictingDisableAndUpdateActions_LockBothButtonsOnDisable()
+    {
+        var prevLang = L10n.CurrentLanguage;
+        L10n.ApplyDisplay("en");
+        bool prevMotion = ZenithMotion.IsEnabled;
+        ZenithMotion.SetEnabled(false);
+
+        try
+        {
+            using var scope = new TempAppDataScope();
+            var instances = new InstanceService();
+            var accounts = new FakeAccountService();
+
+            using var conflictHandler = new FakeHttpHandler((req, _) =>
+            {
+                if (req.RequestUri!.AbsolutePath == "/ai/status")
+                    return Task.FromResult(JsonResponse(HttpStatusCode.OK, new { available = true }));
+                if (req.RequestUri!.AbsolutePath == "/ai/diagnose")
+                {
+                    return Task.FromResult(JsonResponse(HttpStatusCode.OK, new
+                    {
+                        summary = "ModernUI crash.",
+                        confidence = "high",
+                        actions = new object[]
+                        {
+                            new { type = "disable_mod", modId = "modernui", label = "Disable ModernUI", reason = "Fallback" },
+                            new { type = "update_mod", modId = "modernui", label = "Update ModernUI", reason = "Update" }
+                        }
+                    }));
+                }
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            });
+
+            using var conflictAi = new AiCrashDoctorService(conflictHandler, "https://worker.test");
+            Assert.True(await conflictAi.CheckStatusAsync(false, TestContext.Current.CancellationToken));
+
+            var mainVm = new MainWindowViewModel(new FakeLaunchService(), instances, accounts, initializeDiscordRpc: false);
+            var modalHost = new PluginModalsControl { DataContext = mainVm };
+            var window = new Window { Width = 1040, Height = 700, Content = modalHost };
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+
+            try
+            {
+                using var manager = mainVm.PluginsManager;
+                manager.AttachAiCrashDoctorService(conflictAi);
+                manager.TrustConfirmationHandler = req =>
+                {
+                    req.Completion.TrySetResult(true);
+                    return req.Completion.Task;
+                };
+                manager.SeedBundledPlugins(ResolveBundledPluginsDir());
+                manager.ReloadPlugins();
+                Assert.True(await manager.SetPluginEnabledAsync("crash-doctor", true));
+
+                var conflictInst = await instances.CreateInstanceAsync("ConflictModButtons", "1.20.1", "Forge");
+                Assert.NotNull(conflictInst);
+                var conflictMods = Directory.CreateDirectory(Path.Combine(conflictInst!.Path, "mods"));
+                await File.WriteAllTextAsync(Path.Combine(conflictMods.FullName, "modernui-1.0.jar"), "dummy", TestContext.Current.CancellationToken);
+                Directory.CreateDirectory(Path.Combine(conflictInst.Path, "logs"));
+                await File.WriteAllTextAsync(
+                    Path.Combine(conflictInst.Path, "logs", "latest.log"),
+                    "[main/ERROR]: java.lang.Exception: Mod Loading has failed",
+                    TestContext.Current.CancellationToken);
+
+                await manager.InvokeGameExitedAsync(conflictInst, 1);
+                Button? disableModernUiBtn = null;
+                await WaitUntilAsync(() =>
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    if (!mainVm.PluginModals.IsOpen || mainVm.PluginModals.ActiveContent == null)
+                        return false;
+                    disableModernUiBtn = FindControls<Button>(mainVm.PluginModals.ActiveContent!)
+                        .FirstOrDefault(b => ReadButtonText(b) == "Disable ModernUI");
+                    return disableModernUiBtn != null;
+                });
+
+                TriggerButtonClick(disableModernUiBtn!);
+                await WaitUntilAsync(() =>
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    var btns = FindControls<Button>(mainVm.PluginModals.ActiveContent!);
+                    return btns.Count(b => ReadButtonText(b) == "Done" && !b.IsEnabled && !b.Classes.Contains("primaryBtn")) == 2 &&
+                           mainVm.PluginModals.Actions.All(a => a.Id != "fix_all");
+                });
             }
             finally
             {

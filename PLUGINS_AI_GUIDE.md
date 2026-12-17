@@ -397,8 +397,8 @@ api.ui.removeSlot(slotId);
 | `"text"` | `text: string`, `muted?: boolean` |
 | `"badge"` | `text: string`, `tone?: "neutral" \| "accent" \| "info"` (другие тона мягко нормализуются в нейтральную палитру темы без жёлтых/красных плашек) |
 | `"callout"` | `tone?: "neutral" \| "accent" \| "info"`, `title?: string`, `text?: string` (рендерится на базе `SurfaceBrush`/`PanelBrush`/`BorderDarkBrush`/`AccentBrush`) |
-| `"code"` | `title?: string`, `text: string`, `maxHeight?: number` (по умолчанию `260`, прокручиваемый моноширинный `SelectableTextBlock`), `compact?: boolean`, `consoleStyle?: boolean` (подсветка `ERROR`/`WARN` в стиле консоли лаунчера), `actionText?: string`, `onClick?: () => void` (кнопка действия в правом верхнем углу) |
-| `"kv"` | `title?: string`, `entries: [{ key: string, value: string, tone?: "neutral" \| "accent" \| "info" }]`, `compact?: boolean` |
+| `"code"` | `title?: string`, `text: string`, `minHeight?: number`, `maxHeight?: number` (по умолчанию `260`, прокручиваемый моноширинный `SelectableTextBlock`), `compact?: boolean`, `consoleStyle?: boolean` (подсветка `ERROR`/`WARN` в стиле консоли лаунчера), `actionText?: string`, `onClick?: () => void` (кнопка действия в правом верхнем углу) |
+| `"kv"` | `title?: string`, `borderless?: boolean` (без карточки и рамки), `entries: [{ key: string, value: string, tone?: "neutral" \| "accent" \| "info" }]`, `compact?: boolean` |
 | `"divider"` | визуальный разделитель `1px` (`BorderSoftBrush`) |
 | `"card"` | `title?: string`, `subtitle?: string`, `compact?: boolean`, `children: Block[]` |
 | `"row"` | `spacing?: number` (по умолчанию `8`), `wrap?: boolean` (по умолчанию `true`), `justify?: "start" \| "between"` (при `wrap: false`), `children: Block[]` |

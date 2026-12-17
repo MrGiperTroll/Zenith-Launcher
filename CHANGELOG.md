@@ -5,6 +5,17 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-17
+
+### Added
+
+- Added AI-powered crash diagnosis to Crash Doctor with an **AI / Offline** switch in the header, personal path and token scrubbing before analysis, and quiet automatic fallback to local offline rules when unavailable.
+- Added safe one-click recovery actions for AI suggestions (installing missing mods, updating or disabling mods with backups, updating the mod loader, switching Java, and raising RAM) with a progress bar while waiting and instant switching to Offline.
+
+### Changed
+
+- Redesigned Crash Doctor into a wider, compact two-column desktop modal so fixes, profile summary, and log excerpts stay visible side by side without clipping on smaller screens or higher display scaling.
+
 ## [1.3.10] - 2026-12-17
 
 ### Added

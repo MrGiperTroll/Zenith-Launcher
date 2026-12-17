@@ -324,7 +324,8 @@ public class AiCrashDoctorTests
                 await WaitUntilAsync(() =>
                 {
                     Dispatcher.UIThread.RunJobs();
-                    return ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!).Any(t => t.Contains("requires Java 21", StringComparison.Ordinal));
+                    return !FindControls<ProgressBar>(mainVm.PluginModals.ActiveContent!).Any() &&
+                           ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!).Any(t => t.Contains("requires Java 21", StringComparison.Ordinal));
                 });
                 Assert.Empty(FindControls<ProgressBar>(mainVm.PluginModals.ActiveContent!));
 
@@ -662,7 +663,8 @@ public class AiCrashDoctorTests
             "ai_confidence_high", "ai_confidence_medium", "ai_confidence_low",
             "ai_no_actions", "fix_update_loader", "fix_use_java",
             "toast_updated_loader", "fix_update_mod", "card_fixes_title",
-            "btn_apply_all", "step_apply_all", "toast_apply_all_done", "fix_done_badge"
+            "card_summary", "kv_version", "kv_issue", "btn_copy_short",
+            "btn_fix_all", "btn_apply_all", "step_apply_all", "toast_apply_all_done", "fix_done_badge"
         };
 
         foreach (var loc in expectedLocales)
@@ -849,31 +851,40 @@ public class AiCrashDoctorTests
 
                 await manager.InvokeGameExitedAsync(inst, 1);
 
-                Button? applyAllBtn = null;
+                ViewModels.Dialogs.PluginModalFooterButton? fixAllFooterBtn = null;
                 await WaitUntilAsync(() =>
                 {
                     Dispatcher.UIThread.RunJobs();
                     if (!mainVm.PluginModals.IsOpen || mainVm.PluginModals.ActiveContent == null)
                         return false;
-                    applyAllBtn = FindControls<Button>(mainVm.PluginModals.ActiveContent!)
-                        .FirstOrDefault(b => ReadButtonText(b) == "Apply all fixes (2)");
-                    return applyAllBtn != null;
+                    fixAllFooterBtn = mainVm.PluginModals.Actions
+                        .FirstOrDefault(a => a.Id == "fix_all" && a.Text == "Fix All");
+                    return fixAllFooterBtn != null;
                 });
 
-                TriggerButtonClick(applyAllBtn!);
+                Assert.True(mainVm.PluginModals.IsFixedHeight);
+                Assert.True(fixAllFooterBtn!.IsPrimary);
+                var relaunchBefore = mainVm.PluginModals.Actions.First(a => a.Id == "relaunch");
+                Assert.False(relaunchBefore.IsPrimary);
+
+                mainVm.PluginModals.ExecuteActionCommand.Execute(fixAllFooterBtn);
 
                 await WaitUntilAsync(() =>
                 {
                     Dispatcher.UIThread.RunJobs();
                     var btns = FindControls<Button>(mainVm.PluginModals.ActiveContent!);
-                    return btns.Count(b => ReadButtonText(b) == "Done" && !b.IsEnabled) == 2;
+                    return btns.Count(b => ReadButtonText(b) == "Done" && !b.IsEnabled) == 2 &&
+                           mainVm.PluginModals.Actions.All(a => a.Id != "fix_all");
                 });
 
                 Assert.True(File.Exists(Path.Combine(modsDir.FullName, "tacz-1.2.0.jar.disabled")));
                 Assert.Equal(4096, instances.GetInstances().First(x => x.Id == inst.Id).RamMb);
                 var remainingApplyAll = FindControls<Button>(mainVm.PluginModals.ActiveContent!)
-                    .Any(b => ReadButtonText(b).StartsWith("Apply all fixes", StringComparison.Ordinal));
+                    .Any(b => ReadButtonText(b).StartsWith("Apply all fixes", StringComparison.Ordinal) ||
+                              ReadButtonText(b) == "Fix All");
                 Assert.False(remainingApplyAll);
+                var relaunchAfter = mainVm.PluginModals.Actions.First(a => a.Id == "relaunch");
+                Assert.True(relaunchAfter.IsPrimary);
             }
             finally
             {

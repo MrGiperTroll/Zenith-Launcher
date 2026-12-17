@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -36,7 +37,19 @@ internal sealed class PluginDeclarativeSurface
             var focused = PluginDeclarativeReconciler.CaptureFocusedInputState(_presenter.Content as Control);
             int inputOrdinal = 0;
 
-            if (_presenter.Content is StackPanel existingRoot)
+            bool wantsGrid = blocks.Any(b => b.Fill);
+            if (wantsGrid && _presenter.Content is Grid existingGrid)
+            {
+                existingGrid.RowDefinitions = PluginDeclarativeBlockRenderers.BuildFillRowDefinitions(blocks);
+                PluginDeclarativeReconciler.ReconcilePanelChildren(
+                    existingGrid,
+                    blocks,
+                    ref inputOrdinal,
+                    isWrapRow: false,
+                    wrapSpacing: 0,
+                    assignGridRows: true);
+            }
+            else if (!wantsGrid && _presenter.Content is StackPanel existingRoot)
             {
                 PluginDeclarativeReconciler.ReconcilePanelChildren(
                     existingRoot,

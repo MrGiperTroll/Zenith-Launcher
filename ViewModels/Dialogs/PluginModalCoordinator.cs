@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.PluginApi;
@@ -155,6 +157,13 @@ public sealed partial class PluginModalCoordinator : ObservableObject
     public bool ShowFloatingCloseButton => !HasHeaderText && ShowCloseButton;
     [ObservableProperty] private double _modalWidth = 540;
     [ObservableProperty] private double _modalMaxHeight = 640;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OuterScrollBarVisibility))]
+    [NotifyPropertyChangedFor(nameof(OuterContentMargin))]
+    private bool _isFixedHeight;
+
+    public ScrollBarVisibility OuterScrollBarVisibility => IsFixedHeight ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
+    public Thickness OuterContentMargin => IsFixedHeight ? new Thickness(0) : new Thickness(0, 0, 10, 0);
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowFloatingCloseButton))]
     private bool _showCloseButton = true;
@@ -330,6 +339,7 @@ public sealed partial class PluginModalCoordinator : ObservableObject
         HasSubtitle = !string.IsNullOrWhiteSpace(Subtitle);
         ModalWidth = Math.Clamp(entry.Request.Width > 0 ? entry.Request.Width : 540, 320, 960);
         ModalMaxHeight = Math.Clamp(entry.Request.MaxHeight > 0 ? entry.Request.MaxHeight : 640, 260, 860);
+        IsFixedHeight = entry.Request.FixedHeight;
         ShowCloseButton = entry.CanClose;
         CloseOnBackdrop = entry.CloseOnBackdrop;
         CloseOnEscape = entry.CloseOnEscape;

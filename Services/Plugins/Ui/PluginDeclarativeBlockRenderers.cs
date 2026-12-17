@@ -28,6 +28,25 @@ internal static partial class PluginDeclarativeBlockRenderers
 
     internal static Control RenderBlocks(IReadOnlyList<PluginUiBlock> blocks, ref int inputOrdinal, double spacing = 10.0)
     {
+        if (blocks.Any(b => b.Fill))
+        {
+            var grid = new Grid
+            {
+                RowDefinitions = BuildFillRowDefinitions(blocks),
+                RowSpacing = spacing
+            };
+            for (int i = 0; i < blocks.Count; i++)
+            {
+                var ctrl = RenderBlock(blocks[i], ref inputOrdinal);
+                if (ctrl != null)
+                {
+                    Grid.SetRow(ctrl, i);
+                    grid.Children.Add(ctrl);
+                }
+            }
+            return grid;
+        }
+
         var root = new StackPanel { Spacing = spacing };
         foreach (var block in blocks)
         {
@@ -37,6 +56,14 @@ internal static partial class PluginDeclarativeBlockRenderers
         }
 
         return root;
+    }
+
+    internal static RowDefinitions BuildFillRowDefinitions(IReadOnlyList<PluginUiBlock> blocks)
+    {
+        var defs = new RowDefinitions();
+        foreach (var block in blocks)
+            defs.Add(new RowDefinition(1, block.Fill ? GridUnitType.Star : GridUnitType.Auto));
+        return defs;
     }
 
     internal static Control? RenderBlock(PluginUiBlock block, ref int inputOrdinal)
@@ -54,6 +81,7 @@ internal static partial class PluginDeclarativeBlockRenderers
             "row" => RenderRow(block, ref inputOrdinal),
             "columns" => RenderColumns(block, ref inputOrdinal),
             "stack" => RenderStack(block, ref inputOrdinal),
+            "scroll" => RenderScroll(block, ref inputOrdinal),
             "list" => RenderList(block),
             "input" => RenderInput(block, ref inputOrdinal),
             "toggle" => RenderToggle(block),
@@ -292,22 +320,40 @@ internal static partial class PluginDeclarativeBlockRenderers
 
     private static Control RenderKv(PluginUiBlock block)
     {
-        var stack = new StackPanel { Spacing = block.Compact ? 4 : 6 };
-        PopulateKvRows(stack, block.Entries, block.Compact);
+        var title = new TextBlock
+        {
+            Text = block.Title,
+            FontSize = block.Compact ? 12.5 : 13.5,
+            FontWeight = FontWeight.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+            IsVisible = !string.IsNullOrWhiteSpace(block.Title)
+        };
+        ApplyDynamicFont(title);
+        title[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("TextPrimaryBrush");
+
+        var rowsStack = new StackPanel { Spacing = block.Compact ? 4 : 6 };
+        PopulateKvRows(rowsStack, block.Entries, block.Compact);
+
+        var outer = new StackPanel
+        {
+            Spacing = block.Compact ? 6 : 8,
+            Children = { title, rowsStack }
+        };
 
         var border = new Border
         {
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(block.Compact ? 8 : 10),
-            Padding = block.Compact ? new Thickness(12, 8) : new Thickness(14, 12),
-            Child = stack
+            Padding = block.Compact ? new Thickness(12, 10) : new Thickness(14, 12),
+            Child = outer
         };
         border.Tag = new RenderedBlockTag
         {
             BlockType = "kv",
             Compact = block.Compact,
             ContainerBorder = border,
-            InnerStack = stack
+            PrimaryText = title,
+            InnerStack = rowsStack
         };
         border[!Border.BackgroundProperty] = new DynamicResourceExtension("FieldBrush");
         border[!Border.BorderBrushProperty] = new DynamicResourceExtension("BorderDarkBrush");

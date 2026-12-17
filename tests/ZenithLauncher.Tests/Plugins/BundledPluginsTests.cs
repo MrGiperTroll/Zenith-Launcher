@@ -297,7 +297,7 @@ public class BundledPluginsTests
 
     private static void AssertModalThemeAndActionDiscipline(MainWindowViewModel mainVm)
     {
-        Assert.InRange(mainVm.PluginModals.Actions.Count, 2, 3);
+        Assert.InRange(mainVm.PluginModals.Actions.Count, 2, 4);
         var content = mainVm.PluginModals.ActiveContent!;
 
         // Disallow yellow, amber, or red surface/border/text leaks inside Crash Doctor modal

@@ -54,6 +54,7 @@ public partial class PluginModalsControl : UserControl
     {
         if (e.PropertyName is nameof(PluginModalCoordinator.ModalWidth)
             or nameof(PluginModalCoordinator.ModalMaxHeight)
+            or nameof(PluginModalCoordinator.IsFixedHeight)
             or nameof(PluginModalCoordinator.IsOpen))
         {
             UpdateAdaptiveModalBounds();
@@ -78,9 +79,11 @@ public partial class PluginModalsControl : UserControl
         PluginModalCard.Width = availW > 120.0
             ? Math.Max(300.0, Math.Min(requestedW, availW - 32.0))
             : requestedW;
-        PluginModalCard.MaxHeight = availH > 120.0
+        double resolvedMaxH = availH > 120.0
             ? Math.Max(260.0, Math.Min(requestedH, availH - 28.0))
             : requestedH;
+        PluginModalCard.MaxHeight = resolvedMaxH;
+        PluginModalCard.Height = (_observedCoordinator?.IsFixedHeight ?? false) ? resolvedMaxH : double.NaN;
     }
 
     private void OnSmoothScrollLoaded(object? sender, RoutedEventArgs e)

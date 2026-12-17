@@ -520,8 +520,9 @@ internal static class JsUiAndEventsApi
         double numVal = valProp.IsNumber() ? valProp.AsNumber() : 0.0;
         double maxVal = obj.Get("max").IsNumber() ? obj.Get("max").AsNumber() : 100.0;
         double spacing = obj.Get("spacing").IsNumber() ? obj.Get("spacing").AsNumber() : 8.0;
-        bool wrap = JsPluginInstance.IsNullOrUndef(obj.Get("wrap")) || TypeConverter.ToBoolean(obj.Get("wrap"));
-        bool compact = !JsPluginInstance.IsNullOrUndef(obj.Get("compact")) && TypeConverter.ToBoolean(obj.Get("compact"));
+        var wrap = JsPluginInstance.IsNullOrUndef(obj.Get("wrap")) || TypeConverter.ToBoolean(obj.Get("wrap"));
+        var compact = !JsPluginInstance.IsNullOrUndef(obj.Get("compact")) && TypeConverter.ToBoolean(obj.Get("compact"));
+        var fill = !JsPluginInstance.IsNullOrUndef(obj.Get("fill")) && TypeConverter.ToBoolean(obj.Get("fill"));
         var justify = JsPluginInstance.ReadJsString(obj.Get("justify")) ?? string.Empty;
         var columnWidths = JsPluginInstance.ReadJsString(obj.Get("columnWidths")) ?? JsPluginInstance.ReadJsString(obj.Get("ratios")) ?? string.Empty;
 
@@ -600,6 +601,7 @@ internal static class JsUiAndEventsApi
             Spacing = spacing,
             Wrap = wrap,
             Compact = compact,
+            Fill = fill,
             Justify = justify,
             ColumnWidths = columnWidths,
             Options = options,

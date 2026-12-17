@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
+using ZenithLauncher.UI.Animations;
 
 namespace ZenithLauncher.Services.Plugins.Ui;
 
@@ -224,6 +226,42 @@ internal static partial class PluginDeclarativeBlockRenderers
                 stack.Children.Add(ctrl);
         }
         return stack;
+    }
+
+    private static Control RenderScroll(PluginUiBlock block, ref int inputOrdinal)
+    {
+        var stack = new StackPanel
+        {
+            Orientation = Orientation.Vertical,
+            Spacing = block.Spacing > 0 ? block.Spacing : (block.Compact ? 6.0 : 8.0)
+        };
+        foreach (var child in block.Children)
+        {
+            var ctrl = RenderBlock(child, ref inputOrdinal);
+            if (ctrl != null)
+                stack.Children.Add(ctrl);
+        }
+
+        var scroll = new ScrollViewer
+        {
+            AllowAutoHide = false,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(0, 0, 8, 0),
+            Content = stack
+        };
+        if (block.MaxHeight > 0)
+            scroll.MaxHeight = block.MaxHeight;
+        SmoothScrollBehavior.Attach(scroll, wheelStep: 68.0, damping: 16.0);
+
+        scroll.Tag = new RenderedBlockTag
+        {
+            BlockType = "scroll",
+            Compact = block.Compact,
+            InnerStack = stack,
+            CodeScroll = scroll
+        };
+        return scroll;
     }
 
     private static Control RenderList(PluginUiBlock block)
@@ -574,10 +612,14 @@ internal static partial class PluginDeclarativeBlockRenderers
             Maximum = max,
             Value = val,
             IsIndeterminate = block.IsIndeterminate,
-            Height = 6
+            Height = 4,
+            MinHeight = 4,
+            MinWidth = 0,
+            CornerRadius = new CornerRadius(2),
+            HorizontalAlignment = HorizontalAlignment.Stretch
         };
         bar[!ProgressBar.ForegroundProperty] = new DynamicResourceExtension("AccentBrush");
-        bar[!ProgressBar.BackgroundProperty] = new DynamicResourceExtension("FieldBrush");
+        bar[!ProgressBar.BackgroundProperty] = new DynamicResourceExtension("SurfaceBrush");
 
         return new StackPanel
         {

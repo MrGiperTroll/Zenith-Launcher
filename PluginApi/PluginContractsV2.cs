@@ -59,6 +59,7 @@ public sealed class PluginNativeModalRequest
     public bool ShowCloseButton { get; init; } = true;
     public bool CloseOnBackdrop { get; init; } = true;
     public bool CloseOnEscape { get; init; } = true;
+    public bool FixedHeight { get; init; }
     public Func<IPluginModalHandle, Control?> ContentFactory { get; init; } = static _ => null;
     public IReadOnlyList<PluginModalActionDescriptor> Actions { get; init; } = Array.Empty<PluginModalActionDescriptor>();
 }

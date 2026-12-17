@@ -152,6 +152,7 @@ internal static class JsModalApi
         var showClose = JsPluginInstance.IsNullOrUndef(opts.Get("showCloseButton")) || TypeConverter.ToBoolean(opts.Get("showCloseButton"));
         var closeBackdrop = JsPluginInstance.IsNullOrUndef(opts.Get("closeOnBackdrop")) || TypeConverter.ToBoolean(opts.Get("closeOnBackdrop"));
         var closeEscape = JsPluginInstance.IsNullOrUndef(opts.Get("closeOnEscape")) || TypeConverter.ToBoolean(opts.Get("closeOnEscape"));
+        var fixedHeight = !JsPluginInstance.IsNullOrUndef(opts.Get("fixedHeight")) && TypeConverter.ToBoolean(opts.Get("fixedHeight"));
         var onCloseFn = opts.Get("onClose");
 
         var handleObj = new JsObject(ctx.Engine);
@@ -217,6 +218,7 @@ internal static class JsModalApi
             ShowCloseButton = showClose,
             CloseOnBackdrop = closeBackdrop,
             CloseOnEscape = closeEscape,
+            FixedHeight = fixedHeight,
             ContentFactory = session.BuildContent,
             Actions = initialActions
         };

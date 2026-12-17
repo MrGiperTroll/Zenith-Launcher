@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.5.2",
+  version: "2.5.3",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network", "jvm.advanced"]
@@ -70,11 +70,14 @@ const I18N = {
     badge_no_errors: "No fatal pattern matched",
     card_causes: "Detected causes & fixes",
     card_applied: "Changes made",
-    card_evidence: "Log details",
+    card_summary: "Summary",
+    card_evidence: "Detected issues",
     no_causes_desc: "No known failure signatures appeared in recent logs. Review the details below or open the full report.",
     kv_profile: "Profile",
+    kv_version: "Version",
     kv_mods: "Mods",
-    kv_mods_summary: "{0} compatible, {1} incompatible of {2}",
+    kv_mods_summary: "{0}/{2} OK · {1} issues",
+    kv_issue: "Exit",
     kv_target_detected: "Detected target",
     label_java_picker: "Installed Java runtimes",
     fix_apply_java: "Apply selected Java",
@@ -181,6 +184,8 @@ const I18N = {
     fix_update_mod: "Update {0}",
     card_fixes_title: "Recommended fixes",
     btn_apply_all: "Apply all fixes ({0})",
+    btn_fix_all: "Fix All",
+    btn_copy_short: "Copy",
     step_apply_all: "Applying fixes ({0}/{1})...",
     toast_apply_all_done: "Applied {0} fix(es).",
     fix_done_badge: "Done"
@@ -210,11 +215,14 @@ const I18N = {
     badge_no_errors: "Явных ошибок не найдено",
     card_causes: "Что пошло не так",
     card_applied: "Что уже сделано",
-    card_evidence: "Детали из лога",
+    card_summary: "Сводка",
+    card_evidence: "Ключевые строки ошибки",
     no_causes_desc: "Знакомые ошибки в последних логах не встретились. Загляните в детали лога или откройте полный отчёт.",
-    kv_profile: "Сборка",
+    kv_profile: "Профиль",
+    kv_version: "Версия",
     kv_mods: "Моды",
-    kv_mods_summary: "{0} работают, с ошибками — {1} из {2}",
+    kv_mods_summary: "{0}/{2} ОК · {1} с ошибкой",
+    kv_issue: "Выход",
     kv_target_detected: "Версия по модам",
     label_java_picker: "Установленные Java",
     fix_apply_java: "Использовать выбранную Java",
@@ -321,6 +329,8 @@ const I18N = {
     fix_update_mod: "Обновить {0}",
     card_fixes_title: "Решения",
     btn_apply_all: "Применить все ({0})",
+    btn_fix_all: "Исправить всё",
+    btn_copy_short: "Копировать",
     step_apply_all: "Применяем исправления ({0} из {1})...",
     toast_apply_all_done: "Применено исправлений: {0}.",
     fix_done_badge: "Готово"
@@ -350,11 +360,14 @@ const I18N = {
     badge_no_errors: "Явних помилок не знайдено",
     card_causes: "Що пішло не так",
     card_applied: "Що вже змінено",
-    card_evidence: "Деталі журналу",
+    card_summary: "Зведення",
+    card_evidence: "Ключові рядки помилки",
     no_causes_desc: "Знайомих помилок в останніх журналах не виявлено.",
-    kv_profile: "Збірка",
+    kv_profile: "Профіль",
+    kv_version: "Версія",
     kv_mods: "Моди",
-    kv_mods_summary: "{0} сумісних, з помилками — {1} з {2}",
+    kv_mods_summary: "{0}/{2} ОК · {1} з помилкою",
+    kv_issue: "Вихід",
     kv_target_detected: "Виявлена версія збірки",
     label_java_picker: "Знайдені версії Java",
     fix_apply_java: "Застосувати вибрану Java",
@@ -461,6 +474,8 @@ const I18N = {
     fix_update_mod: "Оновити {0}",
     card_fixes_title: "Рішення",
     btn_apply_all: "Застосувати всі ({0})",
+    btn_fix_all: "Виправити все",
+    btn_copy_short: "Копіювати",
     step_apply_all: "Застосування виправлень ({0} з {1})...",
     toast_apply_all_done: "Застосовано виправлень: {0}.",
     fix_done_badge: "Готово"
@@ -490,11 +505,14 @@ const I18N = {
     badge_no_errors: "Kein kritisches Muster gefunden",
     card_causes: "Erkannte Ursachen & Lösungen",
     card_applied: "Angewendete Änderungen",
-    card_evidence: "Wichtige Log-Zeilen",
+    card_summary: "Zusammenfassung",
+    card_evidence: "Erkannte Fehlerzeilen",
     no_causes_desc: "In den aktuellen Logs wurde keine bekannte Absturzsignatur gefunden.",
     kv_profile: "Profil",
-    kv_mods: "Mod-Prüfung",
-    kv_mods_summary: "{0} kompatibel, {1} inkompatibel von {2}",
+    kv_version: "Version",
+    kv_mods: "Mods",
+    kv_mods_summary: "{0}/{2} OK · {1} Fehler",
+    kv_issue: "Status",
     kv_target_detected: "Erkanntes Modpack-Ziel",
     label_java_picker: "Gefundene Java-Installationen",
     fix_apply_java: "Gewähltes Java anwenden",
@@ -601,6 +619,8 @@ const I18N = {
     fix_update_mod: "{0} aktualisieren",
     card_fixes_title: "Empfohlene Korrekturen",
     btn_apply_all: "Alle beheben ({0})",
+    btn_fix_all: "Alle beheben",
+    btn_copy_short: "Kopieren",
     step_apply_all: "Behebungen werden angewendet ({0}/{1})...",
     toast_apply_all_done: "{0} Behebung(en) angewendet.",
     fix_done_badge: "Erledigt"
@@ -630,11 +650,14 @@ const I18N = {
     badge_no_errors: "Aucune signature critique trouvée",
     card_causes: "Causes et solutions proposées",
     card_applied: "Actions appliquées",
-    card_evidence: "Lignes clés du journal",
+    card_summary: "Résumé",
+    card_evidence: "Lignes d'erreur clés",
     no_causes_desc: "Aucun motif d'erreur connu n'a été détecté dans les journaux récents.",
     kv_profile: "Profil",
-    kv_mods: "Audit des mods",
-    kv_mods_summary: "{0} compatibles, {1} incompatibles sur {2}",
+    kv_version: "Version",
+    kv_mods: "Mods",
+    kv_mods_summary: "{0}/{2} OK · {1} erreur(s)",
+    kv_issue: "Sortie",
     kv_target_detected: "Cible détectée du modpack",
     label_java_picker: "Versions Java détectées",
     fix_apply_java: "Appliquer le Java sélectionné",
@@ -741,6 +764,8 @@ const I18N = {
     fix_update_mod: "Mettre à jour {0}",
     card_fixes_title: "Solutions",
     btn_apply_all: "Tout appliquer ({0})",
+    btn_fix_all: "Tout corriger",
+    btn_copy_short: "Copier",
     step_apply_all: "Application des correctifs ({0}/{1})...",
     toast_apply_all_done: "{0} correctif(s) appliqué(s).",
     fix_done_badge: "Fait"
@@ -770,11 +795,14 @@ const I18N = {
     badge_no_errors: "Bilinen kritik desen bulunamadı",
     card_causes: "Tespit Edilen Nedenler ve Çözümler",
     card_applied: "Uygulanan Değişiklikler",
-    card_evidence: "Önemli Günlük Satırları",
+    card_summary: "Özet",
+    card_evidence: "Tespit edilen hata satırları",
     no_causes_desc: "Son günlüklerde bilinen bir çökme deseni bulunamadı.",
     kv_profile: "Profil",
-    kv_mods: "Mod Denetimi",
-    kv_mods_summary: "{2} moddan {0} uyumlu, {1} uyumsuz",
+    kv_version: "Sürüm",
+    kv_mods: "Modlar",
+    kv_mods_summary: "{0}/{2} OK · {1} sorun",
+    kv_issue: "Çıkış",
     kv_target_detected: "Algılanan Mod Paketi Hedefi",
     label_java_picker: "Bulunan Java Sürümleri",
     fix_apply_java: "Seçilen Java'yı uygula",
@@ -881,6 +909,8 @@ const I18N = {
     fix_update_mod: "{0} modunu güncelle",
     card_fixes_title: "Önerilen çözümler",
     btn_apply_all: "Tümünü uygula ({0})",
+    btn_fix_all: "Tümünü Düzelt",
+    btn_copy_short: "Kopyala",
     step_apply_all: "Düzeltmeler uygulanıyor ({0}/{1})...",
     toast_apply_all_done: "{0} düzeltme uygulandı.",
     fix_done_badge: "Tamamlandı"
@@ -3233,67 +3263,209 @@ export function register(api) {
     syncAllViews(report);
   }
 
-  function buildReportBodyBlocks(report) {
-    const blocks = [];
+  function formatDetectedIssueLines(report) {
+    const raw = Array.isArray(report && report.keyLines) ? report.keyLines : [];
+    const out = [];
+    const seen = {};
+    for (let i = 0; i < raw.length; i++) {
+      let line = String(raw[i] || "").trim();
+      if (!line) continue;
+      line = line.replace(/^\[\d{2}:\d{2}:\d{2}(?:\.\d+)?\]\s*(?:\[[^\]]+\]\s*:?\s*)?/, "");
+      line = line.replace(/^\[[^\]]+\/(?:ERROR|FATAL|WARN)\]:?\s*/i, "");
+      if (!line) continue;
+      if (line.length > 150) line = line.slice(0, 147) + "...";
+      const key = line.toLowerCase();
+      if (seen[key]) continue;
+      seen[key] = true;
+      out.push(line);
+      if (out.length >= 5) break;
+    }
+    return out;
+  }
 
-    const kvEntries = [
-      { key: t("kv_profile"), value: report.instanceVersion + " " + report.loaderType, tone: "accent" }
+  function getPendingFixes(report) {
+    if (!report) return [];
+    if (report.aiAvailable && report.aiMode) {
+      if (!report.aiDiagnosis) return [];
+      const rawActions = Array.isArray(report.aiDiagnosis.actions) ? report.aiDiagnosis.actions : [];
+      return rawActions
+        .map((act, idx) => aiActionToFix(report, act, idx))
+        .filter(fx => Boolean(fx) && isAutoActionableFix(report, fx));
+    }
+
+    const pending = [];
+    (report.causes || []).forEach(c => {
+      const primaryFix = Array.isArray(c.fixes) && c.fixes.length > 0 ? c.fixes[0] : null;
+      if (primaryFix && isAutoActionableFix(report, primaryFix) &&
+          !pending.some(p => p.id && p.id === primaryFix.id)) {
+        pending.push(primaryFix);
+      }
+    });
+    return pending;
+  }
+
+  function buildOfflineCauseCard(report, c, fb) {
+    const cardChildren = [
+      {
+        type: "text",
+        text: formatCauseText(c.descKey, c.descArgs),
+        muted: true
+      }
     ];
-    if (report.audit && report.audit.totalEnabledMods > 0) {
-      kvEntries.push({
-        key: t("kv_mods"),
-        value: t("kv_mods_summary", report.audit.compatibleModsCount, report.audit.incompatibleModsCount, report.audit.totalEnabledMods),
-        tone: "neutral"
+
+    let renderedInline = false;
+    if (fb && fb.causeRuleId && fb.causeRuleId === c.ruleId) {
+      renderedInline = true;
+      cardChildren.push({
+        type: "callout",
+        tone: "accent",
+        title: fb.title,
+        text: fb.text
       });
-      if (report.audit.isWholeModpackMismatch && (report.audit.dominantMinecraftVersion || report.audit.dominantLoader)) {
-        kvEntries.push({
-          key: t("kv_target_detected"),
-          value: [report.audit.dominantMinecraftVersion, report.audit.dominantLoader].filter(Boolean).join(" "),
-          tone: "accent"
+    }
+
+    const hasJavaPicker = Boolean(c.isJavaCause && report.javaLabels && report.javaLabels.length > 0);
+    if (hasJavaPicker) {
+      cardChildren.push({
+        type: "select",
+        compact: true,
+        label: t("label_java_picker"),
+        options: report.javaLabels,
+        value: report.selectedJavaLabel,
+        disabled: Boolean(report.busy),
+        onChange: val => { report.selectedJavaLabel = val; }
+      });
+    }
+
+    const candidateFixes = (c.fixes || []).slice(0, 2);
+    if (c.isJavaCause && hasJavaPicker) {
+      const preferredMajor = c.requiredJava || report.preferredJavaMajor || 21;
+      const hasMatchingJdk = Object.keys(report.javaMap || {}).some(k =>
+        report.javaMap[k] && report.javaMap[k].majorVersion === preferredMajor);
+      const resetFix = candidateFixes.find(f => f.kind === "reset_java");
+      const downloadFix = candidateFixes.find(f => f.kind === "download_java");
+      const applySelectedBtn = {
+        type: "button",
+        text: t("fix_apply_java"),
+        compact: true,
+        style: "sub",
+        disabled: Boolean(report.busy),
+        onClick: () => applyFix(report, { kind: "apply_selected_java" })
+      };
+
+      const javaButtons = [];
+      if (hasMatchingJdk && resetFix) {
+        javaButtons.push({
+          type: "button",
+          text: formatCauseText(resetFix.labelKey, resetFix.labelArgs),
+          compact: true,
+          style: "primary",
+          disabled: Boolean(report.busy),
+          onClick: () => applyFix(report, resetFix)
         });
+        javaButtons.push(applySelectedBtn);
+      } else if (downloadFix) {
+        javaButtons.push({
+          type: "button",
+          text: formatCauseText(downloadFix.labelKey, downloadFix.labelArgs),
+          compact: true,
+          style: "primary",
+          disabled: Boolean(report.busy),
+          onClick: () => applyFix(report, downloadFix)
+        });
+        javaButtons.push(applySelectedBtn);
+      }
+      if (javaButtons.length > 0) {
+        cardChildren.push({ type: "row", spacing: 6, children: javaButtons.slice(0, 2) });
+        return {
+          renderedInline: renderedInline,
+          card: {
+            type: "card",
+            compact: true,
+            title: formatCauseText(c.titleKey, c.titleArgs),
+            children: cardChildren
+          }
+        };
       }
     }
 
-    const modsInfo = report.audit && report.audit.totalEnabledMods > 0
-      ? " · " + t("kv_mods_summary", report.audit.compatibleModsCount, report.audit.incompatibleModsCount, report.audit.totalEnabledMods)
-      : "";
-    const headerContext = [report.instanceName, report.instanceVersion + " " + report.loaderType].filter(Boolean).join(" · ") + modsInfo;
-    const headerLeft = {
-      type: "heading",
-      text: "Crash Doctor",
-      subtitle: headerContext
+    const fixButtons = candidateFixes.map((fix, idx) => {
+      let label = formatCauseText(fix.labelKey, fix.labelArgs);
+      let style = idx === 0 ? "primary" : "sub";
+      let disabled = isFixBusy(report, fix);
+      if (fix.kind === "disable_mod" && report.toggledMods[fix.modFileName]) {
+        label = t("fix_enable_mod", fix.modName || fix.modFileName);
+        style = "sub";
+      } else if (fix.kind === "install_dependency" && report.installedDeps && report.installedDeps[cleanId(fix.depModId)]) {
+        label = t("fix_done_badge");
+        style = "sub";
+        disabled = true;
+      } else if (fix.kind === "reinstall_mod" && report.fixedMods && report.fixedMods[fix.modFileName]) {
+        label = t("fix_done_badge");
+        style = "sub";
+        disabled = true;
+      } else if (report.completedFixIds && fix.id && report.completedFixIds[fix.id]) {
+        label = t("fix_done_badge");
+        style = "sub";
+        disabled = true;
+      }
+      return {
+        type: "button",
+        text: label,
+        compact: true,
+        style: style,
+        disabled: disabled,
+        onClick: () => applyFix(report, fix)
+      };
+    });
+
+    cardChildren.push({ type: "row", spacing: 6, children: fixButtons });
+    return {
+      renderedInline: renderedInline,
+      card: {
+        type: "card",
+        compact: true,
+        title: formatCauseText(c.titleKey, c.titleArgs),
+        children: cardChildren
+      }
     };
-    const headerChildren = [headerLeft];
+  }
+
+  function buildReportBodyBlocks(report) {
+    const blocks = [];
+
     if (report.aiAvailable) {
-      headerChildren.push({
+      blocks.push({
         type: "row",
         wrap: false,
-        spacing: 6,
+        justify: "between",
+        spacing: 8,
         children: [
+          { type: "text", text: "" },
           {
-            type: "button",
-            text: t("mode_ai"),
-            compact: true,
-            style: report.aiMode ? "primary" : "sub",
-            onClick: () => switchAiMode(report, true)
-          },
-          {
-            type: "button",
-            text: t("mode_offline"),
-            compact: true,
-            style: !report.aiMode ? "primary" : "sub",
-            onClick: () => switchAiMode(report, false)
+            type: "row",
+            wrap: false,
+            spacing: 6,
+            children: [
+              {
+                type: "button",
+                text: t("mode_ai"),
+                compact: true,
+                style: report.aiMode ? "primary" : "sub",
+                onClick: () => switchAiMode(report, true)
+              },
+              {
+                type: "button",
+                text: t("mode_offline"),
+                compact: true,
+                style: !report.aiMode ? "primary" : "sub",
+                onClick: () => switchAiMode(report, false)
+              }
+            ]
           }
         ]
       });
     }
-    blocks.push({
-      type: "row",
-      wrap: false,
-      justify: "between",
-      spacing: 10,
-      children: headerChildren
-    });
 
     if (report.busy) {
       blocks.push({
@@ -3368,16 +3540,24 @@ export function register(api) {
             }
           ]
         });
+        if (report.causes.length > 0) {
+          leftColumn.push({
+            type: "card",
+            compact: true,
+            title: t("card_causes"),
+            children: [{
+              type: "list",
+              compact: true,
+              items: report.causes.map(c => ({ title: formatCauseText(c.titleKey, c.titleArgs) }))
+            }]
+          });
+        }
       } else if (report.aiDiagnosis) {
         const diag = report.aiDiagnosis;
-        const confKey = diag.confidence === "high"
-          ? "ai_confidence_high"
-          : (diag.confidence === "low" ? "ai_confidence_low" : "ai_confidence_medium");
         leftColumn.push({
           type: "card",
           compact: true,
           title: t("ai_card_title"),
-          subtitle: t(confKey),
           children: [{ type: "text", text: diag.summary, muted: false }]
         });
 
@@ -3391,21 +3571,6 @@ export function register(api) {
             children: [{ type: "text", text: t("ai_no_actions"), muted: true }]
           });
         } else {
-          const pendingAiFixes = mappedFixes.filter(fx => isAutoActionableFix(report, fx));
-          if (pendingAiFixes.length >= 2) {
-            leftColumn.push({
-              type: "row",
-              spacing: 8,
-              children: [{
-                type: "button",
-                text: t("btn_apply_all", pendingAiFixes.length),
-                compact: true,
-                style: "primary",
-                disabled: Boolean(report.busy),
-                onClick: () => runApplyAllFixes(report, pendingAiFixes)
-              }]
-            });
-          }
           mappedFixes.forEach(fix => {
             const btnState = resolveAiFixButtonState(report, fix);
             const children = [];
@@ -3461,147 +3626,10 @@ export function register(api) {
         children: [{ type: "text", text: t("no_causes_desc"), muted: true }]
       });
     } else {
-      const pendingOfflineFixes = [];
       report.causes.forEach(c => {
-        const primaryFix = Array.isArray(c.fixes) && c.fixes.length > 0 ? c.fixes[0] : null;
-        if (primaryFix && isAutoActionableFix(report, primaryFix) &&
-            !pendingOfflineFixes.some(p => p.id && p.id === primaryFix.id)) {
-          pendingOfflineFixes.push(primaryFix);
-        }
-      });
-      if (pendingOfflineFixes.length >= 2) {
-        leftColumn.push({
-          type: "row",
-          spacing: 8,
-          children: [{
-            type: "button",
-            text: t("btn_apply_all", pendingOfflineFixes.length),
-            compact: true,
-            style: "primary",
-            disabled: Boolean(report.busy),
-            onClick: () => runApplyAllFixes(report, pendingOfflineFixes)
-          }]
-        });
-      }
-      report.causes.forEach(c => {
-        const cardChildren = [
-          {
-            type: "text",
-            text: formatCauseText(c.descKey, c.descArgs),
-            muted: true
-          }
-        ];
-
-        if (fb && fb.causeRuleId && fb.causeRuleId === c.ruleId) {
-          inlineRenderedInCard = true;
-          cardChildren.push({
-            type: "callout",
-            tone: "accent",
-            title: fb.title,
-            text: fb.text
-          });
-        }
-
-        const hasJavaPicker = Boolean(c.isJavaCause && report.javaLabels && report.javaLabels.length > 0);
-        if (hasJavaPicker) {
-          cardChildren.push({
-            type: "select",
-            compact: true,
-            label: t("label_java_picker"),
-            options: report.javaLabels,
-            value: report.selectedJavaLabel,
-            disabled: Boolean(report.busy),
-            onChange: val => { report.selectedJavaLabel = val; }
-          });
-        }
-
-        let candidateFixes = (c.fixes || []).slice(0, 2);
-        if (c.isJavaCause && hasJavaPicker) {
-          const preferredMajor = c.requiredJava || report.preferredJavaMajor || 21;
-          const hasMatchingJdk = Object.keys(report.javaMap || {}).some(k =>
-            report.javaMap[k] && report.javaMap[k].majorVersion === preferredMajor);
-          const resetFix = candidateFixes.find(f => f.kind === "reset_java");
-          const downloadFix = candidateFixes.find(f => f.kind === "download_java");
-          const applySelectedBtn = {
-            type: "button",
-            text: t("fix_apply_java"),
-            compact: true,
-            style: "sub",
-            disabled: Boolean(report.busy),
-            onClick: () => applyFix(report, { kind: "apply_selected_java" })
-          };
-
-          const javaButtons = [];
-          if (hasMatchingJdk && resetFix) {
-            javaButtons.push({
-              type: "button",
-              text: formatCauseText(resetFix.labelKey, resetFix.labelArgs),
-              compact: true,
-              style: "primary",
-              disabled: Boolean(report.busy),
-              onClick: () => applyFix(report, resetFix)
-            });
-            javaButtons.push(applySelectedBtn);
-          } else if (downloadFix) {
-            javaButtons.push({
-              type: "button",
-              text: formatCauseText(downloadFix.labelKey, downloadFix.labelArgs),
-              compact: true,
-              style: "primary",
-              disabled: Boolean(report.busy),
-              onClick: () => applyFix(report, downloadFix)
-            });
-            javaButtons.push(applySelectedBtn);
-          }
-          if (javaButtons.length > 0) {
-            cardChildren.push({ type: "row", spacing: 6, children: javaButtons.slice(0, 2) });
-            leftColumn.push({
-              type: "card",
-              compact: true,
-              title: formatCauseText(c.titleKey, c.titleArgs),
-              children: cardChildren
-            });
-            return;
-          }
-        }
-
-        const fixButtons = candidateFixes.map((fix, idx) => {
-          let label = formatCauseText(fix.labelKey, fix.labelArgs);
-          let style = idx === 0 ? "primary" : "sub";
-          let disabled = isFixBusy(report, fix);
-          if (fix.kind === "disable_mod" && report.toggledMods[fix.modFileName]) {
-            label = t("fix_enable_mod", fix.modName || fix.modFileName);
-            style = "sub";
-          } else if (fix.kind === "install_dependency" && report.installedDeps && report.installedDeps[cleanId(fix.depModId)]) {
-            label = t("fix_done_badge");
-            style = "sub";
-            disabled = true;
-          } else if (fix.kind === "reinstall_mod" && report.fixedMods && report.fixedMods[fix.modFileName]) {
-            label = t("fix_done_badge");
-            style = "sub";
-            disabled = true;
-          } else if (report.completedFixIds && fix.id && report.completedFixIds[fix.id]) {
-            label = t("fix_done_badge");
-            style = "sub";
-            disabled = true;
-          }
-          return {
-            type: "button",
-            text: label,
-            compact: true,
-            style: style,
-            disabled: disabled,
-            onClick: () => applyFix(report, fix)
-          };
-        });
-
-        cardChildren.push({ type: "row", spacing: 6, children: fixButtons });
-        leftColumn.push({
-          type: "card",
-          compact: true,
-          title: formatCauseText(c.titleKey, c.titleArgs),
-          children: cardChildren
-        });
+        const built = buildOfflineCauseCard(report, c, fb);
+        if (built.renderedInline) inlineRenderedInCard = true;
+        leftColumn.push(built.card);
       });
     }
 
@@ -3614,8 +3642,32 @@ export function register(api) {
       });
     }
 
+    const kvEntries = [
+      { key: t("kv_profile"), value: report.instanceName || "-", tone: "neutral" },
+      { key: t("kv_version"), value: [report.instanceVersion, report.loaderType].filter(Boolean).join(" ") || "-", tone: "accent" }
+    ];
+    if (report.audit && report.audit.totalEnabledMods > 0) {
+      kvEntries.push({
+        key: t("kv_mods"),
+        value: t("kv_mods_summary", report.audit.compatibleModsCount, report.audit.incompatibleModsCount, report.audit.totalEnabledMods),
+        tone: "neutral"
+      });
+      if (report.audit.isWholeModpackMismatch && (report.audit.dominantMinecraftVersion || report.audit.dominantLoader)) {
+        kvEntries.push({
+          key: t("kv_target_detected"),
+          value: [report.audit.dominantMinecraftVersion, report.audit.dominantLoader].filter(Boolean).join(" "),
+          tone: "accent"
+        });
+      }
+    }
+    kvEntries.push({
+      key: t("kv_issue"),
+      value: report.isLiveRunning ? t("status_mod_loading_error") : t("badge_exit", report.exitCode),
+      tone: "neutral"
+    });
+
     const rightColumn = [
-      { type: "kv", compact: true, entries: kvEntries }
+      { type: "kv", compact: true, title: t("card_summary"), entries: kvEntries }
     ];
 
     if (report.appliedFixes.length > 0) {
@@ -3631,23 +3683,45 @@ export function register(api) {
       });
     }
 
-    if (report.keyLines.length > 0) {
+    const detectedLines = formatDetectedIssueLines(report);
+    if (detectedLines.length > 0) {
       rightColumn.push({
-        type: "code",
+        type: "card",
         compact: true,
         title: t("card_evidence"),
-        text: report.keyLines.join("\n"),
-        maxHeight: 200
+        children: [
+          {
+            type: "code",
+            compact: true,
+            text: detectedLines.join("\n"),
+            maxHeight: 130
+          },
+          {
+            type: "row",
+            wrap: false,
+            spacing: 6,
+            children: [
+              {
+                type: "button",
+                text: t("btn_copy_short"),
+                compact: true,
+                style: "sub",
+                onClick: () => copySummary(report)
+              }
+            ]
+          }
+        ]
       });
     }
 
     blocks.push({
       type: "columns",
+      fill: true,
       columnWidths: "1.35*,0.95*",
-      spacing: 10,
+      spacing: 12,
       children: [
-        { type: "stack", spacing: 6, compact: true, children: leftColumn },
-        { type: "stack", spacing: 6, compact: true, children: rightColumn }
+        { type: "scroll", spacing: 8, compact: true, children: leftColumn },
+        { type: "stack", spacing: 8, compact: true, children: rightColumn }
       ]
     });
 
@@ -3664,7 +3738,20 @@ export function register(api) {
       (rootPath && api.fs.exists(api.fs.join(rootPath, "logs", "latest.log")))
     );
     const busy = Boolean(report.busy);
+    const pendingFixes = getPendingFixes(report);
+    const hasPendingFixes = pendingFixes.length >= 1;
     const actions = [];
+
+    if (hasPendingFixes) {
+      actions.push({
+        id: "fix_all",
+        text: t("btn_fix_all"),
+        style: "primary",
+        disabled: busy,
+        closesModal: false,
+        onClick: () => runApplyAllFixes(report, pendingFixes)
+      });
+    }
 
     if (hasCrashFile) {
       actions.push({
@@ -3680,7 +3767,7 @@ export function register(api) {
     actions.push({
       id: "relaunch",
       text: t("btn_launch_again"),
-      style: "primary",
+      style: hasPendingFixes ? "sub" : "primary",
       disabled: busy,
       closesModal: true,
       onClick: () => {
@@ -3741,6 +3828,7 @@ export function register(api) {
       subtitle: formatModalSubtitle(report),
       width: 820,
       maxHeight: 560,
+      fixedHeight: true,
       showCloseButton: false,
       closeOnBackdrop: true,
       closeOnEscape: true,

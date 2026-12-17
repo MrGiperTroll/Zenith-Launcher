@@ -40,7 +40,8 @@ internal static class PluginDeclarativeReconciler
         bool isWrapRow,
         double wrapSpacing,
         int childOffset = 0,
-        bool assignGridColumns = false)
+        bool assignGridColumns = false,
+        bool assignGridRows = false)
     {
         for (int i = 0; i < blocks.Count; i++)
         {
@@ -54,6 +55,8 @@ internal static class PluginDeclarativeReconciler
                     panel.Children[slotIdx].Margin = new Thickness(0, 0, wrapSpacing, 4);
                 if (assignGridColumns)
                     Grid.SetColumn(panel.Children[slotIdx], i);
+                if (assignGridRows)
+                    Grid.SetRow(panel.Children[slotIdx], i);
                 continue;
             }
 
@@ -65,6 +68,8 @@ internal static class PluginDeclarativeReconciler
                 rendered.Margin = new Thickness(0, 0, wrapSpacing, 4);
             if (assignGridColumns)
                 Grid.SetColumn(rendered, i);
+            if (assignGridRows)
+                Grid.SetRow(rendered, i);
 
             if (slotIdx < panel.Children.Count)
                 panel.Children[slotIdx] = rendered;
@@ -104,6 +109,7 @@ internal static class PluginDeclarativeReconciler
             "row" => UpdateRow(tag, block, ref inputOrdinal),
             "columns" => UpdateColumns(tag, block, ref inputOrdinal),
             "stack" => UpdateStack(tag, block, ref inputOrdinal),
+            "scroll" => UpdateScroll(tag, block, ref inputOrdinal),
             _ => false
         };
     }
@@ -180,6 +186,11 @@ internal static class PluginDeclarativeReconciler
         if (tag.InnerStack == null || tag.Compact != block.Compact)
             return false;
 
+        if (tag.PrimaryText != null)
+        {
+            tag.PrimaryText.Text = block.Title;
+            tag.PrimaryText.IsVisible = !string.IsNullOrWhiteSpace(block.Title);
+        }
         PluginDeclarativeBlockRenderers.PopulateKvRows(tag.InnerStack, block.Entries, block.Compact);
         return true;
     }
@@ -408,6 +419,17 @@ internal static class PluginDeclarativeReconciler
         if (tag.InnerStack == null || tag.Compact != block.Compact)
             return false;
 
+        tag.InnerStack.Spacing = block.Spacing > 0 ? block.Spacing : (block.Compact ? 6.0 : 8.0);
+        ReconcilePanelChildren(tag.InnerStack, block.Children, ref inputOrdinal, isWrapRow: false, wrapSpacing: 0);
+        return true;
+    }
+
+    private static bool UpdateScroll(RenderedBlockTag tag, PluginUiBlock block, ref int inputOrdinal)
+    {
+        if (tag.InnerStack == null || tag.CodeScroll == null || tag.Compact != block.Compact)
+            return false;
+
+        tag.CodeScroll.MaxHeight = block.MaxHeight > 0 ? block.MaxHeight : double.PositiveInfinity;
         tag.InnerStack.Spacing = block.Spacing > 0 ? block.Spacing : (block.Compact ? 6.0 : 8.0);
         ReconcilePanelChildren(tag.InnerStack, block.Children, ref inputOrdinal, isWrapRow: false, wrapSpacing: 0);
         return true;

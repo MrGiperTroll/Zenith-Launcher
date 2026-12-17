@@ -356,6 +356,7 @@ api.ui.removeSlot(slotId);
      subtitle: "Необязательный подзаголовок",
      width: 560,               // 320..960, по умолчанию 540
      maxHeight: 640,           // 260..860, по умолчанию 640
+     fixedHeight: false,       // true = фиксирует высоту под окно и отключает общий внешний скролл (удобно с `fill` + `"scroll"`)
      showCloseButton: true,    // крестик в шапке
      closeOnBackdrop: true,
      closeOnEscape: true,
@@ -395,12 +396,13 @@ api.ui.removeSlot(slotId);
 | `"badge"` | `text: string`, `tone?: "neutral" \| "accent" \| "info"` (другие тона мягко нормализуются в нейтральную палитру темы без жёлтых/красных плашек) |
 | `"callout"` | `tone?: "neutral" \| "accent" \| "info"`, `title?: string`, `text?: string` (рендерится на базе `SurfaceBrush`/`PanelBrush`/`BorderDarkBrush`/`AccentBrush`) |
 | `"code"` | `title?: string`, `text: string`, `maxHeight?: number` (по умолчанию `260`, прокручиваемый моноширинный `SelectableTextBlock`), `compact?: boolean` |
-| `"kv"` | `entries: [{ key: string, value: string, tone?: "neutral" \| "accent" \| "info" }]`, `compact?: boolean` |
+| `"kv"` | `title?: string`, `entries: [{ key: string, value: string, tone?: "neutral" \| "accent" \| "info" }]`, `compact?: boolean` |
 | `"divider"` | визуальный разделитель `1px` (`BorderSoftBrush`) |
 | `"card"` | `title?: string`, `subtitle?: string`, `compact?: boolean`, `children: Block[]` |
 | `"row"` | `spacing?: number` (по умолчанию `8`), `wrap?: boolean` (по умолчанию `true`), `justify?: "start" \| "between"` (при `wrap: false`), `children: Block[]` |
-| `"columns"` | `columnWidths?: string` (например `"1.35*,0.95*"`, по умолчанию `"*,*"`), `spacing?: number` (по умолчанию `12`), `children: Block[]` |
+| `"columns"` | `columnWidths?: string` (например `"1.35*,0.95*"`, по умолчанию `"*,*"`), `spacing?: number` (по умолчанию `12`), `fill?: boolean` (занимает оставшуюся высоту корневого контейнера), `children: Block[]` |
 | `"stack"` | `spacing?: number`, `compact?: boolean`, `children: Block[]` |
+| `"scroll"` | `spacing?: number`, `compact?: boolean`, `maxHeight?: number`, `children: Block[]` (независимая область вертикальной прокрутки) |
 | `"list"` | `compact?: boolean`, `items: [{ title: string, subtitle?: string, rightText?: string, actionText?: string, actionStyle?: "sub" \| "primary" \| "danger", onClick?: () => void, onActionClick?: () => void }]` |
 | `"input"` | `id?: string`, `label?: string`, `value?: string` (или `text`), `placeholder?: string`, `disabled?: boolean`, `onChange?: (text: string) => void` |
 | `"toggle"` | `label: string`, `subtitle?: string` (или `description`), `value?: boolean`, `disabled?: boolean`, `onChange?: (checked: boolean) => void` |

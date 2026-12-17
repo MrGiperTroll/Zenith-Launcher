@@ -287,20 +287,8 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
             {
                 var reqJavaForInstaller = JavaVersionHelper.InferRequiredJavaMajor(instance.Version);
                 Action<string> log = msg => EmitLauncherLine(msg);
-                var resolvedInstallerJava = await JavaRuntimeService.ResolveInstallerJavaAsync(
+                var javaExeToUse = await ResolveInstallerJavaExecutableAsync(
                     instance, config, reqJavaForInstaller, zenithRoot, log, cancellationToken).ConfigureAwait(false);
-                var javaExeToUse = "java";
-                if (!string.IsNullOrWhiteSpace(resolvedInstallerJava))
-                {
-                    var consoleExe = Path.Combine(Path.GetDirectoryName(resolvedInstallerJava)!, "java.exe");
-                    javaExeToUse = File.Exists(consoleExe) ? consoleExe : resolvedInstallerJava;
-                }
-
-                if (string.IsNullOrWhiteSpace(resolvedInstallerJava) && !await JavaRuntimeService.TryFindJavaAsync(cancellationToken).ConfigureAwait(false))
-                {
-                    EmitLauncherLine("[ERROR] Java not found on PATH or runtime. Cannot install mod loader.");
-                    throw new InvalidOperationException($"Java {reqJavaForInstaller} is required but was not found on PATH or runtime.");
-                }
 
                 cancellationToken.ThrowIfCancellationRequested();
                 if (instance.LoaderType.Equals("Forge", StringComparison.OrdinalIgnoreCase))
@@ -348,6 +336,33 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
         {
             installLock.Release();
         }
+    }
+
+    internal static async Task<string> ResolveInstallerJavaExecutableAsync(
+        InstanceModel instance,
+        LauncherConfigData? config,
+        int reqJavaForInstaller,
+        string zenithRoot,
+        Action<string>? log,
+        CancellationToken cancellationToken)
+    {
+        var resolvedInstallerJava = await JavaRuntimeService.ResolveInstallerJavaAsync(
+            instance, config, reqJavaForInstaller, zenithRoot, log, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(resolvedInstallerJava))
+        {
+            resolvedInstallerJava = await JavaRuntimeService.TryFindSystemJavaExecutableAsync(
+                reqJavaForInstaller, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (string.IsNullOrWhiteSpace(resolvedInstallerJava))
+        {
+            log?.Invoke($"[ERROR] Java {reqJavaForInstaller} not found on PATH or runtime. Cannot install mod loader.");
+            throw new InvalidOperationException($"Java {reqJavaForInstaller} is required but was not found on PATH or runtime.");
+        }
+
+        var dirName = Path.GetDirectoryName(resolvedInstallerJava);
+        var consoleExe = !string.IsNullOrEmpty(dirName) ? Path.Combine(dirName, "java.exe") : null;
+        return !string.IsNullOrEmpty(consoleExe) && File.Exists(consoleExe) ? consoleExe : resolvedInstallerJava;
     }
 
     private void LogCommandLine(Process process, string logFilePath)

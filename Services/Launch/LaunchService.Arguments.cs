@@ -42,7 +42,7 @@ public partial class LaunchService
     public static string GetDefaultJvmArguments(int javaMajor) =>
         string.Join(" ", GetSafeJvmFlags(javaMajor));
 
-    private static IEnumerable<MArgument> SanitizeJvmArgs(IEnumerable<MArgument> args, int javaMajor)
+    internal static IEnumerable<MArgument> SanitizeJvmArgs(IEnumerable<MArgument> args, int javaMajor)
     {
         var obsoleteOnModern = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -71,43 +71,105 @@ public partial class LaunchService
 
         foreach (var arg in args)
         {
-            var val = arg.ToString()?.Trim() ?? "";
-            if (string.IsNullOrEmpty(val)) continue;
+            if (arg.Values == null || arg.Values.Count == 0) continue;
 
-            if (javaMajor >= 17)
+            // Only unconditional args participate in deduplication so OS/feature-gated args cannot shadow unconditional ones.
+            bool allowDedup = arg.Rules == null || arg.Rules.Count == 0;
+            var values = arg.Values as IReadOnlyList<string> ?? arg.Values.ToList();
+
+            if (values.Count == 1)
             {
-                if (obsoleteOnModern.Any(o => val.StartsWith(o, StringComparison.OrdinalIgnoreCase)) ||
-                    val.StartsWith("-XX:PermSize=", StringComparison.OrdinalIgnoreCase) ||
-                    val.StartsWith("-XX:MaxPermSize=", StringComparison.OrdinalIgnoreCase))
-                {
+                var val = values[0]?.Trim() ?? "";
+                if (string.IsNullOrEmpty(val) || ShouldDropJvmFlag(val, javaMajor, obsoleteOnModern, modernOnlyPrefixes, allowDedup ? seenFlags : null))
                     continue;
-                }
+
+                yield return arg;
+                continue;
             }
-            else if (javaMajor <= 11)
+
+            var kept = new List<string>(values.Count);
+            bool modified = false;
+            for (int i = 0; i < values.Count; i++)
             {
-                if (modernOnlyPrefixes.Any(p => val.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
+                var val = values[i]?.Trim() ?? "";
+                if (string.IsNullOrEmpty(val))
                 {
+                    modified = true;
                     continue;
                 }
 
-                if (javaMajor <= 8)
+                if (ShouldDropJvmFlag(val, javaMajor, obsoleteOnModern, modernOnlyPrefixes, allowDedup ? seenFlags : null))
                 {
-                    if (val.Equals("-XX:+DisableExplicitGC", StringComparison.OrdinalIgnoreCase) ||
-                        val.Equals("-XX:+UnlockExperimentalVMOptions", StringComparison.OrdinalIgnoreCase))
+                    modified = true;
+                    if ((val.StartsWith("--add-", StringComparison.OrdinalIgnoreCase) ||
+                         val.Equals("--patch-module", StringComparison.OrdinalIgnoreCase)) &&
+                        !val.Contains('=') &&
+                        i + 1 < values.Count &&
+                        !values[i + 1].TrimStart().StartsWith('-'))
                     {
-                        continue;
+                        i++;
                     }
+                    continue;
+                }
+
+                kept.Add(values[i]);
+            }
+
+            if (kept.Count == 0) continue;
+
+            if (!modified)
+            {
+                yield return arg;
+                continue;
+            }
+
+            var rebuilt = new MArgument(kept);
+            if (arg.Rules is { Count: > 0 } rules)
+                rebuilt.Rules = rules;
+            yield return rebuilt;
+        }
+    }
+
+    private static bool ShouldDropJvmFlag(
+        string val,
+        int javaMajor,
+        HashSet<string> obsoleteOnModern,
+        string[] modernOnlyPrefixes,
+        HashSet<string>? seenFlags)
+    {
+        if (javaMajor >= 17)
+        {
+            if (obsoleteOnModern.Any(o => val.StartsWith(o, StringComparison.OrdinalIgnoreCase)) ||
+                val.StartsWith("-XX:PermSize=", StringComparison.OrdinalIgnoreCase) ||
+                val.StartsWith("-XX:MaxPermSize=", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        else if (javaMajor <= 11)
+        {
+            if (modernOnlyPrefixes.Any(p => val.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+
+            if (javaMajor <= 8)
+            {
+                if (val.Equals("-XX:+DisableExplicitGC", StringComparison.OrdinalIgnoreCase) ||
+                    val.Equals("-XX:+UnlockExperimentalVMOptions", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
                 }
             }
-
-            if (val.StartsWith("-XX:") || val.StartsWith("-D"))
-            {
-                if (!seenFlags.Add(val))
-                    continue;
-            }
-
-            yield return arg;
         }
+
+        if (seenFlags != null && (val.StartsWith("-XX:", StringComparison.Ordinal) || val.StartsWith("-D", StringComparison.Ordinal)))
+        {
+            if (!seenFlags.Add(val))
+                return true;
+        }
+
+        return false;
     }
 
     private static int ResolveDefaultRamMb(LauncherConfigData? config, string version)

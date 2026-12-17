@@ -1,8 +1,10 @@
 using System;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using CmlLib.Core.ProcessBuilder;
 using Xunit;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services;
@@ -94,5 +96,80 @@ public class LaunchResolutionTests
         vm.GameWidth = 800;
         Assert.Equal(800, vm.GameWidth);
         Assert.Equal(600, vm.GameHeight);
+    }
+
+    [Fact]
+    public void SanitizeJvmArgs_FiltersIncompatibleFlagsAndDeduplicatesByValues()
+    {
+        var modernInput = new[]
+        {
+            new MArgument("-XX:+UseConcMarkSweepGC"),
+            new MArgument("-XX:PermSize=128m"),
+            new MArgument("-XX:MaxPermSize=256m"),
+            new MArgument("-XX:+UseG1GC"),
+            new MArgument("-XX:+UseG1GC"),
+            new MArgument("-Dlog4j2.formatMsgNoLookups=true"),
+            new MArgument("-Dlog4j2.formatMsgNoLookups=true"),
+            new MArgument(["-XX:+AggressiveOpts", "-Dzenith.test=1"]),
+            new MArgument("--add-opens=java.base/java.lang=ALL-UNNAMED"),
+            new MArgument("   ")
+        };
+
+        var modernSanitized = LaunchService.SanitizeJvmArgs(modernInput, 21)
+            .SelectMany(a => a.Values ?? Array.Empty<string>())
+            .ToArray();
+
+        Assert.Equal(
+            new[]
+            {
+                "-XX:+UseG1GC",
+                "-Dlog4j2.formatMsgNoLookups=true",
+                "-Dzenith.test=1",
+                "--add-opens=java.base/java.lang=ALL-UNNAMED"
+            },
+            modernSanitized);
+
+        var legacyInput = new[]
+        {
+            new MArgument(["--add-opens", "java.base/java.lang=ALL-UNNAMED"]),
+            new MArgument("-XX:+UseZGC"),
+            new MArgument("-XX:+DisableExplicitGC"),
+            new MArgument("-XX:+UnlockExperimentalVMOptions"),
+            new MArgument("-XX:+UseConcMarkSweepGC"),
+            new MArgument("-XX:+UseConcMarkSweepGC")
+        };
+
+        var legacySanitized = LaunchService.SanitizeJvmArgs(legacyInput, 8)
+            .SelectMany(a => a.Values ?? Array.Empty<string>())
+            .ToArray();
+
+        Assert.Equal(new[] { "-XX:+UseConcMarkSweepGC" }, legacySanitized);
+    }
+
+    [Fact]
+    public async Task TryFindJavaAsync_AndInstallerResolution_RejectInvalidJavaHomeAndBareJavaFallback()
+    {
+        using var scope = new TempAppDataScope();
+        var prevJavaHome = Environment.GetEnvironmentVariable("JAVA_HOME");
+        try
+        {
+            var fakeBin = Path.Combine(scope.Dir, "fake-jdk", "bin");
+            Directory.CreateDirectory(fakeBin);
+            File.WriteAllText(Path.Combine(fakeBin, "java.exe"), "not-an-exe");
+            Environment.SetEnvironmentVariable("JAVA_HOME", Path.Combine(scope.Dir, "fake-jdk"));
+
+            Assert.False(await JavaRuntimeService.TryFindJavaAsync(999, TestContext.Current.CancellationToken));
+
+            var cfg = new LauncherConfigData { AutoManageJava = false, JavaMode = "Recommended" };
+            var profile = new InstanceModel { Name = "ForgeTest", Version = "1.21.4", LoaderType = "Forge", JavaMode = "Recommended" };
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                LaunchService.ResolveInstallerJavaExecutableAsync(
+                    profile, cfg, 999, scope.Dir, null, TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("JAVA_HOME", prevJavaHome);
+        }
     }
 }

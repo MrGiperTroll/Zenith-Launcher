@@ -130,11 +130,41 @@ internal static partial class JavaRuntimeService
         };
     }
 
-    public static async Task<bool> TryFindJavaAsync(CancellationToken cancellationToken = default)
+    public static async Task<bool> TryFindJavaAsync(int requiredMajor, CancellationToken cancellationToken = default)
     {
-        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("JAVA_HOME"))) return true;
-        var output = await RunProcessOutputWithTimeoutAsync("java", "-version", readStandardError: true, timeoutMs: 3000, cancellationToken).ConfigureAwait(false);
-        return output != null && output.Contains("version");
+        return await TryFindSystemJavaExecutableAsync(requiredMajor, cancellationToken).ConfigureAwait(false) != null;
+    }
+
+    internal static async Task<string?> TryFindSystemJavaExecutableAsync(int requiredMajor, CancellationToken cancellationToken = default)
+    {
+        var javaHome = Environment.GetEnvironmentVariable("JAVA_HOME");
+        if (!string.IsNullOrWhiteSpace(javaHome))
+        {
+            var javaHomeExe = Path.Combine(javaHome, "bin", "java.exe");
+            if (File.Exists(javaHomeExe) && await CheckJavaVersionAsync(javaHomeExe, requiredMajor, cancellationToken).ConfigureAwait(false))
+                return javaHomeExe;
+        }
+
+        return await TryFindPathJavaExecutableAsync(requiredMajor, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<string?> TryFindPathJavaExecutableAsync(int requiredMajor, CancellationToken cancellationToken = default)
+    {
+        var whereOutput = await RunProcessOutputWithTimeoutAsync("where", "java", readStandardError: false, timeoutMs: 3000, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(whereOutput)) return null;
+
+        foreach (var line in whereOutput.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var candidate = line.Trim();
+            if (!string.IsNullOrWhiteSpace(candidate) &&
+                File.Exists(candidate) &&
+                await CheckJavaVersionAsync(candidate, requiredMajor, cancellationToken).ConfigureAwait(false))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
     }
 
     public static Task RunJavaInstallerAsync(
@@ -338,16 +368,7 @@ internal static partial class JavaRuntimeService
             }
         }
 
-        var pathOutput = await RunProcessOutputWithTimeoutAsync("java", "-version", readStandardError: true, timeoutMs: 3000, cancellationToken).ConfigureAwait(false);
-        if (pathOutput != null && (pathOutput.Contains($"java version \"{major}") || pathOutput.Contains($"openjdk version \"{major}")))
-        {
-            var whereOutput = await RunProcessOutputWithTimeoutAsync("where", "java", readStandardError: false, timeoutMs: 3000, cancellationToken).ConfigureAwait(false);
-            var javaPath = whereOutput?.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
-            if (!string.IsNullOrEmpty(javaPath) && File.Exists(javaPath))
-                return javaPath;
-        }
-
-        return null;
+        return await TryFindPathJavaExecutableAsync(major, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<bool> CheckJavaVersionAsync(string javaPath, int requiredMajor, CancellationToken cancellationToken = default)
@@ -357,11 +378,8 @@ internal static partial class JavaRuntimeService
 
         var m = Regex.Match(output, "version \"([^\"]+)\"");
         if (!m.Success) return false;
-        var parts = m.Groups[1].Value.Split('.');
-        var reported = parts.Length > 1 && parts[0] == "1"
-            ? parts.Skip(1).FirstOrDefault()
-            : parts.FirstOrDefault();
-        return int.TryParse(reported, out var actualMajor) && actualMajor == requiredMajor;
+        var verMatch = Regex.Match(m.Groups[1].Value, @"^(?:1\.)?(\d+)");
+        return verMatch.Success && int.TryParse(verMatch.Groups[1].Value, out var actualMajor) && actualMajor == requiredMajor;
     }
 
     private static string[] RuntimeDirPatterns(int major) => new[]

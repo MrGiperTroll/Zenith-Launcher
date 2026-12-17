@@ -200,17 +200,9 @@ public partial class ModpacksBrowserViewModel
     [ObservableProperty]
     private int _currentVersionPage = 1;
 
-    [ObservableProperty]
-    private bool _isVersionSelectorOpen;
-
-    [ObservableProperty]
-    private ModrinthProjectVersion? _selectedVersionToInstall;
-
     /// <summary>Version row currently selected in the Versions tab.</summary>
     [ObservableProperty]
     private ModrinthProjectVersion? _selectedVersionForDetails;
-
-    public ModrinthFullProject? VersionSelectorProject => FullProject;
 
     private List<ModrinthProjectVersion> _allVersions = new();
     private bool _syncingPlatformFilter;
@@ -527,27 +519,20 @@ public partial class ModpacksBrowserViewModel
     }
 
     [RelayCommand]
-    private void CloseVersionSelector()
-    {
-        IsVersionSelectorOpen = false;
-        SelectedVersionToInstall = null;
-    }
-
-    [RelayCommand]
     private void OpenProjectPage(ModrinthProjectItemViewModel project)
     {
         SelectedProject = project;
     }
 
     [RelayCommand]
-    private void CloseDetails()
+    internal void CloseDetails()
     {
         try { _fullProjectCts?.Cancel(); _fullProjectCts?.Dispose(); _fullProjectCts = null; } catch { }
+        FullProjectBusy = false;
         _allVersions.Clear();
         PlatformFilterItems.Clear();
         SelectedDetailVersion = null;
         SelectedVersionForDetails = null;
-        SelectedVersionToInstall = null;
         ActiveGalleryModalItem = null;
         SelectedCompatibilityVersion = "";
         SelectedProject = null;
@@ -556,14 +541,22 @@ public partial class ModpacksBrowserViewModel
         PendingDelete = null;
     }
 
-    [RelayCommand]
-    private void OpenVersionSelector(ModrinthProjectItemViewModel? project)
+    private ModrinthProjectVersion? ResolveFallbackDetailsVersion(bool preferInstalled = false)
     {
-        if (project == null) return;
-        SelectedProject = project;
-        if (FullProject == null || FullProject.Id != project.ProjectId)
-            _ = LoadFullProjectAsync(project);
-        IsVersionSelectorOpen = true;
+        var filtered = AllFilteredVersions;
+        if (filtered.Count == 0)
+            return null;
+
+        if (preferInstalled && SelectedProject != null && !string.IsNullOrWhiteSpace(SelectedProject.InstalledVersion))
+        {
+            var matchingInstalled = filtered.FirstOrDefault(v =>
+                string.Equals(v.VersionNumber, SelectedProject.InstalledVersion, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(v.Id, SelectedProject.InstalledVersion, StringComparison.OrdinalIgnoreCase));
+            if (matchingInstalled != null)
+                return matchingInstalled;
+        }
+
+        return filtered[0];
     }
 
     [RelayCommand]
@@ -616,7 +609,6 @@ public partial class ModpacksBrowserViewModel
 
         CurrentVersionPage = 1;
         RefreshPagination();
-        OnPropertyChanged(nameof(VersionSelectorProject));
         OnPropertyChanged(nameof(CompatibilityVersions));
 
         // Table sorting must not change the default version offered for installation.

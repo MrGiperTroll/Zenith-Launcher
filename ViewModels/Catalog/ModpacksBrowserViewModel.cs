@@ -170,7 +170,7 @@ public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
         CloseAddToInstance();
         SelectedDetailVersion = null;
         SelectedVersionForDetails = null;
-        SelectedVersionToInstall = null;
+
         ActiveGalleryModalItem = null;
         PendingDelete = null;
         _allVersions.Clear();

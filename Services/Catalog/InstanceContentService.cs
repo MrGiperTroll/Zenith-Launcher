@@ -301,7 +301,7 @@ public static class InstanceContentService
                     throw new IOException(string.Format(L10n.T("cb_download_failed"), fileName));
             }
             else await ResilientDownloadService.DownloadFileAsync([fileUrl], destPath, ct: ct,
-                progress: CatalogDownloadHelper.CreateDownloadProgress(fileName, setStatus), maxRounds: 2);
+                progress: CatalogDownloadHelper.CreateDownloadProgress(fileName, setStatus, ct), maxRounds: 2);
         }
         catch (OperationCanceledException)
         {

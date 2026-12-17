@@ -96,7 +96,9 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
         instances.GetInstances().Any(i => IsModpackInstanceMatch(i, project) &&
             !string.IsNullOrEmpty(i.ModpackVersion) &&
             (string.Equals(i.ModpackVersion, version.VersionNumber, StringComparison.OrdinalIgnoreCase) ||
-             string.Equals(i.ModpackVersion, version.Id, StringComparison.OrdinalIgnoreCase)));
+             string.Equals(i.ModpackVersion, version.Id, StringComparison.OrdinalIgnoreCase) ||
+             (!string.IsNullOrEmpty(version.PrimaryFileName) &&
+              string.Equals(i.ModpackVersion, version.PrimaryFileName, StringComparison.OrdinalIgnoreCase))));
 
     internal async Task<bool> DeletePackAsync(CatalogHit project, string? confirmedId)
     {

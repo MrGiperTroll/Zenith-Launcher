@@ -37,7 +37,6 @@ public partial class ModpacksBrowserViewModel
             };
         }
         if (SelectedProject == null) return;
-        IsVersionSelectorOpen = false;
         _ = InstallSpecificVersionAsync(SelectedProject, version);
     }
 
@@ -65,17 +64,27 @@ public partial class ModpacksBrowserViewModel
     {
         if (project == null || project.IsInstalling) return;
         var cts = new CancellationTokenSource();
-        _installCts[project.ProjectId] = cts;
+        if (!_installCts.TryAdd(project.ProjectId, cts))
+        {
+            cts.Dispose();
+            return;
+        }
         var token = cts.Token;
         try
         {
             var operation = new CatalogInstallCoordinator(_instanceService, GetCurseForgeApiKey,
-                () => SelectedVersion, () => SelectedProjectType, msg => StatusText = msg,
+                () => SelectedVersion, () => SelectedProjectType,
+                msg => { if (!token.IsCancellationRequested) StatusText = msg; },
                 () =>
                 {
+                    if (token.IsCancellationRequested) return;
                     project.IsInstalling = true;
                     OnPropertyChanged(nameof(ReinstallText));
-                }, result => ApplyInstallation(project, result), Providers, DownloadService);
+                }, result =>
+                {
+                    if (!token.IsCancellationRequested)
+                        ApplyInstallation(project, result);
+                }, Providers, DownloadService);
             if (target == null)
                 await operation.InstallAsync(Snapshot(project), version, token);
             else
@@ -83,35 +92,41 @@ public partial class ModpacksBrowserViewModel
         }
         catch (OperationCanceledException)
         {
-            StatusText = L10n.T("install_cancelled");
+            if (!_installCts.TryGetValue(project.ProjectId, out var active) || ReferenceEquals(active, cts))
+                StatusText = L10n.T("install_cancelled");
         }
         catch (Exception ex)
         {
-            var context = (target != null, version != null) switch
+            if (!token.IsCancellationRequested)
             {
-                (true, true) => "Target instance version install failed for",
-                (true, false) => "Target instance install failed for",
-                (false, true) => "Failed to install modpack",
-                _ => "Failed to quick-install modpack"
-            };
-            LauncherLog.Error($"{context} {project.Title}", ex);
-            StatusText = string.Format(L10n.T("mp_install_failed"), ex.Message);
+                var context = (target != null, version != null) switch
+                {
+                    (true, true) => "Target instance version install failed for",
+                    (true, false) => "Target instance install failed for",
+                    (false, true) => "Failed to install modpack",
+                    _ => "Failed to quick-install modpack"
+                };
+                LauncherLog.Error($"{context} {project.Title}", ex);
+                StatusText = string.Format(L10n.T("mp_install_failed"), ex.Message);
+            }
         }
         finally
         {
-            if (_installCts.TryRemove(project.ProjectId, out var removedCts))
-            {
-                removedCts.Dispose();
-            }
-            project.IsInstalling = false;
+            var removedCurrent = _installCts.TryRemove(new System.Collections.Generic.KeyValuePair<string, CancellationTokenSource>(project.ProjectId, cts));
+            cts.Dispose();
+            if (removedCurrent || !_installCts.ContainsKey(project.ProjectId))
+                project.IsInstalling = false;
             OnPropertyChanged(nameof(ReinstallText));
         }
     }
 
     private void ApplyInstallation(ModrinthProjectItemViewModel project, CatalogInstallation result)
     {
-        project.IsInstalled = true;
-        if (result.Version != null) project.InstalledVersion = result.Version;
+        if (TargetInstance != null || result.Destination == CatalogDestination.Pack)
+        {
+            project.IsInstalled = true;
+            if (result.Version != null) project.InstalledVersion = result.Version;
+        }
         if (result.Destination == CatalogDestination.TargetWorld) RefreshTargetInstanceWorlds();
         if (result.Destination is CatalogDestination.TargetWorld or CatalogDestination.TargetContent)
         {
@@ -124,11 +139,15 @@ public partial class ModpacksBrowserViewModel
         if (result.Message != null) StatusText = result.Message;
         UpdateInstalledFlags();
         if (result.Destination == CatalogDestination.Pack)
+        {
+            FlashInstalledFeedback();
             _onInstalled?.Invoke();
+        }
         else
         {
             _onInstanceContentChanged?.Invoke();
-            FlashInstalledFeedback();
+            if (TargetInstance != null)
+                FlashInstalledFeedback();
         }
     }
 

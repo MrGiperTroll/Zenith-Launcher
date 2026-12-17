@@ -97,8 +97,7 @@ public partial class ModpacksBrowserViewModel
         InvalidatePages();
         _searchCts?.Cancel();
         CloseAuthorProfile();
-        SelectedProject = null;
-        PendingDelete = null;
+        CloseDetails();
         IsAddToInstanceOpen = false;
 
         _onInstanceContentChanged = onInstanceContentChanged;
@@ -132,8 +131,7 @@ public partial class ModpacksBrowserViewModel
         InvalidatePages();
         _searchCts?.Cancel();
         CloseAuthorProfile();
-        SelectedProject = null;
-        PendingDelete = null;
+        CloseDetails();
         IsAddToInstanceOpen = false;
         TargetInstance = null;
         _onInstanceContentChanged = null;
@@ -232,15 +230,38 @@ public partial class ModpacksBrowserViewModel
             SelectedTargetWorld = world;
     }
 
+    internal Func<string, CancellationToken, Task<(ModrinthFullProject? Project, bool Installed, List<ModrinthProjectVersion> Versions)>>? ProjectDetailsByIdReader { get; init; }
+
     /// <summary>Opens full project details by Modrinth project ID (used by installed-content double-click).</summary>
     public async Task OpenProjectByIdAsync(string projectId)
     {
         if (string.IsNullOrWhiteSpace(projectId)) return;
+        _fullProjectCts?.Cancel();
+        _fullProjectCts?.Dispose();
+        _fullProjectCts = new CancellationTokenSource();
+        var token = _fullProjectCts.Token;
+
         try
         {
             FullProjectBusy = true;
-            var (full, isInstalled) = await CatalogProjectLookup.FindAsync(projectId, () => (TargetInstance, SelectedTargetWorld));
-            if (full == null) return;
+            ModrinthFullProject? full;
+            bool isInstalled;
+            List<ModrinthProjectVersion>? preloadedVersions = null;
+
+            if (ProjectDetailsByIdReader != null)
+            {
+                (full, isInstalled, preloadedVersions) = await ProjectDetailsByIdReader(projectId, token);
+            }
+            else
+            {
+                (full, isInstalled) = await CatalogProjectLookup.FindAsync(projectId, () => (TargetInstance, SelectedTargetWorld), token);
+            }
+
+            if (token.IsCancellationRequested || full == null)
+            {
+                full?.Dispose();
+                return;
+            }
 
             var project = new ModrinthProjectItemViewModel
             {
@@ -272,8 +293,11 @@ public partial class ModpacksBrowserViewModel
             }
 
             ApplyLoadedProjectImmediate(full);
-            _allVersions = await CatalogProjectLookup.VersionsAsync(projectId, full);
+            var versions = preloadedVersions ?? await CatalogProjectLookup.VersionsAsync(projectId, full, token);
+            if (token.IsCancellationRequested || SelectedProject != project)
+                return;
 
+            _allVersions = versions;
             CatalogProjectDetailsHelper.PopulateVersionAndPlatformFilters(
                 _allVersions,
                 full,
@@ -300,13 +324,17 @@ public partial class ModpacksBrowserViewModel
             if (SelectedVersionForDetails == null && VersionList.Count > 0)
                 SelectedVersionForDetails = VersionList[0];
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // Benign cancellation when switching selected project or closing details.
+        }
         catch (Exception ex)
         {
             LauncherLog.Error($"Failed to open project by ID {projectId}", ex);
         }
         finally
         {
-            FullProjectBusy = false;
+            if (!token.IsCancellationRequested) FullProjectBusy = false;
         }
     }
 }

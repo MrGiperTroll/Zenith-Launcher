@@ -15,19 +15,29 @@ namespace ZenithLauncher.Services.Catalog;
 /// </summary>
 public static class CatalogDownloadHelper
 {
-    public static IProgress<double> CreateDownloadProgress(string fileName, Action<string> setStatus)
+    public static IProgress<double> CreateDownloadProgress(string fileName, Action<string> setStatus, CancellationToken token = default)
     {
         int lastPct = -1;
         return new Progress<double>(p =>
         {
+            if (token.IsCancellationRequested) return;
             var pct = Math.Clamp((int)(p * 100), 0, 100);
             if (pct == lastPct || (pct < 100 && pct - lastPct < 5)) return;
             lastPct = pct;
             var msg = string.Format(L10n.T("mp_downloading"), $"{fileName} ({pct}%)");
             if (Dispatcher.UIThread.CheckAccess())
-                setStatus(msg);
+            {
+                if (!token.IsCancellationRequested)
+                    setStatus(msg);
+            }
             else
-                Dispatcher.UIThread.Post(() => setStatus(msg));
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (!token.IsCancellationRequested)
+                        setStatus(msg);
+                });
+            }
         });
     }
 
@@ -47,7 +57,7 @@ public static class CatalogDownloadHelper
                 destPath,
                 sha256Hex: sha256Hex,
                 ct: ct,
-                progress: CreateDownloadProgress(displayName, setStatus),
+                progress: CreateDownloadProgress(displayName, setStatus, ct),
                 maxRounds: maxRounds);
             return File.Exists(destPath) && new FileInfo(destPath).Length > 0;
         }

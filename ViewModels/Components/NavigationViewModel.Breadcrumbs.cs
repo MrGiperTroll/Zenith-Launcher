@@ -62,7 +62,7 @@ public partial class NavigationViewModel
                         OnClick = () =>
                         {
                             modpacks.CloseAuthorProfile();
-                            modpacks.SelectedProject = null;
+                            modpacks.CloseDetails();
                         }
                     });
                     Breadcrumbs.Add(new BreadcrumbItem

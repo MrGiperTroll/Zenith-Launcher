@@ -60,9 +60,8 @@ public partial class ModpacksBrowserViewModel
             try
             {
                 cts.Cancel();
-                cts.Dispose();
             }
-            catch { }
+            catch (ObjectDisposedException) { }
         }
         project.IsInstalling = false;
         StatusText = L10n.T("install_cancelled");
@@ -208,11 +207,23 @@ public partial class ModpacksBrowserViewModel
                 _ = InstallToTargetInstanceLatestAsync(SelectedProject);
                 return;
             }
-            OpenVersionSelector(SelectedProject);
+            if (ResolveFallbackDetailsVersion(preferInstalled: true) is { } targetFallback)
+            {
+                SelectedVersionForDetails = targetFallback;
+                InstallSelectedVersion(targetFallback);
+                return;
+            }
+            if (_allVersions.Count > 0 && AllFilteredVersions.Count == 0)
+            {
+                SelectTab("versions");
+                return;
+            }
+            _ = InstallToTargetInstanceLatestAsync(SelectedProject);
             return;
         }
 
-        if (IsDataPacksTab || string.Equals(SelectedProject.ProjectType, "datapack", StringComparison.OrdinalIgnoreCase))
+        var effectiveType = string.IsNullOrWhiteSpace(SelectedProject.ProjectType) ? SelectedProjectType : SelectedProject.ProjectType;
+        if (string.Equals(effectiveType, "datapack", StringComparison.OrdinalIgnoreCase))
         {
             OpenAddToInstanceModal(SelectedProject);
             return;
@@ -230,7 +241,18 @@ public partial class ModpacksBrowserViewModel
             InstallSelectedVersion(SelectedVersionForDetails);
             return;
         }
-        OpenVersionSelector(SelectedProject);
+        if (ResolveFallbackDetailsVersion() is { } fallbackVersion)
+        {
+            SelectedVersionForDetails = fallbackVersion;
+            InstallSelectedVersion(fallbackVersion);
+            return;
+        }
+        if (_allVersions.Count > 0 && AllFilteredVersions.Count == 0)
+        {
+            SelectTab("versions");
+            return;
+        }
+        _ = InstallLatestAsync(SelectedProject);
     }
 
     private void StartReinstallConfirmation()
@@ -302,7 +324,18 @@ public partial class ModpacksBrowserViewModel
             InstallSelectedVersion(SelectedVersionForDetails);
             return;
         }
-        OpenVersionSelector(SelectedProject);
+        if (ResolveFallbackDetailsVersion(preferInstalled: true) is { } fallbackVersion)
+        {
+            SelectedVersionForDetails = fallbackVersion;
+            InstallSelectedVersion(fallbackVersion);
+            return;
+        }
+        if (TargetInstance != null)
+        {
+            _ = InstallToTargetInstanceLatestAsync(SelectedProject);
+            return;
+        }
+        _ = InstallLatestAsync(SelectedProject);
     }
 
     [RelayCommand]

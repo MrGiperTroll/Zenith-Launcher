@@ -82,7 +82,7 @@ public static class CatalogProjectDetailsHelper
             Func<bool> shouldAbort,
             CancellationToken token)
     {
-        var full = await ModrinthApiService.GetFullProjectAsync(project.ProjectId);
+        var full = await ModrinthApiService.GetFullProjectAsync(project.ProjectId, token);
         if (shouldAbort())
         {
             full?.Dispose();

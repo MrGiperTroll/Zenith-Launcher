@@ -67,7 +67,10 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             installedVersion,
             token);
         if (instance != null)
-            installed(new(CatalogDestination.Pack, Message: string.Format(L10n.T("cb_installed_item"), project.Title)));
+        {
+            var resolvedVersion = !string.IsNullOrWhiteSpace(instance.ModpackVersion) ? instance.ModpackVersion : installedVersion;
+            installed(new(CatalogDestination.Pack, resolvedVersion, Message: string.Format(L10n.T("cb_installed_item"), project.Title)));
+        }
     }
 
     internal async Task InstallAsync(CatalogHit project, ModrinthProjectVersion? selected, CancellationToken token)
@@ -164,8 +167,11 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
                     return;
                 }
 
+                var installedVer = !string.IsNullOrWhiteSpace(fileInfo.DisplayName)
+                    ? fileInfo.DisplayName
+                    : (fileInfo.FileId > 0 ? fileInfo.FileId.ToString() : fileInfo.FileName);
                 status(string.Format(L10n.T("mp_downloading"), fileInfo.FileName));
-                await DownloadAndInstallModpackArchiveAsync(project, fileInfo.DownloadUrl, fileInfo.FileName, fileInfo.FileName, token);
+                await DownloadAndInstallModpackArchiveAsync(project, fileInfo.DownloadUrl, fileInfo.FileName, installedVer, token);
                 return;
             }
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using ZenithLauncher.Models;
 
@@ -15,18 +16,19 @@ internal static class CatalogProjectLookup
     }
 
     internal static async Task<(ModrinthFullProject? Project, bool Installed)> FindAsync(string projectId,
-        Func<(InstanceModel? Target, string World)> currentContext)
+        Func<(InstanceModel? Target, string World)> currentContext, CancellationToken token = default)
     {
-        var full = await ModrinthApiService.GetFullProjectAsync(projectId);
+        var full = await ModrinthApiService.GetFullProjectAsync(projectId, token);
         if (full == null) return (null, false);
         var (target, world) = currentContext();
         return (full, target != null && ContentInstalledRegistry.IsMarkedInstalled(target.Path,
             ResolveTargetContentType(full.ProjectType), world, full.Id));
     }
 
-    internal static async Task<List<ModrinthProjectVersion>> VersionsAsync(string projectId, ModrinthFullProject full)
+    internal static async Task<List<ModrinthProjectVersion>> VersionsAsync(string projectId, ModrinthFullProject full,
+        CancellationToken token = default)
     {
-        var versions = await ModrinthApiService.GetProjectVersionsAsync(projectId);
+        var versions = await ModrinthApiService.GetProjectVersionsAsync(projectId, cancellationToken: token);
         var memberMap = full.TeamMembers?
             .Where(m => !string.IsNullOrWhiteSpace(m.Id) && !string.IsNullOrWhiteSpace(m.Username))
             .ToDictionary(m => m.Id, m => m.Username) ?? new Dictionary<string, string>();

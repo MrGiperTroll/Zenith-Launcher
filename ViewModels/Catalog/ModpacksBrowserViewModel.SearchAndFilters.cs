@@ -138,9 +138,8 @@ public partial class ModpacksBrowserViewModel
         if (SelectedProject?.Origin is { } origin && !Providers.Active(origin))
         {
             CancelReinstall();
-            CloseVersionSelector();
             SelectedDetailVersion = null;
-            SelectedProject = null;
+            CloseDetails();
         }
         if (ProjectForAddToInstance?.Origin is { } modal && !Providers.Active(modal)) CloseAddToInstance();
         if (PendingDelete?.Origin is { } delete && !Providers.Active(delete)) PendingDelete = null;

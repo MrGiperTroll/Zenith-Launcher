@@ -28,7 +28,7 @@ public partial class NavigationViewModel
                 modpacks.CloseAuthorProfile();
                 return;
             }
-            modpacks.SelectedProject = null;
+            modpacks.CloseDetails();
             return;
         }
 

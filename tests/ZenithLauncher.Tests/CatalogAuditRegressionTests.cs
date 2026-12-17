@@ -3,13 +3,17 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
 using Xunit;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services;
 using ZenithLauncher.Services.Catalog;
 using ZenithLauncher.ViewModels;
+using ZenithLauncher.ViewModels.Components;
 using ZenithLauncher.ViewModels.Dialogs;
 using ZenithLauncher.ViewModels.Items;
 
@@ -235,5 +239,299 @@ public class CatalogAuditRegressionTests
         browser.DeleteOrInstallCommand.Execute(card);
         Assert.True(browser.IsAddToInstanceOpen);
         browser.CloseAddToInstance();
+    }
+
+    private sealed class BlockingDownloadService(Func<string, string, CancellationToken, Task<bool>> handler) : ICatalogDownloadService
+    {
+        public Task<bool> DownloadAsync(IReadOnlyList<string> urls, string destination, string fileName, string? sha256,
+            Action<string> status, CancellationToken token, int maxRounds = 2) => handler(destination, fileName, token);
+    }
+
+    private static ModrinthProjectItemViewModel SelectProjectWithoutRemoteLoad(ModpacksBrowserViewModel browser, ModrinthProjectItemViewModel project)
+    {
+        var flag = typeof(ModpacksBrowserViewModel).GetField("_isLoadingByProjectId", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        flag.SetValue(browser, true);
+        try { browser.SelectedProject = project; }
+        finally { flag.SetValue(browser, false); }
+        return project;
+    }
+
+    [AvaloniaFact]
+    public async Task MainAction_And_ConfirmReinstall_HandleNullSelectedVersionWithoutUnboundSelector()
+    {
+        using var scope = new TempAppDataScope();
+        var instances = new InstanceService();
+        var profile = new InstanceModel
+        {
+            Id = "p1", Name = "P1", Version = "1.21.4", LoaderType = "Fabric",
+            Path = Directory.CreateDirectory(Path.Combine(scope.Dir, "instances", "P1")).FullName
+        };
+
+        using var browser = new ModpacksBrowserViewModel(instances, new ModLoaderService());
+        browser.EnterInstanceContext(profile, "resourcepack", reload: false);
+
+        var card = SelectProjectWithoutRemoteLoad(browser, new ModrinthProjectItemViewModel
+        {
+            ProjectId = "rp-details", Title = "Details Pack", ProjectType = "resourcepack",
+            IsInstalled = true, InstalledVersion = "1.0.0"
+        });
+
+        var allVersionsField = typeof(ModpacksBrowserViewModel).GetField("_allVersions", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        allVersionsField.SetValue(browser, new List<ModrinthProjectVersion>
+        {
+            new() { Id = "v1", VersionNumber = "1.0.0", GameVersions = ["1.20.1"] }
+        });
+        browser.VersionFilter = "non-matching-filter";
+        Assert.Empty(browser.AllFilteredVersions);
+        Assert.Null(browser.SelectedVersionForDetails);
+        Assert.True(browser.IsDescriptionTab);
+
+        browser.MainActionCommand.Execute(null);
+        Assert.True(browser.IsVersionsTab);
+
+        // ConfirmReinstall resolves matching installed version even if SelectedVersionForDetails is cleared.
+        browser.ClearInstanceContext(reload: false);
+        browser.VersionFilter = "";
+        browser.SelectedProjectType = "modpack";
+        var packCard = SelectProjectWithoutRemoteLoad(browser, new ModrinthProjectItemViewModel
+        {
+            ProjectId = "pack-details", Title = "Pack Details", ProjectType = "modpack",
+            IsInstalled = true, InstalledVersion = "1.0.0"
+        });
+        var packDownloadStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        browser.DownloadService = new BlockingDownloadService((_, _, ct) =>
+        {
+            packDownloadStarted.TrySetResult(true);
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(false);
+        });
+        allVersionsField.SetValue(browser, new List<ModrinthProjectVersion>
+        {
+            new()
+            {
+                Id = "pv1", VersionNumber = "1.0.0",
+                Files = [new ModrinthVersionFile { Filename = "pack.mrpack", Url = "https://example.invalid/pack.mrpack", IsPrimary = true }]
+            }
+        });
+        browser.CanConfirmReinstall = true;
+        browser.SelectedVersionForDetails = null;
+
+        browser.ConfirmReinstallCommand.Execute(null);
+
+        Assert.True(await packDownloadStarted.Task.WaitAsync(TestContext.Current.CancellationToken));
+        browser.CancelInstall(packCard);
+    }
+
+    [AvaloniaFact]
+    public async Task NavigationBack_And_Breadcrumbs_CallCloseDetails_AndCancelOpenProjectByIdAsync()
+    {
+        using var scope = new TempAppDataScope();
+        var instances = new InstanceService();
+        var loaders = new ModLoaderService();
+        var lookupEntered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lookupRelease = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var browser = new ModpacksBrowserViewModel(instances, loaders)
+        {
+            ProjectDetailsByIdReader = async (id, ct) =>
+            {
+                lookupEntered.TrySetResult(ct);
+                await lookupRelease.Task.WaitAsync(ct);
+                return (new ModrinthFullProject { Id = id, Title = "Slow Mod", ProjectType = "mod" }, false, []);
+            }
+        };
+        var nav = new NavigationViewModel(() => null!, instances, loaders)
+        {
+            GetModpacksBrowser = () => browser,
+            AutoReloadCatalog = false
+        };
+        browser.OnProjectSelectedChanged = _ =>
+        {
+            if (nav.CurrentPage == LauncherNavPage.Modpacks)
+                nav.RebuildActiveBreadcrumbs();
+        };
+
+        nav.NavigateToModpacks();
+
+        var openTask = browser.OpenProjectByIdAsync("slow-mod");
+        var openToken = await lookupEntered.Task.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.True(browser.FullProjectBusy);
+
+        // Simulate details opened, then navigate back via History.GoBack -> must call CloseDetails & cancel token
+        SelectProjectWithoutRemoteLoad(browser, new ModrinthProjectItemViewModel { ProjectId = "slow-mod", Title = "Slow Mod" });
+        browser.SelectedCompatibilityVersion = "1.21.4";
+        nav.GoBack();
+
+        Assert.True(openToken.IsCancellationRequested);
+        Assert.Null(browser.SelectedProject);
+        Assert.Empty(browser.SelectedCompatibilityVersion);
+        Assert.False(browser.FullProjectBusy);
+
+        lookupRelease.TrySetCanceled(openToken);
+        await openTask;
+        Assert.Null(browser.SelectedProject);
+        Assert.Null(browser.FullProject);
+
+        // Breadcrumb click also closes details completely
+        SelectProjectWithoutRemoteLoad(browser, new ModrinthProjectItemViewModel { ProjectId = "sodium", Title = "Sodium" });
+        browser.SelectedCompatibilityVersion = "1.21.4";
+        var catalogCrumb = nav.Breadcrumbs.First(b => b.Title == L10n.T("nav_catalog"));
+        nav.NavigateToBreadcrumb(catalogCrumb);
+        Assert.Null(browser.SelectedProject);
+        Assert.Empty(browser.SelectedCompatibilityVersion);
+    }
+
+    [AvaloniaFact]
+    public async Task InstallCancellationRace_DoesNotClobberRestartedInstall_AndBlocksStaleProgress()
+    {
+        using var scope = new TempAppDataScope();
+        using var progressCts = new CancellationTokenSource();
+        var progressMessages = new List<string>();
+        var progress = CatalogDownloadHelper.CreateDownloadProgress("demo.jar", msg => progressMessages.Add(msg), progressCts.Token);
+        progressCts.Cancel();
+        progress.Report(0.5);
+        await Task.Delay(30, TestContext.Current.CancellationToken);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Empty(progressMessages);
+
+        var instances = new InstanceService();
+        var firstEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstRelease = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondRelease = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int callIndex = 0;
+
+        using var browser = new ModpacksBrowserViewModel(instances, new ModLoaderService())
+        {
+            SelectedProjectType = "modpack",
+            DownloadService = new BlockingDownloadService(async (dest, _, ct) =>
+            {
+                int current = Interlocked.Increment(ref callIndex);
+                if (current == 1)
+                {
+                    firstEntered.TrySetResult(true);
+                    await firstRelease.Task;
+                    ct.ThrowIfCancellationRequested();
+                    return false;
+                }
+
+                secondEntered.TrySetResult(true);
+                await secondRelease.Task;
+                return false;
+            })
+        };
+
+        using var card = new ModrinthProjectItemViewModel
+        {
+            ProjectId = "race-pack", Title = "Race Pack", ProjectType = "modpack", Source = ContentSource.Modrinth
+        };
+        var version = new ModrinthProjectVersion
+        {
+            Id = "v1", VersionNumber = "1.0.0",
+            Files = [new ModrinthVersionFile { Filename = "race.mrpack", Url = "https://example.invalid/race.mrpack", IsPrimary = true }]
+        };
+
+        SelectProjectWithoutRemoteLoad(browser, card);
+        browser.DownloadVersionCommand.Execute(version);
+        await firstEntered.Task.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.True(card.IsInstalling);
+
+        browser.CancelInstall(card);
+        Assert.False(card.IsInstalling);
+
+        browser.InstallSelectedVersionCommand.Execute(version);
+        await secondEntered.Task.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.True(card.IsInstalling);
+
+        // Let first install unwind its finally block while second install is still active
+        firstRelease.TrySetResult(true);
+        for (int i = 0; i < 20; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        Assert.True(card.IsInstalling);
+
+        secondRelease.TrySetResult(true);
+        for (int i = 0; i < 50 && card.IsInstalling; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+            Dispatcher.UIThread.RunJobs();
+        }
+        Assert.False(card.IsInstalling);
+    }
+
+    [AvaloniaFact]
+    public async Task GlobalCatalog_NonModpackInstallToSelectedProfile_DoesNotSetIsInstalledTrue()
+    {
+        using var scope = new TempAppDataScope();
+        var instances = new InstanceService();
+        var profile = await instances.CreateInstanceAsync("GlobalTarget", "1.21.4", "Vanilla");
+        Assert.NotNull(profile);
+        instances.SetSelectedInstance(profile!.Id);
+
+        using var browser = new ModpacksBrowserViewModel(instances, new ModLoaderService())
+        {
+            SelectedProjectType = "resourcepack",
+            DownloadService = new StubCatalogDownloadService(_ => "zip-bytes"u8.ToArray())
+        };
+        var card = SelectProjectWithoutRemoteLoad(browser, new ModrinthProjectItemViewModel
+        {
+            ProjectId = "global-rp", Title = "Global RP", ProjectType = "resourcepack", Source = ContentSource.Modrinth
+        });
+        var version = new ModrinthProjectVersion
+        {
+            Id = "rp-v1", VersionNumber = "1.0.0",
+            Files = [new ModrinthVersionFile { Filename = "global-rp.zip", Url = "https://example.invalid/global-rp.zip", IsPrimary = true }]
+        };
+
+        browser.DownloadVersionCommand.Execute(version);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(File.Exists(Path.Combine(profile.Path, "resourcepacks", "global-rp.zip")));
+        Assert.False(card.IsInstalled);
+    }
+
+    [Fact]
+    public async Task CurseForgeModpack_HasPackVersion_MatchesDisplayNameFileIdAndPrimaryFileName()
+    {
+        using var scope = new TempAppDataScope();
+        var instances = new InstanceService();
+        var profile = await instances.CreateInstanceAsync("CFPack", "1.20.1", "Forge");
+        Assert.NotNull(profile);
+        profile!.ModpackId = "777888";
+        profile.ModpackSource = ContentSource.CurseForge;
+        profile.ModpackVersion = "ATM9-0.3.2";
+
+        var session = new CatalogProfileSession(instances);
+        var project = new CatalogHit { ProjectId = "777888", ProjectType = "modpack", Source = ContentSource.CurseForge };
+
+        var matchingDisplay = new ModrinthProjectVersion
+        {
+            Id = "54321", VersionNumber = "ATM9-0.3.2",
+            Files = [new ModrinthVersionFile { Filename = "ATM9-0.3.2.zip", IsPrimary = true }]
+        };
+        var matchingFileId = new ModrinthProjectVersion
+        {
+            Id = "ATM9-0.3.2", VersionNumber = "Other",
+            Files = [new ModrinthVersionFile { Filename = "other.zip", IsPrimary = true }]
+        };
+        var matchingLegacyFile = new ModrinthProjectVersion
+        {
+            Id = "99999", VersionNumber = "Display Name",
+            Files = [new ModrinthVersionFile { Filename = "ATM9-0.3.2", IsPrimary = true }]
+        };
+        var mismatch = new ModrinthProjectVersion
+        {
+            Id = "11111", VersionNumber = "ATM9-0.3.1",
+            Files = [new ModrinthVersionFile { Filename = "ATM9-0.3.1.zip", IsPrimary = true }]
+        };
+
+        Assert.True(session.HasPackVersion(project, matchingDisplay));
+        Assert.True(session.HasPackVersion(project, matchingFileId));
+        Assert.True(session.HasPackVersion(project, matchingLegacyFile));
+        Assert.False(session.HasPackVersion(project, mismatch));
     }
 }

@@ -477,14 +477,14 @@ public static class ModrinthApiService
         return Convert.ToHexString(hash).ToLowerInvariant();
     }
 
-    public static async Task<ModrinthFullProject?> GetFullProjectAsync(string projectId)
+    public static async Task<ModrinthFullProject?> GetFullProjectAsync(string projectId, CancellationToken cancellationToken = default)
     {
         try
         {
-            using var projResp = await Http.GetAsync($"{ApiBase}/project/{Uri.EscapeDataString(projectId)}", HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+            using var projResp = await Http.GetAsync($"{ApiBase}/project/{Uri.EscapeDataString(projectId)}", HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             projResp.EnsureSuccessStatusCode();
-            await using var projStream = await projResp.Content.ReadAsStreamAsync().ConfigureAwait(false);
-            using var doc = await JsonDocument.ParseAsync(projStream).ConfigureAwait(false);
+            await using var projStream = await projResp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            using var doc = await JsonDocument.ParseAsync(projStream, cancellationToken: cancellationToken).ConfigureAwait(false);
             var r = doc.RootElement;
 
             // Get team members for creators section
@@ -493,11 +493,11 @@ public static class ModrinthApiService
             var ownerAvatar = "";
             try
             {
-                using var teamResp = await Http.GetAsync($"{ApiBase}/project/{Uri.EscapeDataString(projectId)}/members", HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+                using var teamResp = await Http.GetAsync($"{ApiBase}/project/{Uri.EscapeDataString(projectId)}/members", HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
                 if (teamResp.IsSuccessStatusCode)
                 {
-                    await using var teamStream = await teamResp.Content.ReadAsStreamAsync().ConfigureAwait(false);
-                    using var teamDoc = await JsonDocument.ParseAsync(teamStream).ConfigureAwait(false);
+                    await using var teamStream = await teamResp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                    using var teamDoc = await JsonDocument.ParseAsync(teamStream, cancellationToken: cancellationToken).ConfigureAwait(false);
                     foreach (var m in teamDoc.RootElement.EnumerateArray())
                     {
                         var userId = "";
@@ -527,6 +527,7 @@ public static class ModrinthApiService
                     }
                 }
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch { }
 
             // License
@@ -591,6 +592,7 @@ public static class ModrinthApiService
                 Gallery = gallery,
             };
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch { return null; }
     }
 

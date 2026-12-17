@@ -1,0 +1,16 @@
+name = "cf-curseforge-proxy"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+RATE_LIMIT_MAX = "30"
+RATE_LIMIT_WINDOW_MS = "60000"
+AI_RATE_LIMIT_MAX = "10"
+AI_RATE_LIMIT_WINDOW_MS = "3600000"
+
+# Configure sensitive values as Cloudflare Secrets (never commit keys here):
+#   npx wrangler secret put CURSEFORGE_API_KEY
+#   npx wrangler secret put ELY_CLIENT_ID
+#   npx wrangler secret put ELY_CLIENT_SECRET
+#   npx wrangler secret put AI_ENABLED
+#   npx wrangler secret put AI_PROVIDERS_JSON

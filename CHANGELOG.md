@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Fixed `Access is denied` errors on Windows when deleting, renaming, or changing the Minecraft version of profiles after opening their settings, mods, or other tabs.
+- Fixed Crash Doctor mod lookup and duplicate cleanup so it reliably activates AI diagnosis when available, searches both Modrinth and CurseForge with `.jar` verification, and moves duplicate mod files safely into backups.
+
+### Changed
+
+- Redesigned Crash Doctor into a compact two-stage window that starts small while analyzing, smoothly expands to fit fixes, profile summary, and console-style error lines, and places **Fix All** and **AI / Offline** in the bottom bar.
 
 ## [1.4.0] - 2026-12-17
 

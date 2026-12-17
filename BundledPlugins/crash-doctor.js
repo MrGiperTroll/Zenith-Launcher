@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.5.1",
+  version: "2.5.2",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network", "jvm.advanced"]
@@ -179,7 +179,11 @@ const I18N = {
     fix_use_java: "Use Java {0}",
     toast_updated_loader: "Updated {0} loader to {1} (latest).",
     fix_update_mod: "Update {0}",
-    card_fixes_title: "Recommended fixes"
+    card_fixes_title: "Recommended fixes",
+    btn_apply_all: "Apply all fixes ({0})",
+    step_apply_all: "Applying fixes ({0}/{1})...",
+    toast_apply_all_done: "Applied {0} fix(es).",
+    fix_done_badge: "Done"
   },
   ru: {
     nav_title: "Диагностика сбоя",
@@ -315,7 +319,11 @@ const I18N = {
     fix_use_java: "Выбрать Java {0}",
     toast_updated_loader: "Загрузчик {0} обновлён на актуальный ({1}).",
     fix_update_mod: "Обновить {0}",
-    card_fixes_title: "Решения"
+    card_fixes_title: "Решения",
+    btn_apply_all: "Применить все ({0})",
+    step_apply_all: "Применяем исправления ({0} из {1})...",
+    toast_apply_all_done: "Применено исправлений: {0}.",
+    fix_done_badge: "Готово"
   },
   uk: {
     nav_title: "Діагностика збою",
@@ -451,7 +459,11 @@ const I18N = {
     fix_use_java: "Вибрати Java {0}",
     toast_updated_loader: "Завантажувач {0} оновлено на актуальний ({1}).",
     fix_update_mod: "Оновити {0}",
-    card_fixes_title: "Рішення"
+    card_fixes_title: "Рішення",
+    btn_apply_all: "Застосувати всі ({0})",
+    step_apply_all: "Застосування виправлень ({0} з {1})...",
+    toast_apply_all_done: "Застосовано виправлень: {0}.",
+    fix_done_badge: "Готово"
   },
   de: {
     nav_title: "Crash-Doktor",
@@ -587,7 +599,11 @@ const I18N = {
     fix_use_java: "Java {0} verwenden",
     toast_updated_loader: "Loader für {0} auf {1} aktualisiert.",
     fix_update_mod: "{0} aktualisieren",
-    card_fixes_title: "Empfohlene Korrekturen"
+    card_fixes_title: "Empfohlene Korrekturen",
+    btn_apply_all: "Alle beheben ({0})",
+    step_apply_all: "Behebungen werden angewendet ({0}/{1})...",
+    toast_apply_all_done: "{0} Behebung(en) angewendet.",
+    fix_done_badge: "Erledigt"
   },
   fr: {
     nav_title: "Docteur Crash",
@@ -723,7 +739,11 @@ const I18N = {
     fix_use_java: "Utiliser Java {0}",
     toast_updated_loader: "Chargeur de {0} mis à jour vers {1}.",
     fix_update_mod: "Mettre à jour {0}",
-    card_fixes_title: "Solutions"
+    card_fixes_title: "Solutions",
+    btn_apply_all: "Tout appliquer ({0})",
+    step_apply_all: "Application des correctifs ({0}/{1})...",
+    toast_apply_all_done: "{0} correctif(s) appliqué(s).",
+    fix_done_badge: "Fait"
   },
   tr: {
     nav_title: "Çökme Doktoru",
@@ -859,7 +879,11 @@ const I18N = {
     fix_use_java: "Java {0} kullan",
     toast_updated_loader: "{0} yükleyicisi {1} sürümüne güncellendi.",
     fix_update_mod: "{0} modunu güncelle",
-    card_fixes_title: "Önerilen çözümler"
+    card_fixes_title: "Önerilen çözümler",
+    btn_apply_all: "Tümünü uygula ({0})",
+    step_apply_all: "Düzeltmeler uygulanıyor ({0}/{1})...",
+    toast_apply_all_done: "{0} düzeltme uygulandı.",
+    fix_done_badge: "Tamamlandı"
   }
 };
 
@@ -2163,6 +2187,8 @@ export function register(api) {
   }
 
   function recordApplied(report, fixId, text) {
+    if (!report.completedFixIds) report.completedFixIds = {};
+    if (fixId) report.completedFixIds[fixId] = true;
     if (!report.appliedFixes.some(x => x.id === fixId && x.text === text)) {
       report.appliedFixes.push({ id: fixId, text: text });
     }
@@ -2262,54 +2288,72 @@ export function register(api) {
     try {
       const jarPath = api.fs.join(inst.path, "mods", fix.modFileName);
       const identified = await api.catalog.identifyMod(jarPath);
-
-      const compatible = await api.catalog.findCompatibleVersion({
+      const resolvedModIdForInstall = fix.modId || (identified ? identified.modId : undefined);
+      const findPayload = {
+        instanceId: inst.id,
+        replaceFileName: fix.modFileName,
         projectId: identified && identified.found && identified.projectId ? identified.projectId : undefined,
-        modId: fix.modId || (identified ? identified.modId : undefined),
-        query: modName,
+        modId: resolvedModIdForInstall || undefined,
+        query: fix.queryHint || modName,
         fileNameHint: fix.modFileName,
         versionRange: fix.versionRange || undefined,
         gameVersion: inst.version,
         loader: inst.loaderType
-      });
+      };
 
-      if (!compatible) {
-        clearFixBusySilent(report, fix);
-        setInlineError(
-          report,
-          fix.causeRuleId,
-          t("err_no_compatible_title", modName),
-          t("err_no_compatible_body", modName, inst.version, inst.loaderType),
-          t("toast_no_compatible_mod", modName, inst.version, inst.loaderType)
-        );
-        return;
+      let res;
+      if (typeof api.catalog.findAndInstallCompatibleMod === "function") {
+        res = await api.catalog.findAndInstallCompatibleMod(findPayload);
+      } else {
+        const compatible = await api.catalog.findCompatibleVersion(findPayload);
+        if (!compatible) {
+          clearFixBusySilent(report, fix);
+          setInlineError(
+            report,
+            fix.causeRuleId,
+            t("err_no_compatible_title", modName),
+            t("err_no_compatible_body", modName, inst.version, inst.loaderType),
+            t("toast_no_compatible_mod", modName, inst.version, inst.loaderType)
+          );
+          return false;
+        }
+        res = await api.catalog.installMod({
+          instanceId: inst.id,
+          version: compatible,
+          replaceFileName: fix.modFileName,
+          modId: resolvedModIdForInstall || undefined,
+          versionRange: fix.versionRange || undefined
+        });
       }
-
-      const resolvedModIdForInstall = fix.modId || (identified ? identified.modId : undefined);
-      const res = await api.catalog.installMod({
-        instanceId: inst.id,
-        version: compatible,
-        replaceFileName: fix.modFileName,
-        modId: resolvedModIdForInstall || undefined,
-        versionRange: fix.versionRange || undefined
-      });
 
       clearFixBusySilent(report, fix);
       if (!res || !res.success) {
+        if (res && res.error && String(res.error).indexOf("No compatible release found") === 0) {
+          setInlineError(
+            report,
+            fix.causeRuleId,
+            t("err_no_compatible_title", modName),
+            t("err_no_compatible_body", modName, inst.version, inst.loaderType),
+            t("toast_no_compatible_mod", modName, inst.version, inst.loaderType)
+          );
+          return false;
+        }
         const errText = t("toast_fix_failed", (res && res.error) || "install failed");
         setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), errText, errText);
-        return;
+        return false;
       }
 
-      report.fixedMods[fix.modFileName] = res.installedFileName || compatible.fileName;
+      report.fixedMods[fix.modFileName] = res.installedFileName || fix.modFileName;
       clearInlineError(report);
       reauditReport(report);
       recordApplied(report, fix.id, t("toast_reinstalled_mod", res.installedFileName || modName));
       api.ui.showToast(t("toast_reinstalled_mod", res.installedFileName || modName));
+      return true;
     } catch (err) {
       clearFixBusySilent(report, fix);
       const errText = t("toast_fix_failed", err);
       setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), errText, errText);
+      return false;
     } finally {
       setFixBusy(report, fix, false);
     }
@@ -2324,18 +2368,27 @@ export function register(api) {
       const resolvedModId = isFabricApiSubmodule(depId) ? "fabric-api" : depId;
       const resolvedProjectId = fix.projectId || (resolvedModId === "fabric-api" ? FABRIC_API_MODRINTH_ID : undefined);
       const effectiveRange = resolvedModId === "fabric-api" ? undefined : (fix.versionRange || undefined);
+      const queryText = fix.queryHint || resolvedModId;
 
-      const sourcesToTry = ["auto"];
       let res = null;
-      let chosenVersion = null;
-      let triedFirstSource = "";
-
-      for (let sIdx = 0; sIdx < sourcesToTry.length; sIdx++) {
+      if (typeof api.catalog.findAndInstallCompatibleMod === "function") {
+        res = await api.catalog.findAndInstallCompatibleMod({
+          instanceId: inst.id,
+          projectId: resolvedProjectId,
+          modId: resolvedModId,
+          query: queryText,
+          source: "auto",
+          requesterFilePath: requesterFilePath,
+          versionRange: effectiveRange,
+          gameVersion: inst.version,
+          loader: inst.loaderType
+        });
+      } else {
         const compatible = await api.catalog.findCompatibleVersion({
           projectId: resolvedProjectId,
           modId: resolvedModId,
-          query: resolvedModId,
-          source: sourcesToTry[sIdx],
+          query: queryText,
+          source: "auto",
           requesterFilePath: requesterFilePath,
           versionRange: effectiveRange,
           gameVersion: inst.version,
@@ -2343,45 +2396,40 @@ export function register(api) {
         });
 
         if (!compatible) {
-          continue;
+          clearFixBusySilent(report, fix);
+          setInlineError(
+            report,
+            fix.causeRuleId,
+            t("err_no_compatible_title", depId),
+            t("err_no_compatible_body", depId, inst.version, inst.loaderType),
+            t("toast_no_compatible_mod", depId, inst.version, inst.loaderType)
+          );
+          return false;
         }
 
-        chosenVersion = compatible;
-        triedFirstSource = String(compatible.source || "").toLowerCase();
         res = await api.catalog.installMod({
           instanceId: inst.id,
           version: compatible,
           modId: resolvedModId,
           versionRange: effectiveRange
         });
-
-        if (res && res.success) {
-          break;
-        }
-
-        // If verification rejected the downloaded archive (wrong modId or versionRange), try the alternate source once.
-        if (sIdx === 0 && !resolvedProjectId && (triedFirstSource === "modrinth" || triedFirstSource === "curseforge")) {
-          sourcesToTry.push(triedFirstSource === "modrinth" ? "curseforge" : "modrinth");
-        }
-      }
-
-      if (!chosenVersion) {
-        clearFixBusySilent(report, fix);
-        setInlineError(
-          report,
-          fix.causeRuleId,
-          t("err_no_compatible_title", depId),
-          t("err_no_compatible_body", depId, inst.version, inst.loaderType),
-          t("toast_no_compatible_mod", depId, inst.version, inst.loaderType)
-        );
-        return;
       }
 
       clearFixBusySilent(report, fix);
       if (!res || !res.success) {
+        if (res && res.error && String(res.error).indexOf("No compatible release found") === 0) {
+          setInlineError(
+            report,
+            fix.causeRuleId,
+            t("err_no_compatible_title", depId),
+            t("err_no_compatible_body", depId, inst.version, inst.loaderType),
+            t("toast_no_compatible_mod", depId, inst.version, inst.loaderType)
+          );
+          return false;
+        }
         const errText = t("toast_fix_failed", (res && res.error) || "install failed");
         setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), errText, errText);
-        return;
+        return false;
       }
 
       if (!report.installedDeps) report.installedDeps = {};
@@ -2392,10 +2440,12 @@ export function register(api) {
       reauditReport(report);
       recordApplied(report, fix.id, t("toast_installed_dep", installedName));
       api.ui.showToast(t("toast_installed_dep", installedName));
+      return true;
     } catch (err) {
       clearFixBusySilent(report, fix);
       const errText = t("toast_fix_failed", err);
       setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), errText, errText);
+      return false;
     } finally {
       setFixBusy(report, fix, false);
     }
@@ -2551,19 +2601,19 @@ export function register(api) {
     }
   }
 
-  function applyFix(report, fix) {
-    if (isFixBusy(report, fix)) return;
+  function applyFix(report, fix, allowDuringBatch) {
+    if (!allowDuringBatch && isFixBusy(report, fix)) return Promise.resolve(false);
 
     const inst = api.instances.getById(report.instanceId);
     if (!inst) {
       setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("no_profile"), t("no_profile"));
-      return;
+      return Promise.resolve(false);
     }
 
     clearInlineError(report);
 
     if (fix.kind === "switch_profile_target") {
-      api.instances.updateSettings(inst.id, {
+      return api.instances.updateSettings(inst.id, {
         gameVersion: fix.targetMc,
         loaderType: fix.targetLoader,
         loaderVersion: ""
@@ -2573,38 +2623,39 @@ export function register(api) {
           const msg = t("toast_switched_profile", inst.name, fix.targetMc, fix.targetLoader);
           recordApplied(report, fix.id, msg);
           api.ui.showToast(msg);
-        } else {
-          setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", "settings rejected"));
+          return true;
         }
-      }).catch(err => setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err)));
-      return;
+        setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", "settings rejected"));
+        return false;
+      }).catch(err => {
+        setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err));
+        return false;
+      });
     }
 
     if (fix.kind === "bulk_update_preview") {
       runBulkUpdatePreview(report, inst, fix);
-      return;
+      return Promise.resolve(false);
     }
     if (fix.kind === "bulk_update_confirm") {
       runBulkUpdateExecute(report, inst);
-      return;
+      return Promise.resolve(true);
     }
     if (fix.kind === "bulk_update_cancel") {
       report.bulkPreview = null;
       syncAllViews(report);
-      return;
+      return Promise.resolve(false);
     }
     if (fix.kind === "reinstall_mod") {
-      runReinstallModFix(report, inst, fix);
-      return;
+      return runReinstallModFix(report, inst, fix);
     }
     if (fix.kind === "install_dependency") {
-      runInstallDependencyFix(report, inst, fix);
-      return;
+      return runInstallDependencyFix(report, inst, fix);
     }
     if (fix.kind === "apply_selected_java") {
       const selected = report.javaMap && report.selectedJavaLabel ? report.javaMap[report.selectedJavaLabel] : null;
-      if (!selected || !selected.path) return;
-      api.instances.updateSettings(inst.id, {
+      if (!selected || !selected.path) return Promise.resolve(false);
+      return api.instances.updateSettings(inst.id, {
         javaMode: "Custom",
         customJavaPath: selected.path
       }).then(ok => {
@@ -2612,20 +2663,23 @@ export function register(api) {
           const msg = t("toast_applied_java", inst.name, selected.path);
           recordApplied(report, "apply_java:" + selected.path, msg);
           api.ui.showToast(msg);
+          return true;
         }
-      }).catch(err => setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err)));
-      return;
+        return false;
+      }).catch(err => {
+        setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err));
+        return false;
+      });
     }
     if (fix.kind === "download_java") {
-      runDownloadJavaFix(report, fix.majorVersion || report.preferredJavaMajor || 21);
-      return;
+      return runDownloadJavaFix(report, fix.majorVersion || report.preferredJavaMajor || 21);
     }
     if (fix.kind === "change_java") {
       const targetMajor = Number(fix.majorVersion || report.preferredJavaMajor || 21);
       const candidates = Object.keys(report.javaMap || {}).map(k => report.javaMap[k]).filter(Boolean);
       const localMatch = candidates.find(j => j.majorVersion === targetMajor && j.path);
       if (localMatch) {
-        api.instances.updateSettings(inst.id, {
+        return api.instances.updateSettings(inst.id, {
           javaMode: "Custom",
           customJavaPath: localMatch.path
         }).then(ok => {
@@ -2633,18 +2687,20 @@ export function register(api) {
             const msg = t("toast_applied_java", inst.name, localMatch.path);
             recordApplied(report, fix.id, msg);
             api.ui.showToast(msg);
-          } else {
-            setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", "settings rejected"));
+            return true;
           }
-        }).catch(err => setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err)));
-        return;
+          setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", "settings rejected"));
+          return false;
+        }).catch(err => {
+          setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err));
+          return false;
+        });
       }
-      runDownloadJavaFix(report, targetMajor);
-      return;
+      return runDownloadJavaFix(report, targetMajor);
     }
     if (fix.kind === "update_loader") {
       const targetLoader = fix.loader || inst.loaderType || "Vanilla";
-      api.instances.updateSettings(inst.id, {
+      return api.instances.updateSettings(inst.id, {
         loaderType: targetLoader,
         loaderVersion: ""
       }).then(ok => {
@@ -2653,52 +2709,71 @@ export function register(api) {
           const msg = t("toast_updated_loader", inst.name, targetLoader);
           recordApplied(report, fix.id, msg);
           api.ui.showToast(msg);
-        } else {
-          setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", "settings rejected"));
+          return true;
         }
-      }).catch(err => setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err)));
-      return;
+        setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", "settings rejected"));
+        return false;
+      }).catch(err => {
+        setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err));
+        return false;
+      });
     }
     if (fix.kind === "set_ram") {
-      api.instances.updateSettings(inst.id, { ramMb: fix.ramMb }).then(ok => {
+      return api.instances.updateSettings(inst.id, { ramMb: fix.ramMb }).then(ok => {
         if (ok) {
           recordApplied(report, fix.id, t("toast_fix_ram", fix.ramMb, inst.name));
           api.ui.showToast(t("toast_fix_ram", fix.ramMb, inst.name));
+          return true;
         }
-      }).catch(err => setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err)));
-      return;
+        return false;
+      }).catch(err => {
+        setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err));
+        return false;
+      });
     }
     if (fix.kind === "reset_java") {
-      api.instances.updateSettings(inst.id, { resetJavaToRecommended: true }).then(ok => {
+      return api.instances.updateSettings(inst.id, { resetJavaToRecommended: true }).then(ok => {
         if (ok) {
           recordApplied(report, fix.id, t("toast_fix_java", inst.name));
           api.ui.showToast(t("toast_fix_java", inst.name));
+          return true;
         }
-      }).catch(err => setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err)));
-      return;
+        return false;
+      }).catch(err => {
+        setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err));
+        return false;
+      });
     }
     if (fix.kind === "remove_jvm_flag") {
-      api.instances.updateSettings(inst.id, { removeJvmArgTokens: [fix.flag] }).then(ok => {
+      return api.instances.updateSettings(inst.id, { removeJvmArgTokens: [fix.flag] }).then(ok => {
         if (ok) {
           recordApplied(report, fix.id, t("toast_fix_jvm", inst.name));
           api.ui.showToast(t("toast_fix_jvm", inst.name));
+          return true;
         }
-      }).catch(err => setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err)));
-      return;
+        return false;
+      }).catch(err => {
+        setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err));
+        return false;
+      });
     }
     if (fix.kind === "clear_jvm_args") {
-      api.instances.updateSettings(inst.id, { clearInstanceJvmArgs: true }).then(ok => {
+      return api.instances.updateSettings(inst.id, { clearInstanceJvmArgs: true }).then(ok => {
         if (ok) {
           recordApplied(report, fix.id, t("toast_fix_jvm", inst.name));
           api.ui.showToast(t("toast_fix_jvm", inst.name));
+          return true;
         }
-      }).catch(err => setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err)));
-      return;
+        return false;
+      }).catch(err => {
+        setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err));
+        return false;
+      });
     }
     if (fix.kind === "disable_mod") {
       const currentlyDisabled = Boolean(report.toggledMods[fix.modFileName]);
       const targetEnabled = currentlyDisabled;
-      api.instances.setModEnabled(inst.id, fix.modFileName, targetEnabled).then(ok => {
+      return api.instances.setModEnabled(inst.id, fix.modFileName, targetEnabled).then(ok => {
         if (ok) {
           report.toggledMods[fix.modFileName] = !currentlyDisabled;
           const msg = targetEnabled
@@ -2706,11 +2781,14 @@ export function register(api) {
             : t("toast_fix_mod_off", fix.modName || fix.modFileName);
           recordApplied(report, fix.id, msg);
           api.ui.showToast(msg);
-        } else {
-          setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", "toggle failed"));
+          return true;
         }
-      }).catch(err => setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err)));
-      return;
+        setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", "toggle failed"));
+        return false;
+      }).catch(err => {
+        setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err));
+        return false;
+      });
     }
     if (fix.kind === "backup_config") {
       try {
@@ -2733,23 +2811,75 @@ export function register(api) {
         }
         if (!target) {
           api.instances.openFolder(inst.id, "config");
-          return;
+          return Promise.resolve(false);
         }
         const bak = target + ".bak";
         api.fs.move(target, bak, true);
         const bakName = bak.replace(/^.*[\\\/]/, "");
         recordApplied(report, fix.id, t("toast_fix_config", bakName));
         api.ui.showToast(t("toast_fix_config", bakName));
+        return Promise.resolve(true);
       } catch (err) {
         setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err));
+        return Promise.resolve(false);
       }
-      return;
     }
-    if (fix.kind === "open_mods") { api.instances.openSettings(inst.id, "Mods"); return; }
-    if (fix.kind === "open_settings") { api.instances.openSettings(inst.id, fix.tab || "Settings"); return; }
-    if (fix.kind === "open_logs") { api.instances.openSettings(inst.id, "Logs"); return; }
-    if (fix.kind === "open_crash") { api.instances.openFolder(inst.id, "crash-reports"); return; }
+    if (fix.kind === "open_mods") { api.instances.openSettings(inst.id, "Mods"); return Promise.resolve(false); }
+    if (fix.kind === "open_settings") { api.instances.openSettings(inst.id, fix.tab || "Settings"); return Promise.resolve(false); }
+    if (fix.kind === "open_logs") { api.instances.openSettings(inst.id, "Logs"); return Promise.resolve(false); }
+    if (fix.kind === "open_crash") { api.instances.openFolder(inst.id, "crash-reports"); return Promise.resolve(false); }
     if (fix.kind === "open_config") { api.instances.openFolder(inst.id, "config"); }
+    return Promise.resolve(false);
+  }
+
+  function fixExecutionPriority(kind) {
+    if (kind === "disable_mod" || kind === "backup_config" || kind === "remove_jvm_flag" || kind === "clear_jvm_args") return 1;
+    if (kind === "install_dependency" || kind === "reinstall_mod") return 2;
+    if (kind === "update_loader" || kind === "switch_profile_target") return 3;
+    return 4;
+  }
+
+  function isAutoActionableFix(report, fix) {
+    if (!fix || !fix.kind) return false;
+    if (fix.kind === "open_mods" || fix.kind === "open_settings" || fix.kind === "open_logs" ||
+        fix.kind === "open_crash" || fix.kind === "open_config" || fix.kind === "bulk_update_preview" ||
+        fix.kind === "bulk_update_confirm" || fix.kind === "bulk_update_cancel") {
+      return false;
+    }
+    if (report.completedFixIds && fix.id && report.completedFixIds[fix.id]) return false;
+    if (fix.kind === "disable_mod" && report.toggledMods && report.toggledMods[fix.modFileName]) return false;
+    if (fix.kind === "install_dependency" && report.installedDeps && report.installedDeps[cleanId(fix.depModId)]) return false;
+    if (fix.kind === "reinstall_mod" && report.fixedMods && report.fixedMods[fix.modFileName]) return false;
+    return true;
+  }
+
+  async function runApplyAllFixes(report, fixes) {
+    if (!report || !Array.isArray(fixes) || fixes.length === 0 || report.busy) return;
+    const ordered = fixes.slice().sort((a, b) => fixExecutionPriority(a.kind) - fixExecutionPriority(b.kind));
+    let appliedCount = 0;
+    try {
+      for (let i = 0; i < ordered.length; i++) {
+        const fx = ordered[i];
+        if (!isAutoActionableFix(report, fx)) continue;
+        report.busy = {
+          label: t("step_apply_all", i + 1, ordered.length),
+          value: Math.round(((i + 1) / ordered.length) * 100),
+          max: 100,
+          indeterminate: false
+        };
+        syncAllViews(report);
+        try {
+          const ok = await applyFix(report, fx, true);
+          if (ok) appliedCount++;
+        } catch (_) {}
+      }
+      if (appliedCount > 0) {
+        api.ui.showToast(t("toast_apply_all_done", appliedCount));
+      }
+    } finally {
+      report.busy = null;
+      syncAllViews(report);
+    }
   }
 
   function formatStatusLabel(report) {
@@ -2784,13 +2914,30 @@ export function register(api) {
     for (let i = 0; i < mods.length; i++) {
       const m = mods[i];
       if (!m) continue;
-      if (cleanId(m.fileName) === clean || cleanId(m.id) === clean || cleanId(m.name) === clean) {
+      const baseFile = stripDisabledJarSuffix(cleanId(m.fileName));
+      const baseClean = stripDisabledJarSuffix(clean);
+      if (cleanId(m.fileName) === clean || baseFile === baseClean || cleanId(m.id) === clean || cleanId(m.name) === clean) {
         return m;
       }
       const stem = cleanId((m.fileName || "").replace(/\.jar(\.disabled)?$/i, ""));
-      if (stem === clean) return m;
+      if (stem === clean || stem === baseClean) return m;
     }
     return null;
+  }
+
+  function extractModQueryHint(label, fallbackModId) {
+    const raw = String(label || "").trim();
+    if (!raw) return fallbackModId || "";
+    const stripped = raw
+      .replace(/^(?:install|update|reinstall|download|установить|обновить|встановити|оновити|installieren|aktualisieren|installer|mettre à jour|kur|güncelle)\s+/i, "")
+      .replace(/\s+\d+(?:\.\d+)+.*$/i, "")
+      .replace(/\s+[\[(].*[\])]\s*$/i, "")
+      .trim();
+    return stripped.length >= 2 ? stripped : (fallbackModId || "");
+  }
+
+  function stripDisabledJarSuffix(name) {
+    return String(name || "").replace(/\.disabled$/i, "");
   }
 
   function aiActionToFix(report, action, index) {
@@ -2804,6 +2951,7 @@ export function register(api) {
         id: "ai_install:" + cleanId(action.modId),
         kind: "install_dependency",
         depModId: action.modId,
+        queryHint: extractModQueryHint(action.label, action.modId),
         versionRange: action.versionRange || "",
         causeRuleId: ruleId,
         title: action.label || t("fix_install_dep", action.modId),
@@ -2816,12 +2964,14 @@ export function register(api) {
       const matched = matchMod(action.modId, mods) || findModByIdOrFileName(action.modId, mods);
       if (matched && matched.fileName) {
         const display = matched.name || matched.id || action.modId;
+        const baseFile = stripDisabledJarSuffix(matched.fileName);
         return {
-          id: "ai_reinstall:" + matched.fileName,
+          id: "ai_reinstall:" + baseFile,
           kind: "reinstall_mod",
           modId: matched.id || action.modId,
           modName: display,
           modFileName: matched.fileName,
+          queryHint: extractModQueryHint(action.label, display),
           versionRange: action.versionRange || "",
           causeRuleId: ruleId,
           title: action.label || t("fix_update_mod", display),
@@ -2833,6 +2983,7 @@ export function register(api) {
         id: "ai_install:" + cleanId(action.modId),
         kind: "install_dependency",
         depModId: action.modId,
+        queryHint: extractModQueryHint(action.label, action.modId),
         versionRange: action.versionRange || "",
         causeRuleId: ruleId,
         title: action.label || t("fix_update_mod", action.modId),
@@ -2845,8 +2996,9 @@ export function register(api) {
       const matched = matchMod(action.modId, mods) || findModByIdOrFileName(action.modId, mods);
       if (matched && matched.fileName) {
         const display = matched.name || matched.id || action.modId;
+        const baseFile = stripDisabledJarSuffix(matched.fileName);
         return {
-          id: "ai_disable:" + matched.fileName,
+          id: "ai_disable:" + baseFile,
           kind: "disable_mod",
           modFileName: matched.fileName,
           modName: display,
@@ -2915,15 +3067,12 @@ export function register(api) {
     let label = fix.buttonLabel;
     let style = "primary";
     let disabled = isFixBusy(report, fix);
-    if (fix.kind === "disable_mod" && report.toggledMods && report.toggledMods[fix.modFileName]) {
-      label = t("fix_enable_mod", fix.modName || fix.modFileName);
-      style = "sub";
-    } else if (fix.kind === "install_dependency" && report.installedDeps && report.installedDeps[cleanId(fix.depModId)]) {
-      label = t("fix_installed_done");
-      style = "sub";
-      disabled = true;
-    } else if (fix.kind === "reinstall_mod" && report.fixedMods && report.fixedMods[fix.modFileName]) {
-      label = t("fix_installed_done");
+    const baseFile = fix.modFileName ? stripDisabledJarSuffix(fix.modFileName) : "";
+    if ((report.completedFixIds && fix.id && report.completedFixIds[fix.id]) ||
+        (fix.kind === "disable_mod" && report.toggledMods && (report.toggledMods[fix.modFileName] || (baseFile && report.toggledMods[baseFile]))) ||
+        (fix.kind === "install_dependency" && report.installedDeps && report.installedDeps[cleanId(fix.depModId)]) ||
+        (fix.kind === "reinstall_mod" && report.fixedMods && (report.fixedMods[fix.modFileName] || (baseFile && report.fixedMods[baseFile])))) {
+      label = t("fix_done_badge");
       style = "sub";
       disabled = true;
     }
@@ -3242,6 +3391,21 @@ export function register(api) {
             children: [{ type: "text", text: t("ai_no_actions"), muted: true }]
           });
         } else {
+          const pendingAiFixes = mappedFixes.filter(fx => isAutoActionableFix(report, fx));
+          if (pendingAiFixes.length >= 2) {
+            leftColumn.push({
+              type: "row",
+              spacing: 8,
+              children: [{
+                type: "button",
+                text: t("btn_apply_all", pendingAiFixes.length),
+                compact: true,
+                style: "primary",
+                disabled: Boolean(report.busy),
+                onClick: () => runApplyAllFixes(report, pendingAiFixes)
+              }]
+            });
+          }
           mappedFixes.forEach(fix => {
             const btnState = resolveAiFixButtonState(report, fix);
             const children = [];
@@ -3297,6 +3461,28 @@ export function register(api) {
         children: [{ type: "text", text: t("no_causes_desc"), muted: true }]
       });
     } else {
+      const pendingOfflineFixes = [];
+      report.causes.forEach(c => {
+        const primaryFix = Array.isArray(c.fixes) && c.fixes.length > 0 ? c.fixes[0] : null;
+        if (primaryFix && isAutoActionableFix(report, primaryFix) &&
+            !pendingOfflineFixes.some(p => p.id && p.id === primaryFix.id)) {
+          pendingOfflineFixes.push(primaryFix);
+        }
+      });
+      if (pendingOfflineFixes.length >= 2) {
+        leftColumn.push({
+          type: "row",
+          spacing: 8,
+          children: [{
+            type: "button",
+            text: t("btn_apply_all", pendingOfflineFixes.length),
+            compact: true,
+            style: "primary",
+            disabled: Boolean(report.busy),
+            onClick: () => runApplyAllFixes(report, pendingOfflineFixes)
+          }]
+        });
+      }
       report.causes.forEach(c => {
         const cardChildren = [
           {
@@ -3385,12 +3571,17 @@ export function register(api) {
           let disabled = isFixBusy(report, fix);
           if (fix.kind === "disable_mod" && report.toggledMods[fix.modFileName]) {
             label = t("fix_enable_mod", fix.modName || fix.modFileName);
+            style = "sub";
           } else if (fix.kind === "install_dependency" && report.installedDeps && report.installedDeps[cleanId(fix.depModId)]) {
-            label = t("fix_installed_done");
+            label = t("fix_done_badge");
             style = "sub";
             disabled = true;
           } else if (fix.kind === "reinstall_mod" && report.fixedMods && report.fixedMods[fix.modFileName]) {
-            label = t("fix_installed_done");
+            label = t("fix_done_badge");
+            style = "sub";
+            disabled = true;
+          } else if (report.completedFixIds && fix.id && report.completedFixIds[fix.id]) {
+            label = t("fix_done_badge");
             style = "sub";
             disabled = true;
           }

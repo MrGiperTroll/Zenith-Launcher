@@ -661,7 +661,8 @@ public class AiCrashDoctorTests
             "mode_ai", "mode_offline", "ai_card_title", "ai_loading",
             "ai_confidence_high", "ai_confidence_medium", "ai_confidence_low",
             "ai_no_actions", "fix_update_loader", "fix_use_java",
-            "toast_updated_loader", "fix_update_mod", "card_fixes_title"
+            "toast_updated_loader", "fix_update_mod", "card_fixes_title",
+            "btn_apply_all", "step_apply_all", "toast_apply_all_done", "fix_done_badge"
         };
 
         foreach (var loc in expectedLocales)
@@ -766,6 +767,113 @@ public class AiCrashDoctorTests
                 var buttons = FindControls<Button>(mainVm.PluginModals.ActiveContent!).Select(ReadButtonText).ToArray();
                 Assert.Contains("AI", buttons);
                 Assert.Contains("Offline", buttons);
+            }
+            finally
+            {
+                window.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+        }
+        finally
+        {
+            ZenithMotion.SetEnabled(prevMotion);
+            L10n.ApplyDisplay(prevLang);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ApplyAllFixes_ExecutesMultipleAiActionsInOneClick_AndMarksCompletedDone()
+    {
+        var prevLang = L10n.CurrentLanguage;
+        L10n.ApplyDisplay("en");
+        bool prevMotion = ZenithMotion.IsEnabled;
+        ZenithMotion.SetEnabled(false);
+
+        try
+        {
+            using var scope = new TempAppDataScope();
+            var instances = new InstanceService();
+            var accounts = new FakeAccountService();
+
+            using var handler = new FakeHttpHandler((req, _) =>
+            {
+                if (req.RequestUri!.AbsolutePath == "/ai/status")
+                    return Task.FromResult(JsonResponse(HttpStatusCode.OK, new { available = true }));
+                if (req.RequestUri!.AbsolutePath == "/ai/diagnose")
+                {
+                    return Task.FromResult(JsonResponse(HttpStatusCode.OK, new
+                    {
+                        summary = "Duplicate TaCZ jar and low RAM.",
+                        confidence = "high",
+                        actions = new object[]
+                        {
+                            new { type = "disable_mod", modId = "tacz-1.2.0.jar", label = "Disable TaCZ 1.2.0", reason = "Duplicate" },
+                            new { type = "change_ram", ramMb = 4096, label = "Set RAM to 4096 MB", reason = "Memory" }
+                        }
+                    }));
+                }
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            });
+
+            using var aiService = new AiCrashDoctorService(handler, "https://worker.test");
+            Assert.True(await aiService.CheckStatusAsync(false, TestContext.Current.CancellationToken));
+
+            var mainVm = new MainWindowViewModel(new FakeLaunchService(), instances, accounts, initializeDiscordRpc: false);
+            var modalHost = new PluginModalsControl { DataContext = mainVm };
+            var window = new Window { Width = 1040, Height = 700, Content = modalHost };
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+
+            try
+            {
+                using var manager = mainVm.PluginsManager;
+                manager.AttachAiCrashDoctorService(aiService);
+                manager.TrustConfirmationHandler = req =>
+                {
+                    req.Completion.TrySetResult(true);
+                    return req.Completion.Task;
+                };
+                manager.SeedBundledPlugins(ResolveBundledPluginsDir());
+                manager.ReloadPlugins();
+                Assert.True(await manager.SetPluginEnabledAsync("crash-doctor", true));
+
+                var inst = await instances.CreateInstanceAsync("ApplyAllPack", "1.20.1", "Forge");
+                Assert.NotNull(inst);
+                var modsDir = Directory.CreateDirectory(Path.Combine(inst!.Path, "mods"));
+                await File.WriteAllTextAsync(Path.Combine(modsDir.FullName, "tacz-1.2.0.jar"), "dummy", TestContext.Current.CancellationToken);
+                Directory.CreateDirectory(Path.Combine(inst.Path, "logs"));
+                await File.WriteAllTextAsync(
+                    Path.Combine(inst.Path, "logs", "latest.log"),
+                    "[main/ERROR]: java.lang.Exception: Mod Loading has failed",
+                    TestContext.Current.CancellationToken);
+
+                await manager.InvokeGameExitedAsync(inst, 1);
+
+                Button? applyAllBtn = null;
+                await WaitUntilAsync(() =>
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    if (!mainVm.PluginModals.IsOpen || mainVm.PluginModals.ActiveContent == null)
+                        return false;
+                    applyAllBtn = FindControls<Button>(mainVm.PluginModals.ActiveContent!)
+                        .FirstOrDefault(b => ReadButtonText(b) == "Apply all fixes (2)");
+                    return applyAllBtn != null;
+                });
+
+                TriggerButtonClick(applyAllBtn!);
+
+                await WaitUntilAsync(() =>
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    var btns = FindControls<Button>(mainVm.PluginModals.ActiveContent!);
+                    return btns.Count(b => ReadButtonText(b) == "Done" && !b.IsEnabled) == 2;
+                });
+
+                Assert.True(File.Exists(Path.Combine(modsDir.FullName, "tacz-1.2.0.jar.disabled")));
+                Assert.Equal(4096, instances.GetInstances().First(x => x.Id == inst.Id).RamMb);
+                var remainingApplyAll = FindControls<Button>(mainVm.PluginModals.ActiveContent!)
+                    .Any(b => ReadButtonText(b).StartsWith("Apply all fixes", StringComparison.Ordinal));
+                Assert.False(remainingApplyAll);
             }
             finally
             {

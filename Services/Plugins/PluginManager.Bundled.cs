@@ -96,12 +96,28 @@ public sealed partial class PluginManager
                     bool isUpgrade = false;
                     if (alreadySeeded && isInstalledOnDisk)
                     {
-                        if (ComparePluginVersions(installedInfo.Version, manifest.Version) >= 0)
+                        var cmp = ComparePluginVersions(installedInfo.Version, manifest.Version);
+                        if (cmp > 0)
                             continue;
+
+                        if (cmp == 0)
+                        {
+                            var existingHash = File.Exists(installedInfo.FilePath)
+                                ? JsPluginRuntime.ComputeFileSha256(installedInfo.FilePath)
+                                : string.Empty;
+                            if (string.IsNullOrWhiteSpace(manifest.FileHash) ||
+                                string.Equals(existingHash, manifest.FileHash, StringComparison.OrdinalIgnoreCase))
+                            {
+                                continue;
+                            }
+                        }
+
                         isUpgrade = true;
                     }
 
                     var destFile = CopyBundledFiles(sourceFile, fullSourceRoot, manifest.RuntimeKind, overwrite: isUpgrade);
+                    if (isUpgrade)
+                        _startupScripts?.Remove(destFile);
                     var installedHash = File.Exists(destFile)
                         ? JsPluginRuntime.ComputeFileSha256(destFile)
                         : manifest.FileHash;

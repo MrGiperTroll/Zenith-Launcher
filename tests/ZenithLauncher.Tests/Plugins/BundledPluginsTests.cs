@@ -720,6 +720,73 @@ public class BundledPluginsTests
         }
     }
 
+    [Fact]
+    public async Task BundledPlugins_SameVersionDifferentSha256_OverwritesStaleFileAndPassesBundledHashCheck()
+    {
+        using var scope = new TempAppDataScope();
+        var bundledDir = ResolveBundledPluginsDir();
+        var bundledCrashDoctor = Path.Combine(bundledDir, "crash-doctor.js");
+        var bundledHash = JsPluginRuntime.ComputeFileSha256(bundledCrashDoctor);
+        var bundledText = await File.ReadAllTextAsync(bundledCrashDoctor, TestContext.Current.CancellationToken);
+
+        var instances = new InstanceService();
+        var accounts = new FakeAccountService();
+
+        var staleStage = Path.Combine(Path.GetTempPath(), "zenith-stale-cd-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(staleStage);
+        try
+        {
+            var staleText = bundledText + "\n// stale-build-marker\n";
+            var staleStageFile = Path.Combine(staleStage, "crash-doctor.js");
+            await File.WriteAllTextAsync(staleStageFile, staleText, TestContext.Current.CancellationToken);
+            var staleHash = JsPluginRuntime.ComputeFileSha256(staleStageFile);
+            Assert.NotEqual(bundledHash, staleHash);
+            Assert.False(PluginManager.IsAuthenticBundledCrashDoctorHash("crash-doctor", PluginRuntimeKind.Js, staleHash));
+
+            using (var mgr1 = new PluginManager())
+            {
+                mgr1.TrustConfirmationHandler = req =>
+                {
+                    req.Completion.TrySetResult(true);
+                    return req.Completion.Task;
+                };
+                mgr1.Initialize(CreateTestHost(instances, accounts), seedBundledPlugins: false);
+                Assert.Equal(1, mgr1.SeedBundledPlugins(staleStage));
+                mgr1.ReloadPlugins();
+                Assert.True(await mgr1.SetPluginEnabledAsync("crash-doctor", true));
+            }
+
+            var installedCrashDoctor = Path.Combine(ZenithPaths.PluginsDir, "crash-doctor.js");
+            Assert.Equal(staleHash, JsPluginRuntime.ComputeFileSha256(installedCrashDoctor));
+
+            using (var mgr2 = new PluginManager())
+            {
+                mgr2.TrustConfirmationHandler = req =>
+                {
+                    req.Completion.TrySetResult(true);
+                    return req.Completion.Task;
+                };
+                mgr2.Initialize(CreateTestHost(instances, accounts), seedBundledPlugins: false);
+                Assert.Equal(1, mgr2.SeedBundledPlugins(bundledDir));
+                mgr2.ReloadPlugins();
+                await mgr2.PromptUpgradedBundledPluginsAsync();
+
+                var syncedHash = JsPluginRuntime.ComputeFileSha256(installedCrashDoctor);
+                Assert.Equal(bundledHash, syncedHash);
+                Assert.True(PluginManager.IsAuthenticBundledCrashDoctorHash("crash-doctor", PluginRuntimeKind.Js, syncedHash));
+
+                var cdEntry = Assert.Single(mgr2.Plugins);
+                Assert.Equal(PluginLoadStatus.Loaded, cdEntry.Status);
+                Assert.True(cdEntry.IsEnabled);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(staleStage))
+                Directory.Delete(staleStage, recursive: true);
+        }
+    }
+
     [AvaloniaFact]
     public async Task CrashDoctorV2_DetectsLiveForgeModErrorsBeforeExit_AndKillsBeforeRelaunch()
     {

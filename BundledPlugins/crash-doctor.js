@@ -3105,42 +3105,46 @@ export function register(api) {
       }
     }
 
+    const modsInfo = report.audit && report.audit.totalEnabledMods > 0
+      ? " · " + t("kv_mods_summary", report.audit.compatibleModsCount, report.audit.incompatibleModsCount, report.audit.totalEnabledMods)
+      : "";
+    const headerContext = [report.instanceName, report.instanceVersion + " " + report.loaderType].filter(Boolean).join(" · ") + modsInfo;
+    const headerLeft = {
+      type: "heading",
+      text: "Crash Doctor",
+      subtitle: headerContext
+    };
+    const headerChildren = [headerLeft];
     if (report.aiAvailable) {
-      const modsInfo = report.audit && report.audit.totalEnabledMods > 0
-        ? " · " + t("kv_mods_summary", report.audit.compatibleModsCount, report.audit.incompatibleModsCount, report.audit.totalEnabledMods)
-        : "";
-      const headerLine = [report.instanceName, report.instanceVersion + " " + report.loaderType].filter(Boolean).join(" · ") + modsInfo;
-      blocks.push({
+      headerChildren.push({
         type: "row",
         wrap: false,
-        justify: "between",
-        spacing: 10,
+        spacing: 6,
         children: [
-          { type: "text", text: headerLine, muted: true },
           {
-            type: "row",
-            wrap: false,
-            spacing: 6,
-            children: [
-              {
-                type: "button",
-                text: t("mode_ai"),
-                compact: true,
-                style: report.aiMode ? "primary" : "sub",
-                onClick: () => switchAiMode(report, true)
-              },
-              {
-                type: "button",
-                text: t("mode_offline"),
-                compact: true,
-                style: !report.aiMode ? "primary" : "sub",
-                onClick: () => switchAiMode(report, false)
-              }
-            ]
+            type: "button",
+            text: t("mode_ai"),
+            compact: true,
+            style: report.aiMode ? "primary" : "sub",
+            onClick: () => switchAiMode(report, true)
+          },
+          {
+            type: "button",
+            text: t("mode_offline"),
+            compact: true,
+            style: !report.aiMode ? "primary" : "sub",
+            onClick: () => switchAiMode(report, false)
           }
         ]
       });
     }
+    blocks.push({
+      type: "row",
+      wrap: false,
+      justify: "between",
+      spacing: 10,
+      children: headerChildren
+    });
 
     if (report.busy) {
       blocks.push({
@@ -3442,7 +3446,7 @@ export function register(api) {
         compact: true,
         title: t("card_evidence"),
         text: report.keyLines.join("\n"),
-        maxHeight: 220
+        maxHeight: 200
       });
     }
 

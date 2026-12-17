@@ -254,14 +254,14 @@ internal static partial class PluginDeclarativeBlockRenderers
             Text = block.Text,
             FontFamily = MonospaceFont,
             FontSize = 11.5,
-            TextWrapping = TextWrapping.NoWrap
+            TextWrapping = TextWrapping.Wrap
         };
         codeText[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("TextSoftBrush");
 
         var scroll = new ScrollViewer
         {
             MaxHeight = block.MaxHeight > 0 ? block.MaxHeight : 260,
-            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             Content = codeText
         };

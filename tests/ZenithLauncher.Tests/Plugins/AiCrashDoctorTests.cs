@@ -677,6 +677,109 @@ public class AiCrashDoctorTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task ColdStatusCache_ActivatesAiModeAutomaticallyOnCrash_WithAuthenticBundledHash()
+    {
+        var prevLang = L10n.CurrentLanguage;
+        L10n.ApplyDisplay("en");
+        bool prevMotion = ZenithMotion.IsEnabled;
+        ZenithMotion.SetEnabled(false);
+
+        try
+        {
+            using var scope = new TempAppDataScope();
+            var instances = new InstanceService();
+            var accounts = new FakeAccountService();
+
+            var statusCalls = 0;
+            var diagnoseCalls = 0;
+            using var handler = new FakeHttpHandler((req, _) =>
+            {
+                if (req.RequestUri!.AbsolutePath == "/ai/status")
+                {
+                    Interlocked.Increment(ref statusCalls);
+                    return Task.FromResult(JsonResponse(HttpStatusCode.OK, new { available = true }));
+                }
+                if (req.RequestUri!.AbsolutePath == "/ai/diagnose")
+                {
+                    Interlocked.Increment(ref diagnoseCalls);
+                    return Task.FromResult(JsonResponse(HttpStatusCode.OK, new
+                    {
+                        summary = "Cold cache AI diagnosis activated.",
+                        confidence = "high",
+                        actions = Array.Empty<object>()
+                    }));
+                }
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            });
+
+            using var aiService = new AiCrashDoctorService(handler, "https://worker.test");
+            Assert.Null(aiService.GetCachedAvailable());
+
+            var bundledFile = Path.Combine(ResolveBundledPluginsDir(), "crash-doctor.js");
+            var bundledHash = JsPluginRuntime.ComputeFileSha256(bundledFile);
+            Assert.True(PluginManager.IsAuthenticBundledCrashDoctorHash("crash-doctor", PluginRuntimeKind.Js, bundledHash));
+            Assert.False(PluginManager.IsAuthenticBundledCrashDoctorHash("crash-doctor", PluginRuntimeKind.Js, "deadbeef"));
+
+            var mainVm = new MainWindowViewModel(new FakeLaunchService(), instances, accounts, initializeDiscordRpc: false);
+            var modalHost = new PluginModalsControl { DataContext = mainVm };
+            var window = new Window { Width = 1040, Height = 700, Content = modalHost };
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+
+            try
+            {
+                using var manager = mainVm.PluginsManager;
+                manager.AttachAiCrashDoctorService(aiService);
+                manager.TrustConfirmationHandler = req =>
+                {
+                    req.Completion.TrySetResult(true);
+                    return req.Completion.Task;
+                };
+                manager.SeedBundledPlugins(ResolveBundledPluginsDir());
+                manager.ReloadPlugins();
+                Assert.True(await manager.SetPluginEnabledAsync("crash-doctor", true));
+
+                // Force cold cache right before the crash to simulate expired/cold startup cache.
+                aiService.InvalidateStatusCache();
+                Assert.Null(aiService.GetCachedAvailable());
+
+                var inst = await instances.CreateInstanceAsync("ColdCacheAiPack", "1.20.1", "Forge");
+                Assert.NotNull(inst);
+                Directory.CreateDirectory(Path.Combine(inst!.Path, "logs"));
+                await File.WriteAllTextAsync(
+                    Path.Combine(inst.Path, "logs", "latest.log"),
+                    "[main/ERROR]: java.lang.Exception: Mod Loading has failed",
+                    TestContext.Current.CancellationToken);
+
+                await manager.InvokeGameExitedAsync(inst, 1);
+
+                await WaitUntilAsync(() =>
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    return mainVm.PluginModals.IsOpen && mainVm.PluginModals.ActiveContent != null &&
+                           ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!).Any(t => t.Contains("Cold cache AI diagnosis activated.", StringComparison.Ordinal));
+                });
+
+                Assert.True(Volatile.Read(ref statusCalls) >= 1);
+                Assert.Equal(1, Volatile.Read(ref diagnoseCalls));
+                var buttons = FindControls<Button>(mainVm.PluginModals.ActiveContent!).Select(ReadButtonText).ToArray();
+                Assert.Contains("AI", buttons);
+                Assert.Contains("Offline", buttons);
+            }
+            finally
+            {
+                window.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+        }
+        finally
+        {
+            ZenithMotion.SetEnabled(prevMotion);
+            L10n.ApplyDisplay(prevLang);
+        }
+    }
+
     private static HttpResponseMessage JsonResponse(HttpStatusCode status, object body)
     {
         return new HttpResponseMessage(status)

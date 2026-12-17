@@ -2934,6 +2934,20 @@ export function register(api) {
     const inst = api.instances.getById(report.instanceId) || {};
     const instSettings = api.instances.getSettings(report.instanceId) || {};
     const mods = (api.instances.getMods(report.instanceId) || []).slice(0, 400);
+    const enabledMods = mods.filter(m => m && m.isEnabled);
+    const dupMap = buildModIdFileMap(enabledMods);
+    const dupSummaryParts = [];
+    const dupKeys = Object.keys(dupMap);
+    for (let i = 0; i < dupKeys.length; i++) {
+      const k = dupKeys[i];
+      if (dupMap[k].length > 1) {
+        dupSummaryParts.push(k + " -> [" + dupMap[k].map(x => x.fileName + (x.version ? "@" + x.version : "")).join(", ") + "]");
+      }
+    }
+    const baseSummary = (report.keyLines || []).slice(0, 4).join(" | ");
+    const crashSummary = dupSummaryParts.length > 0
+      ? "Duplicates in mods/: " + dupSummaryParts.join("; ") + (baseSummary ? " | " + baseSummary : "")
+      : baseSummary;
     const raw = String(report.rawBlob || "");
     const logTail = raw.length > 9000 ? raw.slice(raw.length - 9000) : raw;
     return {
@@ -2944,7 +2958,7 @@ export function register(api) {
       javaMajor: report.preferredJavaMajor || null,
       ramMb: instSettings.effectiveRamMb || null,
       exitCode: report.exitCode,
-      crashSummary: (report.keyLines || []).slice(0, 4).join(" | "),
+      crashSummary: crashSummary,
       logTail: logTail,
       mods: mods.map(m => ({
         id: m.id || "",
@@ -2964,47 +2978,49 @@ export function register(api) {
 
     Promise.resolve(api.ai.diagnose(buildAiPayload(report)))
       .then(res => {
-        if (report.aiRunSeq !== seq) return;
-        report.aiLoading = false;
+        const current = reportsByInstance[report.instanceId] || report;
+        if (current.aiRunSeq !== seq && report.aiRunSeq !== seq) return;
+        current.aiLoading = false;
         if (!res || !res.available) {
-          report.aiAvailable = false;
-          report.aiMode = false;
-          report.aiDiagnosis = null;
-          syncAllViews(report);
+          current.aiAvailable = false;
+          current.aiMode = false;
+          current.aiDiagnosis = null;
+          syncAllViews(current);
           return;
         }
         if (res.success && res.diagnosis) {
-          report.aiAvailable = true;
-          report.aiDiagnosis = res.diagnosis;
+          current.aiAvailable = true;
+          current.aiDiagnosis = res.diagnosis;
           const actions = Array.isArray(res.diagnosis.actions) ? res.diagnosis.actions : [];
-          if (actions.some(a => a && a.type === "change_java") && (!report.javaLabels || report.javaLabels.length === 0)) {
-            refreshJavaCandidatesAsync(report);
+          if (actions.some(a => a && a.type === "change_java") && (!current.javaLabels || current.javaLabels.length === 0)) {
+            refreshJavaCandidatesAsync(current);
           }
-          persistReport(report);
-          syncAllViews(report);
+          persistReport(current);
+          syncAllViews(current);
           return;
         }
         // Transient AI error while status remains valid: fall back cleanly to offline rules.
-        report.aiMode = false;
-        syncAllViews(report);
+        current.aiMode = false;
+        syncAllViews(current);
       })
       .catch(() => {
-        if (report.aiRunSeq !== seq) return;
-        report.aiLoading = false;
-        report.aiAvailable = false;
-        report.aiMode = false;
-        syncAllViews(report);
+        const current = reportsByInstance[report.instanceId] || report;
+        if (current.aiRunSeq !== seq && report.aiRunSeq !== seq) return;
+        current.aiLoading = false;
+        current.aiAvailable = false;
+        current.aiMode = false;
+        syncAllViews(current);
       });
   }
 
-  function initAiForReport(report) {
+  function probeAiAvailabilityAsync(report) {
     if (!report || !api.ai || typeof api.ai.diagnose !== "function") {
       if (report) {
         report.aiAvailable = false;
         report.aiMode = false;
         report.aiLoading = false;
       }
-      return;
+      return Promise.resolve(false);
     }
 
     const cached = typeof api.ai.getCachedAvailable === "function" ? api.ai.getCachedAvailable() : null;
@@ -3012,38 +3028,49 @@ export function register(api) {
       report.aiAvailable = true;
       report.aiMode = true;
       report.aiCheckedOnce = true;
-      if (!report.aiDiagnosis) {
-        runAiDiagnosisAsync(report);
-      }
-      return;
+      return Promise.resolve(true);
     }
-    if (cached === false) {
+
+    if (typeof api.ai.checkStatus !== "function") {
       report.aiAvailable = false;
       report.aiMode = false;
       report.aiLoading = false;
-      report.aiCheckedOnce = true;
-      return;
+      return Promise.resolve(false);
     }
 
-    // Cache is cold: render offline seamlessly first and elevate to AI only if /ai/status reports available: true.
-    report.aiAvailable = false;
-    report.aiMode = false;
-    report.aiLoading = false;
-    if (typeof api.ai.checkStatus === "function" && !report.aiCheckedOnce) {
-      report.aiCheckedOnce = true;
-      Promise.resolve(api.ai.checkStatus(false))
-        .then(avail => {
-          if (!avail) return;
-          report.aiAvailable = true;
-          report.aiMode = true;
-          if (report.aiDiagnosis) {
-            syncAllViews(report);
-          } else {
-            runAiDiagnosisAsync(report);
-          }
-        })
-        .catch(() => {});
-    }
+    const forceRefresh = cached === false;
+    let settled = false;
+    return new Promise(resolve => {
+      let timerId = null;
+      function finish(avail) {
+        if (settled) return;
+        settled = true;
+        if (timerId !== null && api.timers && typeof api.timers.clearTimeout === "function") {
+          try { api.timers.clearTimeout(timerId); } catch (_) {}
+        }
+        const live = reportsByInstance[report.instanceId] || report;
+        live.aiCheckedOnce = true;
+        if (avail) {
+          live.aiAvailable = true;
+          live.aiMode = true;
+        } else {
+          live.aiAvailable = false;
+          live.aiMode = false;
+          live.aiLoading = false;
+        }
+        resolve(Boolean(avail));
+      }
+
+      if (api.timers && typeof api.timers.setTimeout === "function") {
+        try {
+          timerId = api.timers.setTimeout(() => finish(false), 3000);
+        } catch (_) {}
+      }
+
+      Promise.resolve(api.ai.checkStatus(forceRefresh))
+        .then(avail => finish(Boolean(avail)))
+        .catch(() => finish(false));
+    });
   }
 
   function switchAiMode(report, enableAi) {
@@ -3502,7 +3529,7 @@ export function register(api) {
     return "";
   }
 
-  function openCrashModal(report) {
+  function showCrashModalInternal(report) {
     if (!report) return;
     if (activeModal) {
       try { activeModal.close("replaced"); } catch (_) {}
@@ -3510,7 +3537,9 @@ export function register(api) {
       activeModalInstanceId = null;
     }
 
-    initAiForReport(report);
+    if (report.aiAvailable && report.aiMode && !report.aiDiagnosis && !report.aiLoading) {
+      runAiDiagnosisAsync(report);
+    }
 
     const modal = api.ui.showModal({
       title: formatModalTitle(report),
@@ -3536,6 +3565,31 @@ export function register(api) {
         activeModal = null;
         activeModalInstanceId = null;
       }
+    });
+  }
+
+  function openCrashModal(report) {
+    if (!report) return Promise.resolve();
+    if (!api.ai || typeof api.ai.diagnose !== "function") {
+      report.aiAvailable = false;
+      report.aiMode = false;
+      report.aiLoading = false;
+      showCrashModalInternal(report);
+      return Promise.resolve();
+    }
+
+    const cached = typeof api.ai.getCachedAvailable === "function" ? api.ai.getCachedAvailable() : null;
+    if (cached === true) {
+      report.aiAvailable = true;
+      report.aiMode = true;
+      report.aiCheckedOnce = true;
+      showCrashModalInternal(report);
+      return Promise.resolve();
+    }
+
+    return probeAiAvailabilityAsync(report).then(() => {
+      const live = reportsByInstance[report.instanceId] || report;
+      showCrashModalInternal(live);
     });
   }
 
@@ -3637,7 +3691,7 @@ export function register(api) {
     persistReport(report);
 
     if (api.config.get("autoModalOnCrash", true)) {
-      openCrashModal(report);
+      return openCrashModal(report);
     }
   }
 
@@ -3838,7 +3892,7 @@ export function register(api) {
     persistReport(report);
 
     if (api.config.get("autoModalOnCrash", true)) {
-      openCrashModal(report);
+      return openCrashModal(report);
     }
   });
 

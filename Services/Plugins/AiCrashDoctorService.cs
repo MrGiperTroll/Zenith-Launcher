@@ -62,7 +62,8 @@ public sealed partial class AiCrashDoctorService : IDisposable
     public const int MaxActionCount = 6;
 
     private static readonly TimeSpan DefaultStatusCacheDuration = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan DefaultStatusTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan DefaultNegativeStatusCacheDuration = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan DefaultStatusTimeout = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan DefaultDiagnoseTimeout = TimeSpan.FromSeconds(65);
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -143,7 +144,12 @@ public sealed partial class AiCrashDoctorService : IDisposable
         {
             if (!_cachedAvailable.HasValue)
                 return null;
-            if (_utcNow() - _cachedAtUtc >= _statusCacheDuration)
+            var ttl = _cachedAvailable.Value
+                ? _statusCacheDuration
+                : (_statusCacheDuration < DefaultNegativeStatusCacheDuration
+                    ? _statusCacheDuration
+                    : DefaultNegativeStatusCacheDuration);
+            if (_utcNow() - _cachedAtUtc >= ttl)
                 return null;
             return _cachedAvailable.Value;
         }

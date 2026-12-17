@@ -234,6 +234,7 @@ internal static class PluginDeclarativeReconciler
             btn.Classes.Remove("primaryBtn");
             btn.Classes.Remove("dangerBtn");
             btn.Classes.Remove("subBtn");
+            btn.Classes.Remove("ghostBtn");
             btn.Classes.Add(desiredClass);
         }
 

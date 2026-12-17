@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.5.4",
+  version: "2.5.5",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network", "jvm.advanced"]
@@ -3439,12 +3439,22 @@ export function register(api) {
     if (isCompactAiLoading(report)) {
       return [
         {
-          type: "card",
-          compact: true,
+          type: "row",
+          wrap: false,
+          justify: "between",
+          spacing: 28,
           children: [
             { type: "text", text: t("ai_loading"), muted: false },
-            { type: "progress", value: 0, max: 100, indeterminate: true }
+            { type: "text", text: "" }
           ]
+        },
+        { type: "progress", value: 0, max: 100, indeterminate: true },
+        {
+          type: "button",
+          text: t("mode_offline"),
+          compact: true,
+          style: "ghost",
+          onClick: () => switchAiMode(report, false)
         }
       ];
     }
@@ -3510,16 +3520,15 @@ export function register(api) {
 
     if (report.aiAvailable && report.aiMode && report.aiDiagnosis) {
       const diag = report.aiDiagnosis;
-      leftColumn.push({
-        type: "card",
-        compact: true,
-        title: t("ai_card_title"),
-        children: [{ type: "text", text: diag.summary, muted: false }]
-      });
-
       const rawActions = Array.isArray(diag.actions) ? diag.actions : [];
       const mappedFixes = rawActions.map((act, idx) => aiActionToFix(report, act, idx)).filter(Boolean);
       if (mappedFixes.length === 0) {
+        leftColumn.push({
+          type: "card",
+          compact: true,
+          title: t("ai_card_title"),
+          children: [{ type: "text", text: diag.summary, muted: false }]
+        });
         leftColumn.push({
           type: "card",
           compact: true,
@@ -3622,7 +3631,7 @@ export function register(api) {
     });
 
     const rightColumn = [
-      { type: "kv", compact: true, title: t("card_summary"), entries: kvEntries }
+      { type: "kv", compact: true, entries: kvEntries }
     ];
 
     if (report.appliedFixes.length > 0) {
@@ -3666,24 +3675,7 @@ export function register(api) {
 
   function buildModalActions(report) {
     if (isCompactAiLoading(report)) {
-      return [
-        {
-          id: "mode_offline",
-          text: t("mode_offline"),
-          style: "sub",
-          align: "left",
-          disabled: false,
-          closesModal: false,
-          onClick: () => switchAiMode(report, false)
-        },
-        {
-          id: "close",
-          text: t("btn_close"),
-          style: "sub",
-          align: "right",
-          closesModal: true
-        }
-      ];
+      return [];
     }
 
     const inst = api.instances.getById(report.instanceId);
@@ -3805,13 +3797,14 @@ export function register(api) {
       runAiDiagnosisAsync(report);
     }
 
+    const compactLoading = isCompactAiLoading(report);
     const modal = api.ui.showModal({
       title: formatModalTitle(report),
       subtitle: formatModalSubtitle(report),
-      width: isCompactAiLoading(report) ? 420 : 820,
+      width: compactLoading ? 350 : 820,
       maxHeight: 560,
       disableOuterScroll: true,
-      showCloseButton: false,
+      showCloseButton: compactLoading,
       closeOnBackdrop: true,
       closeOnEscape: true,
       blocks: buildReportBodyBlocks(report),
@@ -3861,11 +3854,13 @@ export function register(api) {
   function syncAllViews(report) {
     if (report && activeModal && activeModalInstanceId === report.instanceId) {
       try {
+        const compactLoading = isCompactAiLoading(report);
         activeModal.update({
           title: formatModalTitle(report),
           subtitle: formatModalSubtitle(report),
-          width: isCompactAiLoading(report) ? 420 : 820,
+          width: compactLoading ? 350 : 820,
           maxHeight: 560,
+          canClose: compactLoading,
           blocks: buildReportBodyBlocks(report),
           actions: buildModalActions(report)
         });

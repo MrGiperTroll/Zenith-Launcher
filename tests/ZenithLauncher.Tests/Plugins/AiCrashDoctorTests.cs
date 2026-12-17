@@ -316,17 +316,19 @@ public class AiCrashDoctorTests
                            FindControls<ProgressBar>(mainVm.PluginModals.ActiveContent!).Any(pb => pb.IsIndeterminate);
                 });
 
-                Assert.Equal(420, mainVm.PluginModals.ModalWidth);
+                Assert.Equal(350, mainVm.PluginModals.ModalWidth);
+                Assert.True(mainVm.PluginModals.ShowFloatingCloseButton);
                 Assert.Contains("Analyzing crash report and mod list...", ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!));
 
                 // Clicking Offline while AI request is still in-flight must switch immediately and expand to 820px
-                var offlineAction = mainVm.PluginModals.LeftActions.First(a => a.Text == "Offline");
-                mainVm.PluginModals.ExecuteActionCommand.Execute(offlineAction);
+                var offlineBtn = FindControls<Button>(mainVm.PluginModals.ActiveContent!).First(b => ReadButtonText(b) == "Offline");
+                TriggerButtonClick(offlineBtn);
                 await WaitUntilAsync(() =>
                 {
                     Dispatcher.UIThread.RunJobs();
                     return !FindControls<ProgressBar>(mainVm.PluginModals.ActiveContent!).Any() &&
                            mainVm.PluginModals.ModalWidth == 820 &&
+                           !mainVm.PluginModals.ShowFloatingCloseButton &&
                            ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!).Any(t => t.Contains("requires Java 21", StringComparison.Ordinal));
                 });
                 Assert.Empty(FindControls<ProgressBar>(mainVm.PluginModals.ActiveContent!));
@@ -442,7 +444,7 @@ public class AiCrashDoctorTests
                 {
                     Dispatcher.UIThread.RunJobs();
                     return mainVm.PluginModals.IsOpen && mainVm.PluginModals.ActiveContent != null &&
-                           ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!).Any(t => t.Contains("brokenmod caused a Mixin failure", StringComparison.Ordinal));
+                           FindControls<Button>(mainVm.PluginModals.ActiveContent!).Any(b => ReadButtonText(b) == "Disable brokenmod");
                 });
 
                 Assert.NotNull(capturedDiagnosePayload);
@@ -498,7 +500,7 @@ public class AiCrashDoctorTests
                 await WaitUntilAsync(() =>
                 {
                     Dispatcher.UIThread.RunJobs();
-                    return ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!).Any(t => t.Contains("brokenmod caused a Mixin failure", StringComparison.Ordinal));
+                    return ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!).Any(t => t.Contains("Disable brokenmod", StringComparison.Ordinal));
                 });
             }
             finally

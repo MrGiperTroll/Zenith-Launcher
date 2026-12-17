@@ -121,6 +121,7 @@ internal static partial class PluginDeclarativeBlockRenderers
         {
             "primary" => "primaryBtn",
             "danger" => "dangerBtn",
+            "ghost" => "ghostBtn",
             _ => "subBtn"
         };
 
@@ -348,9 +349,11 @@ internal static partial class PluginDeclarativeBlockRenderers
         {
             copyBtn = new Button
             {
-                Width = 26,
-                Height = 26,
+                Width = 24,
+                Height = 24,
                 Padding = new Thickness(0),
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top,
                 ZIndex = 2,
@@ -361,7 +364,7 @@ internal static partial class PluginDeclarativeBlockRenderers
                     Height = 12
                 }
             };
-            copyBtn.Classes.Add("subBtn");
+            copyBtn.Classes.Add("consoleCopyBtn");
             if (!string.IsNullOrWhiteSpace(block.ActionText))
                 ToolTip.SetTip(copyBtn, block.ActionText);
             panel.Children.Add(copyBtn);

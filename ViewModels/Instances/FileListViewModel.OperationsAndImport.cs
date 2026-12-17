@@ -517,7 +517,7 @@ public partial class FileListViewModel
         }
     }
 
-    private bool ImportWorldZip(string zipPath)
+    internal bool ImportWorldZip(string zipPath)
     {
         var temp = Path.Combine(Path.GetTempPath(), $"zenith_world_{Guid.NewGuid():N}");
         Directory.CreateDirectory(temp);
@@ -525,13 +525,27 @@ public partial class FileListViewModel
         {
             ZipHelper.SafeExtractZip(zipPath, temp, overwriteFiles: true);
 
-            var topLevel = Directory.GetDirectories(temp)
-                .OrderByDescending(d => Directory.Exists(Path.Combine(d, "level.dat")))
-                .ThenBy(d => d, StringComparer.OrdinalIgnoreCase)
-                .FirstOrDefault();
+            string? worldDir;
+            if (File.Exists(Path.Combine(temp, "level.dat")))
+            {
+                worldDir = temp;
+            }
+            else
+            {
+                var candidates = Directory.GetDirectories(temp)
+                    .Where(d => !string.Equals(Path.GetFileName(d), "__MACOSX", StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(d => File.Exists(Path.Combine(d, "level.dat")))
+                    .ThenBy(d => d, StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
 
-            var worldDir = topLevel ?? temp;
-            var worldName = Directory.Exists(worldDir) && worldDir != temp
+                worldDir = candidates.FirstOrDefault(d => File.Exists(Path.Combine(d, "level.dat")))
+                    ?? candidates.FirstOrDefault();
+            }
+
+            if (worldDir == null || !Directory.Exists(worldDir))
+                return false;
+
+            var worldName = worldDir != temp
                 ? Path.GetFileName(worldDir)
                 : Path.GetFileNameWithoutExtension(zipPath);
 
@@ -558,6 +572,10 @@ public partial class FileListViewModel
         foreach (var file in Directory.GetFiles(source))
             File.Copy(file, Path.Combine(dest, Path.GetFileName(file)), true);
         foreach (var dir in Directory.GetDirectories(source))
+        {
+            if (string.Equals(Path.GetFileName(dir), "__MACOSX", StringComparison.OrdinalIgnoreCase))
+                continue;
             CopyDirectoryRecursive(dir, Path.Combine(dest, Path.GetFileName(dir)));
+        }
     }
 }

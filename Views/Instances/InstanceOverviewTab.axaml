@@ -36,7 +36,7 @@
                     <!-- Instance Details -->
                     <StackPanel Grid.Column="1" Margin="16,0,16,0" VerticalAlignment="Center" Spacing="6">
                         <TextBox Classes="titleInput heroName"
-                                 Text="{Binding Instance.Name, Mode=TwoWay}"
+                                 Text="{Binding EditableInstanceName, Mode=TwoWay}"
                                  VerticalAlignment="Center" VerticalContentAlignment="Center"
                                  HorizontalAlignment="Left"
                                  Padding="0" Margin="0"

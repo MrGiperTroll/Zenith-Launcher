@@ -42,4 +42,35 @@ public class NavigationHistoryLifetimeTests
         Dispatcher.UIThread.RunJobs(DispatcherPriority.Background);
         Assert.True(editVm.IsDisposed);
     }
+
+    [AvaloniaFact]
+    public async Task CloseEditInstanceCommand_GoForwardDoesNotReturnDisposedEditor()
+    {
+        using var scope = new TempAppDataScope();
+        var instances = new InstanceService();
+        var inst = await instances.CreateInstanceAsync("NavCloseForward", "1.21.1", "Fabric");
+        Assert.NotNull(inst);
+
+        using var mainVm = new MainWindowViewModel(new FakeLaunchService(), instances, new FakeAccountService(), initializeDiscordRpc: false);
+        mainVm.NavigateToEditInstance(inst!);
+        Dispatcher.UIThread.RunJobs();
+
+        var firstEditVm = mainVm.Navigation.CurrentEditInstanceVm;
+        Assert.NotNull(firstEditVm);
+        Assert.False(firstEditVm!.IsDisposed);
+
+        await firstEditVm.CloseCommand.ExecuteAsync(null);
+        Dispatcher.UIThread.RunJobs(DispatcherPriority.Background);
+
+        Assert.Equal(LauncherNavPage.Profiles, mainVm.Navigation.CurrentPage);
+        Assert.True(mainVm.Navigation.CanGoForward);
+
+        mainVm.Navigation.GoForward();
+        Dispatcher.UIThread.RunJobs(DispatcherPriority.Background);
+
+        Assert.Equal(LauncherNavPage.EditInstance, mainVm.Navigation.CurrentPage);
+        var forwardEditVm = mainVm.Navigation.CurrentEditInstanceVm;
+        Assert.NotNull(forwardEditVm);
+        Assert.False(forwardEditVm!.IsDisposed);
+    }
 }

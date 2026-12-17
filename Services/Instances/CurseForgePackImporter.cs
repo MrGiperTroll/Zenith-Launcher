@@ -57,13 +57,28 @@ internal static class CurseForgePackImporter
         if (root.TryGetProperty("minecraft", out var mcObj))
         {
             if (mcObj.TryGetProperty("version", out var vEl)) mcVer = vEl.GetString() ?? "";
-            if (mcObj.TryGetProperty("modLoaders", out var mlArr) && mlArr.GetArrayLength() > 0)
+            if (mcObj.TryGetProperty("modLoaders", out var mlArr) && mlArr.ValueKind == JsonValueKind.Array && mlArr.GetArrayLength() > 0)
             {
-                var lid = mlArr[0].GetProperty("id").GetString() ?? "";
-                if (lid.StartsWith("fabric-", StringComparison.OrdinalIgnoreCase)) { loader = "Fabric"; build = lid[7..]; }
-                else if (lid.StartsWith("forge-", StringComparison.OrdinalIgnoreCase)) { loader = "Forge"; build = lid[6..]; }
-                else if (lid.StartsWith("neoforge-", StringComparison.OrdinalIgnoreCase)) { loader = "NeoForge"; build = lid[9..]; }
-                else if (lid.StartsWith("quilt-", StringComparison.OrdinalIgnoreCase)) { loader = "Quilt"; build = lid[6..]; }
+                JsonElement? selected = null;
+                foreach (var item in mlArr.EnumerateArray())
+                {
+                    if (item.TryGetProperty("primary", out var primaryEl) && primaryEl.ValueKind == JsonValueKind.True)
+                    {
+                        selected = item;
+                        break;
+                    }
+                    selected ??= item;
+                }
+
+                if (selected is { } loaderObj &&
+                    loaderObj.TryGetProperty("id", out var idEl) &&
+                    idEl.GetString() is { } lid)
+                {
+                    if (lid.StartsWith("fabric-", StringComparison.OrdinalIgnoreCase)) { loader = "Fabric"; build = lid[7..]; }
+                    else if (lid.StartsWith("forge-", StringComparison.OrdinalIgnoreCase)) { loader = "Forge"; build = lid[6..]; }
+                    else if (lid.StartsWith("neoforge-", StringComparison.OrdinalIgnoreCase)) { loader = "NeoForge"; build = lid[9..]; }
+                    else if (lid.StartsWith("quilt-", StringComparison.OrdinalIgnoreCase)) { loader = "Quilt"; build = lid[6..]; }
+                }
             }
         }
 

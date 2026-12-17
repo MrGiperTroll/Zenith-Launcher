@@ -549,11 +549,25 @@ public partial class InstanceService : IInstanceService, IDisposable
             var move = !string.Equals(DirectoryKey(destination), DirectoryKey(oldPath), StringComparison.OrdinalIgnoreCase);
             if (move && Directory.Exists(destination)) return (false, L10n.T("rename_folder_exists"));
 
+            var updatedIconPath = instance.IconPath;
+            if (move && !string.IsNullOrWhiteSpace(updatedIconPath))
+            {
+                try
+                {
+                    var normalizedOldRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(oldPath)) + Path.DirectorySeparatorChar;
+                    var fullIcon = Path.GetFullPath(updatedIconPath);
+                    if (fullIcon.StartsWith(normalizedOldRoot, StringComparison.OrdinalIgnoreCase))
+                        updatedIconPath = Path.Combine(destination, fullIcon[normalizedOldRoot.Length..]);
+                }
+                catch { }
+            }
+
             using var mutation = BeginExternalMutationScope();
             var snapshot = JsonSerializer.Deserialize(JsonSerializer.Serialize(instance, LauncherJsonContext.Default.InstanceModel),
                 LauncherJsonContext.Default.InstanceModel)!;
             snapshot.Path = destination;
             snapshot.Name = trimmed;
+            snapshot.IconPath = updatedIconPath;
             var moved = false;
             try
             {
@@ -581,6 +595,7 @@ public partial class InstanceService : IInstanceService, IDisposable
             _instances[index] = instance;
             instance.Path = destination;
             instance.Name = trimmed;
+            instance.IconPath = updatedIconPath;
             if (dedicated)
             {
                 try { AtomicFileWriter.WriteAllText(Path.Combine(destination, "instance.json"),

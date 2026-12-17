@@ -229,8 +229,10 @@ public static class InstanceImportService
             var found = Scan(targetPath);
             if (found.Count == 0 && tempExtractDir != null)
             {
-                // In case archive had a single root folder inside
-                var subDirs = Directory.GetDirectories(tempExtractDir);
+                // In case archive had a single root folder inside (ignoring macOS resource metadata)
+                var subDirs = Directory.GetDirectories(tempExtractDir)
+                    .Where(d => !string.Equals(Path.GetFileName(d), "__MACOSX", StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
                 if (subDirs.Length == 1)
                 {
                     found = Scan(subDirs[0]);
@@ -266,12 +268,27 @@ public static class InstanceImportService
                     if (!string.IsNullOrWhiteSpace(normalizedGroup)) inst.Group = normalizedGroup;
 
                     if (!Directory.Exists(f.SourceDir)) throw new DirectoryNotFoundException(f.SourceDir);
-                    CopyUserContent(f.SourceDir, inst.Path, ct);
-
                     var packRoot = !string.IsNullOrWhiteSpace(f.PackRootDir) ? f.PackRootDir : f.SourceDir;
+                    var isPackOverrideDir = !string.IsNullOrWhiteSpace(f.PackRootDir) &&
+                        !string.Equals(
+                            Path.TrimEndingDirectorySeparator(Path.GetFullPath(f.SourceDir)),
+                            Path.TrimEndingDirectorySeparator(Path.GetFullPath(f.PackRootDir)),
+                            StringComparison.OrdinalIgnoreCase);
+
+                    if (isPackOverrideDir)
+                        Catalog.ModpackInstallerService.CopyDirectoryRecursive(f.SourceDir, inst.Path, ct);
+                    else
+                        CopyUserContent(f.SourceDir, inst.Path, ct);
+
                     var clientOverrides = Path.Combine(packRoot, "client-overrides");
-                    if (Directory.Exists(clientOverrides) && !string.Equals(clientOverrides, f.SourceDir, StringComparison.OrdinalIgnoreCase))
-                        CopyUserContent(clientOverrides, inst.Path, ct);
+                    if (Directory.Exists(clientOverrides) &&
+                        !string.Equals(
+                            Path.TrimEndingDirectorySeparator(Path.GetFullPath(clientOverrides)),
+                            Path.TrimEndingDirectorySeparator(Path.GetFullPath(f.SourceDir)),
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        Catalog.ModpackInstallerService.CopyDirectoryRecursive(clientOverrides, inst.Path, ct);
+                    }
 
                     var modrinthIndex = Path.Combine(packRoot, "modrinth.index.json");
                     if (File.Exists(modrinthIndex))

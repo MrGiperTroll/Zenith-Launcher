@@ -283,7 +283,7 @@ public partial class NavigationViewModel
 
         if (entry.Page == LauncherNavPage.EditInstance)
         {
-            if (entry.EditInstanceVm == null && entry.Instance != null)
+            if ((entry.EditInstanceVm == null || entry.EditInstanceVm.IsDisposed) && entry.Instance != null)
             {
                 entry.EditInstanceVm = new EditInstanceViewModel(entry.Instance, _getHost(), _instanceService);
             }

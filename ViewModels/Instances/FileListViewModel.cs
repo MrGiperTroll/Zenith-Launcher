@@ -28,13 +28,13 @@ public enum ContentSortMode
 /// </summary>
 public partial class FileListViewModel : ObservableObject, IDisposable
 {
-    private readonly string _folder;
+    private string _folder;
     private readonly bool _supportsDisable;
     private readonly bool _worldTarget;
     private readonly string[] _allowedExtensions;
     private readonly Action<string> _reportError;
     private readonly InstanceFileKind _kind;
-    private readonly string _instancePath;
+    private string _instancePath;
     private List<InstanceFileEntry> _all = new();
     private CancellationTokenSource? _filterCts;
     private int _refreshToken;
@@ -160,6 +160,22 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     public bool IsGalleryMode => _kind == InstanceFileKind.Screenshot;
 
     public bool SupportsBackup => _kind == InstanceFileKind.World;
+
+    internal void UpdateInstancePaths(string folder, string instancePath)
+    {
+        _folder = folder;
+        _instancePath = instancePath;
+        lock (_watcherGate)
+        {
+            if (_watcherActive && !_disposed)
+            {
+                CancelWatcherDebounceLocked();
+                DisposeWatcherSafe(ref _watcher);
+                if (Directory.Exists(_folder))
+                    StartWatcherLocked();
+            }
+        }
+    }
 
     public void Refresh() => _ = RefreshAsync();
 

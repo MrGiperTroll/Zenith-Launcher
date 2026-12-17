@@ -25,9 +25,16 @@ public partial class InstanceOverviewTab : UserControl
         }
     }
 
-    private void OnInstanceNameLostFocus(object? sender, RoutedEventArgs e)
+    private async void OnInstanceNameLostFocus(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is EditInstanceViewModel vm)
-            vm.SaveInstanceName();
+        if (DataContext is not EditInstanceViewModel vm) return;
+        try
+        {
+            await vm.SaveInstanceNameAsync();
+        }
+        catch (System.Exception ex)
+        {
+            Services.LauncherLog.Error("Failed to save instance name on focus lost", ex);
+        }
     }
 }

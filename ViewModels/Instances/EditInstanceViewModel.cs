@@ -28,6 +28,11 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
 
     public InstanceModel Instance { get; }
 
+    [ObservableProperty]
+    private string _editableInstanceName = string.Empty;
+
+    private bool _isSavingName;
+
     public FileListViewModel ModList { get; }
     public FileListViewModel ResourcePackList { get; }
     public FileListViewModel ShaderList { get; }
@@ -37,6 +42,7 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
     public EditInstanceViewModel(InstanceModel instance, MainWindowViewModel host, IInstanceService instanceService)
     {
         Instance = instance;
+        EditableInstanceName = instance.Name;
         _host = host;
         _instanceService = instanceService;
         _globalConfig = host.GetLauncherConfigSnapshot() ?? new LauncherConfigData();
@@ -160,6 +166,10 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(CanEdit));
             OnPropertyChanged(nameof(CanOpenChangeVersionDialog));
             ApplyVersionChangeCommand.NotifyCanExecuteChanged();
+        }
+        else if (e.PropertyName == nameof(InstanceModel.Name) && !_isSavingName)
+        {
+            EditableInstanceName = Instance.Name;
         }
     }
 
@@ -496,22 +506,68 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task CloseAsync()
     {
+        await SaveInstanceNameAsync();
         SaveSettings();
-        Dispose();
         _host.CloseEditInstanceWindow(this);
-        await Task.CompletedTask;
     }
 
-    public async void SaveInstanceName()
+    public async void SaveInstanceName() => await SaveInstanceNameAsync();
+
+    public async Task SaveInstanceNameAsync()
     {
+        if (_disposed || _isSavingName)
+            return;
+
+        var candidate = EditableInstanceName ?? string.Empty;
+        if (string.Equals(candidate, Instance.Name, StringComparison.Ordinal))
+            return;
+
+        if (string.Equals(candidate.Trim(), Instance.Name, StringComparison.Ordinal))
+        {
+            EditableInstanceName = Instance.Name;
+            return;
+        }
+
+        _isSavingName = true;
         try
         {
-            await _files.SaveNameAsync();
+            ModList.SetWatcherActive(false);
+            ResourcePackList.SetWatcherActive(false);
+            ShaderList.SetWatcherActive(false);
+            _packWatcher.Watch(Instance.Path, null);
+
+            var previousPath = Instance.Path;
+            var (ok, error) = await _instanceService.RenameInstanceAsync(Instance, candidate);
+            if (!ok)
+            {
+                EditableInstanceName = Instance.Name;
+                ReportError(error ?? L10n.T("rename_error"));
+                return;
+            }
+
+            EditableInstanceName = Instance.Name;
+            if (!string.Equals(previousPath, Instance.Path, StringComparison.OrdinalIgnoreCase))
+            {
+                ModList.UpdateInstancePaths(_files.Mods, Instance.Path);
+                ResourcePackList.UpdateInstancePaths(_files.Resources, Instance.Path);
+                ShaderList.UpdateInstancePaths(_files.Shaders, Instance.Path);
+                WorldList.UpdateInstancePaths(_files.Worlds, Instance.Path);
+                ScreenshotList.UpdateInstancePaths(_files.Screenshots, Instance.Path);
+            }
+
             _host?.RefreshState();
         }
         catch (Exception ex)
         {
             LauncherLog.Error("Failed to save instance name", ex);
+            EditableInstanceName = Instance.Name;
+            ReportError(L10n.T("rename_error"));
+        }
+        finally
+        {
+            _isSavingName = false;
+            if (!_disposed)
+                UpdateActiveContentWatchers();
         }
     }
 }

@@ -348,7 +348,11 @@ public static class ModpackInstallerService
             File.Copy(file, Path.Combine(destDir, Path.GetFileName(file)), true);
         }
         foreach (var dir in Directory.GetDirectories(sourceDir))
+        {
+            if (string.Equals(Path.GetFileName(dir), "__MACOSX", StringComparison.OrdinalIgnoreCase))
+                continue;
             CopyDirectoryRecursive(dir, Path.Combine(destDir, Path.GetFileName(dir)), token);
+        }
     }
 
     private static string ResolveUniqueInstanceName(string packName, IInstanceService instanceService)

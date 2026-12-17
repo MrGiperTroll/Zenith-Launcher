@@ -2980,7 +2980,15 @@ export function register(api) {
           type: "card",
           compact: true,
           title: t("ai_card_title"),
-          children: [{ type: "text", text: t("ai_loading"), muted: true }]
+          children: [
+            {
+              type: "progress",
+              label: t("ai_loading"),
+              value: 0,
+              max: 100,
+              indeterminate: true
+            }
+          ]
         });
       } else if (report.aiDiagnosis) {
         const diag = report.aiDiagnosis;

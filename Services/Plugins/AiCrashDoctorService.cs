@@ -63,7 +63,7 @@ public sealed partial class AiCrashDoctorService : IDisposable
 
     private static readonly TimeSpan DefaultStatusCacheDuration = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan DefaultStatusTimeout = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan DefaultDiagnoseTimeout = TimeSpan.FromSeconds(18);
+    private static readonly TimeSpan DefaultDiagnoseTimeout = TimeSpan.FromSeconds(65);
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,

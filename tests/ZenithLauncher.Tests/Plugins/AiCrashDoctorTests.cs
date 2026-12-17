@@ -251,6 +251,117 @@ public class AiCrashDoctorTests
     }
 
     [AvaloniaFact]
+    public async Task CrashDoctor_ShowsIndeterminateProgressWhileWaitingForAi_AndSwitchesToOfflineImmediately()
+    {
+        var prevLang = L10n.CurrentLanguage;
+        L10n.ApplyDisplay("en");
+        bool prevMotion = ZenithMotion.IsEnabled;
+        ZenithMotion.SetEnabled(false);
+
+        try
+        {
+            using var scope = new TempAppDataScope();
+            var instances = new InstanceService();
+            var accounts = new FakeAccountService();
+            var diagnoseGate = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            using var handler = new FakeHttpHandler(async (req, ct) =>
+            {
+                if (req.RequestUri!.AbsolutePath == "/ai/status")
+                    return JsonResponse(HttpStatusCode.OK, new { available = true });
+
+                if (req.RequestUri!.AbsolutePath == "/ai/diagnose")
+                {
+                    using var reg = ct.Register(() => diagnoseGate.TrySetCanceled(ct));
+                    return await diagnoseGate.Task;
+                }
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+
+            using var aiService = new AiCrashDoctorService(handler, "https://worker.test");
+            Assert.True(await aiService.CheckStatusAsync(false, TestContext.Current.CancellationToken));
+
+            var mainVm = new MainWindowViewModel(new FakeLaunchService(), instances, accounts, initializeDiscordRpc: false);
+            var modalHost = new PluginModalsControl { DataContext = mainVm };
+            var window = new Window { Width = 960, Height = 640, Content = modalHost };
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+
+            try
+            {
+                using var manager = mainVm.PluginsManager;
+                manager.AttachAiCrashDoctorService(aiService);
+                manager.TrustConfirmationHandler = req =>
+                {
+                    req.Completion.TrySetResult(true);
+                    return req.Completion.Task;
+                };
+                manager.SeedBundledPlugins(ResolveBundledPluginsDir());
+                manager.ReloadPlugins();
+                Assert.True(await manager.SetPluginEnabledAsync("crash-doctor", true));
+
+                var inst = await instances.CreateInstanceAsync("PendingAiPack", "1.20.4", "Fabric");
+                Assert.NotNull(inst);
+                Directory.CreateDirectory(Path.Combine(inst!.Path, "logs"));
+                await File.WriteAllTextAsync(
+                    Path.Combine(inst.Path, "logs", "latest.log"),
+                    "[main/ERROR]: java.lang.UnsupportedClassVersionError: net/minecraft/class_310 (class file version 65.0), only recognizes up to 61.0",
+                    TestContext.Current.CancellationToken);
+
+                await manager.InvokeGameExitedAsync(inst, 1);
+                await WaitUntilAsync(() =>
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    return mainVm.PluginModals.IsOpen && mainVm.PluginModals.ActiveContent != null &&
+                           FindControls<ProgressBar>(mainVm.PluginModals.ActiveContent!).Any(pb => pb.IsIndeterminate);
+                });
+
+                Assert.Contains("Analyzing crash report and mod list...", ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!));
+
+                // Clicking Offline while AI request is still in-flight must switch immediately
+                var offlineBtn = FindControls<Button>(mainVm.PluginModals.ActiveContent!).First(b => ReadButtonText(b) == "Offline");
+                TriggerButtonClick(offlineBtn);
+                await WaitUntilAsync(() =>
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    return ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!).Any(t => t.Contains("requires Java 21", StringComparison.Ordinal));
+                });
+                Assert.Empty(FindControls<ProgressBar>(mainVm.PluginModals.ActiveContent!));
+
+                // Completing AI request afterwards saves result without overriding user's Offline choice
+                diagnoseGate.TrySetResult(JsonResponse(HttpStatusCode.OK, new
+                {
+                    summary = "Background AI diagnosis ready",
+                    confidence = "high",
+                    actions = Array.Empty<object>()
+                }));
+
+                await Task.Delay(120, TestContext.Current.CancellationToken);
+                Dispatcher.UIThread.RunJobs();
+                Assert.Contains(ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!), t => t.Contains("requires Java 21", StringComparison.Ordinal));
+
+                TriggerButtonClick(FindControls<Button>(mainVm.PluginModals.ActiveContent!).First(b => ReadButtonText(b) == "AI"));
+                await WaitUntilAsync(() =>
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    return ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!).Any(t => t.Contains("Background AI diagnosis ready", StringComparison.Ordinal));
+                });
+            }
+            finally
+            {
+                diagnoseGate.TrySetCanceled();
+                window.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+        }
+        finally
+        {
+            ZenithMotion.SetEnabled(prevMotion);
+            L10n.ApplyDisplay(prevLang);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task CrashDoctor_DefaultsToAiModeWhenAvailable_TogglesOffline_AndExecutesSafeActions()
     {
         var prevLang = L10n.CurrentLanguage;

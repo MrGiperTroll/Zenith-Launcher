@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.5.6",
+  version: "2.5.7",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network", "jvm.advanced"]
@@ -3317,10 +3317,12 @@ export function register(api) {
     if (fb && fb.causeRuleId && fb.causeRuleId === c.ruleId) {
       renderedInline = true;
       cardChildren.push({
-        type: "callout",
-        tone: "accent",
-        title: fb.title,
-        text: fb.text
+        type: "stack",
+        spacing: 2,
+        children: [
+          { type: "text", text: fb.title, tone: "accent" },
+          { type: "text", text: fb.text, muted: true }
+        ]
       });
     }
 
@@ -3542,10 +3544,12 @@ export function register(api) {
           if (fb && fb.causeRuleId && fb.causeRuleId === fix.causeRuleId) {
             inlineRenderedInCard = true;
             children.push({
-              type: "callout",
-              tone: "accent",
-              title: fb.title,
-              text: fb.text
+              type: "stack",
+              spacing: 2,
+              children: [
+                { type: "text", text: fb.title, tone: "accent" },
+                { type: "text", text: fb.text, muted: true }
+              ]
             });
           }
           const btnBlock = {
@@ -3599,10 +3603,10 @@ export function register(api) {
 
     if (fb && !inlineRenderedInCard) {
       leftColumn.unshift({
-        type: "callout",
-        tone: "accent",
+        type: "card",
+        compact: true,
         title: fb.title,
-        text: fb.text
+        children: [{ type: "text", text: fb.text, muted: true }]
       });
     }
 

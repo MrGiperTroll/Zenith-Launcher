@@ -19,12 +19,16 @@ public partial class PluginModalsControl : UserControl
     private readonly HashSet<ScrollViewer> _attachedSmoothScrolls = new();
     private PluginModalCoordinator? _observedCoordinator;
     private double _lastModalWidth;
+    private double _flipOldWidth;
+    private double _flipOldHeight;
+    private bool _pendingFlip;
     private int _widthRevealGeneration;
 
     public PluginModalsControl()
     {
         InitializeComponent();
         PluginModalBackdrop.SizeChanged += OnBackdropSizeChanged;
+        PluginModalCard.LayoutUpdated += OnPluginModalCardLayoutUpdated;
         DataContextChanged += OnDataContextChanged;
         AttachedToVisualTree += (_, _) => UpdateAdaptiveModalBounds();
         DetachedFromVisualTree += (_, _) => DetachCoordinator();
@@ -73,13 +77,22 @@ public partial class PluginModalsControl : UserControl
         if (e.PropertyName == nameof(PluginModalCoordinator.ModalWidth))
         {
             double nextWidth = _observedCoordinator?.ModalWidth ?? 0;
-            bool shouldPulse = (_observedCoordinator?.IsOpen ?? false)
+            double oldW = PluginModalCard?.Bounds.Width ?? 0;
+            double oldH = PluginModalCard?.Bounds.Height ?? 0;
+            bool shouldFlip = (_observedCoordinator?.IsOpen ?? false)
                 && _lastModalWidth > 0
+                && oldW > 1.0
+                && oldH > 1.0
                 && Math.Abs(nextWidth - _lastModalWidth) > 1.0;
             _lastModalWidth = nextWidth;
+            if (shouldFlip && ZenithMotion.IsEnabled)
+            {
+                _flipOldWidth = oldW;
+                _flipOldHeight = oldH;
+                _pendingFlip = true;
+                _widthRevealGeneration++;
+            }
             UpdateAdaptiveModalBounds();
-            if (shouldPulse)
-                TriggerCompositeWidthReveal();
             return;
         }
 
@@ -97,6 +110,7 @@ public partial class PluginModalsControl : UserControl
 
     private void ResetCardCompositeState()
     {
+        _pendingFlip = false;
         _widthRevealGeneration++;
         if (PluginModalCard == null)
             return;
@@ -111,7 +125,26 @@ public partial class PluginModalsControl : UserControl
         }
     }
 
-    private void TriggerCompositeWidthReveal()
+    private void OnPluginModalCardLayoutUpdated(object? sender, EventArgs e)
+    {
+        if (!_pendingFlip || PluginModalCard == null || !ZenithMotion.IsEnabled)
+        {
+            _pendingFlip = false;
+            return;
+        }
+
+        double newW = PluginModalCard.Bounds.Width;
+        double newH = PluginModalCard.Bounds.Height;
+        if (newW <= 1.0 || newH <= 1.0)
+            return;
+
+        _pendingFlip = false;
+        double scaleX = Math.Clamp(_flipOldWidth / newW, 0.45, 1.35);
+        double scaleY = Math.Clamp(_flipOldHeight / newH, 0.45, 1.35);
+        TriggerCompositeFlipReveal(scaleX, scaleY);
+    }
+
+    private void TriggerCompositeFlipReveal(double startScaleX, double startScaleY)
     {
         if (PluginModalCard == null || !ZenithMotion.IsEnabled)
             return;
@@ -126,16 +159,16 @@ public partial class PluginModalsControl : UserControl
 
         PluginModalCard.Transitions = null;
         scale.Transitions = null;
-        PluginModalCard.Opacity = 0.86;
-        scale.ScaleX = 0.97;
-        scale.ScaleY = 0.97;
+        PluginModalCard.Opacity = 0.85;
+        scale.ScaleX = startScaleX;
+        scale.ScaleY = startScaleY;
 
         Dispatcher.UIThread.Post(() =>
         {
             if (gen != _widthRevealGeneration || PluginModalCard == null)
                 return;
 
-            var duration = TimeSpan.FromMilliseconds(180);
+            var duration = TimeSpan.FromMilliseconds(220);
             var easing = new CubicEaseOut();
             PluginModalCard.Transitions = new Transitions
             {

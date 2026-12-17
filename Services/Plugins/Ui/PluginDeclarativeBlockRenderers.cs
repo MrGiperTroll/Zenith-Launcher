@@ -168,15 +168,19 @@ internal static partial class PluginDeclarativeBlockRenderers
 
     private static Control RenderText(PluginUiBlock block)
     {
+        var isAccent = string.Equals(block.Tone, "accent", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(block.Tone, "info", StringComparison.OrdinalIgnoreCase);
         var tb = new TextBlock
         {
             Text = block.Text,
             FontSize = 12.5,
+            FontWeight = isAccent ? FontWeight.SemiBold : FontWeight.Normal,
             TextWrapping = TextWrapping.Wrap,
             LineHeight = 18
         };
         ApplyDynamicFont(tb);
-        tb[!TextBlock.ForegroundProperty] = new DynamicResourceExtension(block.Muted ? "TextMutedBrush" : "TextSecondaryBrush");
+        tb[!TextBlock.ForegroundProperty] = new DynamicResourceExtension(
+            isAccent ? "AccentBrush" : (block.Muted ? "TextMutedBrush" : "TextSecondaryBrush"));
         tb.Tag = new RenderedBlockTag
         {
             BlockType = "text",

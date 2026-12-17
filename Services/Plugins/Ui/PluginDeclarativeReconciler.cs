@@ -130,9 +130,12 @@ internal static class PluginDeclarativeReconciler
         if (tag.PrimaryText == null)
             return false;
 
+        var isAccent = string.Equals(block.Tone, "accent", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(block.Tone, "info", StringComparison.OrdinalIgnoreCase);
         tag.PrimaryText.Text = block.Text;
-        tag.PrimaryText[!TextBlock.ForegroundProperty] =
-            new DynamicResourceExtension(block.Muted ? "TextMutedBrush" : "TextSecondaryBrush");
+        tag.PrimaryText.FontWeight = isAccent ? Avalonia.Media.FontWeight.SemiBold : Avalonia.Media.FontWeight.Normal;
+        tag.PrimaryText[!TextBlock.ForegroundProperty] = new DynamicResourceExtension(
+            isAccent ? "AccentBrush" : (block.Muted ? "TextMutedBrush" : "TextSecondaryBrush"));
         return true;
     }
 

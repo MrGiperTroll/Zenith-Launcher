@@ -19,7 +19,7 @@ namespace ZenithLauncher.Services.Plugins;
 public sealed partial class CatalogModResolverService
 {
     private static readonly Regex FileNameVersionSuffixRegex = new(
-        @"[-_](?:v?\d+\.\d+.*|mc\d+\.\d+.*|fabric.*|forge.*|neoforge.*|quilt.*)$",
+        @"[-_](?:v?\d+(?:[._-]\d+)+.*|v?\d+\.\d+.*|mc\d+.*|fabric.*|forge.*|neoforge.*|quilt.*)$",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private readonly CatalogProviderHttpQueries _queries;
@@ -194,18 +194,28 @@ public sealed partial class CatalogModResolverService
 
             if (!string.IsNullOrWhiteSpace(request.ModId))
             {
-                if (!hasDownloadedMeta || !MatchesRequestedModId(downloadedMeta, request.ModId))
+                var normalizedExpected = NormalizeRequestedModId(request.ModId);
+                var foundId = hasDownloadedMeta && !string.IsNullOrWhiteSpace(downloadedMeta?.ModId)
+                    ? downloadedMeta!.ModId.Trim()
+                    : string.Empty;
+
+                if (!string.IsNullOrEmpty(foundId))
                 {
-                    var foundId = hasDownloadedMeta && !string.IsNullOrWhiteSpace(downloadedMeta.ModId)
-                        ? downloadedMeta.ModId
-                        : "unknown";
-                    return FailInstall(instance.Id, $"Downloaded archive '{fileName}' does not contain mod '{request.ModId}' (found '{foundId}').");
+                    if (!MatchesRequestedModId(downloadedMeta!, request.ModId) &&
+                        !MatchesRequestedModId(downloadedMeta!, normalizedExpected))
+                    {
+                        return FailInstall(instance.Id, $"Downloaded archive '{fileName}' does not contain mod '{request.ModId}' (found '{foundId}').");
+                    }
+                }
+                else if (!MatchesContainerArchiveCandidate(normalizedExpected, request.ModId, fileName, request.Version?.ProjectTitle, request.Version?.FileName))
+                {
+                    return FailInstall(instance.Id, $"Downloaded archive '{fileName}' does not contain mod '{request.ModId}' (found 'unknown').");
                 }
             }
 
             if (!string.IsNullOrWhiteSpace(request.VersionRange))
             {
-                var actualVer = hasDownloadedMeta ? downloadedMeta.Version : null;
+                var actualVer = hasDownloadedMeta ? downloadedMeta?.Version : null;
                 if (string.IsNullOrWhiteSpace(actualVer) ||
                     !CatalogProviderHttpQueries.MatchesVersionConstraint(actualVer, request.VersionRange, instance.LoaderType, instance.Version))
                 {
@@ -225,9 +235,12 @@ public sealed partial class CatalogModResolverService
                     backups.Add(primaryBackup);
             }
 
-            var effectiveModId = !string.IsNullOrWhiteSpace(request.ModId)
+            var rawEffectiveModId = !string.IsNullOrWhiteSpace(request.ModId)
                 ? request.ModId.Trim()
-                : (hasDownloadedMeta && !string.IsNullOrWhiteSpace(downloadedMeta.ModId) ? downloadedMeta.ModId.Trim() : null);
+                : (hasDownloadedMeta && !string.IsNullOrWhiteSpace(downloadedMeta?.ModId) ? downloadedMeta!.ModId.Trim() : null);
+            var effectiveModId = string.IsNullOrWhiteSpace(rawEffectiveModId)
+                ? null
+                : NormalizeRequestedModId(rawEffectiveModId);
 
             if (!string.IsNullOrWhiteSpace(effectiveModId))
             {
@@ -349,6 +362,44 @@ public sealed partial class CatalogModResolverService
             Title = entry.Meta?.Name ?? StripDisabledSuffix(entry.FileName),
             ModId = entry.Meta?.ModId
         };
+    }
+
+    internal static string NormalizeRequestedModId(string? rawModId)
+    {
+        if (string.IsNullOrWhiteSpace(rawModId))
+            return string.Empty;
+
+        var clean = StripDisabledSuffix(rawModId.Trim());
+        if (clean.EndsWith(".jar", StringComparison.OrdinalIgnoreCase))
+            clean = clean[..^4];
+
+        var stripped = FileNameVersionSuffixRegex.Replace(clean, string.Empty).Trim(' ', '-', '_');
+        return string.IsNullOrWhiteSpace(stripped) ? clean : stripped;
+    }
+
+    private static bool MatchesContainerArchiveCandidate(
+        string normalizedExpected,
+        string rawExpected,
+        string fileName,
+        string? projectTitle,
+        string? versionFileName)
+    {
+        var expectedToken = CatalogProviderHttpQueries.NormalizeLookupToken(normalizedExpected);
+        if (string.IsNullOrEmpty(expectedToken))
+            expectedToken = CatalogProviderHttpQueries.NormalizeLookupToken(rawExpected);
+        if (string.IsNullOrEmpty(expectedToken))
+            return false;
+
+        var fileBaseToken = CatalogProviderHttpQueries.NormalizeLookupToken(NormalizeRequestedModId(fileName));
+        var versionBaseToken = CatalogProviderHttpQueries.NormalizeLookupToken(NormalizeRequestedModId(versionFileName));
+        var titleToken = CatalogProviderHttpQueries.NormalizeLookupToken(projectTitle);
+
+        return string.Equals(fileBaseToken, expectedToken, StringComparison.Ordinal)
+            || string.Equals(versionBaseToken, expectedToken, StringComparison.Ordinal)
+            || string.Equals(titleToken, expectedToken, StringComparison.Ordinal)
+            || (!string.IsNullOrEmpty(titleToken) && expectedToken.Length >= 4 &&
+                (titleToken.StartsWith(expectedToken, StringComparison.Ordinal) ||
+                 expectedToken.StartsWith(titleToken, StringComparison.Ordinal)));
     }
 
     private static bool MatchesRequestedModId(ModDetailedMetadata meta, string expectedModId)

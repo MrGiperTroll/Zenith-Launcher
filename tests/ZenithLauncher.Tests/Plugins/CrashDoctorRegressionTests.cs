@@ -542,4 +542,92 @@ public class CrashDoctorRegressionTests
         var jars = Directory.GetFiles(modsDir, "*.jar").Select(Path.GetFileName).ToArray();
         Assert.Equal(new[] { "twilightforest-1.20.1-4.3.2145-universal.jar" }, jars);
     }
+
+    [AvaloniaFact]
+    public async Task CatalogModResolver_InstallResolvedModAsync_AllowsContainerJarWithoutModId_WhenProjectMatches()
+    {
+        using var scope = new TempAppDataScope();
+        var instances = new InstanceService();
+        var inst = await instances.CreateInstanceAsync("EssentialContainer", "1.20.1", "Forge");
+        Assert.NotNull(inst);
+
+        var modsDir = Directory.CreateDirectory(Path.Combine(inst!.Path, "mods"));
+        await File.WriteAllBytesAsync(
+            Path.Combine(modsDir.FullName, "Essential_1-3-8-4_forge_1-20-1.jar"),
+            BuildContainerJarBytes(),
+            TestContext.Current.CancellationToken);
+
+        var http = new FakeCatalogDownloadHttpClient();
+        const string essentialUrl = "https://cdn.modrinth.test/Essential_1-5-3_forge_1-20-1.jar";
+        const string unrelatedUrl = "https://cdn.modrinth.test/unrelated-bootstrap.jar";
+        http.RegisterDownload(essentialUrl, BuildContainerJarBytes());
+        http.RegisterDownload(unrelatedUrl, BuildContainerJarBytes());
+
+        var resolver = new CatalogModResolverService(http);
+
+        // Unrelated container jar without mods.toml must still be rejected
+        var rejected = await resolver.InstallResolvedModAsync(
+            inst,
+            new PluginCatalogInstallRequest
+            {
+                InstanceId = inst.Id,
+                ModId = "Essential_1-3-8-4_forge_1-20-1",
+                ReplaceFileName = "Essential_1-3-8-4_forge_1-20-1.jar",
+                Version = new PluginCatalogVersionInfo
+                {
+                    Source = "modrinth",
+                    ProjectId = "other",
+                    ProjectTitle = "Unrelated Bootstrap",
+                    VersionId = "v1",
+                    VersionNumber = "1.0.0",
+                    FileName = "unrelated-bootstrap.jar",
+                    DownloadUrl = unrelatedUrl
+                }
+            },
+            ct: TestContext.Current.CancellationToken);
+        Assert.False(rejected.Success);
+        Assert.Contains("does not contain mod", rejected.Error, StringComparison.OrdinalIgnoreCase);
+
+        // Matching container jar (Essential) without mods.toml must succeed and back up the old jar
+        var ok = await resolver.InstallResolvedModAsync(
+            inst,
+            new PluginCatalogInstallRequest
+            {
+                InstanceId = inst.Id,
+                ModId = "Essential_1-3-8-4_forge_1-20-1",
+                ReplaceFileName = "Essential_1-3-8-4_forge_1-20-1.jar",
+                Version = new PluginCatalogVersionInfo
+                {
+                    Source = "modrinth",
+                    ProjectId = "k2ZPuTBm",
+                    ProjectTitle = "Essential",
+                    VersionId = "v153",
+                    VersionNumber = "1.5.3",
+                    FileName = "Essential_1-5-3_forge_1-20-1.jar",
+                    DownloadUrl = essentialUrl
+                }
+            },
+            ct: TestContext.Current.CancellationToken);
+
+        Assert.True(ok.Success, ok.Error);
+        var remaining = Directory.GetFiles(modsDir.FullName, "*.jar").Select(Path.GetFileName).ToArray();
+        Assert.Equal(new[] { "Essential_1-5-3_forge_1-20-1.jar" }, remaining);
+        var backupDir = Path.Combine(inst.Path, ".zenith_backups", "mods");
+        Assert.True(Directory.Exists(backupDir));
+        Assert.Contains(
+            Directory.GetFiles(backupDir).Select(Path.GetFileName),
+            n => n != null && n.EndsWith("_Essential_1-3-8-4_forge_1-20-1.jar", StringComparison.Ordinal));
+    }
+
+    private static byte[] BuildContainerJarBytes()
+    {
+        using var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            var entry = zip.CreateEntry("META-INF/MANIFEST.MF");
+            using var writer = new StreamWriter(entry.Open(), Encoding.UTF8);
+            writer.Write("Manifest-Version: 1.0\r\n");
+        }
+        return ms.ToArray();
+    }
 }

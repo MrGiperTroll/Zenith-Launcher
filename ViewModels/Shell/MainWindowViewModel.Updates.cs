@@ -19,7 +19,18 @@ public partial class MainWindowViewModel
     private void CloseUpdate()
     {
         IsUpdateOpen = false;
-        IsUpdateAvailable = false;
+    }
+
+    [RelayCommand]
+    private void OpenAvailableUpdate()
+    {
+        if (UpdateVm != null)
+        {
+            IsUpdateOpen = true;
+            return;
+        }
+
+        _ = CheckForUpdatesNowAsync();
     }
 
     [RelayCommand]
@@ -65,7 +76,6 @@ public partial class MainWindowViewModel
         UpdateVm = new UpdateNotificationViewModel(result, () =>
         {
             IsUpdateOpen = false;
-            IsUpdateAvailable = false;
         }) { Updates = _updates };
         IsUpdateAvailable = true;
         IsUpdateOpen = true;

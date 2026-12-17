@@ -126,8 +126,27 @@
                         <Panel Grid.Column="1" Background="Transparent"/>
                     </Grid>
 
-                    <!-- Right (Col 2): Window Caption Controls -->
+                    <!-- Right (Col 2): Update Pill + Window Caption Controls -->
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="0" VerticalAlignment="Stretch" HorizontalAlignment="Right">
+                        <Button x:Name="TitleUpdateBtn"
+                                Classes="titleUpdateBtn"
+                                IsVisible="{Binding IsUpdateAvailable}"
+                                Command="{Binding OpenAvailableUpdateCommand}"
+                                Margin="0,0,8,0"
+                                VerticalAlignment="Center"
+                                ToolTip.Tip="{l10n:Tr Key=update_title}"
+                                AutomationProperties.Name="{l10n:Tr update_title}">
+                            <StackPanel Orientation="Horizontal" Spacing="0" VerticalAlignment="Center">
+                                <PathIcon Data="M11 4v9.17l-2.59-2.58L7 12l5 5 5-5-1.41-1.41L13 13.17V4h-2zM5 18v2h14v-2H5z"
+                                          Width="12" Height="12"
+                                          VerticalAlignment="Center"/>
+                                <Border Classes="titleUpdateLabelHost" VerticalAlignment="Center">
+                                    <TextBlock Classes="titleUpdateLabel"
+                                               Text="{l10n:Tr Key=update_btn}"
+                                               VerticalAlignment="Center"/>
+                                </Border>
+                            </StackPanel>
+                        </Button>
                         <Button Classes="captionBtn" Click="OnMinimizeButtonClick" ToolTip.Tip="{l10n:Tr Key=win_minimize}" AutomationProperties.Name="{l10n:Tr win_minimize}">
                             <PathIcon Data="M19 13H5v-2h14v2z" Width="10" Height="10"/>
                         </Button>

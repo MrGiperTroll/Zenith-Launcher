@@ -21,7 +21,7 @@ const REFRESH_SCOPE = "minecraft_server_session account_info offline_access";
 const AI_MAX_LOG_BYTES = 8192;
 const AI_MAX_MODS = 400;
 const AI_MAX_BODY_BYTES = 65536;
-const AI_REQUEST_TIMEOUT_MS = 15000;
+const AI_REQUEST_TIMEOUT_MS = 50000;
 const AI_PROVIDER_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_DEFAULT_RATE_LIMIT_MAX = 10;
 const AI_DEFAULT_RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
@@ -75,10 +75,11 @@ const AI_SYSTEM_PROMPT = [
 	"- If the root cause cannot be determined reliably, return an empty actions array and set confidence to \"low\".",
 ].join("\n");
 
-// Per-isolate sliding-window rate limiters and AI provider cooldown tracking.
+// Per-isolate sliding-window rate limiters, AI provider cooldown tracking, and detected wire API cache.
 const oauthHits = new Map(); // ip -> number[]
 const aiHits = new Map(); // ip -> number[]
 const providerCooldowns = new Map(); // providerKey -> cooldownUntilMs
+const providerWireApis = new Map(); // providerKey -> "responses" | "chat_completions"
 
 function rateLimited(store, ip, max, windowMs) {
 	const now = Date.now();
@@ -236,12 +237,19 @@ function parseAiProviders(env) {
 	for (let i = 0; i < list.length; i++) {
 		const entry = list[i];
 		if (!entry || typeof entry !== "object") continue;
-		let baseUrl = typeof entry.baseUrl === "string" ? entry.baseUrl.trim() : "";
+		const rawBaseUrl = typeof entry.baseUrl === "string" ? entry.baseUrl.trim() : "";
 		const apiKey = typeof entry.apiKey === "string" ? entry.apiKey.trim() : "";
 		const model = typeof entry.model === "string" ? entry.model.trim() : "";
-		if (!baseUrl || !apiKey || !model) continue;
+		if (!rawBaseUrl || !apiKey || !model) continue;
 
-		baseUrl = baseUrl.replace(/\/+$/, "").replace(/\/chat\/completions$/i, "");
+		let preferredWire = typeof entry.wireApi === "string" ? entry.wireApi.trim().toLowerCase() : "auto";
+		if (/\/chat\/completions\/?$/i.test(rawBaseUrl)) preferredWire = "chat_completions";
+		else if (/\/responses\/?$/i.test(rawBaseUrl)) preferredWire = "responses";
+		if (preferredWire !== "responses" && preferredWire !== "chat_completions") preferredWire = "auto";
+
+		const baseUrl = rawBaseUrl
+			.replace(/\/+$/, "")
+			.replace(/\/(chat\/completions|responses)$/i, "");
 		let parsedUrl;
 		try {
 			parsedUrl = new URL(baseUrl);
@@ -253,7 +261,10 @@ function parseAiProviders(env) {
 		}
 		providers.push({
 			key: `${i}:${baseUrl}|${model}`,
-			endpoint: `${baseUrl}/chat/completions`,
+			host: parsedUrl.host,
+			preferredWire,
+			responsesEndpoint: `${baseUrl}/responses`,
+			chatEndpoint: `${baseUrl}/chat/completions`,
 			apiKey,
 			model,
 		});
@@ -501,75 +512,282 @@ function normalizeDiagnosisResponse(parsed) {
 	return { summary, confidence, actions };
 }
 
-async function callAiProvider(provider, userPrompt, useResponseFormat = true) {
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), AI_REQUEST_TIMEOUT_MS);
-	try {
-		const payload = {
+function sanitizeLogSnippet(rawText) {
+	if (typeof rawText !== "string" || !rawText) return "";
+	return rawText
+		.replace(/\bsk-[A-Za-z0-9_-]{8,}/g, "[REDACTED_KEY]")
+		.replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1[REDACTED]")
+		.replace(/\s+/g, " ")
+		.trim()
+		.slice(0, 220);
+}
+
+function logProviderFailure(provider, wireApi, status, elapsedMs, reason, detail) {
+	console.warn(
+		JSON.stringify({
+			tag: "ai_provider_error",
+			host: provider.host,
 			model: provider.model,
-			temperature: 0.1,
-			max_tokens: 700,
-			messages: [
-				{ role: "system", content: AI_SYSTEM_PROMPT },
-				{ role: "user", content: userPrompt },
-			],
-		};
-		if (useResponseFormat) {
-			payload.response_format = { type: "json_object" };
+			wireApi,
+			status,
+			elapsedMs,
+			reason,
+			detail: sanitizeLogSnippet(detail),
+		})
+	);
+}
+
+function extractTextFromJsonPayload(obj) {
+	if (!obj || typeof obj !== "object") return "";
+	const chatContent = obj?.choices?.[0]?.message?.content;
+	if (typeof chatContent === "string" && chatContent.trim()) return chatContent;
+	if (typeof obj.output_text === "string" && obj.output_text.trim()) return obj.output_text;
+
+	const outputs = Array.isArray(obj.output)
+		? obj.output
+		: (Array.isArray(obj.response?.output) ? obj.response.output : null);
+	if (outputs) {
+		let collected = "";
+		for (const item of outputs) {
+			if (!item || typeof item !== "object") continue;
+			if (Array.isArray(item.content)) {
+				for (const part of item.content) {
+					if (part && typeof part.text === "string") collected += part.text;
+				}
+			}
+		}
+		if (collected.trim()) return collected;
+	}
+	return "";
+}
+
+function extractAssistantText(rawBody, contentType = "") {
+	if (typeof rawBody !== "string" || !rawBody.trim()) {
+		return { text: "", streamError: null };
+	}
+	const trimmed = rawBody.trimStart();
+	const isSse =
+		contentType.toLowerCase().includes("text/event-stream") ||
+		trimmed.startsWith("event:") ||
+		trimmed.startsWith("data:") ||
+		trimmed.startsWith(":");
+
+	if (!isSse) {
+		let parsed;
+		try {
+			parsed = JSON.parse(rawBody);
+		} catch {
+			return { text: "", streamError: "invalid_json_response" };
+		}
+		return { text: extractTextFromJsonPayload(parsed), streamError: null };
+	}
+
+	let deltas = "";
+	let doneText = "";
+	let completedText = "";
+	let streamError = null;
+	const lines = rawBody.split(/\r?\n/);
+
+	for (const line of lines) {
+		if (!line.startsWith("data:")) continue;
+		const data = line.slice(5).trim();
+		if (!data || data === "[DONE]") continue;
+		let ev;
+		try {
+			ev = JSON.parse(data);
+		} catch {
+			continue;
+		}
+		if (!ev || typeof ev !== "object") continue;
+
+		if (ev.type === "response.output_text.delta" && typeof ev.delta === "string") {
+			deltas += ev.delta;
+		} else if (ev.type === "response.output_text.done" && typeof ev.text === "string") {
+			doneText = ev.text;
+		} else if ((ev.type === "response.completed" || ev.type === "response.done") && ev.response) {
+			const finalText = extractTextFromJsonPayload(ev.response);
+			if (finalText) completedText = finalText;
+		} else if (ev.type === "error" || ev.type === "response.failed") {
+			streamError = ev.error?.message || ev.response?.error?.message || ev.message || ev.type;
+		} else {
+			const chatDelta = ev?.choices?.[0]?.delta?.content;
+			if (typeof chatDelta === "string") deltas += chatDelta;
+		}
+	}
+
+	return {
+		text: completedText || doneText || deltas,
+		streamError,
+	};
+}
+
+function isUnsupportedEndpointResponse(status, bodyText) {
+	if (status === 404 || status === 405 || status === 501) return true;
+	const lower = (bodyText || "").toLowerCase();
+	return lower.includes("unsupported_endpoint") || lower.includes("unsupported endpoint");
+}
+
+async function invokeUpstreamAi(provider, userPrompt, wireApi, options = {}, timeoutMs = AI_REQUEST_TIMEOUT_MS) {
+	const t0 = Date.now();
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), timeoutMs);
+	const isResponses = wireApi === "responses";
+	const endpoint = isResponses ? provider.responsesEndpoint : provider.chatEndpoint;
+
+	try {
+		let payload;
+		if (isResponses) {
+			payload = {
+				model: provider.model,
+				stream: true,
+				instructions: AI_SYSTEM_PROMPT,
+				input: [{ role: "user", content: userPrompt }],
+				store: false,
+			};
+			if (options.useReasoning !== false) {
+				payload.reasoning = { effort: "low" };
+			}
+		} else {
+			payload = {
+				model: provider.model,
+				temperature: 0.1,
+				max_tokens: 700,
+				messages: [
+					{ role: "system", content: AI_SYSTEM_PROMPT },
+					{ role: "user", content: userPrompt },
+				],
+			};
+			if (options.useResponseFormat !== false) {
+				payload.response_format = { type: "json_object" };
+			}
 		}
 
-		const resp = await fetch(provider.endpoint, {
+		const resp = await fetch(endpoint, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
+				Accept: "text/event-stream, application/json",
 				Authorization: `Bearer ${provider.apiKey}`,
 			},
 			body: JSON.stringify(payload),
 			signal: controller.signal,
 		});
 
-		const text = await resp.text();
+		const rawText = await resp.text();
+		const elapsedMs = Date.now() - t0;
+
 		if (
-			useResponseFormat &&
+			!isResponses &&
+			options.useResponseFormat !== false &&
 			resp.status === 400 &&
-			text.toLowerCase().includes("response_format")
+			rawText.toLowerCase().includes("response_format")
 		) {
 			clearTimeout(timer);
-			return callAiProvider(provider, userPrompt, false);
+			return invokeUpstreamAi(provider, userPrompt, wireApi, { ...options, useResponseFormat: false }, timeoutMs);
 		}
 
 		if (
-			resp.status === 401 ||
-			resp.status === 403 ||
-			resp.status === 429 ||
-			resp.status >= 500
+			isResponses &&
+			options.useReasoning !== false &&
+			resp.status === 400 &&
+			rawText.toLowerCase().includes("reasoning")
 		) {
-			return { ok: false, cooldown: true };
+			clearTimeout(timer);
+			return invokeUpstreamAi(provider, userPrompt, wireApi, { ...options, useReasoning: false }, timeoutMs);
 		}
 
 		if (!resp.ok) {
+			if (isUnsupportedEndpointResponse(resp.status, rawText)) {
+				return { ok: false, unsupportedEndpoint: true, cooldown: false, status: resp.status, elapsedMs, detail: rawText };
+			}
+			const shouldCooldown =
+				resp.status === 401 ||
+				resp.status === 403 ||
+				resp.status === 429 ||
+				resp.status >= 500;
+			logProviderFailure(provider, wireApi, resp.status, elapsedMs, "http_error", rawText);
+			return { ok: false, cooldown: shouldCooldown };
+		}
+
+		const ct = resp.headers.get("Content-Type") || "";
+		const { text: assistantText, streamError } = extractAssistantText(rawText, ct);
+		if (!assistantText) {
+			logProviderFailure(
+				provider,
+				wireApi,
+				resp.status,
+				elapsedMs,
+				streamError ? "stream_error" : "empty_output",
+				streamError || rawText
+			);
+			return { ok: false, cooldown: Boolean(streamError) };
+		}
+
+		const parsed = extractJsonObject(assistantText);
+		const normalized = normalizeDiagnosisResponse(parsed);
+		if (!normalized) {
+			logProviderFailure(provider, wireApi, resp.status, elapsedMs, "invalid_schema", assistantText);
 			return { ok: false, cooldown: false };
 		}
 
-		let completion;
-		try {
-			completion = JSON.parse(text);
-		} catch {
-			return { ok: false, cooldown: false };
-		}
-		const content = completion?.choices?.[0]?.message?.content;
-		const parsed = extractJsonObject(content);
-		const normalized = normalizeDiagnosisResponse(parsed);
-		if (!normalized) {
-			return { ok: false, cooldown: false };
-		}
 		return { ok: true, data: normalized };
-	} catch {
-		// Timeout or network/TLS failure: place provider in cooldown and try the next one.
+	} catch (err) {
+		const elapsedMs = Date.now() - t0;
+		const isTimeout = err && err.name === "AbortError";
+		logProviderFailure(
+			provider,
+			wireApi,
+			0,
+			elapsedMs,
+			isTimeout ? "timeout" : "network_error",
+			err ? err.message : "unknown_error"
+		);
 		return { ok: false, cooldown: true };
 	} finally {
 		clearTimeout(timer);
 	}
+}
+
+async function callAiProvider(provider, userPrompt, timeoutMs = AI_REQUEST_TIMEOUT_MS) {
+	const cachedWire = providerWireApis.get(provider.key);
+	const initialWire =
+		provider.preferredWire !== "auto"
+			? provider.preferredWire
+			: (cachedWire || "responses");
+
+	const firstResult = await invokeUpstreamAi(provider, userPrompt, initialWire, {}, timeoutMs);
+	if (firstResult.ok) {
+		providerWireApis.set(provider.key, initialWire);
+		return firstResult;
+	}
+
+	if (firstResult.unsupportedEndpoint && provider.preferredWire === "auto") {
+		const fallbackWire = initialWire === "responses" ? "chat_completions" : "responses";
+		const secondResult = await invokeUpstreamAi(provider, userPrompt, fallbackWire, {}, timeoutMs);
+		if (secondResult.ok) {
+			providerWireApis.set(provider.key, fallbackWire);
+			return secondResult;
+		}
+		if (secondResult.unsupportedEndpoint) {
+			logProviderFailure(
+				provider,
+				`${initialWire}->${fallbackWire}`,
+				secondResult.status,
+				secondResult.elapsedMs,
+				"unsupported_endpoint",
+				secondResult.detail
+			);
+			return { ok: false, cooldown: true };
+		}
+		return secondResult;
+	}
+
+	if (firstResult.unsupportedEndpoint) {
+		logProviderFailure(provider, initialWire, firstResult.status, firstResult.elapsedMs, "unsupported_endpoint", firstResult.detail);
+		return { ok: false, cooldown: true };
+	}
+
+	return firstResult;
 }
 
 async function handleAiStatus(env) {
@@ -609,12 +827,17 @@ async function handleAiDiagnose(request, env, ip) {
 		return json(400, { error: "invalid_request", detail: "missing crash diagnostics input" });
 	}
 
+	const timeoutMsRaw = parseInt(env.AI_TIMEOUT_MS || String(AI_REQUEST_TIMEOUT_MS), 10);
+	const timeoutMs = Number.isFinite(timeoutMsRaw)
+		? Math.max(5000, Math.min(60000, timeoutMsRaw))
+		: AI_REQUEST_TIMEOUT_MS;
+
 	const userPrompt = buildUserPrompt(sanitized);
 	for (const provider of providers) {
 		const now = Date.now();
 		if (!isProviderAlive(provider.key, now)) continue;
 
-		const result = await callAiProvider(provider, userPrompt, true);
+		const result = await callAiProvider(provider, userPrompt, timeoutMs);
 		if (result.ok) {
 			return json(200, result.data);
 		}
@@ -623,6 +846,7 @@ async function handleAiDiagnose(request, env, ip) {
 		}
 	}
 
+	console.warn(JSON.stringify({ tag: "ai_all_providers_failed", count: providers.length }));
 	return json(503, { available: false });
 }
 

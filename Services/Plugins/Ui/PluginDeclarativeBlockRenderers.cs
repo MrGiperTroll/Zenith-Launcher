@@ -457,7 +457,7 @@ internal static partial class PluginDeclarativeBlockRenderers
         ApplyDynamicFont(title);
         title[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("TextPrimaryBrush");
 
-        var rowsStack = new StackPanel { Spacing = block.Compact ? 4 : 6 };
+        var rowsStack = new StackPanel { Spacing = block.Borderless ? 10 : (block.Compact ? 4 : 6) };
         PopulateKvRows(rowsStack, block.Entries, block.Compact);
 
         var outer = new StackPanel
@@ -471,7 +471,7 @@ internal static partial class PluginDeclarativeBlockRenderers
             BorderThickness = new Thickness(block.Borderless ? 0 : 1),
             CornerRadius = new CornerRadius(block.Borderless ? 0 : (block.Compact ? 8 : 10)),
             Padding = block.Borderless
-                ? new Thickness(2, 0)
+                ? new Thickness(4, 10)
                 : (block.Compact ? new Thickness(12, 10) : new Thickness(14, 12)),
             Child = outer
         };

@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.5.8",
+  version: "2.5.9",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network", "jvm.advanced"]
@@ -3739,19 +3739,6 @@ export function register(api) {
     const rightColumn = [
       { type: "kv", compact: true, borderless: true, entries: kvEntries }
     ];
-
-    const detectedLines = formatDetectedIssueLines(report);
-    if (detectedLines.length > 0) {
-      rightColumn.push({
-        type: "code",
-        consoleStyle: true,
-        minHeight: 150,
-        maxHeight: 260,
-        text: detectedLines.join("\n"),
-        actionText: t("btn_copy_short"),
-        onClick: () => copySummary(report)
-      });
-    }
 
     blocks.push({
       type: "columns",

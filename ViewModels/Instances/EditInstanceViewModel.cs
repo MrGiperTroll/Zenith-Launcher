@@ -196,6 +196,7 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
         try { WorldList?.Dispose(); } catch (Exception ex) { LauncherLog.Warn($"WorldList dispose warning: {ex.Message}"); }
         try { ScreenshotList?.Dispose(); } catch (Exception ex) { LauncherLog.Warn($"ScreenshotList dispose warning: {ex.Message}"); }
 
+        _logs.Stop();
         _logs.ResetLogState();
         GC.SuppressFinalize(this);
     }

@@ -152,12 +152,12 @@ public sealed class InstanceVersionMigrationService
         void Move(string source, string dest, bool folder = false)
         {
             ct.ThrowIfCancellationRequested();
-            if (folder) Directory.Move(source, dest);
-            else File.Move(source, dest);
+            if (folder) FileRetry.MoveDirectory(source, dest);
+            else FileRetry.MoveFile(source, dest, overwrite: false);
             undo.Push(() =>
             {
-                if (folder) Directory.Move(dest, source);
-                else File.Move(dest, source);
+                if (folder) FileRetry.MoveDirectory(dest, source);
+                else FileRetry.MoveFile(dest, source, overwrite: false);
             });
         }
 

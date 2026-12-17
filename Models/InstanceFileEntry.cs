@@ -141,7 +141,7 @@ public partial class InstanceFileEntry : ObservableObject, IDisposable
             if (IsDirectory || string.IsNullOrWhiteSpace(filePath)) return;
             try
             {
-                using var source = File.OpenRead(filePath);
+                using var source = new MemoryStream(File.ReadAllBytes(filePath));
                 ScreenshotPreview = Bitmap.DecodeToWidth(source, 360, BitmapInterpolationMode.HighQuality);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)

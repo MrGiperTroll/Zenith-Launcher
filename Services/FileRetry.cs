@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,7 +13,7 @@ namespace ZenithLauncher.Services;
 /// </summary>
 public static class FileRetry
 {
-    private const int Attempts = 4;
+    private const int Attempts = 5;
     private const int DelayMs = 150;
 
     public static void DeleteFile(string path)
@@ -22,7 +23,66 @@ public static class FileRetry
 
     public static void DeleteDirectory(string path, bool recursive)
     {
-        Run(() => Directory.Delete(path, recursive));
+        Run(() =>
+        {
+            if (!Directory.Exists(path))
+                return;
+
+            if (recursive)
+                ClearReadOnlyAttributes(path);
+
+            Directory.Delete(path, recursive);
+        });
+    }
+
+    private static void ClearReadOnlyAttributes(string rootPath)
+    {
+        var rootAttrs = File.GetAttributes(rootPath);
+        if ((rootAttrs & FileAttributes.ReparsePoint) != 0)
+            return;
+
+        if ((rootAttrs & FileAttributes.ReadOnly) != 0)
+            File.SetAttributes(rootPath, rootAttrs & ~FileAttributes.ReadOnly);
+
+        var stack = new Stack<string>();
+        stack.Push(rootPath);
+
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            foreach (var file in Directory.EnumerateFiles(current))
+            {
+                try
+                {
+                    var attrs = File.GetAttributes(file);
+                    if ((attrs & FileAttributes.ReparsePoint) == 0 && (attrs & FileAttributes.ReadOnly) != 0)
+                        File.SetAttributes(file, attrs & ~FileAttributes.ReadOnly);
+                }
+                catch (FileNotFoundException)
+                {
+                    // File vanished concurrently before deletion.
+                }
+            }
+
+            foreach (var subDir in Directory.EnumerateDirectories(current))
+            {
+                try
+                {
+                    var attrs = File.GetAttributes(subDir);
+                    if ((attrs & FileAttributes.ReparsePoint) != 0)
+                        continue;
+
+                    if ((attrs & FileAttributes.ReadOnly) != 0)
+                        File.SetAttributes(subDir, attrs & ~FileAttributes.ReadOnly);
+
+                    stack.Push(subDir);
+                }
+                catch (DirectoryNotFoundException)
+                {
+                    // Subdirectory vanished concurrently before deletion.
+                }
+            }
+        }
     }
 
     public static void MoveFile(string source, string dest, bool overwrite = true)

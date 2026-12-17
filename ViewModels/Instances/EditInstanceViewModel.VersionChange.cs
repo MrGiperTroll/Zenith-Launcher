@@ -422,7 +422,18 @@ public partial class EditInstanceViewModel
             var result = await _versions.ApplyAsync(ChangeTarget, MigrateModsOnVersionChange,
                 DisableIncompatibleModsOnVersionChange, CreateAsNewInstanceOnVersionChange,
                 ContentUpdateServiceOverride ?? _contentUpdateService,
-                ModList.BeginSuppressWatcher, ModList.EndSuppressWatcher, cancellationToken);
+                () =>
+                {
+                    ModList.BeginSuppressWatcher();
+                    ModList.SetWatcherActive(false);
+                },
+                () =>
+                {
+                    ModList.EndSuppressWatcher();
+                    if (!_disposed)
+                        UpdateActiveContentWatchers();
+                },
+                cancellationToken);
 
             IsChangeVersionDialogOpen = false;
 
@@ -480,6 +491,8 @@ public partial class EditInstanceViewModel
         {
             IsApplyingVersionChange = false;
             ApplyVersionChangeCommand.NotifyCanExecuteChanged();
+            if (!_disposed)
+                UpdateActiveContentWatchers();
         }
     }
 

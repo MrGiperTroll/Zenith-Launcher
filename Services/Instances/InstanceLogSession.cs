@@ -17,6 +17,7 @@ internal sealed class InstanceLogSession(InstanceModel instance, IList<LogLineIt
     private string? _lastReadLogPath;
     private bool _lastLogsFullJava;
     private Task? _inFlightRefreshTask;
+    private volatile bool _stopped;
 
     private bool _hasContent;
     private string? _query;
@@ -41,6 +42,10 @@ internal sealed class InstanceLogSession(InstanceModel instance, IList<LogLineIt
     internal string LogFilePath =>
         Path.Combine(ZenithPaths.AppDataDir, "logs", $"instance_{instance.Id}.log");
 
+    public void Stop() => _stopped = true;
+
+    public void Resume() => _stopped = false;
+
     public void ResetLogReadOffset()
     {
         _lastReadByteOffset = 0;
@@ -58,6 +63,8 @@ internal sealed class InstanceLogSession(InstanceModel instance, IList<LogLineIt
 
     public Task RefreshAsync(bool live, bool fullJava)
     {
+        if (_stopped)
+            return Task.CompletedTask;
         if (_inFlightRefreshTask is { IsCompleted: false } existing)
             return existing;
 
@@ -101,7 +108,7 @@ internal sealed class InstanceLogSession(InstanceModel instance, IList<LogLineIt
             });
 
             // Abort applying stale results if user switched source while reading
-            if (!string.Equals(_lastReadLogPath, path, StringComparison.OrdinalIgnoreCase))
+            if (_stopped || !string.Equals(_lastReadLogPath, path, StringComparison.OrdinalIgnoreCase))
                 return;
 
             if (!readResult.FileExists)

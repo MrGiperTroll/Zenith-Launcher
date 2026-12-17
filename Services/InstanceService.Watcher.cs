@@ -19,6 +19,7 @@ public partial class InstanceService
     private readonly object _watcherGate = new();
     private CancellationTokenSource? _watcherDebounceCts;
     private int _suppressWatcherCount;
+    private int _externalMutationDepth;
     private long _suppressWatcherUntilTicks;
     private FileSystemWatcher? _watcher;
     private FileSystemWatcher? _storeWatcher;
@@ -41,14 +42,42 @@ public partial class InstanceService
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposedFlag, 1) == 0)
-                _owner.EndSuppressWatcher();
+                _owner.EndExternalMutationScope();
         }
     }
 
     public IDisposable BeginExternalMutationScope()
     {
         BeginSuppressWatcher();
+        if (Interlocked.Increment(ref _externalMutationDepth) == 1)
+        {
+            lock (_watcherGate)
+                DisposeWatcherSafe(ref _watcher);
+        }
         return new ExternalMutationScope(this);
+    }
+
+    private void EndExternalMutationScope()
+    {
+        try
+        {
+            if (Interlocked.Decrement(ref _externalMutationDepth) <= 0)
+            {
+                Interlocked.Exchange(ref _externalMutationDepth, 0);
+                if (!_disposed)
+                {
+                    lock (_watcherGate)
+                    {
+                        if (_watcher == null && !_disposed)
+                            StartInstancesDirWatcherLocked();
+                    }
+                }
+            }
+        }
+        finally
+        {
+            EndSuppressWatcher();
+        }
     }
 
     private void StartWatchers()
@@ -190,7 +219,8 @@ public partial class InstanceService
         LauncherLog.Warn($"InstanceService directory watcher error: {e.GetException().Message}");
         lock (_watcherGate)
         {
-            StartInstancesDirWatcherLocked();
+            if (Volatile.Read(ref _externalMutationDepth) == 0)
+                StartInstancesDirWatcherLocked();
         }
         ScheduleWatcherReload(pruneDeletedUnderInstancesDir: true);
     }

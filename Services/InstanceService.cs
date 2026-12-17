@@ -214,7 +214,7 @@ public partial class InstanceService : IInstanceService, IDisposable
             if (OwnsDirectory(inst))
             {
                 staged = Path.Combine(Path.GetDirectoryName(_instancesFilePath)!, $".deleting-{Guid.NewGuid():N}");
-                Directory.Move(DirectoryKey(inst.Path), staged);
+                FileRetry.MoveDirectory(DirectoryKey(inst.Path), staged);
             }
 
             var index = _instances.IndexOf(inst);
@@ -232,7 +232,7 @@ public partial class InstanceService : IInstanceService, IDisposable
                 _selectedInstanceId = previousSelection;
                 try
                 {
-                    if (staged != null && Directory.Exists(staged)) Directory.Move(staged, inst.Path);
+                    if (staged != null && Directory.Exists(staged)) FileRetry.MoveDirectory(staged, inst.Path);
                 }
                 catch (Exception rollback)
                 {
@@ -249,9 +249,9 @@ public partial class InstanceService : IInstanceService, IDisposable
                     if (operation?.Value == "backup")
                     {
                         var backup = Directory.CreateDirectory(Path.Combine(ZenithPaths.AppDataDir, ".zenith_backups", "profiles"));
-                        Directory.Move(staged, Path.Combine(backup.FullName, Guid.NewGuid().ToString("N")));
+                        FileRetry.MoveDirectory(staged, Path.Combine(backup.FullName, Guid.NewGuid().ToString("N")));
                     }
-                    else Directory.Delete(staged, recursive: true);
+                    else FileRetry.DeleteDirectory(staged, recursive: true);
                 }
                 catch (Exception failure)
                 {
@@ -574,7 +574,7 @@ public partial class InstanceService : IInstanceService, IDisposable
                 if (move)
                 {
                     Catalog.ContentInstalledRegistry.MigrateLegacy(oldPath, oldPath);
-                    Directory.Move(oldPath, destination);
+                    FileRetry.MoveDirectory(oldPath, destination);
                     moved = true;
                 }
                 _instances[index] = snapshot;

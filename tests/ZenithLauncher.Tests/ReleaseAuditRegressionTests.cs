@@ -56,11 +56,22 @@ public sealed class ReleaseAuditRegressionTests
         }
 
         var normalFile = Path.Combine(created.Path, "a-deletable.bin");
-        var readOnlyFile = Path.Combine(created.Path, "z-readonly.bin");
+        var lockedDir = Directory.CreateDirectory(Path.Combine(created.Path, "z-locked-dir")).FullName;
+        var lockedFile = Path.Combine(lockedDir, "z-locked.bin");
         File.WriteAllText(normalFile, "will-be-deleted");
-        File.WriteAllText(readOnlyFile, "blocks-recursive-delete");
-        File.SetAttributes(readOnlyFile, FileAttributes.ReadOnly);
+        File.WriteAllText(lockedFile, "blocks-recursive-delete");
         string? stagedLeftover = null;
+        var currentUser = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+        var denyDeleteRule = new System.Security.AccessControl.FileSystemAccessRule(
+            currentUser,
+            System.Security.AccessControl.FileSystemRights.Delete | System.Security.AccessControl.FileSystemRights.DeleteSubdirectoriesAndFiles,
+            System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit,
+            System.Security.AccessControl.PropagationFlags.None,
+            System.Security.AccessControl.AccessControlType.Deny);
+        var lockedDirInfo = new DirectoryInfo(lockedDir);
+        var acl = lockedDirInfo.GetAccessControl();
+        acl.AddAccessRule(denyDeleteRule);
+        lockedDirInfo.SetAccessControl(acl);
 
         try
         {
@@ -83,6 +94,18 @@ public sealed class ReleaseAuditRegressionTests
         {
             if (stagedLeftover != null && Directory.Exists(stagedLeftover))
             {
+                var leftoverLockedDir = Path.Combine(stagedLeftover, "z-locked-dir");
+                if (Directory.Exists(leftoverLockedDir))
+                {
+                    try
+                    {
+                        var di = new DirectoryInfo(leftoverLockedDir);
+                        var diAcl = di.GetAccessControl();
+                        diAcl.RemoveAccessRule(denyDeleteRule);
+                        di.SetAccessControl(diAcl);
+                    }
+                    catch { }
+                }
                 foreach (var f in Directory.GetFiles(stagedLeftover, "*", SearchOption.AllDirectories))
                 {
                     try { File.SetAttributes(f, FileAttributes.Normal); } catch { }

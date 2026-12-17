@@ -403,6 +403,7 @@ public partial class InstancesViewModel
         IsDeleteConfirmOpen = false;
         PendingDeleteInstance = null;
         OnStatusChanged?.Invoke(string.Format(L10n.T("inst_deleting"), inst.Name));
+        _getNavigation().ReleaseInstancePages(inst.Id, inst.Path);
 
         try
         {

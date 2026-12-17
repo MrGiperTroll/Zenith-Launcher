@@ -32,8 +32,8 @@ public class IconPathToBitmapConverter : IValueConverter
                 var info = new System.IO.FileInfo(path);
                 if (info.Length > 8 * 1024 * 1024) return null;
 
-                using var fs = System.IO.File.OpenRead(path);
-                var bmp = Bitmap.DecodeToWidth(fs, 96, BitmapInterpolationMode.MediumQuality);
+                using var ms = new System.IO.MemoryStream(System.IO.File.ReadAllBytes(path));
+                var bmp = Bitmap.DecodeToWidth(ms, 96, BitmapInterpolationMode.MediumQuality);
                 _cache.Set(path, (bmp, writeUtc));
                 return bmp;
             }
@@ -153,8 +153,8 @@ public class FullImageConverter : IValueConverter
                 if (parameter is int pInt && pInt > 0) decodeWidth = pInt;
                 else if (parameter is string pStr && int.TryParse(pStr, out var pParsed) && pParsed > 0) decodeWidth = pParsed;
 
-                using var fs = System.IO.File.OpenRead(path);
-                return Bitmap.DecodeToWidth(fs, decodeWidth, BitmapInterpolationMode.MediumQuality);
+                using var ms = new System.IO.MemoryStream(System.IO.File.ReadAllBytes(path));
+                return Bitmap.DecodeToWidth(ms, decodeWidth, BitmapInterpolationMode.MediumQuality);
             }
             catch { return null; }
         }

@@ -50,8 +50,8 @@ public sealed partial class WorldTargetItem : ObservableObject, IDisposable
         {
             try
             {
-                using var fs = File.OpenRead(iconFile);
-                IconBitmap = Bitmap.DecodeToWidth(fs, 64);
+                using var ms = new MemoryStream(File.ReadAllBytes(iconFile));
+                IconBitmap = Bitmap.DecodeToWidth(ms, 64);
             }
             catch { }
         }

@@ -95,6 +95,7 @@ public partial class NavigationViewModel
 
     internal void ReleasePages()
     {
+        _instanceService.InstanceDeleted -= OnInstanceDeleted;
         var entries = _navHistory.ToArray();
         _navHistory.Clear();
         _historyIndex = -1;
@@ -103,6 +104,102 @@ public partial class NavigationViewModel
         CreateProfileVm = null;
         RouteContent = null;
         foreach (var entry in entries) DisposeHistoryEntry(entry);
+    }
+
+    private void OnInstanceDeleted(string instanceId)
+    {
+        if (Avalonia.Application.Current != null && !Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => ReleaseInstancePages(instanceId));
+            return;
+        }
+        ReleaseInstancePages(instanceId);
+    }
+
+    internal void ReleaseInstancePages(string instanceId, string? instancePath = null)
+    {
+        if (string.IsNullOrWhiteSpace(instanceId) && string.IsNullOrWhiteSpace(instancePath))
+            return;
+
+        bool activeRemoved = false;
+        var removed = new System.Collections.Generic.List<HistoryEntry>();
+
+        for (int i = _navHistory.Count - 1; i >= 0; i--)
+        {
+            var entry = _navHistory[i];
+            if (!EntryMatchesInstance(entry, instanceId, instancePath))
+                continue;
+
+            if (i == _historyIndex)
+                activeRemoved = true;
+            else if (i < _historyIndex)
+                _historyIndex--;
+
+            _navHistory.RemoveAt(i);
+            removed.Add(entry);
+        }
+
+        if (CurrentEditInstanceVm is { } currentEdit &&
+            InstanceMatches(currentEdit.Instance, instanceId, instancePath))
+        {
+            currentEdit.PauseWatchers();
+            CurrentEditInstanceVm = null;
+            if (!IsEditInstanceVmInUse(currentEdit))
+                try { currentEdit.Dispose(); } catch { }
+        }
+
+        foreach (var entry in removed)
+            DisposeHistoryEntry(entry);
+
+        try { Converters.IconPathToBitmapConverter.ClearCache(); } catch { }
+
+        if (activeRemoved)
+        {
+            if (_navHistory.Count == 0)
+            {
+                _historyIndex = -1;
+                NavigateToProfiles();
+            }
+            else
+            {
+                _historyIndex = Math.Clamp(_historyIndex, 0, _navHistory.Count - 1);
+                NavigateCore(_navHistory[_historyIndex], NavTransitionKind.DrillOut);
+            }
+        }
+        else
+        {
+            UpdateHistoryButtons();
+        }
+    }
+
+    private static bool EntryMatchesInstance(HistoryEntry entry, string instanceId, string? instancePath)
+    {
+        if (InstanceMatches(entry.Instance, instanceId, instancePath))
+            return true;
+        if (entry.EditInstanceVm is { } editVm && InstanceMatches(editVm.Instance, instanceId, instancePath))
+            return true;
+        return false;
+    }
+
+    private static bool InstanceMatches(InstanceModel? instance, string instanceId, string? instancePath)
+    {
+        if (instance == null)
+            return false;
+        if (!string.IsNullOrWhiteSpace(instanceId) &&
+            string.Equals(instance.Id, instanceId, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (!string.IsNullOrWhiteSpace(instancePath) && !string.IsNullOrWhiteSpace(instance.Path))
+        {
+            try
+            {
+                var normalizedTarget = Path.TrimEndingDirectorySeparator(Path.GetFullPath(instancePath));
+                var normalizedCandidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(instance.Path));
+                if (string.Equals(normalizedCandidate, normalizedTarget, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            catch { }
+        }
+        return false;
     }
 
     private bool IsEditInstanceVmInUse(object? vm, HistoryEntry? excludingEntry = null)
@@ -394,8 +491,13 @@ public partial class NavigationViewModel
         CurrentPage = entry.Page;
         ActivePluginPageId = entry.Page == LauncherNavPage.PluginPage ? entry.PluginPageId : null;
         if (leavingEditVm is EditInstanceViewModel leavingEdit)
+        {
+            leavingEdit.PauseWatchers();
             leavingEdit.FlushSettings(syncToDisk: true);
+        }
         CurrentEditInstanceVm = entry.EditInstanceVm;
+        if (entry.Page == LauncherNavPage.EditInstance && entry.EditInstanceVm is { } activeEditor)
+            activeEditor.ResumeWatchers();
         CurrentServerManagerVm = entry.ServerManagerVm;
         CreateProfileVm = entry.CreateProfileVm;
 

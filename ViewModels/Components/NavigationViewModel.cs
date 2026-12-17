@@ -130,6 +130,7 @@ public partial class NavigationViewModel : ViewModelBase
         _getHost = getHost;
         _instanceService = instanceService;
         _modLoaderService = modLoaderService;
+        _instanceService.InstanceDeleted += OnInstanceDeleted;
     }
 
     public void NavigateToProfiles()

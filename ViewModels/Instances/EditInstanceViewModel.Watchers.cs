@@ -33,6 +33,31 @@ public partial class EditInstanceViewModel
         _packWatcher.Watch(Instance.Path, !_disposed && IsDataPacksTab ? SelectedWorld : null);
     }
 
+    internal void PauseWatchers()
+    {
+        ModList.SetWatcherActive(false);
+        ResourcePackList.SetWatcherActive(false);
+        ShaderList.SetWatcherActive(false);
+        _packWatcher.Watch(Instance.Path, null);
+        _logTimer.Stop();
+        _logs.Stop();
+    }
+
+    internal void ResumeWatchers()
+    {
+        if (_disposed)
+            return;
+
+        _logs.Resume();
+        if (SelectedTab == "Logs" && !_logTimer.IsEnabled)
+        {
+            _logTimer.Start();
+            RefreshLogs();
+        }
+
+        UpdateActiveContentWatchers();
+    }
+
     /// <summary>
     /// Quietly refreshes the currently active content tab on window activation
     /// and attaches its folder watcher if the user created the folder manually in Explorer.

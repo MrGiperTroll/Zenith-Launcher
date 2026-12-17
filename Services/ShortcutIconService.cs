@@ -32,7 +32,8 @@ public static class ShortcutIconService
                 File.GetLastWriteTimeUtc(dest) >= File.GetLastWriteTimeUtc(src))
                 return dest;
 
-            using var bmp = new Bitmap(src);
+            using var ms = new MemoryStream(File.ReadAllBytes(src));
+            using var bmp = new Bitmap(ms);
             var maxSide = Math.Max(bmp.PixelSize.Width, bmp.PixelSize.Height);
             Bitmap effective = bmp;
             var sizeByte = (byte)Math.Min(maxSide, 255);

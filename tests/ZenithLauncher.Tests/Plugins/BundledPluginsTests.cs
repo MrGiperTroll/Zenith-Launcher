@@ -204,13 +204,15 @@ public class BundledPluginsTests
                            FindControls<Button>(mainVm.PluginModals.ActiveContent!).Any(b => ReadButtonText(b) == "Disable OptiFine");
                 });
 
-                var selectableEvidence = string.Join("\n",
-                    FindControls<SelectableTextBlock>(mainVm.PluginModals.ActiveContent!).Select(s => s.Text ?? string.Empty));
-                Assert.DoesNotContain("Win32_PerfRawData_PerfOS_PagingFile", selectableEvidence, StringComparison.Ordinal);
-                Assert.DoesNotContain("Realms", selectableEvidence, StringComparison.Ordinal);
-                Assert.DoesNotContain("NullPointerException", selectableEvidence, StringComparison.Ordinal);
-                Assert.DoesNotContain("patreon", selectableEvidence, StringComparison.Ordinal);
-                Assert.Contains("Found conflicting mods", selectableEvidence, StringComparison.Ordinal);
+                Assert.Empty(FindControls<SelectableTextBlock>(mainVm.PluginModals.ActiveContent!));
+                var conflictReportPath = Path.Combine(
+                    ZenithPaths.PluginsDir, "crash-doctor", $"report-{conflictInst.Id}.json");
+                var conflictReportJson = await File.ReadAllTextAsync(conflictReportPath, TestContext.Current.CancellationToken);
+                Assert.DoesNotContain("Win32_PerfRawData_PerfOS_PagingFile", conflictReportJson, StringComparison.Ordinal);
+                Assert.DoesNotContain("Realms", conflictReportJson, StringComparison.Ordinal);
+                Assert.DoesNotContain("NullPointerException", conflictReportJson, StringComparison.Ordinal);
+                Assert.DoesNotContain("patreon", conflictReportJson, StringComparison.Ordinal);
+                Assert.Contains("Found conflicting mods", conflictReportJson, StringComparison.Ordinal);
 
                 var disableOptifineBtn = FindControls<Button>(mainVm.PluginModals.ActiveContent!)
                     .First(b => ReadButtonText(b) == "Disable OptiFine");
@@ -1102,13 +1104,17 @@ public class BundledPluginsTests
                     return mainVm.PluginModals.IsOpen && mainVm.PluginModals.ActiveContent != null;
                 }, timeoutMs: 4000);
 
-                // 1. Verify [main/INFO] SpongePowered MIXIN & [DEBUG] javaw lines are excluded from log details
-                var evidenceText = string.Join("\n",
-                    FindControls<SelectableTextBlock>(mainVm.PluginModals.ActiveContent!).Select(s => s.Text ?? string.Empty));
-                Assert.DoesNotContain("SpongePowered MIXIN", evidenceText, StringComparison.Ordinal);
-                Assert.DoesNotContain("mixinextras", evidenceText, StringComparison.OrdinalIgnoreCase);
-                Assert.DoesNotContain("[DEBUG]", evidenceText, StringComparison.Ordinal);
-                Assert.Contains("Missing or unsupported mandatory dependencies", evidenceText, StringComparison.Ordinal);
+                // 1. Verify [main/INFO] SpongePowered MIXIN & [DEBUG] javaw lines are excluded from keyLines
+                Assert.Empty(FindControls<SelectableTextBlock>(mainVm.PluginModals.ActiveContent!));
+                var reportPath = Path.Combine(
+                    ZenithPaths.PluginsDir, "crash-doctor", $"report-{inst.Id}.json");
+                var reportJson = await File.ReadAllTextAsync(reportPath, TestContext.Current.CancellationToken);
+                using var reportDoc = JsonDocument.Parse(reportJson);
+                var keyLinesText = string.Join("\n", reportDoc.RootElement.GetProperty("keyLines").EnumerateArray().Select(e => e.GetString() ?? string.Empty));
+                Assert.DoesNotContain("SpongePowered MIXIN", keyLinesText, StringComparison.Ordinal);
+                Assert.DoesNotContain("mixinextras", keyLinesText, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("[DEBUG]", keyLinesText, StringComparison.Ordinal);
+                Assert.Contains("Missing or unsupported mandatory dependencies", keyLinesText, StringComparison.Ordinal);
 
                 // 2. Verify button uses explicit TextBlock so underscores are NEVER stripped by AccessText
                 var mezzBtn = FindControls<Button>(mainVm.PluginModals.ActiveContent!)

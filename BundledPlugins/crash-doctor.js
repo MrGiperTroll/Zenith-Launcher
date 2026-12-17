@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.4.3",
+  version: "2.5.0",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network", "jvm.advanced"]
@@ -166,7 +166,20 @@ const I18N = {
     r_gl_driver_t: "OpenGL / Graphics driver or overlay failure",
     r_gl_driver_d: "LWJGL/GLFW failed creating an OpenGL context or crashed in GPU driver / overlay software.",
     r_unknown_t: "Unexpected game exit (code {0})",
-    r_unknown_d: "Game closed with an error without a known signature. Review key log lines below."
+    r_unknown_d: "Game closed with an error without a known signature. Review key log lines below.",
+    mode_ai: "AI",
+    mode_offline: "Offline",
+    ai_card_title: "AI Diagnosis",
+    ai_loading: "Analyzing crash report and mod list...",
+    ai_confidence_high: "High confidence",
+    ai_confidence_medium: "Medium confidence",
+    ai_confidence_low: "Low confidence",
+    ai_no_actions: "No automatic fixes suggested. Review offline rules or log details.",
+    fix_update_loader: "Update {0} to latest",
+    fix_use_java: "Use Java {0}",
+    toast_updated_loader: "Updated {0} loader to {1} (latest).",
+    fix_update_mod: "Update {0}",
+    card_fixes_title: "Recommended fixes"
   },
   ru: {
     nav_title: "Диагностика сбоя",
@@ -289,7 +302,20 @@ const I18N = {
     r_gl_driver_t: "Ошибка OpenGL или видеодрайвера",
     r_gl_driver_d: "Не удалось создать окно OpenGL или сработал конфликт оверлея (RivaTuner, драйвер GPU).",
     r_unknown_t: "Неизвестный сбой при запуске (код {0})",
-    r_unknown_d: "Конкретная причина автоматически не определилась. Проверьте детали лога ниже или откройте полный отчёт."
+    r_unknown_d: "Конкретная причина автоматически не определилась. Проверьте детали лога ниже или откройте полный отчёт.",
+    mode_ai: "AI",
+    mode_offline: "Офлайн",
+    ai_card_title: "AI-диагностика",
+    ai_loading: "Анализирую отчёт о сбое и список модов...",
+    ai_confidence_high: "Высокая точность",
+    ai_confidence_medium: "Средняя точность",
+    ai_confidence_low: "Низкая точность",
+    ai_no_actions: "Автоматические исправления не предложены. Проверьте офлайн-правила или детали лога.",
+    fix_update_loader: "Обновить {0} до актуальной",
+    fix_use_java: "Выбрать Java {0}",
+    toast_updated_loader: "Загрузчик {0} обновлён на актуальный ({1}).",
+    fix_update_mod: "Обновить {0}",
+    card_fixes_title: "Решения"
   },
   uk: {
     nav_title: "Діагностика збою",
@@ -412,7 +438,20 @@ const I18N = {
     r_gl_driver_t: "Збій OpenGL, драйвера GPU або оверлея",
     r_gl_driver_d: "Помилка створення контексту OpenGL або нативний збій драйвера / оверлея.",
     r_unknown_t: "Аварійне завершення гри (код {0})",
-    r_unknown_d: "Гра завершилася з невідомою помилкою. Перевірте рядки журналу нижче."
+    r_unknown_d: "Гра завершилася з невідомою помилкою. Перевірте рядки журналу нижче.",
+    mode_ai: "AI",
+    mode_offline: "Офлайн",
+    ai_card_title: "AI-діагностика",
+    ai_loading: "Аналізую звіт про збій та список модів...",
+    ai_confidence_high: "Висока точність",
+    ai_confidence_medium: "Середня точність",
+    ai_confidence_low: "Низька точність",
+    ai_no_actions: "Автоматичні виправлення не запропоновані. Перевірте офлайн-правила або журнал.",
+    fix_update_loader: "Оновити {0} до актуальної",
+    fix_use_java: "Вибрати Java {0}",
+    toast_updated_loader: "Завантажувач {0} оновлено на актуальний ({1}).",
+    fix_update_mod: "Оновити {0}",
+    card_fixes_title: "Рішення"
   },
   de: {
     nav_title: "Crash-Doktor",
@@ -535,7 +574,20 @@ const I18N = {
     r_gl_driver_t: "OpenGL- / Grafiktreiber- oder Overlay-Fehler",
     r_gl_driver_d: "OpenGL-Kontext konnte nicht initialisiert werden oder nativer Treiber-/Overlay-Absturz.",
     r_unknown_t: "Unerwartetes Spielende (Code {0})",
-    r_unknown_d: "Das Spiel wurde ohne bekanntes Absturzmuster beendet."
+    r_unknown_d: "Das Spiel wurde ohne bekanntes Absturzmuster beendet.",
+    mode_ai: "AI",
+    mode_offline: "Offline",
+    ai_card_title: "KI-Diagnose",
+    ai_loading: "Absturzbericht und Modliste werden analysiert...",
+    ai_confidence_high: "Hohe Sicherheit",
+    ai_confidence_medium: "Mittlere Sicherheit",
+    ai_confidence_low: "Geringe Sicherheit",
+    ai_no_actions: "Keine automatischen Korrekturen vorgeschlagen. Offline-Regeln oder Log-Details prüfen.",
+    fix_update_loader: "{0} auf neueste aktualisieren",
+    fix_use_java: "Java {0} verwenden",
+    toast_updated_loader: "Loader für {0} auf {1} aktualisiert.",
+    fix_update_mod: "{0} aktualisieren",
+    card_fixes_title: "Empfohlene Korrekturen"
   },
   fr: {
     nav_title: "Docteur Crash",
@@ -658,7 +710,20 @@ const I18N = {
     r_gl_driver_t: "Erreur OpenGL, pilote GPU ou superposition",
     r_gl_driver_d: "Échec d'initialisation OpenGL ou plantage natif du pilote / overlay.",
     r_unknown_t: "Arrêt inattendu du jeu (code {0})",
-    r_unknown_d: "Le jeu s'est fermé avec une erreur sans signature reconnue."
+    r_unknown_d: "Le jeu s'est fermé avec une erreur sans signature reconnue.",
+    mode_ai: "AI",
+    mode_offline: "Hors ligne",
+    ai_card_title: "Diagnostic IA",
+    ai_loading: "Analyse du rapport de plantage et des mods...",
+    ai_confidence_high: "Confiance élevée",
+    ai_confidence_medium: "Confiance moyenne",
+    ai_confidence_low: "Faible confiance",
+    ai_no_actions: "Aucune correction automatique suggérée. Consultez le mode hors ligne ou le journal.",
+    fix_update_loader: "Mettre à jour {0}",
+    fix_use_java: "Utiliser Java {0}",
+    toast_updated_loader: "Chargeur de {0} mis à jour vers {1}.",
+    fix_update_mod: "Mettre à jour {0}",
+    card_fixes_title: "Solutions"
   },
   tr: {
     nav_title: "Çökme Doktoru",
@@ -781,7 +846,20 @@ const I18N = {
     r_gl_driver_t: "OpenGL, GPU sürücüsü veya yer paylaşımı hatası",
     r_gl_driver_d: "OpenGL bağlamı oluşturulamadı veya grafik sürücüsü çöktü.",
     r_unknown_t: "Beklenmeyen oyun çıkışı (kod {0})",
-    r_unknown_d: "Oyun bilinen bir imza olmadan hatayla kapandı."
+    r_unknown_d: "Oyun bilinen bir imza olmadan hatayla kapandı.",
+    mode_ai: "AI",
+    mode_offline: "Çevrimdışı",
+    ai_card_title: "Yapay Zeka Tanısı",
+    ai_loading: "Çökme raporu ve mod listesi inceleniyor...",
+    ai_confidence_high: "Yüksek güven",
+    ai_confidence_medium: "Orta güven",
+    ai_confidence_low: "Düşük güven",
+    ai_no_actions: "Otomatik düzeltme önerilmedi. Çevrimdışı kuralları veya günlüğü inceleyin.",
+    fix_update_loader: "{0} yükleyicisini güncelle",
+    fix_use_java: "Java {0} kullan",
+    toast_updated_loader: "{0} yükleyicisi {1} sürümüne güncellendi.",
+    fix_update_mod: "{0} modunu güncelle",
+    card_fixes_title: "Önerilen çözümler"
   }
 };
 
@@ -793,6 +871,13 @@ export function register(api) {
   const activeSessions = {};
   const suppressRelaunchUntil = {};
   const SESSION_RING_CAPACITY = 260;
+  let aiRunCounter = 0;
+
+  if (api.ai && typeof api.ai.checkStatus === "function") {
+    try {
+      Promise.resolve(api.ai.checkStatus(false)).catch(() => false);
+    } catch (_) {}
+  }
 
   function mayContainCrashReportSaved(line) {
     return line.indexOf("crash report") >= 0 || line.indexOf("Crash report") >= 0 || line.indexOf("CRASH REPORT") >= 0;
@@ -1883,7 +1968,13 @@ export function register(api) {
       bulkPreview: null,
       busy: null,
       busyFixIds: {},
-      inlineFeedback: null
+      inlineFeedback: null,
+      aiAvailable: false,
+      aiMode: false,
+      aiLoading: false,
+      aiDiagnosis: null,
+      aiRunSeq: 0,
+      aiCheckedOnce: false
     };
 
     report.causes = buildCausesFromInputs(report, blob, enabledMods, instSettings);
@@ -2009,6 +2100,7 @@ export function register(api) {
         modId: fix.modId || (identified ? identified.modId : undefined),
         query: modName,
         fileNameHint: fix.modFileName,
+        versionRange: fix.versionRange || undefined,
         gameVersion: inst.version,
         loader: inst.loaderType
       });
@@ -2330,6 +2422,45 @@ export function register(api) {
       runDownloadJavaFix(report, fix.majorVersion || report.preferredJavaMajor || 21);
       return;
     }
+    if (fix.kind === "change_java") {
+      const targetMajor = Number(fix.majorVersion || report.preferredJavaMajor || 21);
+      const candidates = Object.keys(report.javaMap || {}).map(k => report.javaMap[k]).filter(Boolean);
+      const localMatch = candidates.find(j => j.majorVersion === targetMajor && j.path);
+      if (localMatch) {
+        api.instances.updateSettings(inst.id, {
+          javaMode: "Custom",
+          customJavaPath: localMatch.path
+        }).then(ok => {
+          if (ok) {
+            const msg = t("toast_applied_java", inst.name, localMatch.path);
+            recordApplied(report, fix.id, msg);
+            api.ui.showToast(msg);
+          } else {
+            setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", "settings rejected"));
+          }
+        }).catch(err => setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err)));
+        return;
+      }
+      runDownloadJavaFix(report, targetMajor);
+      return;
+    }
+    if (fix.kind === "update_loader") {
+      const targetLoader = fix.loader || inst.loaderType || "Vanilla";
+      api.instances.updateSettings(inst.id, {
+        loaderType: targetLoader,
+        loaderVersion: ""
+      }).then(ok => {
+        if (ok) {
+          reauditReport(report);
+          const msg = t("toast_updated_loader", inst.name, targetLoader);
+          recordApplied(report, fix.id, msg);
+          api.ui.showToast(msg);
+        } else {
+          setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", "settings rejected"));
+        }
+      }).catch(err => setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", err)));
+      return;
+    }
     if (fix.kind === "set_ram") {
       api.instances.updateSettings(inst.id, { ramMb: fix.ramMb }).then(ok => {
         if (ok) {
@@ -2449,6 +2580,285 @@ export function register(api) {
     return lines.join("\n");
   }
 
+  function findModByIdOrFileName(token, mods) {
+    const clean = cleanId(token);
+    if (!clean || !Array.isArray(mods)) return null;
+    for (let i = 0; i < mods.length; i++) {
+      const m = mods[i];
+      if (!m) continue;
+      if (cleanId(m.fileName) === clean || cleanId(m.id) === clean || cleanId(m.name) === clean) {
+        return m;
+      }
+      const stem = cleanId((m.fileName || "").replace(/\.jar(\.disabled)?$/i, ""));
+      if (stem === clean) return m;
+    }
+    return null;
+  }
+
+  function aiActionToFix(report, action, index) {
+    if (!action || !action.type) return null;
+    const mods = api.instances.getMods(report.instanceId) || [];
+    const instSettings = api.instances.getSettings(report.instanceId) || { effectiveRamMb: 4096, systemMemoryMb: 8192 };
+    const ruleId = "ai_action_" + index;
+
+    if (action.type === "install_mod" && action.modId) {
+      return {
+        id: "ai_install:" + cleanId(action.modId),
+        kind: "install_dependency",
+        depModId: action.modId,
+        versionRange: action.versionRange || "",
+        causeRuleId: ruleId,
+        title: action.label || t("fix_install_dep", action.modId),
+        reason: action.reason || "",
+        buttonLabel: action.label || t("fix_install_dep", action.modId)
+      };
+    }
+
+    if (action.type === "update_mod" && action.modId) {
+      const matched = matchMod(action.modId, mods) || findModByIdOrFileName(action.modId, mods);
+      if (matched && matched.fileName) {
+        const display = matched.name || matched.id || action.modId;
+        return {
+          id: "ai_reinstall:" + matched.fileName,
+          kind: "reinstall_mod",
+          modId: matched.id || action.modId,
+          modName: display,
+          modFileName: matched.fileName,
+          versionRange: action.versionRange || "",
+          causeRuleId: ruleId,
+          title: action.label || t("fix_update_mod", display),
+          reason: action.reason || "",
+          buttonLabel: action.label || t("fix_update_mod", display)
+        };
+      }
+      return {
+        id: "ai_install:" + cleanId(action.modId),
+        kind: "install_dependency",
+        depModId: action.modId,
+        versionRange: action.versionRange || "",
+        causeRuleId: ruleId,
+        title: action.label || t("fix_update_mod", action.modId),
+        reason: action.reason || "",
+        buttonLabel: action.label || t("fix_update_mod", action.modId)
+      };
+    }
+
+    if (action.type === "disable_mod" && action.modId) {
+      const matched = matchMod(action.modId, mods) || findModByIdOrFileName(action.modId, mods);
+      if (matched && matched.fileName) {
+        const display = matched.name || matched.id || action.modId;
+        return {
+          id: "ai_disable:" + matched.fileName,
+          kind: "disable_mod",
+          modFileName: matched.fileName,
+          modName: display,
+          causeRuleId: ruleId,
+          title: action.label || t("fix_disable_mod", display),
+          reason: action.reason || "",
+          buttonLabel: action.label || t("fix_disable_mod", display)
+        };
+      }
+      return {
+        id: "ai_open_mods:" + index,
+        kind: "open_mods",
+        causeRuleId: ruleId,
+        title: action.label || t("btn_open_mods"),
+        reason: action.reason || "",
+        buttonLabel: action.label || t("btn_open_mods")
+      };
+    }
+
+    if (action.type === "update_loader") {
+      const targetLoader = action.loader || report.loaderType || "Fabric";
+      return {
+        id: "ai_loader:" + targetLoader,
+        kind: "update_loader",
+        loader: targetLoader,
+        minVersion: action.minVersion || "",
+        causeRuleId: ruleId,
+        title: action.label || t("fix_update_loader", targetLoader),
+        reason: action.reason || "",
+        buttonLabel: action.label || t("fix_update_loader", targetLoader)
+      };
+    }
+
+    if (action.type === "change_java" && action.javaMajor) {
+      const major = Math.max(8, Math.min(25, Math.trunc(Number(action.javaMajor))));
+      return {
+        id: "ai_java:" + major,
+        kind: "change_java",
+        majorVersion: major,
+        causeRuleId: ruleId,
+        title: action.label || t("fix_use_java", major),
+        reason: action.reason || "",
+        buttonLabel: action.label || t("fix_use_java", major)
+      };
+    }
+
+    if (action.type === "change_ram" && action.ramMb) {
+      const sysMb = instSettings.systemMemoryMb || 8192;
+      const maxSafe = Math.max(2048, sysMb - 1024);
+      const clamped = Math.max(512, Math.min(maxSafe, Math.trunc(Number(action.ramMb))));
+      return {
+        id: "ai_ram:" + clamped,
+        kind: "set_ram",
+        ramMb: clamped,
+        causeRuleId: ruleId,
+        title: action.label || t("fix_ram_high", clamped),
+        reason: action.reason || "",
+        buttonLabel: action.label || t("fix_ram_high", clamped)
+      };
+    }
+
+    return null;
+  }
+
+  function resolveAiFixButtonState(report, fix) {
+    let label = fix.buttonLabel;
+    let style = "primary";
+    let disabled = isFixBusy(report, fix);
+    if (fix.kind === "disable_mod" && report.toggledMods && report.toggledMods[fix.modFileName]) {
+      label = t("fix_enable_mod", fix.modName || fix.modFileName);
+      style = "sub";
+    } else if (fix.kind === "install_dependency" && report.installedDeps && report.installedDeps[cleanId(fix.depModId)]) {
+      label = t("fix_installed_done");
+      style = "sub";
+      disabled = true;
+    } else if (fix.kind === "reinstall_mod" && report.fixedMods && report.fixedMods[fix.modFileName]) {
+      label = t("fix_installed_done");
+      style = "sub";
+      disabled = true;
+    }
+    return { label: label, style: style, disabled: disabled };
+  }
+
+  function buildAiPayload(report) {
+    const inst = api.instances.getById(report.instanceId) || {};
+    const instSettings = api.instances.getSettings(report.instanceId) || {};
+    const mods = (api.instances.getMods(report.instanceId) || []).slice(0, 400);
+    const raw = String(report.rawBlob || "");
+    const logTail = raw.length > 9000 ? raw.slice(raw.length - 9000) : raw;
+    return {
+      locale: currentLang,
+      minecraftVersion: report.instanceVersion || inst.version || "",
+      loader: report.loaderType || inst.loaderType || "",
+      loaderVersion: inst.loaderVersion || "",
+      javaMajor: report.preferredJavaMajor || null,
+      ramMb: instSettings.effectiveRamMb || null,
+      exitCode: report.exitCode,
+      crashSummary: (report.keyLines || []).slice(0, 4).join(" | "),
+      logTail: logTail,
+      mods: mods.map(m => ({
+        id: m.id || "",
+        name: m.name || "",
+        version: m.version || "",
+        enabled: Boolean(m.isEnabled)
+      }))
+    };
+  }
+
+  function runAiDiagnosisAsync(report) {
+    if (!report || !api.ai || typeof api.ai.diagnose !== "function") return;
+    const seq = ++aiRunCounter;
+    report.aiRunSeq = seq;
+    report.aiLoading = true;
+    syncAllViews(report);
+
+    Promise.resolve(api.ai.diagnose(buildAiPayload(report)))
+      .then(res => {
+        if (report.aiRunSeq !== seq) return;
+        report.aiLoading = false;
+        if (!res || !res.available) {
+          report.aiAvailable = false;
+          report.aiMode = false;
+          report.aiDiagnosis = null;
+          syncAllViews(report);
+          return;
+        }
+        if (res.success && res.diagnosis) {
+          report.aiAvailable = true;
+          report.aiDiagnosis = res.diagnosis;
+          const actions = Array.isArray(res.diagnosis.actions) ? res.diagnosis.actions : [];
+          if (actions.some(a => a && a.type === "change_java") && (!report.javaLabels || report.javaLabels.length === 0)) {
+            refreshJavaCandidatesAsync(report);
+          }
+          persistReport(report);
+          syncAllViews(report);
+          return;
+        }
+        // Transient AI error while status remains valid: fall back cleanly to offline rules.
+        report.aiMode = false;
+        syncAllViews(report);
+      })
+      .catch(() => {
+        if (report.aiRunSeq !== seq) return;
+        report.aiLoading = false;
+        report.aiAvailable = false;
+        report.aiMode = false;
+        syncAllViews(report);
+      });
+  }
+
+  function initAiForReport(report) {
+    if (!report || !api.ai || typeof api.ai.diagnose !== "function") {
+      if (report) {
+        report.aiAvailable = false;
+        report.aiMode = false;
+        report.aiLoading = false;
+      }
+      return;
+    }
+
+    const cached = typeof api.ai.getCachedAvailable === "function" ? api.ai.getCachedAvailable() : null;
+    if (cached === true) {
+      report.aiAvailable = true;
+      report.aiMode = true;
+      report.aiCheckedOnce = true;
+      if (!report.aiDiagnosis) {
+        runAiDiagnosisAsync(report);
+      }
+      return;
+    }
+    if (cached === false) {
+      report.aiAvailable = false;
+      report.aiMode = false;
+      report.aiLoading = false;
+      report.aiCheckedOnce = true;
+      return;
+    }
+
+    // Cache is cold: render offline seamlessly first and elevate to AI only if /ai/status reports available: true.
+    report.aiAvailable = false;
+    report.aiMode = false;
+    report.aiLoading = false;
+    if (typeof api.ai.checkStatus === "function" && !report.aiCheckedOnce) {
+      report.aiCheckedOnce = true;
+      Promise.resolve(api.ai.checkStatus(false))
+        .then(avail => {
+          if (!avail) return;
+          report.aiAvailable = true;
+          report.aiMode = true;
+          if (report.aiDiagnosis) {
+            syncAllViews(report);
+          } else {
+            runAiDiagnosisAsync(report);
+          }
+        })
+        .catch(() => {});
+    }
+  }
+
+  function switchAiMode(report, enableAi) {
+    if (!report || !report.aiAvailable) return;
+    if (Boolean(enableAi) === Boolean(report.aiMode)) return;
+    report.aiMode = Boolean(enableAi);
+    if (report.aiMode && !report.aiDiagnosis && !report.aiLoading) {
+      runAiDiagnosisAsync(report);
+      return;
+    }
+    syncAllViews(report);
+  }
+
   function buildReportBodyBlocks(report) {
     const blocks = [];
 
@@ -2469,6 +2879,27 @@ export function register(api) {
         });
       }
     }
+    if (report.aiAvailable) {
+      blocks.push({
+        type: "row",
+        spacing: 6,
+        children: [
+          {
+            type: "button",
+            text: t("mode_ai"),
+            style: report.aiMode ? "primary" : "sub",
+            onClick: () => switchAiMode(report, true)
+          },
+          {
+            type: "button",
+            text: t("mode_offline"),
+            style: !report.aiMode ? "primary" : "sub",
+            onClick: () => switchAiMode(report, false)
+          }
+        ]
+      });
+    }
+
     blocks.push({ type: "kv", entries: kvEntries });
 
     if (report.busy) {
@@ -2515,7 +2946,69 @@ export function register(api) {
     let inlineRenderedInCard = false;
     const fb = report.inlineFeedback;
 
-    if (report.causes.length === 0) {
+    if (report.aiAvailable && report.aiMode) {
+      if (report.aiLoading && !report.aiDiagnosis) {
+        blocks.push({
+          type: "card",
+          title: t("ai_card_title"),
+          children: [{ type: "text", text: t("ai_loading"), muted: true }]
+        });
+      } else if (report.aiDiagnosis) {
+        const diag = report.aiDiagnosis;
+        const confKey = diag.confidence === "high"
+          ? "ai_confidence_high"
+          : (diag.confidence === "low" ? "ai_confidence_low" : "ai_confidence_medium");
+        blocks.push({
+          type: "card",
+          title: t("ai_card_title"),
+          subtitle: t(confKey),
+          children: [{ type: "text", text: diag.summary, muted: false }]
+        });
+
+        const rawActions = Array.isArray(diag.actions) ? diag.actions : [];
+        const mappedFixes = rawActions.map((act, idx) => aiActionToFix(report, act, idx)).filter(Boolean);
+        if (mappedFixes.length === 0) {
+          blocks.push({
+            type: "card",
+            title: t("card_fixes_title"),
+            children: [{ type: "text", text: t("ai_no_actions"), muted: true }]
+          });
+        } else {
+          mappedFixes.forEach(fix => {
+            const btnState = resolveAiFixButtonState(report, fix);
+            const children = [];
+            if (fix.reason) {
+              children.push({ type: "text", text: fix.reason, muted: true });
+            }
+            if (fb && fb.causeRuleId && fb.causeRuleId === fix.causeRuleId) {
+              inlineRenderedInCard = true;
+              children.push({
+                type: "callout",
+                tone: "accent",
+                title: fb.title,
+                text: fb.text
+              });
+            }
+            children.push({
+              type: "row",
+              spacing: 8,
+              children: [{
+                type: "button",
+                text: btnState.label,
+                style: btnState.style,
+                disabled: btnState.disabled,
+                onClick: () => applyFix(report, fix)
+              }]
+            });
+            blocks.push({
+              type: "card",
+              title: fix.title,
+              children: children
+            });
+          });
+        }
+      }
+    } else if (report.causes.length === 0) {
       blocks.push({
         type: "card",
         title: t("badge_no_errors"),
@@ -2742,6 +3235,8 @@ export function register(api) {
       activeModalInstanceId = null;
     }
 
+    initAiForReport(report);
+
     const modal = api.ui.showModal({
       title: formatModalTitle(report),
       subtitle: formatModalSubtitle(report),
@@ -2786,7 +3281,14 @@ export function register(api) {
     if (!api.config.get("saveHistory", true) || !report) return;
     try {
       const p = api.fs.join(api.fs.dataDir(), "report-" + report.instanceId + ".json");
-      const snapshot = Object.assign({}, report, { rawBlob: undefined, javaMap: undefined, busy: null, busyFixIds: undefined, inlineFeedback: null });
+      const snapshot = Object.assign({}, report, {
+        rawBlob: undefined,
+        javaMap: undefined,
+        busy: null,
+        busyFixIds: undefined,
+        inlineFeedback: null,
+        aiLoading: false
+      });
       api.fs.writeText(p, JSON.stringify(snapshot, null, 2));
     } catch (e) {
       api.log.warn("Crash Doctor save skipped: " + e);
@@ -2886,6 +3388,12 @@ export function register(api) {
     refreshed.busyFixIds = existing.busyFixIds || {};
     refreshed.busy = existing.busy || null;
     refreshed.selectedJavaLabel = existing.selectedJavaLabel || refreshed.selectedJavaLabel;
+    refreshed.aiAvailable = Boolean(existing.aiAvailable);
+    refreshed.aiMode = Boolean(existing.aiMode);
+    refreshed.aiLoading = Boolean(existing.aiLoading);
+    refreshed.aiDiagnosis = existing.aiDiagnosis || null;
+    refreshed.aiRunSeq = existing.aiRunSeq || 0;
+    refreshed.aiCheckedOnce = Boolean(existing.aiCheckedOnce);
     reportsByInstance[session.instanceId] = refreshed;
     persistReport(refreshed);
     syncAllViews(refreshed);
@@ -3022,6 +3530,12 @@ export function register(api) {
         updated.fixedMods = existing.fixedMods || {};
         updated.installedDeps = existing.installedDeps || {};
         updated.selectedJavaLabel = existing.selectedJavaLabel || updated.selectedJavaLabel;
+        updated.aiAvailable = Boolean(existing.aiAvailable);
+        updated.aiMode = Boolean(existing.aiMode);
+        updated.aiLoading = Boolean(existing.aiLoading);
+        updated.aiDiagnosis = existing.aiDiagnosis || null;
+        updated.aiRunSeq = existing.aiRunSeq || 0;
+        updated.aiCheckedOnce = Boolean(existing.aiCheckedOnce);
       } else {
         updated.exitCode = exitCode;
         updated.isLiveRunning = false;

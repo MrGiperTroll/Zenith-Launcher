@@ -40,6 +40,7 @@ public class TestAppBuilder
         };
 
         ZenithPaths.AppDataDirOverride = BootTempDir;
+        ZenithLauncher.Services.Plugins.AiCrashDoctorService.DisableDefaultNetworkForTests = true;
         LauncherConfigData.ResetCacheForTests();
 
         return AppBuilder.Configure<App>()

@@ -44,7 +44,9 @@ public sealed class PluginHostBridge : IPluginHost
     private CatalogModResolverService? _catalogResolver;
     private JavaInventoryService? _javaInventory;
     private PluginHostCatalogOperations? _catalogOps;
+    private AiCrashDoctorService? _aiCrashDoctor;
     private bool _ownsThemeService;
+    private bool _ownsAiCrashDoctor;
 
     public PluginHostBridge(
         IInstanceService instanceService,
@@ -148,6 +150,29 @@ public sealed class PluginHostBridge : IPluginHost
         _catalogOps = null;
     }
 
+    internal AiCrashDoctorService AiCrashDoctor
+    {
+        get
+        {
+            if (_aiCrashDoctor == null)
+            {
+                _aiCrashDoctor = new AiCrashDoctorService();
+                _ownsAiCrashDoctor = true;
+            }
+            return _aiCrashDoctor;
+        }
+    }
+
+    internal void AttachAiCrashDoctorService(AiCrashDoctorService? service)
+    {
+        if (ReferenceEquals(_aiCrashDoctor, service))
+            return;
+        if (_ownsAiCrashDoctor)
+            _aiCrashDoctor?.Dispose();
+        _aiCrashDoctor = service;
+        _ownsAiCrashDoctor = false;
+    }
+
     internal void DisposeOwnedV2Services()
     {
         if (_ownsThemeService)
@@ -155,6 +180,12 @@ public sealed class PluginHostBridge : IPluginHost
             _themeService?.Dispose();
             _themeService = null;
             _ownsThemeService = false;
+        }
+        if (_ownsAiCrashDoctor)
+        {
+            _aiCrashDoctor?.Dispose();
+            _aiCrashDoctor = null;
+            _ownsAiCrashDoctor = false;
         }
     }
 

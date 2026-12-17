@@ -187,7 +187,7 @@ public sealed partial class PluginManager
         var scope = new PluginLifecycleScope(manifest.Id);
         try
         {
-            var scopedHost = CreateScopedHost(manifest.Id, manifest.RuntimeKind, scope);
+            var scopedHost = CreateScopedHost(manifest.Id, manifest.RuntimeKind, scope, currentHash);
             var instance = runtime.Load(filePath, currentHash, scopedHost, RecordPluginRuntimeError);
             activeInstance = instance;
             activeScope = scope;

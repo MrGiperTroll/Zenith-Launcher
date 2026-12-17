@@ -1,0 +1,654 @@
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ZenithLauncher.Services.Plugins;
+
+public sealed record AiCrashModEntry(string? Id, string? Name, string? Version, bool Enabled = true);
+
+public sealed record AiCrashDiagnosisRequest(
+    string? Locale,
+    string? MinecraftVersion,
+    string? Loader,
+    string? LoaderVersion,
+    int? JavaMajor,
+    int? RamMb,
+    int? ExitCode,
+    string? SignalName,
+    string? CrashSummary,
+    string? LogTail,
+    IReadOnlyList<AiCrashModEntry>? Mods);
+
+public sealed record AiCrashAction(
+    string Type,
+    string? ModId,
+    string? VersionRange,
+    string? Loader,
+    string? MinVersion,
+    int? JavaMajor,
+    int? RamMb,
+    string? Label,
+    string? Reason);
+
+public sealed record AiCrashDiagnosisPayload(
+    string Summary,
+    string Confidence,
+    IReadOnlyList<AiCrashAction> Actions);
+
+public sealed record AiCrashDiagnosisResult(
+    bool Available,
+    bool Success,
+    AiCrashDiagnosisPayload? Diagnosis,
+    string? Error = null);
+
+/// <summary>
+/// Client-side proxy client for AI Crash Doctor. Performs local PII/branding sanitization,
+/// caches worker /ai/status availability for 5 minutes, enforces strict timeouts, and
+/// validates returned AI actions against a strict client whitelist.
+/// </summary>
+public sealed partial class AiCrashDoctorService : IDisposable
+{
+    public const string DefaultWorkerBaseUrl = "https://cf-curseforge-proxy.elijahsydorenko.workers.dev";
+    public const int MaxLogTailBytes = 8192;
+    public const int MaxModEntries = 400;
+    public const int MaxActionCount = 6;
+
+    private static readonly TimeSpan DefaultStatusCacheDuration = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan DefaultStatusTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan DefaultDiagnoseTimeout = TimeSpan.FromSeconds(18);
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
+    private static readonly HashSet<string> SupportedLocales = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "en", "ru", "uk", "tr", "de", "fr"
+    };
+
+    private static readonly HashSet<string> AllowedActionTypes = new(StringComparer.Ordinal)
+    {
+        "install_mod", "update_mod", "disable_mod", "update_loader", "change_java", "change_ram"
+    };
+
+    private static readonly HashSet<string> AllowedLoaders = new(StringComparer.Ordinal)
+    {
+        "vanilla", "fabric", "forge", "neoforge", "quilt"
+    };
+
+    /// <summary>
+    /// Set by headless test harness initialization so unit tests running without an explicit mock
+    /// handler do not perform real network calls against the production worker.
+    /// </summary>
+    internal static bool DisableDefaultNetworkForTests { get; set; }
+
+    private readonly HttpClient _httpClient;
+    private readonly string _baseUrl;
+    private readonly TimeSpan _statusCacheDuration;
+    private readonly TimeSpan _statusTimeout;
+    private readonly TimeSpan _diagnoseTimeout;
+    private readonly Func<DateTimeOffset> _utcNow;
+    private readonly bool _usesDefaultProductionNetwork;
+    private readonly SemaphoreSlim _statusGate = new(1, 1);
+    private readonly object _cacheLock = new();
+    private bool? _cachedAvailable;
+    private DateTimeOffset _cachedAtUtc;
+    private bool _disposed;
+
+    public AiCrashDoctorService()
+        : this(handler: null, baseUrl: null)
+    {
+    }
+
+    internal AiCrashDoctorService(
+        HttpMessageHandler? handler = null,
+        string? baseUrl = null,
+        TimeSpan? statusCacheDuration = null,
+        TimeSpan? requestTimeout = null,
+        Func<DateTimeOffset>? utcNow = null)
+    {
+        _usesDefaultProductionNetwork = handler == null && string.IsNullOrWhiteSpace(baseUrl);
+        _baseUrl = (string.IsNullOrWhiteSpace(baseUrl) ? DefaultWorkerBaseUrl : baseUrl.Trim()).TrimEnd('/');
+        _statusCacheDuration = statusCacheDuration ?? DefaultStatusCacheDuration;
+        _statusTimeout = requestTimeout ?? DefaultStatusTimeout;
+        _diagnoseTimeout = requestTimeout ?? DefaultDiagnoseTimeout;
+        _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+
+        _httpClient = handler != null
+            ? new HttpClient(handler, disposeHandler: true)
+            : new HttpClient();
+        _httpClient.Timeout = Timeout.InfiniteTimeSpan;
+        _httpClient.DefaultRequestHeaders.UserAgent.Clear();
+        _httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Minecraft-Crash-Helper/1.0");
+    }
+
+    /// <summary>
+    /// Returns the cached AI availability if still within the 5-minute TTL, otherwise null.
+    /// </summary>
+    public bool? GetCachedAvailable()
+    {
+        if (_usesDefaultProductionNetwork && DisableDefaultNetworkForTests)
+            return false;
+
+        lock (_cacheLock)
+        {
+            if (!_cachedAvailable.HasValue)
+                return null;
+            if (_utcNow() - _cachedAtUtc >= _statusCacheDuration)
+                return null;
+            return _cachedAvailable.Value;
+        }
+    }
+
+    public void InvalidateStatusCache()
+    {
+        lock (_cacheLock)
+        {
+            _cachedAvailable = null;
+            _cachedAtUtc = default;
+        }
+    }
+
+    public async Task<bool> CheckStatusAsync(bool forceRefresh = false, CancellationToken ct = default)
+    {
+        if (_disposed)
+            return false;
+        if (_usesDefaultProductionNetwork && DisableDefaultNetworkForTests)
+            return false;
+
+        if (!forceRefresh)
+        {
+            var cached = GetCachedAvailable();
+            if (cached.HasValue)
+                return cached.Value;
+        }
+
+        await _statusGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (!forceRefresh)
+            {
+                var cached = GetCachedAvailable();
+                if (cached.HasValue)
+                    return cached.Value;
+            }
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(_statusTimeout);
+
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/ai/status");
+            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+            using var resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseContentRead, timeoutCts.Token)
+                .ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+            {
+                SetCachedStatus(false);
+                return false;
+            }
+
+            var json = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+            bool available = ParseStatusAvailable(json);
+            SetCachedStatus(available);
+            return available;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"[AiCrashDoctor] Status probe failed: {ex.Message}");
+            SetCachedStatus(false);
+            return false;
+        }
+        finally
+        {
+            _statusGate.Release();
+        }
+    }
+
+    public async Task<AiCrashDiagnosisResult> DiagnoseAsync(AiCrashDiagnosisRequest request, CancellationToken ct = default)
+    {
+        if (_disposed || request == null)
+            return new AiCrashDiagnosisResult(false, false, null, "unavailable");
+
+        if (_usesDefaultProductionNetwork && DisableDefaultNetworkForTests)
+            return new AiCrashDiagnosisResult(false, false, null, "disabled_in_tests");
+
+        var cached = GetCachedAvailable();
+        if (cached == false)
+            return new AiCrashDiagnosisResult(false, false, null, "ai_unavailable");
+
+        var sanitizedPayload = SanitizeRequestPayload(request);
+        if (string.IsNullOrWhiteSpace(sanitizedPayload.LogTail)
+            && string.IsNullOrWhiteSpace(sanitizedPayload.CrashSummary)
+            && !sanitizedPayload.ExitCode.HasValue)
+        {
+            return new AiCrashDiagnosisResult(cached ?? true, false, null, "missing_input");
+        }
+
+        try
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(_diagnoseTimeout);
+
+            var serialized = JsonSerializer.Serialize(sanitizedPayload, JsonOptions);
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}/ai/diagnose")
+            {
+                Content = new StringContent(serialized, Encoding.UTF8, "application/json")
+            };
+            req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+            using var resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseContentRead, timeoutCts.Token)
+                .ConfigureAwait(false);
+
+            if (resp.StatusCode == HttpStatusCode.ServiceUnavailable)
+            {
+                SetCachedStatus(false);
+                return new AiCrashDiagnosisResult(false, false, null, "service_unavailable");
+            }
+
+            if ((int)resp.StatusCode == 429)
+            {
+                return new AiCrashDiagnosisResult(cached ?? true, false, null, "rate_limited");
+            }
+
+            if (!resp.IsSuccessStatusCode)
+            {
+                return new AiCrashDiagnosisResult(cached ?? true, false, null, $"http_{(int)resp.StatusCode}");
+            }
+
+            var body = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+            var diagnosis = ParseDiagnosisResponse(body);
+            if (diagnosis == null)
+            {
+                return new AiCrashDiagnosisResult(cached ?? true, false, null, "invalid_response");
+            }
+
+            SetCachedStatus(true);
+            return new AiCrashDiagnosisResult(true, true, diagnosis);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            LauncherLog.Warn("[AiCrashDoctor] AI diagnosis request timed out.");
+            return new AiCrashDiagnosisResult(cached ?? true, false, null, "timeout");
+        }
+        catch (HttpRequestException ex)
+        {
+            LauncherLog.Warn($"[AiCrashDoctor] AI diagnosis network failure: {ex.Message}");
+            SetCachedStatus(false);
+            return new AiCrashDiagnosisResult(false, false, null, "network_error");
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"[AiCrashDoctor] Unexpected AI diagnosis error: {ex.Message}");
+            return new AiCrashDiagnosisResult(cached ?? true, false, null, "error");
+        }
+    }
+
+    internal static SanitizedDiagnosePayload SanitizeRequestPayload(AiCrashDiagnosisRequest request)
+    {
+        string locale = NormalizeLocale(request.Locale);
+        string? mcVersion = ClipOptional(SanitizeLogText(request.MinecraftVersion), 32);
+        string? loader = ClipOptional(SanitizeLogText(request.Loader)?.ToLowerInvariant(), 24);
+        string? loaderVersion = ClipOptional(SanitizeLogText(request.LoaderVersion), 48);
+        string? signal = ClipOptional(SanitizeLogText(request.SignalName), 48);
+        string? summary = ClipOptional(SanitizeLogText(request.CrashSummary), 1024);
+
+        string scrubbedTail = SanitizeLogText(request.LogTail);
+        string tail = TrimToUtf8TailBytes(scrubbedTail, MaxLogTailBytes);
+
+        var mods = new List<SanitizedModEntry>();
+        if (request.Mods != null)
+        {
+            int limit = Math.Min(request.Mods.Count, MaxModEntries);
+            for (int i = 0; i < limit; i++)
+            {
+                var mod = request.Mods[i];
+                if (mod == null)
+                    continue;
+                string? id = ClipOptional(SanitizeLogText(mod.Id), 80);
+                string? name = ClipOptional(SanitizeLogText(mod.Name), 96);
+                string? version = ClipOptional(SanitizeLogText(mod.Version), 48);
+                if (string.IsNullOrWhiteSpace(id) && string.IsNullOrWhiteSpace(name))
+                    continue;
+                mods.Add(new SanitizedModEntry(id, name, version, mod.Enabled));
+            }
+        }
+
+        return new SanitizedDiagnosePayload(
+            locale,
+            mcVersion,
+            loader,
+            loaderVersion,
+            request.JavaMajor is >= 1 and <= 99 ? request.JavaMajor : null,
+            request.RamMb is >= 128 and <= 131072 ? request.RamMb : null,
+            request.ExitCode,
+            signal,
+            summary,
+            tail,
+            mods);
+    }
+
+    public static string SanitizeLogText(string? raw)
+    {
+        if (string.IsNullOrEmpty(raw))
+            return string.Empty;
+
+        string output = raw;
+        output = WindowsUsersPathRegex().Replace(output, m => $"{m.Groups[1].Value}{m.Groups[2].Value}Users{m.Groups[2].Value}Player");
+        output = MacUsersPathRegex().Replace(output, "$1Player");
+        output = LinuxHomePathRegex().Replace(output, "$1player");
+        output = AccessTokenFlagRegex().Replace(output, "$1[REDACTED]");
+        output = UuidFlagRegex().Replace(output, "$1[REDACTED]");
+        output = SecretKeyValueRegex().Replace(output, "$1=[REDACTED]");
+        output = BearerTokenRegex().Replace(output, "$1[REDACTED]");
+        output = JwtRegex().Replace(output, "[REDACTED_JWT]");
+        output = EmailRegex().Replace(output, "[REDACTED_EMAIL]");
+        output = Ipv4Regex().Replace(output, "[REDACTED_IP]");
+        output = LauncherBrandRegex().Replace(output, "Minecraft Launcher");
+        output = LauncherDataDirRegex().Replace(output, "$1.minecraft");
+        return output;
+    }
+
+    public static AiCrashDiagnosisPayload? ParseDiagnosisResponse(string? jsonText)
+    {
+        if (string.IsNullOrWhiteSpace(jsonText))
+            return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(jsonText);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return null;
+
+            if (!root.TryGetProperty("summary", out var summaryEl) || summaryEl.ValueKind != JsonValueKind.String)
+                return null;
+
+            string summary = ClipRequired(summaryEl.GetString(), 1500);
+            if (string.IsNullOrEmpty(summary))
+                return null;
+
+            string confidence = "medium";
+            if (root.TryGetProperty("confidence", out var confEl) && confEl.ValueKind == JsonValueKind.String)
+            {
+                string? rawConf = confEl.GetString()?.Trim().ToLowerInvariant();
+                if (rawConf is "high" or "medium" or "low")
+                    confidence = rawConf;
+            }
+
+            var actions = new List<AiCrashAction>();
+            if (root.TryGetProperty("actions", out var actionsEl) && actionsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in actionsEl.EnumerateArray())
+                {
+                    var validated = ValidateAction(item);
+                    if (validated != null)
+                    {
+                        actions.Add(validated);
+                        if (actions.Count >= MaxActionCount)
+                            break;
+                    }
+                }
+            }
+
+            return new AiCrashDiagnosisPayload(summary, confidence, actions);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static AiCrashAction? ValidateAction(JsonElement item)
+    {
+        if (item.ValueKind != JsonValueKind.Object)
+            return null;
+        if (!item.TryGetProperty("type", out var typeEl) || typeEl.ValueKind != JsonValueKind.String)
+            return null;
+
+        string type = typeEl.GetString()?.Trim().ToLowerInvariant() ?? string.Empty;
+        if (!AllowedActionTypes.Contains(type))
+            return null;
+
+        string? label = TryGetClippedString(item, "label", 80);
+        string? reason = TryGetClippedString(item, "reason", 220);
+
+        switch (type)
+        {
+            case "install_mod":
+            case "update_mod":
+            case "disable_mod":
+            {
+                string? modId = TryGetClippedString(item, "modId", 128);
+                if (!IsSafeModId(modId))
+                    return null;
+                string? versionRange = type == "disable_mod" ? null : TryGetSafeVersionString(item, "versionRange", 64);
+                return new AiCrashAction(type, modId, versionRange, null, null, null, null, label, reason);
+            }
+            case "update_loader":
+            {
+                string? loader = TryGetClippedString(item, "loader", 24)?.ToLowerInvariant();
+                if (!string.IsNullOrEmpty(loader) && !AllowedLoaders.Contains(loader))
+                    return null;
+                string? minVersion = TryGetSafeVersionString(item, "minVersion", 48);
+                if (string.IsNullOrEmpty(loader) && string.IsNullOrEmpty(minVersion))
+                    return null;
+                return new AiCrashAction(type, null, null, loader, minVersion, null, null, label, reason);
+            }
+            case "change_java":
+            {
+                if (!TryGetStrictInt32(item, "javaMajor", out int javaMajor) || javaMajor < 8 || javaMajor > 25)
+                    return null;
+                return new AiCrashAction(type, null, null, null, null, javaMajor, null, label, reason);
+            }
+            case "change_ram":
+            {
+                if (!TryGetStrictInt32(item, "ramMb", out int ramMb) || ramMb < 512 || ramMb > 65536)
+                    return null;
+                return new AiCrashAction(type, null, null, null, null, null, ramMb, label, reason);
+            }
+            default:
+                return null;
+        }
+    }
+
+    private static bool ParseStatusAvailable(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return false;
+            return doc.RootElement.TryGetProperty("available", out var availEl)
+                   && availEl.ValueKind == JsonValueKind.True;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private void SetCachedStatus(bool available)
+    {
+        lock (_cacheLock)
+        {
+            _cachedAvailable = available;
+            _cachedAtUtc = _utcNow();
+        }
+    }
+
+    private static string NormalizeLocale(string? locale)
+    {
+        if (string.IsNullOrWhiteSpace(locale))
+            return "en";
+        string code = locale.Trim().ToLowerInvariant();
+        int sep = code.IndexOfAny(['-', '_']);
+        if (sep > 0)
+            code = code[..sep];
+        return SupportedLocales.Contains(code) ? code : "en";
+    }
+
+    internal static string TrimToUtf8TailBytes(string text, int maxBytes)
+    {
+        if (string.IsNullOrEmpty(text) || maxBytes <= 0)
+            return string.Empty;
+        if (Encoding.UTF8.GetByteCount(text) <= maxBytes)
+            return text;
+
+        int index = text.Length;
+        int bytes = 0;
+        while (index > 0)
+        {
+            int runeStart = char.IsLowSurrogate(text[index - 1]) && index >= 2 && char.IsHighSurrogate(text[index - 2])
+                ? index - 2
+                : index - 1;
+            int runeBytes = Encoding.UTF8.GetByteCount(text.AsSpan(runeStart, index - runeStart));
+            if (bytes + runeBytes > maxBytes)
+                break;
+            bytes += runeBytes;
+            index = runeStart;
+        }
+
+        string tail = text[index..];
+        int nl = tail.IndexOf('\n');
+        if (nl >= 0 && nl < 256 && nl + 1 < tail.Length && tail.Length - (nl + 1) >= tail.Length / 2)
+            return tail[(nl + 1)..];
+        return tail;
+    }
+
+    private static string? TryGetClippedString(JsonElement obj, string prop, int maxLen)
+    {
+        if (!obj.TryGetProperty(prop, out var el) || el.ValueKind != JsonValueKind.String)
+            return null;
+        return ClipOptional(el.GetString(), maxLen);
+    }
+
+    private static string? TryGetSafeVersionString(JsonElement obj, string prop, int maxLen)
+    {
+        string? raw = TryGetClippedString(obj, prop, maxLen);
+        if (string.IsNullOrEmpty(raw))
+            return null;
+        return SafeVersionRegex().IsMatch(raw) ? raw : null;
+    }
+
+    private static bool TryGetStrictInt32(JsonElement obj, string prop, out int value)
+    {
+        value = 0;
+        if (!obj.TryGetProperty(prop, out var el) || el.ValueKind != JsonValueKind.Number)
+            return false;
+        return el.TryGetInt32(out value);
+    }
+
+    private static bool IsSafeModId(string? modId)
+    {
+        if (string.IsNullOrWhiteSpace(modId) || modId.Length > 128)
+            return false;
+        if (modId.Contains("..", StringComparison.Ordinal))
+            return false;
+        return SafeModIdRegex().IsMatch(modId);
+    }
+
+    private static string ClipRequired(string? value, int maxLen)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return string.Empty;
+        string trimmed = value.Trim();
+        return trimmed.Length <= maxLen ? trimmed : trimmed[..maxLen];
+    }
+
+    private static string? ClipOptional(string? value, int maxLen)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+        string trimmed = value.Trim();
+        return trimmed.Length <= maxLen ? trimmed : trimmed[..maxLen];
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        _httpClient.Dispose();
+        _statusGate.Dispose();
+    }
+
+    internal sealed record SanitizedModEntry(
+        string? Id,
+        string? Name,
+        string? Version,
+        bool Enabled);
+
+    internal sealed record SanitizedDiagnosePayload(
+        string Locale,
+        string? MinecraftVersion,
+        string? Loader,
+        string? LoaderVersion,
+        int? JavaMajor,
+        int? RamMb,
+        int? ExitCode,
+        string? SignalName,
+        string? CrashSummary,
+        string LogTail,
+        IReadOnlyList<SanitizedModEntry> Mods);
+
+    [GeneratedRegex(@"([A-Za-z]:)([\\/]{1,2})Users[\\/]{1,2}[^\\/\s""'`:;,*?<>|]+", RegexOptions.IgnoreCase)]
+    private static partial Regex WindowsUsersPathRegex();
+
+    [GeneratedRegex(@"(/Users/)[^/\s""'`:;,*?<>|]+")]
+    private static partial Regex MacUsersPathRegex();
+
+    [GeneratedRegex(@"(/home/)[^/\s""'`:;,*?<>|]+")]
+    private static partial Regex LinuxHomePathRegex();
+
+    [GeneratedRegex(@"(--accessToken(?:=|\s+))(?:""[^""]*""|'[^']*'|\S+)", RegexOptions.IgnoreCase)]
+    private static partial Regex AccessTokenFlagRegex();
+
+    [GeneratedRegex(@"(--uuid(?:=|\s+))(?:""[^""]*""|'[^']*'|\S+)", RegexOptions.IgnoreCase)]
+    private static partial Regex UuidFlagRegex();
+
+    [GeneratedRegex(@"\b(accessToken|refreshToken|client_secret|apiKey|api_key)\b\s*[:=]\s*(?:""[^""]*""|'[^']*'|\S+)", RegexOptions.IgnoreCase)]
+    private static partial Regex SecretKeyValueRegex();
+
+    [GeneratedRegex(@"\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}", RegexOptions.IgnoreCase)]
+    private static partial Regex BearerTokenRegex();
+
+    [GeneratedRegex(@"\beyJ[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}\b")]
+    private static partial Regex JwtRegex();
+
+    [GeneratedRegex(@"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")]
+    private static partial Regex EmailRegex();
+
+    [GeneratedRegex(@"\b(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)(?::\d{1,5})?\b")]
+    private static partial Regex Ipv4Regex();
+
+    [GeneratedRegex(@"\b(?:Zenith\s*Launcher|ZenithMGT)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex LauncherBrandRegex();
+
+    [GeneratedRegex(@"(^|[\\/])\.zenith(?:_backups)?(?=$|[\\/:\s""'])", RegexOptions.IgnoreCase)]
+    private static partial Regex LauncherDataDirRegex();
+
+    [GeneratedRegex(@"^[A-Za-z0-9](?:[A-Za-z0-9._: -]*[A-Za-z0-9])?$")]
+    private static partial Regex SafeModIdRegex();
+
+    [GeneratedRegex(@"^[A-Za-z0-9\s.,+<>=~^()\[\]|*_-]{1,64}$")]
+    private static partial Regex SafeVersionRegex();
+}

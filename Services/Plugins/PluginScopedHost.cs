@@ -37,7 +37,8 @@ internal sealed class PluginScopedHost : IPluginHost
         Action<string, string, string, PluginAuditOutcome> recordAudit,
         PluginUiSlotRegistry? slotRegistry = null,
         bool isFullTrust = false,
-        PluginLifecycleScope? scope = null)
+        PluginLifecycleScope? scope = null,
+        bool isBuiltInAiFullTrust = false)
     {
         _pluginId = pluginId;
         _inner = inner;
@@ -62,7 +63,9 @@ internal sealed class PluginScopedHost : IPluginHost
             isFullTrust,
             _scopedCatalogService,
             _scopedJavaService,
-            _scopedModAuditService);
+            _scopedModAuditService,
+            isBuiltInAiFullTrust,
+            () => _inner.AiCrashDoctor);
     }
 
     public IServiceProvider Services => _services;

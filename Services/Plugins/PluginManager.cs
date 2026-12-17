@@ -209,7 +209,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         });
     }
 
-    private IPluginHost CreateScopedHost(string pluginId, PluginRuntimeKind runtimeKind, PluginLifecycleScope? scope = null)
+    private IPluginHost CreateScopedHost(string pluginId, PluginRuntimeKind runtimeKind, PluginLifecycleScope? scope = null, string? fileHash = null)
     {
         if (_host is PluginHostBridge bridge)
         {
@@ -220,7 +220,8 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
                 RecordAudit,
                 _slotRegistry,
                 isFullTrust: runtimeKind == PluginRuntimeKind.ManagedDll,
-                scope: scope);
+                scope: scope,
+                isBuiltInAiFullTrust: IsAuthenticBundledCrashDoctorHash(pluginId, runtimeKind, fileHash));
         }
         return _host!;
     }

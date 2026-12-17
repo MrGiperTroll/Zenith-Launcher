@@ -471,6 +471,12 @@ export function register(api) {
 
 Хуки операций синхронны. Поля контекста `kind`, `instanceId`, `subject`, `value` — строки. В `before` редактируйте `value` либо задайте `cancel=true` и необязательный `cancelReason`. В `after` передаётся копия. Для `AccountSwitch` требуется `accounts.manage` даже для чтения. Для изменения `value` профилей, модов и модпаков требуется `fs.instances`, для Java — `jvm.advanced`. Остальные наблюдения и отмена, изменение языка в снимке конфига, шина и команды доступны без дополнительных прав. Передавайте через шину только данные, предназначенные для других плагинов. Экспортируемые обработчики работают с правами своего владельца.
 
+### 3.19. Встроенный AI-прокси диагностики (`api.ai`, только для встроенного `crash-doctor`)
+Для сторонних `.js`-плагинов свойство `api.ai` равно `undefined`. Объект `api.ai` (сервис `AiCrashDoctorService` / `JsAiCrashApi`) предоставляется **только** управляемым `FullTrust`-плагинам и оригинальному встроенному `crash-doctor.js`, чей `id` и SHA-256 совпадают с эталонной копией в дистрибутиве:
+- `api.ai.getCachedAvailable()` -> `boolean | null` — мгновенное чтение 5-минутного кэша `/ai/status`.
+- `api.ai.checkStatus(forceRefresh?)` -> `Promise<boolean>` — запрос `GET /ai/status` с кэшем на 5 минут.
+- `api.ai.diagnose({ locale, minecraftVersion, loader, loaderVersion, javaMajor, ramMb, exitCode, signalName, crashSummary, logTail, mods })` -> `Promise<{ available, success, error?, diagnosis: { summary, confidence, actions } | null }>` — перед отправкой на клиенте удаляются PII-пути, токены, JWT, email, IPv4 и брендинг лаунчера (`AiCrashDoctorService.SanitizeLogText`), хвост лога ограничивается `<= 8 КБ` UTF-8, список модов `<= 400`, а возвращённые AI действия проходят строгий белый список (`install_mod`, `update_mod`, `disable_mod`, `update_loader`, `change_java`, `change_ram`). При `available: false` или `503` UI плагина тихо откатывается на офлайн-анализ.
+
 ## 4. Управляемые .NET-плагины (`.dll`, Full Trust)
 
 ### 4.1. Общие правила и сборка вне репозитория лаунчера

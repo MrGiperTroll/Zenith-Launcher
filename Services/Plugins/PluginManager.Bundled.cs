@@ -9,6 +9,37 @@ namespace ZenithLauncher.Services.Plugins;
 
 public sealed partial class PluginManager
 {
+    /// <summary>
+    /// Grants built-in FullTrust AI capabilities strictly to the unaltered bundled crash-doctor.js
+    /// distributed with the launcher binary.
+    /// </summary>
+    internal static bool IsAuthenticBundledCrashDoctorHash(
+        string pluginId,
+        PluginRuntimeKind runtimeKind,
+        string? fileHash)
+    {
+        if (runtimeKind != PluginRuntimeKind.Js
+            || !string.Equals(pluginId, "crash-doctor", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(fileHash))
+        {
+            return false;
+        }
+
+        try
+        {
+            var bundledPath = Path.Combine(AppContext.BaseDirectory, "BundledPlugins", "crash-doctor.js");
+            if (!File.Exists(bundledPath))
+                return false;
+            var expectedHash = JsPluginRuntime.ComputeFileSha256(bundledPath);
+            return string.Equals(expectedHash, fileHash, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"[PluginManager] Failed verifying bundled crash-doctor hash: {ex.Message}");
+            return false;
+        }
+    }
+
     public int SeedBundledPlugins(string? bundledDirOverride = null)
     {
         var sourceRoot = !string.IsNullOrWhiteSpace(bundledDirOverride)

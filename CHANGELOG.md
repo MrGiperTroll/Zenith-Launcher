@@ -5,6 +5,21 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.9] - 2026-12-17
+
+### Added
+
+- Added support for CurseForge data packs in the catalog.
+
+### Fixed
+
+- Fixed automatic language selection on first launch so Zenith matches your Windows language instead of falling back unexpectedly.
+- Fixed automatic session token refresh before launching Minecraft so Microsoft and Ely.by logins stay valid.
+- Improved JVM argument filtering and Java runtime verification to prevent invalid flags or mismatched Java versions from breaking game startup.
+- Made importing modpacks and worlds (`.zip`, CurseForge, and Modrinth) more reliable, and preserved profile edit history when renaming or switching profiles.
+- Preserved mod backups in Crash Doctor if a mod replacement fails and improved mod version range checks.
+- Fixed catalog file lists, **Add to Instance** status updates, and navigation history when switching pages or canceling requests.
+
 ## [1.3.8] - 2026-12-16
 
 ### Added

@@ -39,6 +39,8 @@ public partial class ModpacksBrowserViewModel
     private int _targetInstancesGeneration;
     private int _worldTargetsGeneration;
 
+    internal Func<CatalogHit, CancellationToken, Task<List<AddVersionOption>>>? AddVersionOptionsReader { get; init; }
+
     public string TargetInstanceNameForWorld => SelectedTargetInstanceForWorld?.Name ?? "";
     public string TargetInstanceVersionForWorld => SelectedTargetInstanceForWorld?.DisplayVersion ?? "";
     public string? TargetInstanceIconForWorld => SelectedTargetInstanceForWorld?.IconPath;
@@ -145,6 +147,7 @@ public partial class ModpacksBrowserViewModel
         OnPropertyChanged(nameof(HasTargetInstanceIconForWorld));
         OnPropertyChanged(nameof(AddToInstanceSummaryText));
         OnPropertyChanged(nameof(WorldsCountLabel));
+        RefreshTargetInstances();
     }
 
     [RelayCommand]
@@ -229,12 +232,15 @@ public partial class ModpacksBrowserViewModel
         IsLoadingAddVersions = true;
         try
         {
-            var fetched = await InstanceContentService.FetchAddVersionOptionsAsync(Snapshot(project), GetCurseForgeApiKey, ct, Providers);
+            var fetched = AddVersionOptionsReader != null
+                ? await AddVersionOptionsReader(Snapshot(project), ct)
+                : await InstanceContentService.FetchAddVersionOptionsAsync(Snapshot(project), GetCurseForgeApiKey, ct, Providers);
             if (ct.IsCancellationRequested || ProjectForAddToInstance != project) return;
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (ct.IsCancellationRequested || ProjectForAddToInstance != project) return;
+                var prevSelected = SelectedAddVersion;
                 var auto = AvailableAddVersions.FirstOrDefault(a => a.IsAuto);
                 AvailableAddVersions.Clear();
                 if (auto != null) AvailableAddVersions.Add(auto);
@@ -252,6 +258,8 @@ public partial class ModpacksBrowserViewModel
                 }
 
                 if (SelectedAddVersion == null && auto != null) SelectedAddVersion = auto;
+                if (ReferenceEquals(prevSelected, SelectedAddVersion))
+                    RefreshTargetInstances();
             });
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
@@ -273,10 +281,7 @@ public partial class ModpacksBrowserViewModel
         var effectiveType = string.IsNullOrWhiteSpace(targetProject.ProjectType) ? SelectedProjectType : targetProject.ProjectType;
         bool isDatapack = string.Equals(effectiveType, "datapack", StringComparison.OrdinalIgnoreCase);
 
-        var modalVersionNames = AvailableAddVersions
-            .Select(v => v.FileName)
-            .Where(f => !string.IsNullOrWhiteSpace(f))
-            .ToList();
+        var modalVersionNames = GetModalVersionFileNames();
 
         var candidateList = _profiles.Candidates(Snapshot(targetProject), InstanceSearchQuery, SelectedAddGroup,
             SelectedAddVersion, SelectedProjectType, FilterCompatibleOnly);
@@ -362,9 +367,7 @@ public partial class ModpacksBrowserViewModel
     {
         var worldGen = Interlocked.Increment(ref _worldTargetsGeneration);
         var targetProject = ProjectForAddToInstance;
-        var modalVersionNames = targetProject != null
-            ? AvailableAddVersions.Select(v => v.FileName).Where(f => !string.IsNullOrWhiteSpace(f)).ToList()
-            : null;
+        var modalVersionNames = targetProject != null ? GetModalVersionFileNames() : null;
 
         SelectedTargetInstanceForWorld = instance;
         ClearTargetWorlds();
@@ -462,9 +465,18 @@ public partial class ModpacksBrowserViewModel
         InstanceModel instance, string? world = null)
     {
         var modalVersionNames = ProjectForAddToInstance?.ProjectId == project.ProjectId
-            ? AvailableAddVersions.Select(v => v.FileName).Where(f => !string.IsNullOrWhiteSpace(f)).ToList()
+            ? GetModalVersionFileNames()
             : null;
         if (!await _profiles.RemoveAndCheckRemainingAsync(Snapshot(project), instance, SelectedProjectType, world, modalVersionNames))
             project.IsInstalled = false;
+        _onInstanceContentChanged?.Invoke();
     }
+
+    private List<string> GetModalVersionFileNames() =>
+        AvailableAddVersions
+            .SelectMany(v => string.IsNullOrWhiteSpace(v.FileName)
+                ? Array.Empty<string>()
+                : new[] { v.FileName, CatalogDownloadHelper.SanitizeFileName(v.FileName) })
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 }

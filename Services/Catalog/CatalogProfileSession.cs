@@ -268,15 +268,18 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
     internal async Task<bool> RemoveAndCheckRemainingAsync(CatalogHit project, InstanceModel instance,
         string fallback, string? world, IReadOnlyCollection<string>? modalVersionNames)
     {
+        var effectiveType = string.IsNullOrWhiteSpace(project.ProjectType) ? fallback : project.ProjectType;
+        var contentType = CatalogProjectLookup.ResolveTargetContentType(effectiveType);
         var targetFolder = Folder(instance, project, fallback, world);
         var tracked = GetTrackedFilesSnapshot(project.ProjectId, targetFolder);
-        var op = Path.GetFileName(targetFolder) == "mods" ? instance.Operations?.Begin(PluginApi.PluginOperationKind.ModDelete, instance.Id, project.ProjectId, "delete") : null;
+        var op = contentType == ContentType.Mod ? instance.Operations?.Begin(PluginApi.PluginOperationKind.ModDelete, instance.Id, project.ProjectId, "delete") : null;
 
         await Task.Run(() =>
         {
-            if (project.Source == ContentSource.Plugin)
+            var deleted = ContentInstalledRegistry.DeleteArtifact(instance.Path, contentType, world ?? "", project, op);
+            if (deleted || project.Source == ContentSource.Plugin)
             {
-                if (!ContentInstalledRegistry.DeleteArtifact(instance.Path, ContentType.Mod, "", project, op))
+                if (!deleted)
                     throw new FileNotFoundException(string.Format(L10n.T("cb_delete_not_found"), project.Title));
                 return;
             }
@@ -288,6 +291,7 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
                 Plugins.PluginOperations.BackupIfRequested(op, instance.Path, file);
                 File.Delete(file);
             }
+            ContentInstalledRegistry.RemoveEntry(instance.Path, contentType, world ?? "", project);
         });
         instance.Operations?.Complete(op);
         UntrackInstalledFolder(targetFolder, project.ProjectId);

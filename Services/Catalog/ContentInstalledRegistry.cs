@@ -211,10 +211,28 @@ public static class ContentInstalledRegistry
                 Directory.Delete(path, recursive: true);
             else
                 File.Delete(path);
-            var key = Lookup(map, project.ProjectId, project.Source, contentType == ContentType.DataPack ? selectedWorld : "");
-            if ((contentType != ContentType.DataPack || key.StartsWith("world:", StringComparison.OrdinalIgnoreCase)) &&
-                map.Remove(key)) SaveMap(instancePath, map);
+            RemoveKeyLocked(instancePath, map, contentType, selectedWorld, project);
             return true;
+        }
+    }
+
+    internal static void RemoveEntry(string instancePath, ContentType contentType, string selectedWorld, CatalogHit project)
+    {
+        lock (Gate)
+        {
+            var map = LoadMap(instancePath);
+            RemoveKeyLocked(instancePath, map, contentType, selectedWorld, project);
+        }
+    }
+
+    private static void RemoveKeyLocked(string instancePath, Dictionary<string, string> map, ContentType contentType,
+        string selectedWorld, CatalogHit project)
+    {
+        var key = Lookup(map, project.ProjectId, project.Source, contentType == ContentType.DataPack ? selectedWorld : "");
+        if ((contentType != ContentType.DataPack || key.StartsWith("world:", StringComparison.OrdinalIgnoreCase)) &&
+            map.Remove(key))
+        {
+            SaveMap(instancePath, map);
         }
     }
 }

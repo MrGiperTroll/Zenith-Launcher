@@ -215,7 +215,8 @@ public static class InstanceContentService
             var dpFolder = Path.Combine(worldDir, "datapacks");
             var tracked = getTrackedFilesForFolder?.Invoke(dpFolder) ?? Array.Empty<string>();
             bool isInstalledInWorld = targetProject != null &&
-                FindMatchingProjectFiles(dpFolder, targetProject, tracked, modalVersionNames).Count > 0;
+                (ContentInstalledRegistry.ResolveFlags(instance.Path, ContentType.DataPack, folderName, [targetProject])[0] ||
+                 FindMatchingProjectFiles(dpFolder, targetProject, tracked, modalVersionNames).Count > 0);
 
             scanned.Add(new ScannedWorldInfo(folderName, worldDisplayName, worldDir, string.Join(" • ", metaParts), isInstalledInWorld));
         }
@@ -428,12 +429,21 @@ public static class InstanceContentService
     {
         if (project.Source == ContentSource.Plugin)
             return ContentInstalledRegistry.IsMarkedInstalled(instance.Path, ContentType.Mod, "", project.ProjectId, project.Source);
-        if (project.ProjectType == "datapack")
+        var resolvedType = string.IsNullOrWhiteSpace(project.ProjectType) ? fallbackType : project.ProjectType;
+        var contentType = CatalogProjectLookup.ResolveTargetContentType(resolvedType);
+
+        if (contentType == ContentType.World)
+            return ContentInstalledRegistry.ResolveFlags(instance.Path, ContentType.World, "", [project])[0];
+
+        if (contentType == ContentType.DataPack)
         {
             var saves = Path.Combine(instance.Path, "saves");
             if (!Directory.Exists(saves)) return false;
             foreach (var worldDir in Directory.GetDirectories(saves))
             {
+                var worldName = Path.GetFileName(worldDir);
+                if (ContentInstalledRegistry.ResolveFlags(instance.Path, ContentType.DataPack, worldName, [project])[0])
+                    return true;
                 var dpDir = Path.Combine(worldDir, "datapacks");
                 var tracked = getTrackedFilesForFolder?.Invoke(dpDir) ?? Array.Empty<string>();
                 if (FindMatchingProjectFiles(dpDir, project, tracked, modalVersionFileNames).Count > 0)
@@ -441,6 +451,9 @@ public static class InstanceContentService
             }
             return false;
         }
+
+        if (ContentInstalledRegistry.ResolveFlags(instance.Path, contentType, "", [project])[0])
+            return true;
 
         var targetDir = ResolveProjectTargetDir(instance, project.ProjectType, fallbackType);
         var dirTracked = getTrackedFilesForFolder?.Invoke(targetDir) ?? Array.Empty<string>();

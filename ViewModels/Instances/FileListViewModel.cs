@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Input;
@@ -11,6 +10,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Catalog;
 using ZenithLauncher.Services.Plugins;
 
 namespace ZenithLauncher.ViewModels;
@@ -299,11 +299,39 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (!entry.IsDirectory && !string.IsNullOrEmpty(_instancePath))
         {
             var map = installedMap ?? LoadInstalledMap();
+            var effectiveName = entry.Name.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase)
+                ? entry.Name[..^".disabled".Length]
+                : entry.Name;
+            var worldPrefix = _kind == InstanceFileKind.DataPack
+                ? $"world:{Uri.EscapeDataString(Path.GetFileName(Path.GetDirectoryName(_folder) ?? ""))}:"
+                : null;
+
             foreach (var kvp in map)
             {
-                if (string.Equals(kvp.Value, entry.Name, StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(kvp.Value, entry.Name, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(kvp.Value, effectiveName, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var key = kvp.Key;
+                if (key.StartsWith("world:", StringComparison.OrdinalIgnoreCase))
                 {
-                    entry.ModrinthProjectId = kvp.Key;
+                    if (worldPrefix == null || !key.StartsWith(worldPrefix, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    key = key[worldPrefix.Length..];
+                }
+
+                if (key.StartsWith("cf-", StringComparison.OrdinalIgnoreCase) ||
+                    key.StartsWith("plugin:", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (key.StartsWith("mr:", StringComparison.OrdinalIgnoreCase))
+                    key = key[3..];
+                else if (key.Length > 0 && key.All(char.IsDigit))
+                    continue;
+
+                if (!string.IsNullOrWhiteSpace(key))
+                {
+                    entry.ModrinthProjectId = key;
                     break;
                 }
             }
@@ -313,15 +341,15 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     private Dictionary<string, string> LoadInstalledMap()
     {
         if (string.IsNullOrEmpty(_instancePath)) return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(_instancePath)))[..12];
-        var path = Path.Combine(ZenithPaths.AppDataDir, "cache", "installed", $"{hash}.json");
-        if (!File.Exists(path)) return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            var raw = JsonSerializer.Deserialize(File.ReadAllText(path), LauncherJsonContext.Default.DictionaryStringString);
-            return raw != null ? new Dictionary<string, string>(raw, StringComparer.OrdinalIgnoreCase) : new(StringComparer.OrdinalIgnoreCase);
+            return ContentInstalledRegistry.LoadMap(_instancePath);
         }
-        catch { return new(StringComparer.OrdinalIgnoreCase); }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"Failed to load installed registry for '{_instancePath}': {ex.Message}");
+            return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        }
     }
 
     private static DateTime SafeModified(string path)

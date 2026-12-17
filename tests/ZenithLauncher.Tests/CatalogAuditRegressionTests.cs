@@ -534,4 +534,143 @@ public class CatalogAuditRegressionTests
         Assert.True(session.HasPackVersion(project, matchingLegacyFile));
         Assert.False(session.HasPackVersion(project, mismatch));
     }
+
+    [Fact]
+    public async Task FileListViewModel_ReadsProfileLocalRegistry_InsteadOfLegacyCache()
+    {
+        using var scope = new TempAppDataScope();
+        var instDir = Path.Combine(scope.Dir, "instances", "RegInst");
+        var modsDir = Directory.CreateDirectory(Path.Combine(instDir, "mods")).FullName;
+        var dpDir = Directory.CreateDirectory(Path.Combine(instDir, "saves", "MyWorld", "datapacks")).FullName;
+
+        File.WriteAllText(Path.Combine(modsDir, "sodium-1.jar"), "jar");
+        File.WriteAllText(Path.Combine(modsDir, "other-2.jar.disabled"), "jar");
+        File.WriteAllText(Path.Combine(modsDir, "cf-mod.jar"), "jar");
+        File.WriteAllText(Path.Combine(dpDir, "dp.zip"), "zip");
+
+        ContentInstalledRegistry.MarkInstalled(instDir, "AANobbMI", "sodium-1.jar", ContentSource.Modrinth);
+        ContentInstalledRegistry.MarkInstalled(instDir, "987654", "other-2.jar", ContentSource.Modrinth);
+        ContentInstalledRegistry.MarkInstalled(instDir, "238222", "cf-mod.jar", ContentSource.CurseForge);
+        ContentInstalledRegistry.MarkInstalled(instDir, "dpId1", "dp.zip", ContentSource.Modrinth, "MyWorld");
+
+        using var modsVm = new FileListViewModel("Mods", modsDir, supportsDisable: true, "", _ => { },
+            [".jar"], kind: InstanceFileKind.Mod, instancePath: instDir);
+        await modsVm.RefreshAsync();
+
+        var sodium = Assert.Single(modsVm.Entries, e => e.Name == "sodium-1.jar");
+        var other = Assert.Single(modsVm.Entries, e => e.Name == "other-2.jar.disabled");
+        var cf = Assert.Single(modsVm.Entries, e => e.Name == "cf-mod.jar");
+        Assert.Equal("AANobbMI", sodium.ModrinthProjectId);
+        Assert.Equal("987654", other.ModrinthProjectId);
+        Assert.Equal("", cf.ModrinthProjectId);
+
+        using var dpVm = new FileListViewModel("Data Packs", dpDir, supportsDisable: false, "", _ => { },
+            [".zip"], kind: InstanceFileKind.DataPack, instancePath: instDir);
+        await dpVm.RefreshAsync();
+
+        var dp = Assert.Single(dpVm.Entries, e => e.Name == "dp.zip");
+        Assert.Equal("dpId1", dp.ModrinthProjectId);
+    }
+
+    [AvaloniaFact]
+    public async Task AddToInstance_RefreshesTargetsAfterVersionsLoad_AndSyncsRemovalWithRegistry()
+    {
+        using var scope = new TempAppDataScope();
+        var instances = new InstanceService();
+        var instA = await instances.CreateInstanceAsync("InstA", "1.21.4", "Fabric");
+        var instB = await instances.CreateInstanceAsync("InstB", "1.21.4", "Fabric");
+        Assert.NotNull(instA);
+        Assert.NotNull(instB);
+
+        var modsA = Directory.CreateDirectory(Path.Combine(instA!.Path, "mods")).FullName;
+        var modsB = Directory.CreateDirectory(Path.Combine(instB!.Path, "mods")).FullName;
+        File.WriteAllText(Path.Combine(modsA, "coolmod-v3.jar"), "jar");
+        File.WriteAllText(Path.Combine(modsB, "coolmod-v1.jar"), "jar");
+        ContentInstalledRegistry.MarkInstalled(instB.Path, "cool-mod", "coolmod-v1.jar", ContentSource.Modrinth);
+
+        var versionsGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var browser = new ModpacksBrowserViewModel(instances, new ModLoaderService())
+        {
+            SelectedProjectType = "mod",
+            AddVersionOptionsReader = async (_, ct) =>
+            {
+                await versionsGate.Task.WaitAsync(ct);
+                return
+                [
+                    new AddVersionOption("v3", "3.0.0", "1.21.4 • Fabric", "coolmod-v3.jar",
+                        "https://example.invalid/coolmod-v3.jar", ["1.21.4"], ["fabric"], IsAuto: false)
+                ];
+            }
+        };
+
+        using var card = new ModrinthProjectItemViewModel
+        {
+            ProjectId = "cool-mod", Slug = "cool-mod", Title = "Cool Mod",
+            ProjectType = "mod", GameVersions = ["1.21.4"], Loaders = ["Fabric"], IsInstalled = true
+        };
+
+        browser.OpenAddToInstanceModal(card);
+        Assert.Equal(2, browser.TargetInstances.Count);
+
+        versionsGate.TrySetResult(true);
+        for (int i = 0; i < 60; i++)
+        {
+            await Task.Delay(15, TestContext.Current.CancellationToken);
+            Dispatcher.UIThread.RunJobs();
+            if (!browser.IsLoadingAddVersions && browser.TargetInstances.All(t => t.IsInstalled))
+                break;
+        }
+
+        Assert.False(browser.IsLoadingAddVersions);
+        Assert.All(browser.TargetInstances, t => Assert.True(t.IsInstalled));
+
+        var targetB = browser.TargetInstances.Single(t => t.Instance.Id == instB.Id);
+        await targetB.InstallCommand.ExecuteAsync(null);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.False(File.Exists(Path.Combine(modsB, "coolmod-v1.jar")));
+        Assert.Empty(ContentInstalledRegistry.LoadMap(instB.Path));
+        Assert.True(card.IsInstalled);
+
+        // World installed in registry is detected by CheckIfProjectInstalledInInstance and removed by RemoveAndCheckRemainingAsync
+        var skyMapDir = Directory.CreateDirectory(Path.Combine(instA.Path, "saves", "SkyMap")).FullName;
+        File.WriteAllText(Path.Combine(skyMapDir, "level.dat"), "stub");
+        ContentInstalledRegistry.MarkInstalled(instA.Path, "world-sky", "SkyMap", ContentSource.Modrinth);
+
+        var session = new CatalogProfileSession(instances);
+        var worldHit = new CatalogHit { ProjectId = "world-sky", Title = "Sky Map", ProjectType = "world", Source = ContentSource.Modrinth };
+        Assert.True(InstanceContentService.CheckIfProjectInstalledInInstance(instA, worldHit, "world", null));
+        Assert.False(await session.RemoveAndCheckRemainingAsync(worldHit, instA, "world", null, null));
+        Assert.False(Directory.Exists(skyMapDir));
+        Assert.Empty(ContentInstalledRegistry.LoadMap(instA.Path));
+
+        browser.CloseAddToInstance();
+    }
+
+    [Fact]
+    public async Task InstanceContentService_ScanWorlds_DetectsWorldScopedDatapacksFromRegistry()
+    {
+        using var scope = new TempAppDataScope();
+        var instances = new InstanceService();
+        var inst = await instances.CreateInstanceAsync("DPWorldProfile", "1.21.4", "Vanilla");
+        Assert.NotNull(inst);
+
+        var world1Dir = Directory.CreateDirectory(Path.Combine(inst!.Path, "saves", "World1")).FullName;
+        var world2Dir = Directory.CreateDirectory(Path.Combine(inst.Path, "saves", "World2")).FullName;
+        File.WriteAllText(Path.Combine(world1Dir, "level.dat"), "stub");
+        File.WriteAllText(Path.Combine(world2Dir, "level.dat"), "stub");
+
+        var dp1Dir = Directory.CreateDirectory(Path.Combine(world1Dir, "datapacks")).FullName;
+        File.WriteAllText(Path.Combine(dp1Dir, "terralith-old.zip"), "zip");
+        ContentInstalledRegistry.MarkInstalled(inst.Path, "dp-id", "terralith-old.zip", ContentSource.Modrinth, "World1");
+
+        using var dpProject = new ModrinthProjectItemViewModel
+        {
+            ProjectId = "dp-id", Slug = "terralith", Title = "Terralith", ProjectType = "datapack"
+        };
+
+        var worlds = InstanceContentService.ScanSavesWorlds(inst, dpProject, Array.Empty<string>(), null, () => false);
+        Assert.True(Assert.Single(worlds, w => w.FolderName == "World1").IsInstalled);
+        Assert.False(Assert.Single(worlds, w => w.FolderName == "World2").IsInstalled);
+    }
 }

@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.5.5",
+  version: "2.5.6",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network", "jvm.advanced"]
@@ -3649,10 +3649,14 @@ export function register(api) {
 
     const detectedLines = formatDetectedIssueLines(report);
     if (detectedLines.length > 0) {
+      const appliedCount = report.appliedFixes.length;
+      const logMaxHeight = appliedCount > 0
+        ? Math.max(84, 165 - (36 + Math.min(appliedCount, 3) * 28))
+        : 165;
       rightColumn.push({
         type: "code",
         consoleStyle: true,
-        maxHeight: 165,
+        maxHeight: logMaxHeight,
         text: detectedLines.join("\n"),
         actionText: t("btn_copy_short"),
         onClick: () => copySummary(report)

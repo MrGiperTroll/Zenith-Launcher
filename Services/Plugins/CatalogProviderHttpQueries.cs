@@ -379,7 +379,9 @@ internal sealed partial class CatalogProviderHttpQueries
                 }
             }
 
-            return rangedRelease ?? rangedAny ?? bestRelease ?? bestAny;
+            return hasRange
+                ? (rangedRelease ?? rangedAny)
+                : (rangedRelease ?? rangedAny ?? bestRelease ?? bestAny);
         }
         catch (OperationCanceledException) { throw; }
         catch { return null; }

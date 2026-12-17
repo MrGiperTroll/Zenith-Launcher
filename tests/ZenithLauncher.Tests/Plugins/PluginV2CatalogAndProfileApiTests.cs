@@ -752,4 +752,220 @@ public class PluginV2CatalogAndProfileApiTests
         public Task DownloadToStreamAsync(string url, Stream destination, IProgress<double>? progress = null, CancellationToken ct = default)
             => Task.CompletedTask;
     }
+
+    [Fact]
+    public async Task InstallResolvedModAsync_RollsBackBackupsOnMoveFailureOrCancel_AndNeverOverwritesBackups()
+    {
+        using var scope = new TempAppDataScope();
+        var ct = TestContext.Current.CancellationToken;
+        var instanceDir = Path.Combine(scope.Dir, "instances", "RollbackPack");
+        var modsDir = Path.Combine(instanceDir, "mods");
+        var backupDir = Path.Combine(instanceDir, ".zenith_backups", "mods");
+        Directory.CreateDirectory(modsDir);
+
+        var oldModPath = Path.Combine(modsDir, "old-mod.jar");
+        var existingDestPath = Path.Combine(modsDir, "new-mod.jar");
+        await File.WriteAllTextAsync(oldModPath, "old-content", ct);
+        await File.WriteAllTextAsync(existingDestPath, "dest-content", ct);
+
+        var mockHttp = new MockCatalogHttpClient();
+        mockHttp.MapDownload("https://cdn.example.com/new-mod.jar", new byte[] { 1, 2, 3, 4 });
+        var resolver = new CatalogModResolverService(mockHttp);
+        var instance = new InstanceModel { Id = "rollback-inst", Name = "RollbackPack", Path = instanceDir };
+
+        // 1. Move failure must restore BOTH backups back to mods/
+        resolver.MoveFileForTest = (_, _) => throw new IOException("disk full");
+        var failRes = await resolver.InstallResolvedModAsync(instance, new PluginCatalogInstallRequest
+        {
+            InstanceId = instance.Id,
+            DownloadUrl = "https://cdn.example.com/new-mod.jar",
+            FileName = "new-mod.jar",
+            ReplaceFileName = "old-mod.jar"
+        }, ct: ct);
+
+        Assert.False(failRes.Success);
+        Assert.Contains("disk full", failRes.Error ?? "");
+        Assert.True(File.Exists(oldModPath));
+        Assert.Equal("old-content", await File.ReadAllTextAsync(oldModPath, ct));
+        Assert.True(File.Exists(existingDestPath));
+        Assert.Equal("dest-content", await File.ReadAllTextAsync(existingDestPath, ct));
+        Assert.Empty(Directory.GetFiles(backupDir));
+
+        // 2. Cancellation during replacement must also restore backups to mods/
+        using var cancelCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        resolver.MoveFileForTest = (_, _) =>
+        {
+            cancelCts.Cancel();
+            cancelCts.Token.ThrowIfCancellationRequested();
+        };
+        await Assert.ThrowsAsync<OperationCanceledException>(() => resolver.InstallResolvedModAsync(instance, new PluginCatalogInstallRequest
+        {
+            InstanceId = instance.Id,
+            DownloadUrl = "https://cdn.example.com/new-mod.jar",
+            FileName = "new-mod.jar",
+            ReplaceFileName = "old-mod.jar"
+        }, ct: cancelCts.Token));
+
+        Assert.True(File.Exists(oldModPath));
+        Assert.True(File.Exists(existingDestPath));
+        Assert.Empty(Directory.GetFiles(backupDir));
+
+        // 3. Repeated replacements create unique backup files instead of overwriting
+        resolver.MoveFileForTest = null;
+        var ok1 = await resolver.InstallResolvedModAsync(instance, new PluginCatalogInstallRequest
+        {
+            InstanceId = instance.Id,
+            DownloadUrl = "https://cdn.example.com/new-mod.jar",
+            FileName = "new-mod.jar",
+            ReplaceFileName = "old-mod.jar"
+        }, ct: ct);
+        Assert.True(ok1.Success);
+
+        var ok2 = await resolver.InstallResolvedModAsync(instance, new PluginCatalogInstallRequest
+        {
+            InstanceId = instance.Id,
+            DownloadUrl = "https://cdn.example.com/new-mod.jar",
+            FileName = "new-mod.jar"
+        }, ct: ct);
+        Assert.True(ok2.Success);
+        Assert.Equal(3, Directory.GetFiles(backupDir).Length);
+    }
+
+    [Fact]
+    public async Task FindCompatibleVersionAsync_WithVersionRange_DoesNotReturnOutOfRangeModrinthVersion()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var mock = new MockCatalogHttpClient
+        {
+            DynamicHandler = (method, url, _) =>
+            {
+                if (method == HttpMethod.Get && url.StartsWith("https://api.modrinth.com/v2/search?", StringComparison.OrdinalIgnoreCase))
+                {
+                    return (200, JsonSerializer.Serialize(new
+                    {
+                        hits = new[]
+                        {
+                            new { project_id = "MR_WRONG", slug = "ranged-wrong", title = "Wrong Range", downloads = 10000L, categories = new[] { "fabric" } },
+                            new { project_id = "MR_RIGHT", slug = "ranged-right", title = "Right Range", downloads = 5000L, categories = new[] { "fabric" } }
+                        }
+                    }));
+                }
+
+                if (method == HttpMethod.Get && url.StartsWith("https://api.modrinth.com/v2/project/MR_WRONG/version", StringComparison.OrdinalIgnoreCase))
+                {
+                    return (200, JsonSerializer.Serialize(new[]
+                    {
+                        new
+                        {
+                            id = "v100",
+                            version_number = "1.0.0",
+                            version_type = "release",
+                            game_versions = new[] { "1.21.1" },
+                            loaders = new[] { "fabric" },
+                            files = new[]
+                            {
+                                new { primary = true, filename = "ranged-1.0.0.jar", url = "https://cdn.modrinth.com/data/MR_WRONG/1.0.0.jar", size = 100 }
+                            }
+                        }
+                    }));
+                }
+
+                if (method == HttpMethod.Get && url.StartsWith("https://api.modrinth.com/v2/project/MR_RIGHT/version", StringComparison.OrdinalIgnoreCase))
+                {
+                    return (200, JsonSerializer.Serialize(new[]
+                    {
+                        new
+                        {
+                            id = "v210",
+                            version_number = "2.1.0",
+                            version_type = "release",
+                            game_versions = new[] { "1.21.1" },
+                            loaders = new[] { "fabric" },
+                            files = new[]
+                            {
+                                new { primary = true, filename = "ranged-2.1.0.jar", url = "https://cdn.modrinth.com/data/MR_RIGHT/2.1.0.jar", size = 100 }
+                            }
+                        }
+                    }));
+                }
+
+                if (method == HttpMethod.Get && url.Contains("/mods/search?", StringComparison.Ordinal))
+                {
+                    return (200, JsonSerializer.Serialize(new
+                    {
+                        data = new[]
+                        {
+                            new { id = 888001L, slug = "ranged-cf", name = "Ranged CF", downloadCount = 1000d }
+                        }
+                    }));
+                }
+
+                if (method == HttpMethod.Get && url.Contains("/mods/888001/files", StringComparison.Ordinal))
+                {
+                    return (200, JsonSerializer.Serialize(new
+                    {
+                        data = new[]
+                        {
+                            new
+                            {
+                                id = 77001L,
+                                displayName = "3.1.0",
+                                fileName = "ranged-cf-3.1.0.jar",
+                                downloadUrl = "https://edge.forgecdn.net/files/77/1/ranged-cf-3.1.0.jar",
+                                fileLength = 100L,
+                                gameVersions = new[] { "1.21.1", "Fabric" },
+                                hashes = new[] { new { algo = 1, value = "abc" } }
+                            }
+                        }
+                    }));
+                }
+
+                return null;
+            }
+        };
+
+        var resolver = new CatalogModResolverService(mock);
+
+        // 1. First Modrinth search hit lacks [2.0.0,3.0.0) -> must skip it and pick second Modrinth hit (2.1.0)
+        var secondHitMatch = await resolver.FindCompatibleVersionAsync(new PluginCatalogFindRequest
+        {
+            ModId = "rangedmod",
+            Query = "rangedmod",
+            VersionRange = "[2.0.0,3.0.0)",
+            GameVersion = "1.21.1",
+            Loader = "Fabric"
+        }, ct);
+
+        Assert.NotNull(secondHitMatch);
+        Assert.Equal("modrinth", secondHitMatch!.Source);
+        Assert.Equal("MR_RIGHT", secondHitMatch.ProjectId);
+        Assert.Equal("2.1.0", secondHitMatch.VersionNumber);
+
+        // 2. When Source == "modrinth" and no Modrinth version satisfies [3.0.0,), must return null instead of out-of-range fallback
+        var modrinthOnlyMiss = await resolver.FindCompatibleVersionAsync(new PluginCatalogFindRequest
+        {
+            Source = "modrinth",
+            ModId = "rangedmod",
+            Query = "rangedmod",
+            VersionRange = "[3.0.0,)",
+            GameVersion = "1.21.1",
+            Loader = "Fabric"
+        }, ct);
+        Assert.Null(modrinthOnlyMiss);
+
+        // 3. With Source == "auto", failing Modrinth range falls through to CurseForge
+        var curseForgeFallback = await resolver.FindCompatibleVersionAsync(new PluginCatalogFindRequest
+        {
+            ModId = "rangedmod",
+            Query = "rangedmod",
+            VersionRange = "[3.0.0,)",
+            GameVersion = "1.21.1",
+            Loader = "Fabric"
+        }, ct);
+
+        Assert.NotNull(curseForgeFallback);
+        Assert.Equal("curseforge", curseForgeFallback!.Source);
+        Assert.Equal("888001", curseForgeFallback.ProjectId);
+        Assert.Equal("3.1.0", curseForgeFallback.VersionNumber);
+    }
 }

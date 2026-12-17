@@ -24,6 +24,8 @@ public sealed partial class CatalogModResolverService
 
     private readonly CatalogProviderHttpQueries _queries;
 
+    internal Action<string, string>? MoveFileForTest { get; set; }
+
     public CatalogModResolverService(ICatalogHttpClient? httpClient = null, string? curseForgeApiKey = null)
     {
         _queries = new CatalogProviderHttpQueries(httpClient ?? new DefaultCatalogHttpClient(), curseForgeApiKey);
@@ -157,7 +159,8 @@ public sealed partial class CatalogModResolverService
             return FailInstall(instance.Id, "Target mod path escapes the mods directory.");
 
         var partPath = Path.Combine(modsDir, $".{fileName}.{Guid.NewGuid():N}.part");
-        string? backupPath = null;
+        var backups = new List<(string OriginalPath, string BackupPath)>();
+        bool replaced = false;
         try
         {
             await using (var partStream = new FileStream(partPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -184,6 +187,8 @@ public sealed partial class CatalogModResolverService
                 }
             }
 
+            ct.ThrowIfCancellationRequested();
+
             // Backups strictly reside outside mods/ so ModConflictAudit never detects stale duplicates.
             var backupDir = Path.Combine(instanceRoot, ".zenith_backups", "mods");
             if (!string.IsNullOrWhiteSpace(request.ReplaceFileName))
@@ -192,16 +197,22 @@ public sealed partial class CatalogModResolverService
                 if (replaceName == null)
                     return FailInstall(instance.Id, "Invalid ReplaceFileName.");
 
-                backupPath = BackupExistingMod(modsDir, backupDir, replaceName);
+                if (BackupExistingMod(modsDir, backupDir, replaceName) is { } primaryBackup)
+                    backups.Add(primaryBackup);
             }
 
             if (File.Exists(destPath))
             {
-                var secondaryBackup = BackupExistingMod(modsDir, backupDir, fileName);
-                backupPath ??= secondaryBackup;
+                if (BackupExistingMod(modsDir, backupDir, fileName) is { } secondaryBackup)
+                    backups.Add(secondaryBackup);
             }
 
-            File.Move(partPath, destPath, overwrite: true);
+            ct.ThrowIfCancellationRequested();
+            if (MoveFileForTest != null)
+                MoveFileForTest(partPath, destPath);
+            else
+                File.Move(partPath, destPath, overwrite: true);
+            replaced = true;
 
             if (!string.IsNullOrWhiteSpace(projectId))
                 ContentInstalledRegistry.MarkInstalled(instanceRoot, projectId, fileName);
@@ -214,11 +225,23 @@ public sealed partial class CatalogModResolverService
                 InstanceId = instance.Id,
                 InstalledFileName = fileName,
                 InstalledPath = destPath,
-                BackupFilePath = backupPath
+                BackupFilePath = backups.Count > 0 ? backups[0].BackupPath : null
             };
         }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) { return FailInstall(instance.Id, ex.Message); }
+        catch (OperationCanceledException)
+        {
+            if (!replaced)
+                RestoreBackups(backups);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var recoveryFailures = !replaced ? RestoreBackups(backups) : Array.Empty<string>();
+            var message = recoveryFailures.Count > 0
+                ? $"{ex.Message} (Backup recovery failed: {string.Join("; ", recoveryFailures)})"
+                : ex.Message;
+            return FailInstall(instance.Id, message);
+        }
         finally
         {
             try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
@@ -295,7 +318,7 @@ public sealed partial class CatalogModResolverService
         };
     }
 
-    private static string? BackupExistingMod(string modsDir, string backupDir, string candidateFileName)
+    private static (string OriginalPath, string BackupPath)? BackupExistingMod(string modsDir, string backupDir, string candidateFileName)
     {
         var candidatePath = ResolveExistingModCandidate(modsDir, candidateFileName);
         if (candidatePath == null || !IsDirectChildOfDirectory(candidatePath, modsDir))
@@ -304,9 +327,41 @@ public sealed partial class CatalogModResolverService
         Directory.CreateDirectory(backupDir);
         var actualName = Path.GetFileName(candidatePath);
         var stamp = DateTime.UtcNow.ToString("yyyyMMddHHmmssfff");
-        var backupPath = Path.Combine(backupDir, $"{stamp}_{actualName}");
-        File.Move(candidatePath, backupPath, overwrite: true);
-        return backupPath;
+        string backupPath;
+        do
+        {
+            var nonce = Guid.NewGuid().ToString("N")[..8];
+            backupPath = Path.Combine(backupDir, $"{stamp}_{nonce}_{actualName}");
+        }
+        while (File.Exists(backupPath));
+
+        File.Move(candidatePath, backupPath, overwrite: false);
+        return (candidatePath, backupPath);
+    }
+
+    private static IReadOnlyList<string> RestoreBackups(IReadOnlyList<(string OriginalPath, string BackupPath)> backups)
+    {
+        var failures = new List<string>();
+        for (int i = backups.Count - 1; i >= 0; i--)
+        {
+            var (originalPath, backupPath) = backups[i];
+            try
+            {
+                if (!File.Exists(backupPath))
+                    continue;
+
+                if (!File.Exists(originalPath))
+                    File.Move(backupPath, originalPath, overwrite: false);
+                else
+                    failures.Add($"'{backupPath}' (target '{originalPath}' already exists)");
+            }
+            catch (Exception ex)
+            {
+                LauncherLog.Error($"Failed to restore mod backup '{backupPath}' to '{originalPath}'", ex);
+                failures.Add($"'{backupPath}' ({ex.Message})");
+            }
+        }
+        return failures;
     }
 
     private static string? ResolveExistingModCandidate(string modsDir, string fileName)

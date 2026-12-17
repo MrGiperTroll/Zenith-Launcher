@@ -973,7 +973,7 @@ public class BundledPluginsTests
             var inst = await instances.CreateInstanceAsync("UnderscoreForgePack", "1.20.1", "Forge");
             Assert.NotNull(inst);
             var modsDir = Path.Combine(inst!.Path, "mods");
-            await CreateVersionedJarAsync(modsDir, "jei-1.20.1-forge.jar", "jei", "Just Enough Items", "15.75.0", "1.20.1", forge: true, requiredDepId: "mezz_config");
+            await CreateVersionedJarAsync(modsDir, "jei-1.20.1-forge.jar", "jei", "Just Enough Items", "15.75.0", "1.20.1", forge: true, requiredDepId: "mezz_config", requiredDepRange: "[0.6.10,1.0.0)");
             await CreateVersionedJarAsync(modsDir, "needextra.jar", "needextra", "Extra Mod", "1.0.0", "1.20.1", forge: true, requiredDepId: "missing_lib_xyz");
 
             Directory.CreateDirectory(Path.Combine(inst.Path, "logs"));
@@ -1109,7 +1109,7 @@ public class BundledPluginsTests
             var inst = await instances.CreateInstanceAsync("ConcurrentDepPack", "1.20.1", "Forge");
             Assert.NotNull(inst);
             var modsDir = Path.Combine(inst!.Path, "mods");
-            await CreateVersionedJarAsync(modsDir, "jei-1.20.1-forge.jar", "jei", "Just Enough Items", "15.75.0", "1.20.1", forge: true, requiredDepId: "mezz_config");
+            await CreateVersionedJarAsync(modsDir, "jei-1.20.1-forge.jar", "jei", "Just Enough Items", "15.75.0", "1.20.1", forge: true, requiredDepId: "mezz_config", requiredDepRange: "[0.6.10,1.0.0)");
             await CreateVersionedJarAsync(modsDir, "waystones-1.20.1.jar", "waystones", "Waystones", "14.1.21", "1.20.1", forge: true, requiredDepId: "balm");
 
             var mezzBytes = BuildJarBytes("mezz_config", "MezzConfig", "0.7.3", "1.20.1");
@@ -1404,7 +1404,8 @@ public class BundledPluginsTests
         string version,
         string mcRange,
         bool forge = false,
-        string? requiredDepId = null)
+        string? requiredDepId = null,
+        string requiredDepRange = "[1.0,)")
     {
         Directory.CreateDirectory(modsDir);
         var fullPath = Path.Combine(modsDir, fileName);
@@ -1420,7 +1421,7 @@ public class BundledPluginsTests
                 [[dependencies.{modId}]]
                 modId="{requiredDepId}"
                 mandatory=true
-                versionRange="[1.0,)"
+                versionRange="{requiredDepRange}"
                 """;
             var entry = zip.CreateEntry("META-INF/mods.toml");
             await using var writer = new StreamWriter(entry.Open(), Encoding.UTF8);

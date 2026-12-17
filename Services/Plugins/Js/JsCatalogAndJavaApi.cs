@@ -142,6 +142,46 @@ internal static class JsCatalogAndJavaApi
                 res => ToJsInstallResult(engine, res));
         }));
 
+        obj.Set("findAndInstallCompatibleMod", ctx.HostFn("findAndInstallCompatibleMod", (_, args) =>
+        {
+            var reqObj = JsPluginInstance.ArgAt(args, 0) as ObjectInstance;
+            var onProgress = JsPluginInstance.ArgAt(args, 1);
+
+            string instanceId = string.Empty;
+            string? replaceFileName = null;
+            PluginCatalogFindRequest findRequest;
+            if (reqObj != null)
+            {
+                instanceId = JsPluginInstance.ReadJsString(reqObj.Get("instanceId")) ?? string.Empty;
+                replaceFileName = JsPluginInstance.ReadJsString(reqObj.Get("replaceFileName"));
+                findRequest = new PluginCatalogFindRequest
+                {
+                    ProjectId = JsPluginInstance.ReadJsString(reqObj.Get("projectId")),
+                    ModId = JsPluginInstance.ReadJsString(reqObj.Get("modId")),
+                    Query = JsPluginInstance.ReadJsString(reqObj.Get("query")),
+                    Source = JsPluginInstance.ReadJsString(reqObj.Get("source")),
+                    GameVersion = JsPluginInstance.ReadJsString(reqObj.Get("gameVersion")),
+                    Loader = JsPluginInstance.ReadJsString(reqObj.Get("loader")),
+                    FileNameHint = JsPluginInstance.ReadJsString(reqObj.Get("fileNameHint")),
+                    RequesterFilePath = JsPluginInstance.ReadJsString(reqObj.Get("requesterFilePath")),
+                    VersionRange = JsPluginInstance.ReadJsString(reqObj.Get("versionRange"))
+                };
+            }
+            else
+            {
+                findRequest = new PluginCatalogFindRequest();
+            }
+
+            IProgress<double>? progress = JsPluginInstance.IsNullOrUndef(onProgress)
+                ? null
+                : new InlineProgress(p => ctx.DispatchJsCallbackAsync(onProgress, p));
+
+            var catalog = ctx.Host.GetRequiredService<IPluginCatalogService>();
+            return ctx.RunJsPromise(
+                () => catalog.FindAndInstallCompatibleModAsync(instanceId, findRequest, replaceFileName, progress, ctx.Host.LifetimeToken),
+                res => ToJsInstallResult(engine, res));
+        }));
+
         return obj;
     }
 

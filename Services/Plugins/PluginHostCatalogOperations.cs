@@ -123,6 +123,34 @@ internal sealed class PluginHostCatalogOperations
 
             return _resolver.InstallResolvedModAsync(instance, request, progress, _onInstanceMutated, ct);
         }
+
+        public Task<PluginCatalogInstallResult> FindAndInstallCompatibleModAsync(
+            string instanceId,
+            PluginCatalogFindRequest request,
+            string? replaceFileName = null,
+            IProgress<double>? progress = null,
+            CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            if (!_isFullTrust)
+            {
+                _ensurePermission(PluginPermissions.Network, "catalog.findAndInstallCompatibleMod", request.ProjectId ?? request.ModId ?? request.Query ?? string.Empty);
+                _ensurePermission(PluginPermissions.FsInstances, "catalog.findAndInstallCompatibleMod", instanceId ?? string.Empty);
+            }
+
+            var instance = _instanceOps.FindInstanceModel(instanceId);
+            if (instance == null)
+            {
+                return Task.FromResult(new PluginCatalogInstallResult
+                {
+                    Success = false,
+                    InstanceId = instanceId ?? string.Empty,
+                    Error = $"Instance '{instanceId}' not found."
+                });
+            }
+
+            return _resolver.FindAndInstallCompatibleModAsync(instance, request, replaceFileName, progress, _onInstanceMutated, ct);
+        }
     }
 
     private sealed class ScopedPluginJavaService : IPluginJavaService

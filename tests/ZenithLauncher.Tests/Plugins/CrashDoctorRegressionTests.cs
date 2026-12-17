@@ -338,8 +338,12 @@ public class CrashDoctorRegressionTests
     private sealed class FakeCatalogDownloadHttpClient : ICatalogHttpClient
     {
         private readonly Dictionary<string, byte[]> _downloads = new(StringComparer.OrdinalIgnoreCase);
+        private readonly List<(Func<HttpMethod, string, bool> Match, Func<string, (int StatusCode, string Body)> Handler)> _routes = new();
 
         public void RegisterDownload(string url, byte[] bytes) => _downloads[url] = bytes;
+
+        public void RegisterRoute(Func<HttpMethod, string, bool> match, Func<string, (int StatusCode, string Body)> handler) =>
+            _routes.Add((match, handler));
 
         public Task<(int StatusCode, string Body)> SendAsync(
             HttpMethod method,
@@ -347,7 +351,14 @@ public class CrashDoctorRegressionTests
             string? jsonBody = null,
             IReadOnlyDictionary<string, string>? headers = null,
             CancellationToken ct = default)
-            => Task.FromResult((404, string.Empty));
+        {
+            foreach (var (match, handler) in _routes)
+            {
+                if (match(method, url))
+                    return Task.FromResult(handler(url));
+            }
+            return Task.FromResult((404, string.Empty));
+        }
 
         public async Task DownloadToStreamAsync(
             string url,
@@ -441,5 +452,94 @@ public class CrashDoctorRegressionTests
         var installFix = tfCause.GetProperty("fixes").EnumerateArray()
             .First(f => f.GetProperty("kind").GetString() == "install_dependency");
         Assert.Equal("4.3.2145", installFix.GetProperty("versionRange").GetString());
+    }
+
+    [AvaloniaFact]
+    public async Task CatalogModResolver_FindAndInstallCompatibleModAsync_RejectsWrongModIdAddonAndFallsBackToCurseForge()
+    {
+        using var scope = new TempAppDataScope();
+        var instances = new InstanceService();
+        var inst = await instances.CreateInstanceAsync("TwilightCrossProvider", "1.20.1", "Forge");
+        Assert.NotNull(inst);
+
+        var http = new FakeCatalogDownloadHttpClient();
+        const string addonUrl = "https://cdn.modrinth.test/tfthreadsafetyaddon-forge-1.20.1-1.1.0.jar";
+        const string realTfUrl = "https://edge.forgecdn.test/files/1234/567/twilightforest-1.20.1-4.3.2145-universal.jar";
+
+        http.RegisterDownload(addonUrl, BuildForgeModJarBytes("tfthreadsafetyaddon", "1.1.0"));
+        http.RegisterDownload(realTfUrl, BuildForgeModJarBytes("twilightforest", "4.3.2145"));
+
+        // Modrinth search returns only an addon whose jar has modId=tfthreadsafetyaddon
+        http.RegisterRoute(
+            (m, u) => m == HttpMethod.Get && u.StartsWith("https://api.modrinth.com/v2/search", StringComparison.OrdinalIgnoreCase),
+            _ => (200, JsonSerializer.Serialize(new
+            {
+                hits = new[]
+                {
+                    new { project_id = "mr_addon", slug = "tfthreadsafetyaddon", title = "TF Thread Safety Addon", downloads = 50000L, categories = new[] { "forge" } }
+                }
+            })));
+        http.RegisterRoute(
+            (m, u) => m == HttpMethod.Get && u.Contains("/project/mr_addon/version", StringComparison.OrdinalIgnoreCase),
+            _ => (200, JsonSerializer.Serialize(new[]
+            {
+                new
+                {
+                    id = "mr_v1",
+                    version_number = "1.1.0",
+                    version_type = "release",
+                    game_versions = new[] { "1.20.1" },
+                    loaders = new[] { "forge" },
+                    files = new[] { new { primary = true, filename = "tfthreadsafetyaddon-forge-1.20.1-1.1.0.jar", url = addonUrl, size = 1024 } }
+                }
+            })));
+
+        // CurseForge returns The Twilight Forest (the-twilight-forest)
+        http.RegisterRoute(
+            (m, u) => m == HttpMethod.Get && u.Contains("/mods/search", StringComparison.OrdinalIgnoreCase),
+            _ => (200, JsonSerializer.Serialize(new
+            {
+                data = new[]
+                {
+                    new { id = 227639L, slug = "the-twilight-forest", name = "The Twilight Forest", downloadCount = 150000000.0 }
+                }
+            })));
+        http.RegisterRoute(
+            (m, u) => m == HttpMethod.Get && u.Contains("/mods/227639/files", StringComparison.OrdinalIgnoreCase),
+            _ => (200, JsonSerializer.Serialize(new
+            {
+                data = new[]
+                {
+                    new
+                    {
+                        id = 5123456L,
+                        fileName = "twilightforest-1.20.1-4.3.2145-universal.jar",
+                        displayName = "twilightforest-1.20.1-4.3.2145-universal.jar",
+                        downloadUrl = realTfUrl,
+                        fileLength = 1024L,
+                        gameVersions = new[] { "1.20.1", "Forge" }
+                    }
+                }
+            })));
+
+        var resolver = new CatalogModResolverService(http, curseForgeApiKey: "test-key");
+        var res = await resolver.FindAndInstallCompatibleModAsync(
+            inst!,
+            new PluginCatalogFindRequest
+            {
+                ModId = "twilightforest",
+                Query = "Twilight Forest",
+                VersionRange = "4.3.2145",
+                GameVersion = "1.20.1",
+                Loader = "Forge"
+            },
+            ct: TestContext.Current.CancellationToken);
+
+        Assert.True(res.Success, res.Error);
+        Assert.Equal("twilightforest-1.20.1-4.3.2145-universal.jar", res.InstalledFileName);
+
+        var modsDir = Path.Combine(inst.Path, "mods");
+        var jars = Directory.GetFiles(modsDir, "*.jar").Select(Path.GetFileName).ToArray();
+        Assert.Equal(new[] { "twilightforest-1.20.1-4.3.2145-universal.jar" }, jars);
     }
 }

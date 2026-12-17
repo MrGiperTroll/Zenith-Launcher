@@ -260,7 +260,6 @@ internal sealed partial class CatalogProviderHttpQueries
             if (!doc.RootElement.TryGetProperty("hits", out var hits) || hits.ValueKind != JsonValueKind.Array)
                 return output;
 
-            var expectedToken = NormalizeLookupToken(expectedModId);
             var ranked = new List<(ModrinthProjectSearchHit Hit, int Score, long Downloads, int Order)>();
             int order = 0;
             foreach (var h in hits.EnumerateArray())
@@ -274,15 +273,7 @@ internal sealed partial class CatalogProviderHttpQueries
                 var downloads = h.TryGetProperty("downloads", out var dlEl) && dlEl.TryGetInt64(out var dl) ? dl : 0L;
                 var cats = ReadStringArray(h, "categories");
 
-                int score = 0;
-                if (!string.IsNullOrEmpty(expectedToken))
-                {
-                    var slugToken = NormalizeLookupToken(slug);
-                    var titleToken = NormalizeLookupToken(title);
-                    if (slugToken == expectedToken) score += 200;
-                    else if (titleToken == expectedToken) score += 150;
-                    else if (slugToken.StartsWith(expectedToken, StringComparison.Ordinal) || titleToken.StartsWith(expectedToken, StringComparison.Ordinal)) score += 60;
-                }
+                int score = ScoreProjectMatch(expectedModId, slug, title);
                 if (!string.IsNullOrWhiteSpace(loader) && cats.Any(c => string.Equals(ModVersionConstraintEvaluator.NormalizeLoaderName(c), loader, StringComparison.OrdinalIgnoreCase)))
                     score += 30;
 
@@ -387,15 +378,55 @@ internal sealed partial class CatalogProviderHttpQueries
         catch { return null; }
     }
 
+    private static readonly System.Text.RegularExpressions.Regex LeadingTheArticleRegex = new(
+        @"^the[\s_-]+",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static readonly System.Text.RegularExpressions.Regex AddonIndicatorRegex = new(
+        @"(?:addons?|fixes|fix|patches|patch|compat|safety|extensions?|tweaks)",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
     internal static string NormalizeLookupToken(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
             return string.Empty;
 
-        var chars = raw.Trim().ToLowerInvariant()
+        var trimmed = LeadingTheArticleRegex.Replace(raw.Trim(), string.Empty);
+        var chars = trimmed.ToLowerInvariant()
             .Where(char.IsLetterOrDigit)
             .ToArray();
         return new string(chars);
+    }
+
+    internal static int ScoreProjectMatch(string? expectedModId, string? slug, string? title)
+    {
+        var expectedToken = NormalizeLookupToken(expectedModId);
+        if (string.IsNullOrEmpty(expectedToken))
+            return 0;
+
+        var slugToken = NormalizeLookupToken(slug);
+        var titleToken = NormalizeLookupToken(title);
+
+        int score = 0;
+        if (slugToken == expectedToken)
+            score += 200;
+        else if (titleToken == expectedToken)
+            score += 160;
+        else if (slugToken.StartsWith(expectedToken, StringComparison.Ordinal) ||
+                 titleToken.StartsWith(expectedToken, StringComparison.Ordinal))
+            score += 60;
+        else if (slugToken.Contains(expectedToken, StringComparison.Ordinal) ||
+                 titleToken.Contains(expectedToken, StringComparison.Ordinal))
+            score += 20;
+
+        if (!AddonIndicatorRegex.IsMatch(expectedModId ?? string.Empty))
+        {
+            var combined = $"{slug} {title}";
+            if (AddonIndicatorRegex.IsMatch(combined))
+                score -= 120;
+        }
+
+        return score;
     }
 
     internal static bool MatchesVersionConstraint(string? candidateVersion, string versionRange, string? loader, string? gameVersion = null)

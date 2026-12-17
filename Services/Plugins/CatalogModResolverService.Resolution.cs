@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ZenithLauncher.Models;
 using ZenithLauncher.PluginApi;
 
 namespace ZenithLauncher.Services.Plugins;
@@ -73,6 +74,58 @@ public sealed partial class CatalogModResolverService
         PluginCatalogFindRequest request,
         CancellationToken ct = default)
     {
+        var candidates = await FindCompatibleCandidatesAsync(request, maxCandidates: 1, ct).ConfigureAwait(false);
+        return candidates.FirstOrDefault();
+    }
+
+    public async Task<PluginCatalogInstallResult> FindAndInstallCompatibleModAsync(
+        InstanceModel instance,
+        PluginCatalogFindRequest findRequest,
+        string? replaceFileName = null,
+        IProgress<double>? progress = null,
+        Action<string>? onInstanceMutated = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(instance);
+        ArgumentNullException.ThrowIfNull(findRequest);
+
+        var candidates = await FindCompatibleCandidatesAsync(findRequest, maxCandidates: 6, ct).ConfigureAwait(false);
+        if (candidates.Count == 0)
+        {
+            return FailInstall(
+                instance.Id,
+                $"No compatible release found for '{findRequest.ModId ?? findRequest.Query ?? findRequest.ProjectId}'.");
+        }
+
+        PluginCatalogInstallResult? lastResult = null;
+        foreach (var candidate in candidates.Take(6))
+        {
+            ct.ThrowIfCancellationRequested();
+            var installReq = new PluginCatalogInstallRequest
+            {
+                InstanceId = instance.Id,
+                Version = candidate,
+                ReplaceFileName = replaceFileName,
+                ModId = findRequest.ModId,
+                VersionRange = findRequest.VersionRange
+            };
+
+            var res = await InstallResolvedModAsync(instance, installReq, progress, onInstanceMutated, ct).ConfigureAwait(false);
+            if (res.Success)
+                return res;
+
+            lastResult = res;
+            LauncherLog.Info($"[CatalogModResolver] Candidate '{candidate.Source}:{candidate.FileName}' rejected: {res.Error}");
+        }
+
+        return lastResult ?? FailInstall(instance.Id, "All candidate mod archives failed verification.");
+    }
+
+    internal async Task<List<PluginCatalogVersionInfo>> FindCompatibleCandidatesAsync(
+        PluginCatalogFindRequest request,
+        int maxCandidates = 6,
+        CancellationToken ct = default)
+    {
         ArgumentNullException.ThrowIfNull(request);
 
         var normalizedSource = (request.Source ?? "auto").Trim().ToLowerInvariant();
@@ -88,12 +141,27 @@ public sealed partial class CatalogModResolverService
         if (string.IsNullOrEmpty(projectId) && (IsFabricApiSubmodule(effectiveModId) || IsFabricApiSubmodule(effectiveQuery)))
         {
             if (IsFabricApiInstalledAlongside(request.RequesterFilePath))
-                return null;
+                return new List<PluginCatalogVersionInfo>();
 
             projectId = FabricApiModrinthProjectId;
             effectiveModId = "fabric-api";
             effectiveQuery = "fabric-api";
             versionRange = null;
+        }
+
+        var scoredCandidates = new List<(PluginCatalogVersionInfo Info, int Score, int Order)>();
+        var seenVersions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int order = 0;
+
+        void AddCandidate(PluginCatalogVersionInfo? info, int bonusScore = 0)
+        {
+            if (info == null || string.IsNullOrWhiteSpace(info.DownloadUrl))
+                return;
+            var key = $"{info.Source}:{info.ProjectId}:{info.VersionId}:{info.FileName}";
+            if (!seenVersions.Add(key))
+                return;
+            int score = bonusScore + CatalogProviderHttpQueries.ScoreProjectMatch(effectiveModId, info.FileName, info.ProjectTitle);
+            scoredCandidates.Add((info, score, order++));
         }
 
         if (normalizedSource is "auto" or "modrinth")
@@ -102,8 +170,7 @@ public sealed partial class CatalogModResolverService
             {
                 var directMatch = await _queries.QueryModrinthCompatibleVersionAsync(
                     projectId, string.Empty, gameVersion, loader, versionRange, ct).ConfigureAwait(false);
-                if (directMatch != null)
-                    return directMatch;
+                AddCandidate(directMatch, bonusScore: 500);
             }
             else if (string.IsNullOrEmpty(projectId))
             {
@@ -112,8 +179,7 @@ public sealed partial class CatalogModResolverService
                 {
                     var depMatch = await TryResolveFromRequesterDependenciesAsync(
                         request.RequesterFilePath, request.ModId, gameVersion, loader, versionRange, ct).ConfigureAwait(false);
-                    if (depMatch != null)
-                        return depMatch;
+                    AddCandidate(depMatch, bonusScore: 400);
                 }
 
                 // Tier 1: Direct Modrinth slug lookup (avoids search indexing gaps on underscores like mezz_config -> mezzconfig)
@@ -126,38 +192,46 @@ public sealed partial class CatalogModResolverService
 
                     var match = await _queries.QueryModrinthCompatibleVersionAsync(
                         proj.ProjectId, proj.Title, gameVersion, loader, versionRange, ct).ConfigureAwait(false);
-                    if (match != null)
-                        return match;
+                    AddCandidate(match, bonusScore: 250 + CatalogProviderHttpQueries.ScoreProjectMatch(effectiveModId, proj.Slug, proj.Title));
+                    if (maxCandidates == 1 && scoredCandidates.Count >= 1 && scoredCandidates[0].Score >= 300)
+                        break;
                 }
 
                 // Tier 2: Multi-query, multi-candidate ranked Modrinth search
-                foreach (var query in BuildSearchQueries(effectiveModId, effectiveQuery, request.FileNameHint))
+                if (!(maxCandidates == 1 && scoredCandidates.Count >= 1 && scoredCandidates[0].Score >= 300))
                 {
-                    var hits = await _queries.SearchModrinthProjectsAsync(query, effectiveModId, loader, ct).ConfigureAwait(false);
-                    foreach (var hit in hits.Take(5))
+                    foreach (var query in BuildSearchQueries(effectiveModId, effectiveQuery, request.FileNameHint))
                     {
-                        if (!triedModrinthIds.Add(hit.ProjectId))
-                            continue;
+                        var hits = await _queries.SearchModrinthProjectsAsync(query, effectiveModId, loader, ct).ConfigureAwait(false);
+                        foreach (var hit in hits.Take(5))
+                        {
+                            if (!triedModrinthIds.Add(hit.ProjectId))
+                                continue;
 
-                        var match = await _queries.QueryModrinthCompatibleVersionAsync(
-                            hit.ProjectId, hit.Title, gameVersion, loader, versionRange, ct).ConfigureAwait(false);
-                        if (match != null)
-                            return match;
+                            var match = await _queries.QueryModrinthCompatibleVersionAsync(
+                                hit.ProjectId, hit.Title, gameVersion, loader, versionRange, ct).ConfigureAwait(false);
+                            AddCandidate(match, bonusScore: CatalogProviderHttpQueries.ScoreProjectMatch(effectiveModId, hit.Slug, hit.Title));
+                            if (scoredCandidates.Count >= maxCandidates * 2)
+                                break;
+                        }
+                        if (scoredCandidates.Count >= maxCandidates * 2)
+                            break;
                     }
                 }
             }
         }
 
-        if (normalizedSource is "auto" or "curseforge")
+        // Query CurseForge when source allows it AND we either need more candidates or don't have a high-confidence exact Modrinth match yet.
+        bool hasHighConfidenceMatch = scoredCandidates.Any(c => c.Score >= 300);
+        if (normalizedSource is "curseforge" || (normalizedSource is "auto" && (!hasHighConfidenceMatch || maxCandidates > 1)))
         {
             if (IsNumericProjectId(request.ProjectId))
             {
                 var cfMatch = await _queries.QueryCurseForgeCompatibleVersionAsync(
                     request.ProjectId!.Trim(), null, gameVersion, loader, versionRange, ct).ConfigureAwait(false);
-                if (cfMatch != null)
-                    return cfMatch;
+                AddCandidate(cfMatch, bonusScore: 500);
             }
-            else
+            else if (string.IsNullOrEmpty(projectId) || normalizedSource is "curseforge")
             {
                 // Tier 3: CurseForge exact slug + popularity-sorted multi-candidate search
                 var triedCfIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -171,7 +245,7 @@ public sealed partial class CatalogModResolverService
                     if (string.IsNullOrWhiteSpace(slugCand) && string.IsNullOrWhiteSpace(queryCand))
                         continue;
 
-                    var cfHits = await _queries.SearchCurseForgeProjectsAsync(queryCand, request.ModId, slugCand, ct).ConfigureAwait(false);
+                    var cfHits = await _queries.SearchCurseForgeProjectsAsync(queryCand, effectiveModId, slugCand, ct).ConfigureAwait(false);
                     foreach (var (cfId, cfTitle) in cfHits.Take(5))
                     {
                         if (!triedCfIds.Add(cfId))
@@ -179,14 +253,22 @@ public sealed partial class CatalogModResolverService
 
                         var cfMatch = await _queries.QueryCurseForgeCompatibleVersionAsync(
                             cfId, cfTitle, gameVersion, loader, versionRange, ct).ConfigureAwait(false);
-                        if (cfMatch != null)
-                            return cfMatch;
+                        AddCandidate(cfMatch, bonusScore: CatalogProviderHttpQueries.ScoreProjectMatch(effectiveModId, null, cfTitle));
+                        if (scoredCandidates.Count >= maxCandidates * 3)
+                            break;
                     }
+                    if (scoredCandidates.Count >= maxCandidates * 3)
+                        break;
                 }
             }
         }
 
-        return null;
+        return scoredCandidates
+            .OrderByDescending(c => c.Score)
+            .ThenBy(c => c.Order)
+            .Take(Math.Max(1, maxCandidates))
+            .Select(c => c.Info)
+            .ToList();
     }
 
     private async Task<PluginCatalogVersionInfo?> TryResolveFromRequesterDependenciesAsync(
@@ -287,6 +369,7 @@ public sealed partial class CatalogModResolverService
                 AddSlug("fabric-api");
             AddSlug(rawId);
             AddSlug(rawId.Replace('_', '-'));
+            AddSlug("the-" + rawId.Replace('_', '-'));
             AddSlug(rawId.Replace("_", string.Empty).Replace("-", string.Empty));
 
             if (rawId.EndsWith("_api", StringComparison.Ordinal) || rawId.EndsWith("-api", StringComparison.Ordinal))
@@ -310,6 +393,7 @@ public sealed partial class CatalogModResolverService
             else
             {
                 AddSlug(qLower.Replace(' ', '-'));
+                AddSlug("the-" + qLower.Replace(' ', '-'));
                 AddSlug(qLower.Replace(" ", string.Empty));
             }
         }
@@ -345,6 +429,15 @@ public sealed partial class CatalogModResolverService
             {
                 Add(trimmed);
                 Add(trimmed.Replace('-', ' '));
+                foreach (var suffix in new[] { "forest", "craft", "delight", "tweaks", "overhaul", "origins", "dungeons", "dungeon", "compat", "storage" })
+                {
+                    if (trimmed.Length > suffix.Length + 2 &&
+                        trimmed.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) &&
+                        !trimmed.Contains('-') && !trimmed.Contains(' '))
+                    {
+                        Add($"{trimmed[..^suffix.Length]} {suffix}");
+                    }
+                }
             }
         }
 

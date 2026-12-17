@@ -89,6 +89,18 @@ public interface IPluginCatalogService
         PluginCatalogInstallRequest request,
         IProgress<double>? progress = null,
         CancellationToken ct = default);
+    Task<PluginCatalogInstallResult> FindAndInstallCompatibleModAsync(
+        string instanceId,
+        PluginCatalogFindRequest request,
+        string? replaceFileName = null,
+        IProgress<double>? progress = null,
+        CancellationToken ct = default) =>
+        Task.FromResult(new PluginCatalogInstallResult
+        {
+            Success = false,
+            InstanceId = instanceId,
+            Error = "Not supported by host."
+        });
 }
 
 public sealed class PluginJavaInstallation

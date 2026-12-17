@@ -19,19 +19,18 @@ internal sealed partial class CatalogProviderHttpQueries
     {
         var results = new List<(string ProjectId, string Title, int Score, long Downloads)>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var expectedToken = NormalizeLookupToken(expectedModId);
         var baseUrl = CurseForgeApiService.ApiBaseUrl.TrimEnd('/');
 
         if (!string.IsNullOrWhiteSpace(slugCandidate))
         {
             var slugUrl = $"{baseUrl}/mods/search?gameId={CurseForgeApiService.MinecraftGameId}&classId=6&slug={Uri.EscapeDataString(slugCandidate)}&pageSize=5";
-            await CollectCurseForgeHitsAsync(slugUrl, expectedToken, results, seen, ct).ConfigureAwait(false);
+            await CollectCurseForgeHitsAsync(slugUrl, expectedModId, results, seen, ct).ConfigureAwait(false);
         }
 
         if (!string.IsNullOrWhiteSpace(query))
         {
             var searchUrl = $"{baseUrl}/mods/search?gameId={CurseForgeApiService.MinecraftGameId}&classId=6&searchFilter={Uri.EscapeDataString(query)}&sortField=6&sortOrder=desc&pageSize=10";
-            await CollectCurseForgeHitsAsync(searchUrl, expectedToken, results, seen, ct).ConfigureAwait(false);
+            await CollectCurseForgeHitsAsync(searchUrl, expectedModId, results, seen, ct).ConfigureAwait(false);
         }
 
         return results
@@ -43,7 +42,7 @@ internal sealed partial class CatalogProviderHttpQueries
 
     private async Task CollectCurseForgeHitsAsync(
         string url,
-        string expectedToken,
+        string? expectedModId,
         List<(string ProjectId, string Title, int Score, long Downloads)> target,
         HashSet<string> seen,
         CancellationToken ct)
@@ -73,15 +72,7 @@ internal sealed partial class CatalogProviderHttpQueries
                     ? (long)dlProp.GetDouble()
                     : 0L;
 
-                int score = 0;
-                if (!string.IsNullOrEmpty(expectedToken))
-                {
-                    var slugToken = NormalizeLookupToken(slug);
-                    var nameToken = NormalizeLookupToken(name);
-                    if (slugToken == expectedToken) score += 100;
-                    else if (nameToken == expectedToken) score += 80;
-                    else if (slugToken.StartsWith(expectedToken, StringComparison.Ordinal) || nameToken.StartsWith(expectedToken, StringComparison.Ordinal)) score += 30;
-                }
+                int score = ScoreProjectMatch(expectedModId, slug, name);
 
                 target.Add((idStr, string.IsNullOrWhiteSpace(name) ? slug : name, score, downloads));
             }

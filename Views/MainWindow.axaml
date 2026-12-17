@@ -149,7 +149,7 @@
                                                VerticalAlignment="Center"/>
                                 </Border>
                                 <PathIcon Data="M11.25 4v12.44l-4.72-4.72-1.06 1.06 6.53 6.53 6.53-6.53-1.06-1.06-4.72 4.72V4h-1.5z"
-                                          Width="12" Height="12"
+                                          Width="10" Height="10"
                                           VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>

@@ -18,7 +18,7 @@ namespace ZenithLauncher.Services;
 /// binary (safe: it is a public-type app registration on Ely.by).
 /// Docs: https://docs.ely.by/en/oauth.html
 /// </summary>
-public class ElyAuthService
+public class ElyAuthService : IElySignIn
 {
     // ---- credentials (fill in from your Ely.by app registration) ----
     public const string ClientId = "zenith-launcher2";
@@ -50,7 +50,7 @@ public class ElyAuthService
         !string.IsNullOrWhiteSpace(ClientId) &&
         !string.IsNullOrWhiteSpace(ClientSecret);
 
-    public sealed record ElyOAuthResult(string Username, string Uuid, string AccessToken, string RefreshToken);
+    public sealed record ElyOAuthResult(string Username, string Uuid, string AccessToken, string RefreshToken, DateTimeOffset? AccessTokenExpiresAtUtc = null);
 
     public async Task<ElyOAuthResult> AuthenticateAsync(CancellationToken ct = default)
     {
@@ -72,7 +72,7 @@ public class ElyAuthService
         var (username, uuid) = await FetchUserInfoAsync(token.AccessToken, timeoutCts.Token).ConfigureAwait(false);
         LauncherLog.Info($"ElyOAuth: signed in as {username}.");
 
-        return new ElyOAuthResult(username, uuid, token.AccessToken, token.RefreshToken ?? "");
+        return new ElyOAuthResult(username, uuid, token.AccessToken, token.RefreshToken ?? "", token.AccessTokenExpiresAtUtc);
     }
 
     // ---------------------------------------------------------------- auth request
@@ -134,7 +134,7 @@ public class ElyAuthService
     // ------------------------------------------------------------------ token exchange
 
     /// <summary>Result of token exchange or refresh from Ely.by.</summary>
-    public sealed record TokenResponse(string AccessToken, string? RefreshToken);
+    public sealed record TokenResponse(string AccessToken, string? RefreshToken, DateTimeOffset? AccessTokenExpiresAtUtc = null);
 
     private async Task<TokenResponse> ExchangeCodeForTokensAsync(string code, CancellationToken ct)
     {
@@ -166,7 +166,10 @@ public class ElyAuthService
             throw new InvalidOperationException("Ely.by token response did not contain access_token.");
 
         var refreshToken = root.TryGetProperty("refresh_token", out var rt) ? rt.GetString() : null;
-        return new TokenResponse(accessToken!, refreshToken);
+        DateTimeOffset? expiresAtUtc = root.TryGetProperty("expires_in", out var exp) && exp.TryGetInt64(out var sec) && sec > 0
+            ? DateTimeOffset.UtcNow.AddSeconds(sec)
+            : null;
+        return new TokenResponse(accessToken!, refreshToken, expiresAtUtc);
     }
 
     /// <summary>Refresh a stored Ely refresh token.</summary>
@@ -199,7 +202,10 @@ public class ElyAuthService
             throw new InvalidOperationException("Ely.by token refresh response did not contain access_token.");
 
         var newRefreshToken = root.TryGetProperty("refresh_token", out var rt) ? rt.GetString() : null;
-        return new TokenResponse(accessToken!, newRefreshToken);
+        DateTimeOffset? expiresAtUtc = root.TryGetProperty("expires_in", out var exp) && exp.TryGetInt64(out var sec) && sec > 0
+            ? DateTimeOffset.UtcNow.AddSeconds(sec)
+            : null;
+        return new TokenResponse(accessToken!, newRefreshToken, expiresAtUtc);
     }
 
     // --------------------------------------------------------------------- user info

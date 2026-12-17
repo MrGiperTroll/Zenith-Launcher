@@ -57,6 +57,7 @@ internal sealed class FakeLaunchService : ILaunchService
     public bool WasCancelled { get; private set; }
     public bool CompleteImmediately { get; set; }
     public string? LastExtraGameArgs { get; private set; }
+    public AccountModel? LastAccount { get; private set; }
     public IReadOnlyDictionary<string, string>? LastEnvVars { get; private set; }
     public IReadOnlyList<string>? LastExtraJvmArgs { get; private set; }
 
@@ -73,6 +74,7 @@ internal sealed class FakeLaunchService : ILaunchService
         IReadOnlyDictionary<string, string>? envVars = null)
     {
         LaunchCalls++;
+        LastAccount = account;
         LastExtraGameArgs = extraGameArgs;
         LastExtraJvmArgs = extraJvmArgs;
         LastEnvVars = envVars;
@@ -162,6 +164,8 @@ internal sealed class FakeAccountService : IAccountService
     public Task<AccountModel> AuthenticateMicrosoftAsync(CancellationToken ct = default) => Task.FromResult(_accounts[0]);
     public Task<AccountModel> AuthenticateElyByOAuthAsync(CancellationToken ct = default) => Task.FromResult(_accounts[0]);
     public Task<int> RefreshAllSessionsAsync(CancellationToken ct = default) => Task.FromResult(0);
+    public Task<AccountModel?> EnsureSessionFreshAsync(string accountId, bool forceRefresh = false, CancellationToken ct = default) =>
+        Task.FromResult(_accounts.FirstOrDefault(a => a.Id == accountId));
     public void RemoveAccount(string accountId)
     {
         var match = _accounts.FirstOrDefault(a => a.Id == accountId);

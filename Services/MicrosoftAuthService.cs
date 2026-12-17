@@ -43,7 +43,7 @@ public class MicrosoftAuthService : IMicrosoftSignIn
         Timeout = TimeSpan.FromSeconds(30)
     };
 
-    public sealed record MsAuthResult(string Username, string Uuid, string AccessToken, string RefreshToken);
+    public sealed record MsAuthResult(string Username, string Uuid, string AccessToken, string RefreshToken, DateTimeOffset? AccessTokenExpiresAtUtc = null);
 
     public async Task<MsAuthResult> AuthenticateAsync(CancellationToken ct = default)
     {
@@ -258,10 +258,10 @@ public class MicrosoftAuthService : IMicrosoftSignIn
         var (xstsToken, uhs2, xstsError) = await XstsAuthorizeAsync(xblToken, ct).ConfigureAwait(false);
         ThrowIfXstsBlocked(uhs2, xstsError);
 
-        var mcToken = await LoginWithXboxAsync(uhs2, xstsToken, ct).ConfigureAwait(false);
+        var (mcToken, expiresAtUtc) = await LoginWithXboxAsync(uhs2, xstsToken, ct).ConfigureAwait(false);
         var (username, uuid) = await GetProfileAsync(mcToken, ct).ConfigureAwait(false);
 
-        return new MsAuthResult(username, uuid, mcToken, refreshToken);
+        return new MsAuthResult(username, uuid, mcToken, refreshToken, expiresAtUtc);
     }
 
     private static async Task<(string Token, string Uhs)> XboxLiveAuthenticateAsync(string msAccessToken, CancellationToken ct)
@@ -337,7 +337,7 @@ public class MicrosoftAuthService : IMicrosoftSignIn
         throw new InvalidOperationException(reason);
     }
 
-    private static async Task<string> LoginWithXboxAsync(string uhs, string xstsToken, CancellationToken ct)
+    private static async Task<(string Token, DateTimeOffset? ExpiresAtUtc)> LoginWithXboxAsync(string uhs, string xstsToken, CancellationToken ct)
     {
         var payload = JsonSerializer.Serialize(new { identityToken = $"XBL3.0 x={uhs};{xstsToken}" });
         var json = await PostJsonAsync(McLoginUrl, payload, ct).ConfigureAwait(false);
@@ -346,7 +346,11 @@ public class MicrosoftAuthService : IMicrosoftSignIn
         var token = doc.RootElement.TryGetProperty("access_token", out var at) ? at.GetString() : null;
         if (string.IsNullOrEmpty(token))
             throw new InvalidOperationException("Minecraft session response did not contain access_token.");
-        return token!;
+
+        DateTimeOffset? expiresAtUtc = doc.RootElement.TryGetProperty("expires_in", out var exp) && exp.TryGetInt64(out var sec) && sec > 0
+            ? DateTimeOffset.UtcNow.AddSeconds(sec)
+            : null;
+        return (token!, expiresAtUtc);
     }
 
     private static async Task<(string Username, string Uuid)> GetProfileAsync(string mcToken, CancellationToken ct)

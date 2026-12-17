@@ -1,7 +1,10 @@
+using System.Text.Json;
+using Avalonia.Headless.XUnit;
 using Xunit;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services;
 using ZenithLauncher.Services.Shell;
+using ZenithLauncher.ViewModels;
 
 namespace ZenithLauncher.Tests;
 
@@ -37,5 +40,32 @@ public class ConfigRecoveryTests
         queue.SaveLauncherConfig(flushSync: true);
         Assert.Equal(bytes, File.ReadAllBytes(Assert.Single(Directory.GetFiles(scope.Dir, "launcher_config.json.*.bak"))));
         Assert.Equal("Recovered", queue.Load()?.LauncherName);
+    }
+
+    [AvaloniaFact]
+    public void FirstRunWithoutConfigPreservesDetectedOsLanguageAndPersistsIt()
+    {
+        using var scope = new TempAppDataScope();
+        try
+        {
+            L10n.ApplyDisplay("Русский");
+            Assert.False(File.Exists(ZenithPaths.ConfigFilePath));
+
+            using var instances = new InstanceService();
+            using var vm = new MainWindowViewModel(new FakeLaunchService(), instances, new FakeAccountService(), initializeDiscordRpc: false);
+
+            Assert.Equal("Русский", vm.SelectedLanguage);
+            Assert.Equal("ru", L10n.CurrentLanguage);
+
+            vm.FlushPendingConfigSave();
+            Assert.True(File.Exists(ZenithPaths.ConfigFilePath));
+            var saved = JsonSerializer.Deserialize(File.ReadAllText(ZenithPaths.ConfigFilePath), LauncherJsonContext.Default.LauncherConfigData);
+            Assert.NotNull(saved);
+            Assert.Equal("Русский", saved.Language);
+        }
+        finally
+        {
+            L10n.ApplyDisplay("English");
+        }
     }
 }

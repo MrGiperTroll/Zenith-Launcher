@@ -37,6 +37,8 @@ public partial class LaunchViewModel : ViewModelBase
     public Action<string>? SetSelectedJavaMode { get; set; }
     public Action<bool>? SetElyByErrorOpen { get; set; }
     public Action? OpenAccountsRequested { get; set; }
+    public Func<bool>? IsStartupRefreshCompleted { get; set; }
+    public Action? WakeStartupRefreshRequested { get; set; }
     public Action<string>? OnStatusChanged { get; set; }
     public Action? SaveLauncherConfigRequested { get; set; }
     public Action? FlushConfigRequested { get; set; }
@@ -339,6 +341,24 @@ public partial class LaunchViewModel : ViewModelBase
             IReadOnlyDictionary<string, string>? pluginEnvVars = null;
             var combinedGameArgs = extraArgs;
 
+            if (account.Type is AccountType.Microsoft or AccountType.ElyBy &&
+                !string.IsNullOrWhiteSpace(account.RefreshToken))
+            {
+                bool backgroundPending = IsStartupRefreshCompleted is { } check && !check();
+                if (account.IsSessionExpiredOrExpiring() || backgroundPending)
+                {
+                    WakeStartupRefreshRequested?.Invoke();
+                    var prevAccessToken = account.AccessToken;
+                    var refreshedAccount = await _accountService.EnsureSessionFreshAsync(
+                        account.Id, forceRefresh: backgroundPending, ct);
+                    if (refreshedAccount != null)
+                        account = refreshedAccount;
+                    ct.ThrowIfCancellationRequested();
+                    if (!string.Equals(prevAccessToken, account.AccessToken, StringComparison.Ordinal))
+                        RefreshStateRequested?.Invoke();
+                }
+            }
+
             if (BeforeGameLaunchHook != null)
             {
                 var beforeLaunch = await BeforeGameLaunchHook(instance, ct);
@@ -385,7 +405,7 @@ public partial class LaunchViewModel : ViewModelBase
         }
         catch (HttpRequestException ex)
         {
-            var acc = GetSelectedAccount?.Invoke();
+            var acc = GetSelectedAccount?.Invoke() ?? account;
             if (acc?.Type == Models.AccountType.ElyBy)
             {
                 IsElyByErrorOpen = true;

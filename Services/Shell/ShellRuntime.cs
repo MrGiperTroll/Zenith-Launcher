@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using ZenithLauncher.Models;
 using ZenithLauncher.PluginApi;
@@ -26,22 +27,58 @@ internal sealed class ShellRuntime(ILaunchService launch, PluginManager plugins,
         });
     }
 
-    public static void RefreshSessions(IAccountService accounts, Action refreshed)
+    private volatile bool _startupRefreshCompleted;
+    private volatile bool _detached;
+    private CancellationTokenSource? _startupDelayCts;
+    private CancellationTokenSource? _shutdownCts;
+
+    internal bool IsStartupRefreshCompleted => _startupRefreshCompleted;
+
+    internal Task RefreshSessions(IAccountService accounts, Action refreshed)
     {
-        _ = Task.Run(async () =>
+        var delayCts = new CancellationTokenSource();
+        var shutdownCts = new CancellationTokenSource();
+        _startupDelayCts = delayCts;
+        _shutdownCts = shutdownCts;
+        _startupRefreshCompleted = false;
+
+        return Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(3000).ConfigureAwait(false);
-                var renewed = await accounts.RefreshAllSessionsAsync().ConfigureAwait(false);
-                if (renewed > 0)
+                try
+                {
+                    await Task.Delay(3000, delayCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!_detached && !shutdownCts.IsCancellationRequested)
+                {
+                    // Launch requested before the startup delay elapsed.
+                }
+
+                if (_detached || shutdownCts.IsCancellationRequested)
+                    return;
+
+                var renewed = await accounts.RefreshAllSessionsAsync(shutdownCts.Token).ConfigureAwait(false);
+                if (renewed > 0 && !_detached)
                     refreshed();
+            }
+            catch (OperationCanceledException) when (_detached || shutdownCts.IsCancellationRequested)
+            {
             }
             catch (Exception ex)
             {
                 LauncherLog.Error("Startup session refresh crashed.", ex);
             }
+            finally
+            {
+                _startupRefreshCompleted = true;
+            }
         });
+    }
+
+    internal void TriggerImmediateSessionRefresh()
+    {
+        try { _startupDelayCts?.Cancel(); } catch (ObjectDisposedException) { }
     }
 
     public static void SetPresenceEnabled(bool value)
@@ -104,6 +141,11 @@ internal sealed class ShellRuntime(ILaunchService launch, PluginManager plugins,
 
     public void Detach()
     {
+        _detached = true;
+        try { _shutdownCts?.Cancel(); } catch (ObjectDisposedException) { }
+        try { _startupDelayCts?.Cancel(); } catch (ObjectDisposedException) { }
+        try { _shutdownCts?.Dispose(); } catch { }
+        try { _startupDelayCts?.Dispose(); } catch { }
         instances.InstanceCreated -= OnInstanceCreated;
         instances.InstanceDeleted -= OnInstanceDeleted;
         instances.InstancesChanged -= instancesChanged;

@@ -1,7 +1,9 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -17,13 +19,21 @@ internal interface IMicrosoftSignIn
     Task<MicrosoftAuthService.MsAuthResult> RefreshAsync(string refreshToken, CancellationToken ct);
 }
 
+internal interface IElySignIn
+{
+    Task<ElyAuthService.ElyOAuthResult> AuthenticateAsync(CancellationToken ct);
+    Task<ElyAuthService.TokenResponse> RefreshTokensAsync(string refreshToken, CancellationToken ct);
+}
+
 public class AccountService : IAccountService
 {
     internal Plugins.PluginOperations? Operations { get; set; }
     private readonly string _accountsFilePath;
-    private readonly ElyAuthService _elyAuth = new();
+    private readonly IElySignIn _elyAuth;
     private readonly IMicrosoftSignIn _msAuth;
     private readonly object _lock = new();
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _refreshLocks = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _lastRefreshedUtc = new(StringComparer.Ordinal);
     private List<AccountModel> _accounts = new();
     private string? _activeAccountId;
 
@@ -31,9 +41,10 @@ public class AccountService : IAccountService
 
     public AccountService() : this(new MicrosoftAuthService()) { }
 
-    internal AccountService(IMicrosoftSignIn signIn)
+    internal AccountService(IMicrosoftSignIn signIn, IElySignIn? elySignIn = null)
     {
         _msAuth = signIn;
+        _elyAuth = elySignIn ?? new ElyAuthService();
         var baseDir = ZenithPaths.AppDataDir;
         Directory.CreateDirectory(baseDir);
         _accountsFilePath = ZenithPaths.AccountsFilePath;
@@ -105,6 +116,7 @@ public class AccountService : IAccountService
             Uuid = result.Uuid,
             AccessToken = result.AccessToken,
             RefreshToken = result.RefreshToken,
+            AccessTokenExpiresAtUtc = result.AccessTokenExpiresAtUtc,
             Type = type
         };
 
@@ -122,6 +134,7 @@ public class AccountService : IAccountService
             Uuid = result.Uuid,
             AccessToken = result.AccessToken,
             RefreshToken = string.IsNullOrEmpty(result.RefreshToken) ? "" : result.RefreshToken,
+            AccessTokenExpiresAtUtc = result.AccessTokenExpiresAtUtc,
             Type = AccountType.ElyBy
         };
 
@@ -151,44 +164,37 @@ public class AccountService : IAccountService
     /// </summary>
     public async Task<int> RefreshAllSessionsAsync(CancellationToken ct = default)
     {
-        List<(string Id, string Username, AccountType Type, string RefreshToken)> snapshot;
+        List<string> accountIds;
         lock (_lock)
         {
-            snapshot = _accounts
-                .Where(a => !string.IsNullOrEmpty(a.RefreshToken))
-                .Select(a => (a.Id, a.Username, a.Type, a.RefreshToken!))
+            accountIds = _accounts
+                .Where(a => a.Type != AccountType.Offline && !string.IsNullOrEmpty(a.RefreshToken))
+                .Select(a => a.Id)
                 .ToList();
         }
 
         var renewed = 0;
-        foreach (var acc in snapshot)
+        foreach (var accountId in accountIds)
         {
             ct.ThrowIfCancellationRequested();
 
             try
             {
-                switch (acc.Type)
-                {
-                    case AccountType.Microsoft:
-                    {
-                        var r = await _msAuth.RefreshAsync(acc.RefreshToken, ct).ConfigureAwait(false);
-                        if (UpdateSessionTokens(acc.Id, r.AccessToken, r.RefreshToken))
-                            renewed++;
-                        break;
-                    }
-                    case AccountType.ElyBy:
-                    {
-                        var t = await _elyAuth.RefreshTokensAsync(acc.RefreshToken, ct).ConfigureAwait(false);
-                        if (UpdateSessionTokens(acc.Id, t.AccessToken, t.RefreshToken ?? acc.RefreshToken))
-                            renewed++;
-                        break;
-                    }
-                }
+                if (await RefreshAccountCoreAsync(accountId, skipIfRecentlyRefreshed: true, ct).ConfigureAwait(false))
+                    renewed++;
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
-                LauncherLog.Error($"Silent session refresh failed for '{acc.Username}' ({acc.Type}) - re-login required on next use.", ex);
+                string username;
+                AccountType type;
+                lock (_lock)
+                {
+                    var current = _accounts.FirstOrDefault(a => a.Id == accountId);
+                    username = current?.Username ?? accountId;
+                    type = current?.Type ?? AccountType.Offline;
+                }
+                LauncherLog.Error($"Silent session refresh failed for '{username}' ({type}) - re-login required on next use.", ex);
             }
         }
 
@@ -197,7 +203,119 @@ public class AccountService : IAccountService
         return renewed;
     }
 
-    private bool UpdateSessionTokens(string accountId, string accessToken, string? refreshToken)
+    public async Task<AccountModel?> EnsureSessionFreshAsync(string accountId, bool forceRefresh = false, CancellationToken ct = default)
+    {
+        AccountModel? current;
+        lock (_lock)
+            current = _accounts.FirstOrDefault(a => a.Id == accountId);
+
+        if (current == null || current.Type == AccountType.Offline || string.IsNullOrWhiteSpace(current.RefreshToken))
+            return current;
+
+        if (!forceRefresh && !current.IsSessionExpiredOrExpiring())
+            return current;
+
+        var gate = _refreshLocks.GetOrAdd(accountId, static _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            lock (_lock)
+                current = _accounts.FirstOrDefault(a => a.Id == accountId);
+
+            if (current == null || current.Type == AccountType.Offline || string.IsNullOrWhiteSpace(current.RefreshToken))
+                return current;
+
+            if (_lastRefreshedUtc.TryGetValue(accountId, out var refreshedAt) &&
+                DateTimeOffset.UtcNow - refreshedAt < TimeSpan.FromMinutes(2))
+            {
+                return current;
+            }
+
+            if (!forceRefresh && !current.IsSessionExpiredOrExpiring())
+                return current;
+
+            try
+            {
+                await RefreshSingleAccountLockedAsync(current.Id, current.Type, current.RefreshToken, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException &&
+                                       current.AccessTokenExpiresAtUtc is { } exp &&
+                                       exp > DateTimeOffset.UtcNow.AddMinutes(1))
+            {
+                LauncherLog.Warn($"Pre-launch session refresh failed for '{current.Username}', using unexpired cached token: {ex.Message}");
+            }
+
+            lock (_lock)
+                return _accounts.FirstOrDefault(a => a.Id == accountId) ?? current;
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task<bool> RefreshAccountCoreAsync(string accountId, bool skipIfRecentlyRefreshed, CancellationToken ct)
+    {
+        var gate = _refreshLocks.GetOrAdd(accountId, static _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (skipIfRecentlyRefreshed &&
+                _lastRefreshedUtc.TryGetValue(accountId, out var refreshedAt) &&
+                DateTimeOffset.UtcNow - refreshedAt < TimeSpan.FromMinutes(2))
+            {
+                return false;
+            }
+
+            AccountModel? acc;
+            lock (_lock)
+                acc = _accounts.FirstOrDefault(a => a.Id == accountId);
+
+            if (acc == null || acc.Type == AccountType.Offline || string.IsNullOrWhiteSpace(acc.RefreshToken))
+                return false;
+
+            return await RefreshSingleAccountLockedAsync(acc.Id, acc.Type, acc.RefreshToken, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task<bool> RefreshSingleAccountLockedAsync(string accountId, AccountType type, string refreshToken, CancellationToken ct)
+    {
+        switch (type)
+        {
+            case AccountType.Microsoft:
+            {
+                var r = await _msAuth.RefreshAsync(refreshToken, ct).ConfigureAwait(false);
+                if (UpdateSessionTokens(accountId, r.AccessToken, r.RefreshToken, r.AccessTokenExpiresAtUtc))
+                {
+                    _lastRefreshedUtc[accountId] = DateTimeOffset.UtcNow;
+                    return true;
+                }
+                return false;
+            }
+            case AccountType.ElyBy:
+            {
+                var t = await _elyAuth.RefreshTokensAsync(refreshToken, ct).ConfigureAwait(false);
+                if (UpdateSessionTokens(accountId, t.AccessToken, t.RefreshToken ?? refreshToken, t.AccessTokenExpiresAtUtc))
+                {
+                    _lastRefreshedUtc[accountId] = DateTimeOffset.UtcNow;
+                    return true;
+                }
+                return false;
+            }
+            default:
+                return false;
+        }
+    }
+
+    private bool UpdateSessionTokens(string accountId, string accessToken, string? refreshToken, DateTimeOffset? expiresAtUtc)
     {
         lock (_lock)
         {
@@ -207,6 +325,7 @@ public class AccountService : IAccountService
             acc.AccessToken = accessToken;
             if (!string.IsNullOrEmpty(refreshToken))
                 acc.RefreshToken = refreshToken;
+            acc.AccessTokenExpiresAtUtc = expiresAtUtc;
             // Persist without touching the active-account pointer.
             SaveAccountsLocked();
             return true;
@@ -321,6 +440,7 @@ public class AccountService : IAccountService
             RefreshToken = a.Type != AccountType.Offline && !string.IsNullOrEmpty(a.RefreshToken)
                 ? EncryptToken(a.RefreshToken)
                 : a.RefreshToken,
+            AccessTokenExpiresAtUtc = a.AccessTokenExpiresAtUtc,
             Type = a.Type
         }).ToList();
 

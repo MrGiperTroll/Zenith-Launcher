@@ -48,6 +48,9 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
     [ObservableProperty]
     private string _authErrorText = string.Empty;
 
+    [ObservableProperty]
+    private string _authStatusText = string.Empty;
+
     public AccountRow? ActiveAccountRow
     {
         get
@@ -155,6 +158,7 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
         try
         {
             AuthErrorText = "";
+            AuthStatusText = "";
             var acc = await _accountService.AddOfflineAccountAsync(NewOfflineUsername.Trim());
             if (_disposed) return;
             _accountService.SetActiveAccount(acc.Id);
@@ -204,6 +208,7 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
     {
         _authCts?.Cancel();
         AuthErrorText = "";
+        AuthStatusText = "";
     }
 
     public void ResetAuthUiState()
@@ -216,6 +221,8 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
         IsAccountsBusy = true;
         try
         {
+            AuthErrorText = "";
+            AuthStatusText = "";
             change();
             RefreshAccounts();
         }
@@ -239,6 +246,7 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
         try
         {
             AuthErrorText = "";
+            AuthStatusText = "";
             OnStatusMessage?.Invoke(microsoft ? L10n.T("acc_status_ms_signing") : L10n.T("acc_status_ely_browser"));
             var account = microsoft
                 ? await _accountService.AuthenticateMicrosoftAsync(cts.Token)
@@ -248,16 +256,23 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
             RefreshAccounts();
             OnStatusMessage?.Invoke(microsoft ? L10n.T("acc_status_ms_added") : L10n.T("acc_status_ely_added"));
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException ex) when (!IsTimeoutException(ex))
         {
-            if (!_disposed) OnStatusMessage?.Invoke(L10n.T("acc_status_cancelled"));
+            if (!_disposed)
+            {
+                var msg = L10n.T("acc_status_cancelled");
+                AuthStatusText = msg;
+                OnStatusMessage?.Invoke(msg);
+            }
         }
         catch (Exception ex)
         {
             LauncherLog.Error(microsoft ? "Microsoft login failed" : "Ely.by login failed", ex);
             if (_disposed || cts.IsCancellationRequested) return;
+            AuthStatusText = "";
             var detail = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
-            AuthErrorText = ex is HttpRequestException ? L10n.T("acc_status_conn_unreachable")
+            AuthErrorText = ex is HttpRequestException || IsTimeoutException(ex)
+                ? L10n.T("acc_status_conn_unreachable")
                 : string.Format(microsoft ? L10n.T("acc_status_ms_failed") : L10n.T("acc_status_ely_failed"), detail);
             OnStatusMessage?.Invoke(AuthErrorText);
         }
@@ -266,6 +281,16 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
             _authCts = null;
             IsAccountsBusy = false;
         }
+    }
+
+    private static bool IsTimeoutException(Exception ex)
+    {
+        for (var cur = ex; cur != null; cur = cur.InnerException)
+        {
+            if (cur is TimeoutException)
+                return true;
+        }
+        return false;
     }
 
     public void Dispose()

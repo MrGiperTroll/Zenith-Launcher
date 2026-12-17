@@ -27,7 +27,6 @@ public static class BrowserCloseWatchdog
     };
 
     private const int GraceAttempts = 15;   // 1.5 s cadence -> ~22 s for the browser to appear
-    private const int NeverSeenAttemptLimit = 20; // ~30 s without any browser at all
     private const int EmptyStreakToCancel = 2;    // two consecutive "no window" checks
 
     /// <summary>
@@ -78,14 +77,8 @@ public static class BrowserCloseWatchdog
 
                 if (!sawBrowser)
                 {
-                    // No browser ever showed up - the tab may have been closed
-                    // instantly or the default browser failed to open.
-                    if (attempt >= NeverSeenAttemptLimit)
-                    {
-                        LauncherLog.Info("Auth watchdog: no browser window appeared - cancelling sign-in wait.");
-                        TryCancel(cancelTarget);
-                        return;
-                    }
+                    // Fail open when no supported browser class has been seen yet so
+                    // non-standard browsers or slow launches are never aborted early.
                     continue;
                 }
 

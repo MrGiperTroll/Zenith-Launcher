@@ -19,6 +19,8 @@ public interface IAccountService
     Task<AccountModel> AuthenticateElyByOAuthAsync(CancellationToken ct = default);
     /// <summary>Silent startup maintenance: renew stored sessions via refresh tokens. Returns renewed count.</summary>
     Task<int> RefreshAllSessionsAsync(CancellationToken ct = default);
+    /// <summary>Ensures an account's session token is refreshed before launch when expired or requested.</summary>
+    Task<AccountModel?> EnsureSessionFreshAsync(string accountId, bool forceRefresh = false, CancellationToken ct = default);
     void RemoveAccount(string accountId);
     void ReorderAccounts(string sourceId, string targetId, bool dropAfter);
 }

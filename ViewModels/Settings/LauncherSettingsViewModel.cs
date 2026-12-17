@@ -334,6 +334,20 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         }
     }
 
+    internal void SyncLanguageFromStartup(string displayLanguage)
+    {
+        bool wasLoading = _isLoadingConfig;
+        _isLoadingConfig = true;
+        try
+        {
+            SelectedLanguage = displayLanguage;
+        }
+        finally
+        {
+            _isLoadingConfig = wasLoading;
+        }
+    }
+
     public void ApplyToConfig(LauncherConfigData cfg)
     {
         cfg.MinRamMb = MinRamMb;

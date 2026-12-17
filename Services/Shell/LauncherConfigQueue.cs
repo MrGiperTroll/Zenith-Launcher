@@ -20,6 +20,8 @@ internal sealed class LauncherConfigQueue(
     private ConfigWrite? _pendingConfig;
     private Exception? _loadFailure;
 
+    public bool HasLoadFailure => _loadFailure != null;
+
     private bool _isSavingConfig;
 
     public LauncherConfigData? Load()

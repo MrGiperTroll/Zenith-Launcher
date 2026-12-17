@@ -414,6 +414,12 @@
                         <Button Classes="subBtn" IsVisible="{Binding IsAccountsBusy}"
                                 Command="{Binding CancelAuthCommand}" Content="{l10n:Tr Key=acc_cancel_signin}"/>
 
+                        <!-- Sign-in cancellation status -->
+
+                        <TextBlock Text="{Binding AuthStatusText}" FontSize="11"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="2,2,0,0"
+                                   IsVisible="{Binding AuthStatusText, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"/>
+
                         <!-- Sign-in error -->
 
                         <Border Background="{DynamicResource DangerSoftBrush}" BorderBrush="{DynamicResource DangerBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,4,0,0"

@@ -223,6 +223,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         SetSelectedJavaMode = mode => SelectedJavaMode = mode,
         SetElyByErrorOpen = open => IsElyByErrorOpen = open,
         OpenAccountsRequested = () => NavigateToAccounts(),
+        IsStartupRefreshCompleted = () => _runtime.IsStartupRefreshCompleted,
+        WakeStartupRefreshRequested = () => _runtime.TriggerImmediateSessionRefresh(),
         OnStatusChanged = text => StatusText = text,
         SaveLauncherConfigRequested = () => SaveLauncherConfig(),
         FlushConfigRequested = () => SaveLauncherConfig(flushSync: true),
@@ -364,7 +366,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         // Silent startup session maintenance: renew expired tokens in the
         // background so returning users never see a re-login prompt.
-        ShellRuntime.RefreshSessions(_accountService, () => Dispatcher.UIThread.Post(RefreshState));
+        _ = _runtime.RefreshSessions(_accountService, () => Dispatcher.UIThread.Post(RefreshState));
 
         UpdateJavaDisplay();
 

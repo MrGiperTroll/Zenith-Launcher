@@ -212,6 +212,7 @@ public partial class MainWindowViewModel
     public void LoadLauncherConfig()
     {
         _isLoadingConfig = true;
+        bool shouldSaveConfig = false;
         try
         {
             if (_configQueue.Load() is { } cfg)
@@ -222,7 +223,7 @@ public partial class MainWindowViewModel
                 if (string.IsNullOrWhiteSpace(cfg.Language))
                 {
                     SelectedLanguage = L10n.CurrentDisplay;
-                    SaveLauncherConfig();
+                    shouldSaveConfig = true;
                     LauncherLog.Info($"First run: system language '{L10n.CurrentDisplay}' stored as default.");
                 }
                 else
@@ -258,6 +259,17 @@ public partial class MainWindowViewModel
                     cfg.UiAnimSidebarsEnabled,
                     cfg.UiAnimPopupsEnabled,
                     cfg.SmoothScrollEnabled);
+                LauncherSettingsVm?.SyncLanguageFromStartup(SelectedLanguage);
+            }
+            else
+            {
+                SelectedLanguage = L10n.CurrentDisplay;
+                LauncherSettingsVm?.SyncLanguageFromStartup(SelectedLanguage);
+                if (!_configQueue.HasLoadFailure)
+                {
+                    shouldSaveConfig = true;
+                    LauncherLog.Info($"First run: system language '{L10n.CurrentDisplay}' stored as default.");
+                }
             }
         }
         catch (Exception ex)
@@ -268,5 +280,8 @@ public partial class MainWindowViewModel
         {
             _isLoadingConfig = false;
         }
+
+        if (shouldSaveConfig)
+            SaveLauncherConfig();
     }
 }

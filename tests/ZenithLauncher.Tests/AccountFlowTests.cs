@@ -1,14 +1,21 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Xunit;
+using ZenithLauncher.Models;
 using ZenithLauncher.Services;
+using ZenithLauncher.ViewModels.Components;
 using ZenithLauncher.ViewModels.Pages;
+using ZenithLauncher.Views;
 using Result = ZenithLauncher.Services.MicrosoftAuthService.MsAuthResult;
 
 namespace ZenithLauncher.Tests;
@@ -197,5 +204,130 @@ public class AccountFlowTests
         await watchdog.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.True(cts.IsCancellationRequested);
         Assert.True(step >= 3);
+    }
+
+    [Fact]
+    public async Task BrowserCloseWatchdogDoesNotCancelWhenBrowserNeverSeen()
+    {
+        using var cts = new CancellationTokenSource();
+        var reachedThreshold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int probes = 0;
+
+        var watchdog = BrowserCloseWatchdog.RunAsync(
+            cts,
+            probe: () =>
+            {
+                if (++probes >= 25)
+                    reachedThreshold.TrySetResult();
+                return (false, false);
+            },
+            initialDelayMs: 2,
+            steadyDelayMs: 2);
+
+        await reachedThreshold.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.False(cts.IsCancellationRequested);
+
+        cts.Cancel();
+        await watchdog.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+    }
+
+    [AvaloniaFact]
+    public async Task HttpTimeoutSetsAuthErrorTextWhileCancelShowsStatusInsideAccountsView()
+    {
+        using var scope = new TempAppDataScope();
+        var auth = new SignIn();
+        using var vm = new AccountsViewModel(new AccountService(auth));
+
+        var view = new AccountsView { DataContext = vm };
+        var window = new Window { Width = 900, Height = 600, Content = view };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+
+        try
+        {
+            // 1. HttpClient timeout must populate AuthErrorText (not be swallowed as user cancel)
+            var timeoutLogin = vm.LoginMicrosoftAsync();
+            auth.Browser.SetException(new TaskCanceledException("Request timed out", new TimeoutException()));
+            await timeoutLogin;
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.False(vm.IsAccountsBusy);
+            Assert.Equal(L10n.T("acc_status_conn_unreachable"), vm.AuthErrorText);
+            Assert.Empty(vm.AuthStatusText);
+
+            // 2. Watchdog/user cancellation must clear AuthErrorText and show AuthStatusText inside AccountsView
+            auth.Browser = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var cancelLogin = vm.LoginMicrosoftAsync();
+            auth.Browser.SetException(new OperationCanceledException("Microsoft sign-in was cancelled."));
+            await cancelLogin;
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Empty(vm.AuthErrorText);
+            Assert.Equal(L10n.T("acc_status_cancelled"), vm.AuthStatusText);
+            var statusBlock = view.GetVisualDescendants()
+                .OfType<TextBlock>()
+                .Single(tb => string.Equals(tb.Text, L10n.T("acc_status_cancelled"), StringComparison.Ordinal));
+            Assert.True(statusBlock.IsVisible);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task PreLaunchRefreshesExpiredOrPendingSessionAndPersistsTokenExpiry()
+    {
+        using var scope = new TempAppDataScope();
+        var auth = new SignIn();
+        var service = new AccountService(auth);
+        var initialExpiry = DateTimeOffset.UtcNow.AddHours(6);
+        auth.Browser.SetResult(new Result("Alex", "1", "tok-initial", "refresh-1", initialExpiry));
+        var created = await service.AuthenticateMicrosoftAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(initialExpiry, created.AccessTokenExpiresAtUtc);
+
+        // Reload from disk verifies AccessTokenExpiresAtUtc persistence
+        var reloaded = new AccountService(auth);
+        var active = reloaded.GetActiveAccount();
+        Assert.NotNull(active);
+        Assert.Equal(initialExpiry, active.AccessTokenExpiresAtUtc);
+
+        // 1. Valid future token + completed background refresh -> no refresh call before launch
+        using var instances = new InstanceService();
+        var profile = (await instances.CreateInstanceAsync("SessionTest", "1.21.4"))!;
+        var fakeLaunch = new FakeLaunchService { CompleteImmediately = true };
+        bool refreshDone = true;
+        var launchVm = new LaunchViewModel(fakeLaunch, reloaded, instances, new ConsoleViewModel())
+        {
+            GetSelectedInstance = () => profile,
+            IsStartupRefreshCompleted = () => refreshDone
+        };
+
+        Assert.True(await launchVm.LaunchGameWithArgsCoreAsync(null));
+        Assert.Equal(0, auth.Renewals);
+        Assert.Equal("tok-initial", fakeLaunch.LastAccount?.AccessToken);
+
+        // 2. Pending background refresh forces session refresh before launch
+        refreshDone = false;
+        Assert.True(await launchVm.LaunchGameWithArgsCoreAsync(null));
+        Assert.Equal(1, auth.Renewals);
+        Assert.Equal("renewed", fakeLaunch.LastAccount?.AccessToken);
+
+        // 3. Expired token also refreshes before launch even when background refresh is done
+        refreshDone = true;
+        reloaded.GetActiveAccount()!.AccessTokenExpiresAtUtc = DateTimeOffset.UtcNow.AddMinutes(-5);
+        reloaded.GetActiveAccount()!.AccessToken = "stale-token";
+        // Simulate new refresh window by using a fresh AccountService instance with expired persisted expiry
+        var service2 = new AccountService(auth);
+        service2.GetActiveAccount()!.AccessToken = "stale-token";
+        service2.GetActiveAccount()!.AccessTokenExpiresAtUtc = DateTimeOffset.UtcNow.AddMinutes(-5);
+        var launchVm2 = new LaunchViewModel(fakeLaunch, service2, instances, new ConsoleViewModel())
+        {
+            GetSelectedInstance = () => profile,
+            IsStartupRefreshCompleted = () => true
+        };
+        Assert.True(await launchVm2.LaunchGameWithArgsCoreAsync(null));
+        Assert.Equal(2, auth.Renewals);
+        Assert.Equal("renewed", fakeLaunch.LastAccount?.AccessToken);
     }
 }

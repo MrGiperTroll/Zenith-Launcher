@@ -89,6 +89,15 @@ public class BundledPluginsTests
             var instances = new InstanceService();
             var accounts = new FakeAccountService();
 
+            // Synthetic JDK 21 in isolated Zenith runtime cache so CI runners without JDK 21
+            // deterministically show "Use Recommended Java" instead of "Download Java 21 (Adoptium)".
+            var fakeJdk21 = Path.Combine(scope.Dir, "runtime", "jdk-21.0.5");
+            Directory.CreateDirectory(Path.Combine(fakeJdk21, "bin"));
+            Directory.CreateDirectory(Path.Combine(fakeJdk21, "lib"));
+            await File.WriteAllTextAsync(Path.Combine(fakeJdk21, "bin", "javaw.exe"), string.Empty, TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(Path.Combine(fakeJdk21, "lib", "jvm.cfg"), "-server KNOWN\n", TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(Path.Combine(fakeJdk21, "release"), "JAVA_VERSION=\"21.0.5\"\nOS_ARCH=\"amd64\"\n", TestContext.Current.CancellationToken);
+
             var mainVm = new MainWindowViewModel(new FakeLaunchService(), instances, accounts, initializeDiscordRpc: false);
             var modalHost = new PluginModalsControl { DataContext = mainVm };
             var window = new Window { Width = 1100, Height = 760, Content = modalHost };
@@ -130,7 +139,8 @@ public class BundledPluginsTests
                 {
                     Dispatcher.UIThread.RunJobs();
                     return mainVm.PluginModals.IsOpen && mainVm.PluginModals.ActiveContent != null &&
-                           ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!).Any(t => t.Contains("requires Java 21", StringComparison.Ordinal));
+                           ExtractAllTextBlocks(mainVm.PluginModals.ActiveContent!).Any(t => t.Contains("requires Java 21", StringComparison.Ordinal)) &&
+                           FindControls<Button>(mainVm.PluginModals.ActiveContent!).Any(b => ReadButtonText(b) == "Use Recommended Java");
                 });
 
                 AssertModalThemeAndActionDiscipline(mainVm);

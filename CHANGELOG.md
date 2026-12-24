@@ -5,6 +5,23 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.6] - 2026-12-24
+
+### Added
+
+- Falling snowflakes can now burst into pixel shards when the cursor passes over them, with a toggle in Background Particles settings.
+- Added a separate toggle to turn off mouse push on falling snowflakes without affecting snowdrift interaction.
+
+### Changed
+
+- Reorganized the Background Particles settings into clearer sections (Interaction, Dynamic Weather, and Motion & Appearance).
+- Softened and widened the snowflake burst animation so shards spread naturally in all directions without forming a rigid ring.
+
+### Fixed
+
+- Turning off snowflake hover pop and mouse push now prevents falling snowflakes from disappearing when touched by the cursor.
+- Skipped idle pixel-shard updates and rendering when no snowflake bursts are active.
+
 ## [1.4.5] - 2026-12-24
 
 ### Fixed

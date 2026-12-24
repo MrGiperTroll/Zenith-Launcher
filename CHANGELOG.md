@@ -5,6 +5,13 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.5] - 2026-12-24
+
+### Fixed
+
+- When browsing both Modrinth and CurseForge together, faster results now appear immediately instead of waiting for the slower source to finish or time out.
+- Lowered catalog search timeouts, streamed CurseForge responses as they arrive, and separated icon downloads from API requests so slow thumbnails no longer stall catalog browsing.
+
 ## [1.4.4] - 2026-12-17
 
 ### Changed

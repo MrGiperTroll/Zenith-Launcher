@@ -84,6 +84,12 @@ public partial class ParticleOverlayControl : Control
     public static readonly StyledProperty<bool> SnowCursorInteractionEnabledProperty =
         AvaloniaProperty.Register<ParticleOverlayControl, bool>(nameof(SnowCursorInteractionEnabled), true);
 
+    public static readonly StyledProperty<bool> SnowCursorWakeEnabledProperty =
+        AvaloniaProperty.Register<ParticleOverlayControl, bool>(nameof(SnowCursorWakeEnabled), true);
+
+    public static readonly StyledProperty<bool> SnowHoverPopEnabledProperty =
+        AvaloniaProperty.Register<ParticleOverlayControl, bool>(nameof(SnowHoverPopEnabled), true);
+
     public static readonly StyledProperty<bool> SnowPersistenceEnabledProperty =
         AvaloniaProperty.Register<ParticleOverlayControl, bool>(nameof(SnowPersistenceEnabled), true);
 
@@ -183,6 +189,18 @@ public partial class ParticleOverlayControl : Control
         set => SetValue(SnowCursorInteractionEnabledProperty, value);
     }
 
+    public bool SnowCursorWakeEnabled
+    {
+        get => GetValue(SnowCursorWakeEnabledProperty);
+        set => SetValue(SnowCursorWakeEnabledProperty, value);
+    }
+
+    public bool SnowHoverPopEnabled
+    {
+        get => GetValue(SnowHoverPopEnabledProperty);
+        set => SetValue(SnowHoverPopEnabledProperty, value);
+    }
+
     public bool SnowPersistenceEnabled
     {
         get => GetValue(SnowPersistenceEnabledProperty);
@@ -228,6 +246,8 @@ public partial class ParticleOverlayControl : Control
         }
     }
 
+    private bool IsHoverPopActive => ParseKind(ParticleType) == ParticleKind.Snow && SnowHoverPopEnabled;
+
     private CompositionCustomVisual? _customVisual;
     private Window? _hostWindow;
     private string _loadedImagePath = string.Empty;
@@ -237,6 +257,7 @@ public partial class ParticleOverlayControl : Control
     private int _spriteLoadGeneration;
 
     private bool _physicsHooksAttached;
+    private bool _pointerHooksAttached;
     private bool _syncQueued;
     private bool _snowDataRequested;
     private long _contextSwitchTicks;
@@ -287,6 +308,7 @@ public partial class ParticleOverlayControl : Control
         if (p == CustomImagePathProperty
             || p == ParticleTypeProperty
             || p == SnowPhysicsEnabledProperty
+            || p == SnowHoverPopEnabledProperty
             || p == WeatherSnowEnabledProperty
             || p == WeatherLeavesEnabledProperty
             || p == WeatherSakuraEnabledProperty)
@@ -315,6 +337,7 @@ public partial class ParticleOverlayControl : Control
               || p == ParticleOpacityProperty
               || p == SnowBottomAccumulationEnabledProperty
               || p == SnowCursorInteractionEnabledProperty
+              || p == SnowCursorWakeEnabledProperty
               || p == SnowAccumulationRateProperty
               || p == SnowMaxHeightProperty
               || p == ActivePageKeyProperty
@@ -415,7 +438,7 @@ public partial class ParticleOverlayControl : Control
 
     private void DetachHostWindow()
     {
-        DetachPhysicsHooks();
+        DetachAllHostHooks();
         if (_hostWindow != null)
         {
             _hostWindow.PropertyChanged -= OnHostWindowPropertyChanged;
@@ -445,6 +468,21 @@ public partial class ParticleOverlayControl : Control
 
     private void UpdatePhysicsHooks()
     {
+        bool needPointer = (IsSnowPhysicsActive || IsHoverPopActive) && _hostWindow != null && _customVisual != null;
+        if (needPointer)
+        {
+            if (!_pointerHooksAttached && _hostWindow != null)
+            {
+                _pointerHooksAttached = true;
+                _hostWindow.AddHandler(PointerMovedEvent, OnHostPointerMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
+                _hostWindow.AddHandler(PointerExitedEvent, OnHostPointerExited, RoutingStrategies.Tunnel, handledEventsToo: true);
+            }
+        }
+        else
+        {
+            DetachPointerHooks();
+        }
+
         bool shouldAttach = IsSnowPhysicsActive && _hostWindow != null && _customVisual != null;
         if (shouldAttach)
         {
@@ -456,8 +494,6 @@ public partial class ParticleOverlayControl : Control
                 _hostWindow.LayoutUpdated += OnHostWindowLayoutUpdated;
                 _hostWindow.AddHandler(PointerPressedEvent, OnHostPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
                 _hostWindow.AddHandler(PointerReleasedEvent, OnHostPointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
-                _hostWindow.AddHandler(PointerMovedEvent, OnHostPointerMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
-                _hostWindow.AddHandler(PointerExitedEvent, OnHostPointerExited, RoutingStrategies.Tunnel, handledEventsToo: true);
             }
 
             if (!_snowDataRequested && SnowPersistenceEnabled)
@@ -476,6 +512,18 @@ public partial class ParticleOverlayControl : Control
         }
     }
 
+    private void DetachPointerHooks()
+    {
+        if (!_pointerHooksAttached) return;
+        _pointerHooksAttached = false;
+        if (_hostWindow != null)
+        {
+            _hostWindow.RemoveHandler(PointerMovedEvent, OnHostPointerMoved);
+            _hostWindow.RemoveHandler(PointerExitedEvent, OnHostPointerExited);
+        }
+        _bridge.ClearPointer();
+    }
+
     private void DetachPhysicsHooks()
     {
         if (!_physicsHooksAttached) return;
@@ -487,10 +535,13 @@ public partial class ParticleOverlayControl : Control
             _hostWindow.LayoutUpdated -= OnHostWindowLayoutUpdated;
             _hostWindow.RemoveHandler(PointerPressedEvent, OnHostPointerPressed);
             _hostWindow.RemoveHandler(PointerReleasedEvent, OnHostPointerReleased);
-            _hostWindow.RemoveHandler(PointerMovedEvent, OnHostPointerMoved);
-            _hostWindow.RemoveHandler(PointerExitedEvent, OnHostPointerExited);
         }
-        _bridge.ClearPointer();
+    }
+
+    private void DetachAllHostHooks()
+    {
+        DetachPhysicsHooks();
+        DetachPointerHooks();
     }
 
     private void LoadPersistedSnowAsync()
@@ -587,9 +638,9 @@ public partial class ParticleOverlayControl : Control
 
     private void OnHostPointerMoved(object? sender, PointerEventArgs e)
     {
-        if (!IsSnowPhysicsActive) return;
+        if (!IsSnowPhysicsActive && !IsHoverPopActive) return;
         var pt = e.GetCurrentPoint(this);
-        bool rightButtonDown = pt.Properties.IsRightButtonPressed && !IsModalOccluded;
+        bool rightButtonDown = IsSnowPhysicsActive && pt.Properties.IsRightButtonPressed && !IsModalOccluded;
         _bridge.PublishPointer((float)pt.Position.X, (float)pt.Position.Y, active: true, rightButtonDown: rightButtonDown);
     }
 
@@ -726,6 +777,8 @@ public partial class ParticleOverlayControl : Control
             IsSnowPhysicsActive,
             SnowBottomAccumulationEnabled,
             SnowCursorInteractionEnabled,
+            SnowCursorWakeEnabled,
+            SnowHoverPopEnabled,
             SnowPersistenceEnabled,
             (float)Math.Clamp(SnowAccumulationRate, 0.3, 3.0),
             (float)Math.Clamp(SnowMaxHeight > 0 ? SnowMaxHeight : ParticleVisualHandler.DefaultSnowMaxHeightPx, 6.0, 48.0),

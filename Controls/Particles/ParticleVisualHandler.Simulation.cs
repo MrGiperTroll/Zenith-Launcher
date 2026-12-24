@@ -45,6 +45,13 @@ public partial class ParticleOverlayControl
                 else if (p.X > _width + margin)
                     p.X = -margin;
             }
+
+            if (_kind == ParticleKind.Snow && _snowHoverPopEnabled)
+            {
+                _suppressCursorStepThisFrame = false;
+                UpdateCursorKinematics(dt);
+                StepSnowHoverPops(dt, margin);
+            }
         }
 
         private void StepSnowWithPhysics(float dt, long nowTicks)
@@ -115,8 +122,9 @@ public partial class ParticleOverlayControl
             float drag = MathF.Exp(-3.4f * dt);
             float cursorSpeedSq = _cursorVx * _cursorVx + _cursorVy * _cursorVy;
             float wakeThresholdSq = _kind == ParticleKind.Snow ? 3000f : 180f;
-            bool hasCursorWake = !clearingToolActive && !_suppressCursorStepThisFrame && _snowCursorInteractionEnabled && _cursorActive && cursorSpeedSq > wakeThresholdSq;
-            bool canLandOnCursor = !clearingToolActive && _kind == ParticleKind.Snow && !_suppressCursorStepThisFrame && _snowCursorInteractionEnabled && _cursorActive && !_isModalOccluded && cursorSpeedSq < (420f * 420f);
+            bool snowWakeAllowed = _kind != ParticleKind.Snow || _snowCursorWakeEnabled;
+            bool hasCursorWake = !clearingToolActive && !_suppressCursorStepThisFrame && _snowCursorInteractionEnabled && snowWakeAllowed && _cursorActive && cursorSpeedSq > wakeThresholdSq;
+            bool canLandOnCursor = !clearingToolActive && _kind == ParticleKind.Snow && !_suppressCursorStepThisFrame && _snowCursorInteractionEnabled && _snowCursorWakeEnabled && _cursorActive && !_isModalOccluded && cursorSpeedSq < (420f * 420f);
 
             // Step ambient particles
             for (int i = 0; i < _count; i++)
@@ -129,6 +137,11 @@ public partial class ParticleOverlayControl
             {
                 if (!_items[i].IsActive) continue;
                 StepSingleSnowflake(ref _items[i], dt, baseFall * 1.05f, windPx * 0.45f, margin, drag, hasCursorWake, canLandOnCursor);
+            }
+
+            if (_kind == ParticleKind.Snow && _snowHoverPopEnabled)
+            {
+                StepSnowHoverPops(dt, margin);
             }
 
             if (_kind is ParticleKind.Leaves or ParticleKind.Sakura)
@@ -420,6 +433,108 @@ public partial class ParticleOverlayControl
             p.Vy = 0f;
             p.Cooldown = 0f;
             p.Mass = 1.0f;
+        }
+
+        private void StepSnowHoverPops(float dt, float margin)
+        {
+            // Advance active pixel pop shards (O(1) skip when idle)
+            if (_activePopShards > 0)
+            {
+                int remaining = _activePopShards;
+                for (int i = 0; i < MaxPixelPopShards && remaining > 0; i++)
+                {
+                    ref var s = ref _popShards[i];
+                    if (!s.IsActive) continue;
+                    remaining--;
+                    s.Life -= dt;
+                    if (s.Life <= 0f)
+                    {
+                        s.IsActive = false;
+                        _activePopShards--;
+                        continue;
+                    }
+                    s.Vx *= MathF.Exp(-1.85f * dt);
+                    s.Vy = (s.Vy + 34.0f * dt) * MathF.Exp(-1.85f * dt);
+                    s.X += s.Vx * dt;
+                    s.Y += s.Vy * dt;
+                }
+            }
+
+            if (!_cursorActive || _isModalOccluded || _suppressCursorStepThisFrame)
+                return;
+
+            float ax = _hasPrevCursor ? _prevCursorX : _cursorX;
+            float ay = _hasPrevCursor ? _prevCursorY : _cursorY;
+            float bx = _cursorX;
+            float by = _cursorY;
+            float abx = bx - ax;
+            float aby = by - ay;
+            float abLenSq = abx * abx + aby * aby;
+
+            for (int i = 0; i < _count; i++)
+            {
+                ref var p = ref _items[i];
+                if (p.IsDynamic || p.Y < -4f || p.Y > _height + 4f)
+                    continue;
+
+                float hitR = MathF.Max(10.5f, 8.2f * _size * p.SizeScale);
+                float distSq;
+                if (abLenSq > 0.25f)
+                {
+                    float t = Math.Clamp(((p.X - ax) * abx + (p.Y - ay) * aby) / abLenSq, 0f, 1f);
+                    float cx = ax + abx * t;
+                    float cy = ay + aby * t;
+                    float dx = p.X - cx;
+                    float dy = p.Y - cy;
+                    distSq = dx * dx + dy * dy;
+                }
+                else
+                {
+                    float dx = p.X - bx;
+                    float dy = p.Y - by;
+                    distSq = dx * dx + dy * dy;
+                }
+
+                if (distSq <= hitR * hitR)
+                {
+                    SpawnSnowPixelPop(p.X, p.Y, p.SizeScale);
+                    RespawnAmbientTop(ref p, margin);
+                }
+            }
+        }
+
+        private void SpawnSnowPixelPop(float x, float y, float sizeScale)
+        {
+            float baseSize = Math.Clamp(2.0f * _size * (0.85f + 0.3f * sizeScale), 2.0f, 4.0f);
+            float baseAngle = (float)(_rng.NextDouble() * Math.PI * 2.0);
+            const int count = 16;
+            const float step = MathF.PI * 2.0f / count;
+
+            // Organic radial burst: irregular angles, varied speeds, sizes, and lifetimes
+            for (int k = 0; k < count; k++)
+            {
+                float angleJitter = ((float)_rng.NextDouble() - 0.5f) * step * 0.85f;
+                float angle = baseAngle + k * step + angleJitter;
+
+                // Spread speeds naturally so some shards drift near the center and others fly wide
+                float r = (float)_rng.NextDouble();
+                float speed = 22f + r * r * 78f + (float)_rng.NextDouble() * 14f;
+                float spawnDist = 1.0f + (float)_rng.NextDouble() * 4.5f;
+
+                ref var s = ref _popShards[_nextPopShard];
+                _nextPopShard = (_nextPopShard + 1) % MaxPixelPopShards;
+                if (!s.IsActive) _activePopShards++;
+
+                s.X = x + MathF.Cos(angle) * spawnDist;
+                s.Y = y + MathF.Sin(angle) * spawnDist;
+                s.Vx = MathF.Cos(angle) * speed;
+                s.Vy = MathF.Sin(angle) * speed - ((float)_rng.NextDouble() * 10f - 2f);
+                s.SizePx = r > 0.55f ? baseSize : (r > 0.22f ? MathF.Max(2.0f, baseSize - 0.5f) : 2.0f);
+                s.MaxLife = 0.44f + (float)_rng.NextDouble() * 0.52f;
+                s.Life = s.MaxLife;
+                s.Shade = (byte)_rng.Next(0, 3);
+                s.IsActive = true;
+            }
         }
 
         private bool HasUnderlyingSurface(float x, float y, float maxDistPx, out float topY)

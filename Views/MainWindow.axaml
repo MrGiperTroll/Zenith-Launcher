@@ -227,6 +227,8 @@
             WeatherSakuraEnabled="{Binding LauncherSettingsVm.WeatherSakuraEnabled}"
             SnowBottomAccumulationEnabled="{Binding LauncherSettingsVm.SnowBottomAccumulationEnabled}"
             SnowCursorInteractionEnabled="{Binding LauncherSettingsVm.SnowCursorInteractionEnabled}"
+            SnowCursorWakeEnabled="{Binding LauncherSettingsVm.SnowCursorWakeEnabled}"
+            SnowHoverPopEnabled="{Binding LauncherSettingsVm.SnowHoverPopEnabled}"
             SnowPersistenceEnabled="{Binding LauncherSettingsVm.SnowPersistenceEnabled}"
             SnowAccumulationRate="{Binding LauncherSettingsVm.SnowAccumulationRate}"
             SnowMaxHeight="{Binding LauncherSettingsVm.SnowMaxHeight}"

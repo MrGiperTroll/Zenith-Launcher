@@ -67,6 +67,8 @@ public class LauncherConfigData
     public bool WeatherSakuraEnabled { get; set; } = true;
     public bool SnowBottomAccumulationEnabled { get; set; } = false;
     public bool SnowCursorInteractionEnabled { get; set; } = true;
+    public bool SnowCursorWakeEnabled { get; set; } = true;
+    public bool SnowHoverPopEnabled { get; set; } = true;
     public bool SnowPersistenceEnabled { get; set; } = true;
     public double SnowAccumulationRate { get; set; } = 1.0;
     public double SnowMaxHeight { get; set; } = 24.0;

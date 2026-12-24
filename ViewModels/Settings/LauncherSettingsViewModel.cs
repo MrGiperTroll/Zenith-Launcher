@@ -241,6 +241,8 @@ public partial class LauncherSettingsViewModel : ViewModelBase
             WeatherSakuraEnabled = cfg.WeatherSakuraEnabled;
             SnowBottomAccumulationEnabled = cfg.SnowBottomAccumulationEnabled;
             SnowCursorInteractionEnabled = cfg.SnowCursorInteractionEnabled;
+            SnowCursorWakeEnabled = cfg.SnowCursorWakeEnabled;
+            SnowHoverPopEnabled = cfg.SnowHoverPopEnabled;
             SnowPersistenceEnabled = cfg.SnowPersistenceEnabled;
             SnowAccumulationRate = Math.Clamp(cfg.SnowAccumulationRate > 0 ? cfg.SnowAccumulationRate : 1.0, 0.3, 3.0);
             SnowMaxHeight = Math.Clamp(cfg.SnowMaxHeight > 0 ? cfg.SnowMaxHeight : 24.0, 6.0, 48.0);
@@ -390,6 +392,8 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         cfg.WeatherSakuraEnabled = WeatherSakuraEnabled;
         cfg.SnowBottomAccumulationEnabled = SnowBottomAccumulationEnabled;
         cfg.SnowCursorInteractionEnabled = SnowCursorInteractionEnabled;
+        cfg.SnowCursorWakeEnabled = SnowCursorWakeEnabled;
+        cfg.SnowHoverPopEnabled = SnowHoverPopEnabled;
         cfg.SnowPersistenceEnabled = SnowPersistenceEnabled;
         cfg.SnowAccumulationRate = SnowAccumulationRate;
         cfg.SnowMaxHeight = SnowMaxHeight;

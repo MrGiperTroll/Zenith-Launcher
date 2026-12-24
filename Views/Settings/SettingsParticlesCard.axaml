@@ -104,6 +104,35 @@
                             </Grid>
                         </StackPanel>
 
+                        <!-- Section: Snow Interaction -->
+                        <StackPanel Spacing="12" IsVisible="{Binding IsParticleSnow}">
+                            <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+                            <TextBlock Text="{l10n:Tr particles_group_interaction}" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,-2"/>
+
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16" VerticalAlignment="Center">
+                                <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr particles_snow_hover_pop}"/>
+                                    <TextBlock Classes="itemDesc" Text="{l10n:Tr particles_snow_hover_pop_hint}"/>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              IsChecked="{Binding SnowHoverPopEnabled, Mode=TwoWay}"
+                                              OnContent="{x:Null}" OffContent="{x:Null}"
+                                              HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16" VerticalAlignment="Center">
+                                <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr particles_snow_cursor_wake}"/>
+                                    <TextBlock Classes="itemDesc" Text="{l10n:Tr particles_snow_cursor_wake_hint}"/>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1"
+                                              IsChecked="{Binding SnowCursorWakeEnabled, Mode=TwoWay}"
+                                              OnContent="{x:Null}" OffContent="{x:Null}"
+                                              HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                        </StackPanel>
+
                         <!-- Dynamic Weather (Expandable) Sub-Section -->
                         <StackPanel Spacing="0" IsVisible="{Binding IsDynamicWeatherSupported}">
                             <Border Height="1" Background="{DynamicResource BorderDarkBrush}" Margin="0,0,0,12"/>
@@ -264,9 +293,11 @@
                             </Border>
                         </StackPanel>
 
-                        <!-- Particle Physics & Style Sliders -->
-                        <StackPanel Spacing="14" IsVisible="{Binding AreParticlesEnabled}">
+                        <!-- Section: Motion & Appearance Sliders -->
+                        <StackPanel Spacing="12" IsVisible="{Binding AreParticlesEnabled}">
                             <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+                            <TextBlock Text="{l10n:Tr particles_group_appearance}" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,-2"/>
 
                             <!-- Density / Count -->
                             <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">

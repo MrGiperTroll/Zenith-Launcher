@@ -166,6 +166,44 @@ public partial class ParticleOverlayControl
             _snowPuffImage = SKImage.FromBitmap(bmp);
         }
 
+        private void RenderSnowPixelPops(SKCanvas canvas)
+        {
+            var paint = _spritePaint!;
+            paint.ColorFilter = null;
+            paint.Style = SKPaintStyle.Fill;
+            paint.IsAntialias = false;
+
+            float opacityBase = Math.Clamp(_opacity + 0.25f, 0.55f, 1.0f);
+
+            int remaining = _activePopShards;
+            for (int i = 0; i < MaxPixelPopShards && remaining > 0; i++)
+            {
+                ref readonly var s = ref _popShards[i];
+                if (!s.IsActive || s.MaxLife <= 0f) continue;
+                remaining--;
+
+                float lifeT = Math.Clamp(s.Life / s.MaxLife, 0f, 1f);
+                // Stepped Minecraft-style alpha fade & pixel shrink on the final frames
+                float steppedAlpha = lifeT > 0.72f ? 1.0f : (lifeT > 0.45f ? 0.78f : (lifeT > 0.22f ? 0.50f : 0.25f));
+                byte a = (byte)Math.Clamp((int)MathF.Round(opacityBase * steppedAlpha * 255f), 0, 255);
+                if (a < 2) continue;
+
+                float sz = MathF.Max(1.0f, MathF.Round(lifeT > 0.32f ? s.SizePx : MathF.Max(1.0f, s.SizePx - 1.0f)));
+                float half = sz * 0.5f;
+                float px = MathF.Round(s.X - half);
+                float py = MathF.Round(s.Y - half);
+
+                paint.Color = s.Shade switch
+                {
+                    1 => new SKColor(220, 238, 255, a),
+                    2 => new SKColor(186, 219, 255, a),
+                    _ => new SKColor(255, 255, 255, a)
+                };
+
+                canvas.DrawRect(px, py, sz, sz, paint);
+            }
+        }
+
         private void RenderSnowChunks(SKCanvas canvas)
         {
             EnsureSnowPuffTexture();

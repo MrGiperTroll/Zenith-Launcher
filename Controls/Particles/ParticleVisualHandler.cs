@@ -37,6 +37,22 @@ public partial class ParticleOverlayControl
         public bool IsActive;
     }
 
+    private const int MaxPixelPopShards = 512;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PixelPopShard
+    {
+        public float X;
+        public float Y;
+        public float Vx;
+        public float Vy;
+        public float SizePx;
+        public float Life;
+        public float MaxLife;
+        public byte Shade;
+        public bool IsActive;
+    }
+
     internal sealed partial class ParticleVisualHandler : CompositionCustomVisualHandler
     {
         internal const float CellWidthPx = 4.0f;
@@ -114,6 +130,9 @@ public partial class ParticleOverlayControl
 
         private readonly SharedPhysicsBridge _bridge;
         private readonly ParticleItem[] _items = new ParticleItem[TotalParticleSlots];
+        private readonly PixelPopShard[] _popShards = new PixelPopShard[MaxPixelPopShards];
+        private int _nextPopShard;
+        private int _activePopShards;
         private readonly Random _rng = new(0x5EED42);
 
         private ColliderSnapshot[] _localSnapshots = new ColliderSnapshot[64];
@@ -155,6 +174,8 @@ public partial class ParticleOverlayControl
         private bool _snowPhysicsEnabled;
         private bool _snowBottomAccumulationEnabled;
         private bool _snowCursorInteractionEnabled = true;
+        private bool _snowCursorWakeEnabled = true;
+        private bool _snowHoverPopEnabled = true;
         private bool _snowPersistenceEnabled = true;
         private float _snowAccumulationRate = 1.0f;
         private float _snowMaxHeight = DefaultSnowMaxHeightPx;
@@ -293,6 +314,8 @@ public partial class ParticleOverlayControl
             _snowPhysicsEnabled = cfg.SnowPhysicsEnabled;
             _snowBottomAccumulationEnabled = cfg.SnowBottomAccumulationEnabled;
             _snowCursorInteractionEnabled = cfg.SnowCursorInteractionEnabled;
+            _snowCursorWakeEnabled = cfg.SnowCursorWakeEnabled;
+            _snowHoverPopEnabled = cfg.SnowHoverPopEnabled;
             _snowPersistenceEnabled = cfg.SnowPersistenceEnabled;
             _snowAccumulationRate = Math.Clamp(cfg.SnowAccumulationRate, 0.3f, 3.0f);
             float nextSnowMaxHeight = Math.Clamp(cfg.SnowMaxHeight > 0 ? cfg.SnowMaxHeight : DefaultSnowMaxHeightPx, 6.0f, 48.0f);
@@ -327,10 +350,18 @@ public partial class ParticleOverlayControl
                 _isRmbClearing = false;
             }
 
-            if (!_snowCursorInteractionEnabled && _cursorPixelMax > 0f)
+            if ((!_snowCursorInteractionEnabled || !_snowCursorWakeEnabled) && _cursorPixelMax > 0f)
             {
                 Array.Clear(_cursorPixelSnow);
                 _cursorPixelMax = 0f;
+            }
+            if (!_snowHoverPopEnabled || _kind != ParticleKind.Snow)
+            {
+                if (_activePopShards > 0)
+                {
+                    Array.Clear(_popShards);
+                    _activePopShards = 0;
+                }
             }
 
             string normalizedPalette = (cfg.LeafPalette ?? "Autumn").Trim().ToLowerInvariant();
@@ -501,6 +532,11 @@ public partial class ParticleOverlayControl
             if (_kind == ParticleKind.Snow && _snowPhysicsEnabled && !_isModalOccluded)
             {
                 RenderSnowChunks(canvas);
+            }
+
+            if (_kind == ParticleKind.Snow && _snowHoverPopEnabled && _activePopShards > 0 && !_isModalOccluded)
+            {
+                RenderSnowPixelPops(canvas);
             }
         }
 

@@ -27,6 +27,8 @@ public partial class LauncherSettingsViewModel
     [ObservableProperty] private bool _weatherSakuraEnabled = true;
     [ObservableProperty] private bool _snowBottomAccumulationEnabled = false;
     [ObservableProperty] private bool _snowCursorInteractionEnabled = true;
+    [ObservableProperty] private bool _snowCursorWakeEnabled = true;
+    [ObservableProperty] private bool _snowHoverPopEnabled = true;
     [ObservableProperty] private bool _snowPersistenceEnabled = true;
     [ObservableProperty] private double _snowAccumulationRate = 1.0;
     [ObservableProperty] private double _snowMaxHeight = 24.0;
@@ -128,6 +130,16 @@ public partial class LauncherSettingsViewModel
     }
 
     partial void OnSnowCursorInteractionEnabledChanged(bool value)
+    {
+        if (!_isLoadingConfig) SaveConfigRequested?.Invoke();
+    }
+
+    partial void OnSnowCursorWakeEnabledChanged(bool value)
+    {
+        if (!_isLoadingConfig) SaveConfigRequested?.Invoke();
+    }
+
+    partial void OnSnowHoverPopEnabledChanged(bool value)
     {
         if (!_isLoadingConfig) SaveConfigRequested?.Invoke();
     }

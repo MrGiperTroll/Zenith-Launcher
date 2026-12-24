@@ -51,7 +51,7 @@ internal sealed class CatalogSearchSession(CatalogQuery query, Func<string>? api
     ContentProviders? providers = null, ICatalogSearchService? search = null,
     TimeSpan? sourceTimeout = null)
 {
-    private static readonly TimeSpan DefaultSourceTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan DefaultSourceTimeout = TimeSpan.FromSeconds(8);
     private const int MaxEmptyBatches = 4;
     private readonly ICatalogSearchService _search = search ?? new CatalogSearchService(providers, apiKey);
     private readonly TimeSpan _sourceTimeout = sourceTimeout ?? DefaultSourceTimeout;
@@ -97,7 +97,8 @@ internal sealed class CatalogSearchSession(CatalogQuery query, Func<string>? api
     }
 
     internal async Task<(IReadOnlyList<CatalogHit> Hits, bool Failed)> NextAsync(
-        IEnumerable<CatalogHit> existing, bool firstPage, CancellationToken token)
+        IEnumerable<CatalogHit> existing, bool firstPage, CancellationToken token,
+        Action<IReadOnlyList<CatalogHit>>? onPartialHits = null)
     {
         // Skip fully filtered batches: no visible row could trigger another scroll.
         int emptyBatches = 0;
@@ -105,31 +106,88 @@ internal sealed class CatalogSearchSession(CatalogQuery query, Func<string>? api
         {
             token.ThrowIfCancellationRequested();
             var ids = _custom.Keys.ToArray();
-            var requests = new List<Task<CatalogPage?>> { ReadPageAsync(ContentSource.Modrinth, _mrCursor, token),
-                ReadPageAsync(ContentSource.CurseForge, _cfCursor, token) };
-            requests.AddRange(ids.Select(id => ReadPageAsync(ContentSource.Plugin, _custom[id], token, id)));
-            var pages = await Task.WhenAll(requests).WaitAsync(token);
-            token.ThrowIfCancellationRequested();
-            var mr = pages[0];
-            var cf = pages[1];
-            bool failed = (_mrCursor.HasMore && mr == null) || (_cfCursor.HasMore && cf == null);
-            var hits = CatalogMergeHelper.MergeProjectResults(mr?.Hits, cf?.Hits, query.Sort,
-                existing, query.Source == ContentSource.All);
-            for (int i = 0; i < ids.Length; i++)
+            var sources = new List<(ContentSource Source, string? Id, Task<CatalogPage?> Task)>
             {
-                var id = ids[i];
-                var page = pages[i + 2];
-                if (!_custom[id].HasMore) continue;
-                failed |= page == null;
-                _custom[id] = _custom[id].Advance(page);
-                if (page != null)
-                    hits = CatalogMergeHelper.MergeProjectResults(hits, page.Hits, query.Sort, existing, false);
+                (ContentSource.Modrinth, null, ReadPageAsync(ContentSource.Modrinth, _mrCursor, token)),
+                (ContentSource.CurseForge, null, ReadPageAsync(ContentSource.CurseForge, _cfCursor, token))
+            };
+            foreach (var id in ids)
+                sources.Add((ContentSource.Plugin, id, ReadPageAsync(ContentSource.Plugin, _custom[id], token, id)));
+
+            var existingList = existing.ToList();
+            var results = new CatalogPage?[sources.Count];
+            var emitted = new List<CatalogHit>();
+            bool useProgressive = onPartialHits != null && sources.Count > 1;
+
+            if (useProgressive)
+            {
+                var pending = new Dictionary<Task<CatalogPage?>, int>(sources.Count);
+                for (int i = 0; i < sources.Count; i++)
+                    pending[sources[i].Task] = i;
+
+                while (pending.Count > 0)
+                {
+                    var finished = await Task.WhenAny(pending.Keys).WaitAsync(token);
+                    token.ThrowIfCancellationRequested();
+                    var idx = pending[finished];
+                    pending.Remove(finished);
+                    var page = await finished;
+                    results[idx] = page;
+                    if (page is not { Hits.Count: > 0 }) continue;
+
+                    var (_, id, _) = sources[idx];
+                    var merged = CatalogMergeHelper.MergeProjectResults(
+                        page.Hits, null, query.Sort, existingList, query.Source == ContentSource.All && id == null);
+                    if (merged.Count == 0) continue;
+                    existingList.AddRange(merged);
+                    emitted.AddRange(merged);
+                    onPartialHits!(merged);
+                }
             }
+            else
+            {
+                var pages = await Task.WhenAll(sources.Select(s => s.Task)).WaitAsync(token);
+                token.ThrowIfCancellationRequested();
+                Array.Copy(pages, results, pages.Length);
+            }
+
+            var mr = results[0];
+            var cf = results[1];
+            bool failed = (_mrCursor.HasMore && mr == null) || (_cfCursor.HasMore && cf == null);
+            List<CatalogHit> cacheHits;
+            if (useProgressive)
+            {
+                cacheHits = emitted;
+                for (int i = 0; i < ids.Length; i++)
+                {
+                    var id = ids[i];
+                    var page = results[i + 2];
+                    if (!_custom[id].HasMore) continue;
+                    failed |= page == null;
+                    _custom[id] = _custom[id].Advance(page);
+                }
+            }
+            else
+            {
+                cacheHits = CatalogMergeHelper.MergeProjectResults(mr?.Hits, cf?.Hits, query.Sort,
+                    existingList, query.Source == ContentSource.All);
+                for (int i = 0; i < ids.Length; i++)
+                {
+                    var id = ids[i];
+                    var page = results[i + 2];
+                    if (!_custom[id].HasMore) continue;
+                    failed |= page == null;
+                    _custom[id] = _custom[id].Advance(page);
+                    if (page != null)
+                        cacheHits = CatalogMergeHelper.MergeProjectResults(cacheHits, page.Hits, query.Sort, existingList, false);
+                }
+            }
+
             _mrCursor = _mrCursor.Advance(mr);
             _cfCursor = _cfCursor.Advance(cf);
-            if (hits.Count == 0 && HasMore && !failed && ++emptyBatches < MaxEmptyBatches) continue;
-            if (!failed && firstPage && _custom.Count == 0) CatalogFirstPageCache.Set(query.CacheKey, hits, _mrCursor, _cfCursor);
-            return (hits, failed);
+            if (cacheHits.Count == 0 && HasMore && !failed && ++emptyBatches < MaxEmptyBatches) continue;
+            if (!failed && firstPage && _custom.Count == 0) CatalogFirstPageCache.Set(query.CacheKey, cacheHits, _mrCursor, _cfCursor);
+            return (useProgressive ? [] : cacheHits, failed);
         }
         return ([], false);
     }

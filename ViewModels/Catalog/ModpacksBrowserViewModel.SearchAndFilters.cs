@@ -498,9 +498,19 @@ public partial class ModpacksBrowserViewModel
     {
         try
         {
-            var (hits, failed) = await pages.NextAsync(Results.Select(Snapshot), firstPage, token);
+            var (hits, failed) = await pages.NextAsync(Results.Select(Snapshot), firstPage, token, partial =>
+            {
+                if (gen != _searchGeneration || token.IsCancellationRequested || partial.Count == 0) return;
+                AppendPage(partial, gen);
+                if (firstPage)
+                {
+                    OnPropertyChanged(nameof(IsInitialLoading));
+                    OnPropertyChanged(nameof(IsEmpty));
+                }
+            });
             if (gen != _searchGeneration || token.IsCancellationRequested) return;
-            AppendPage(hits, gen);
+            if (hits.Count > 0)
+                AppendPage(hits, gen);
             SearchFailure = failed ? "" : null;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }

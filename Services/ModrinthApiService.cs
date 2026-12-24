@@ -77,6 +77,21 @@ public static class ModrinthApiService
         }
     };
 
+    private static readonly HttpClient IconHttp = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30),
+        MaxConnectionsPerServer = 8,
+        AutomaticDecompression = System.Net.DecompressionMethods.All
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(15),
+        DefaultRequestHeaders =
+        {
+            { "User-Agent", "ZenithLauncher/1.0 (ZenithMGT)" }
+        }
+    };
+
     private static readonly ZenithLauncher.Common.Utils.LruCache<string, byte[]> IconMemoryCache = new(20, comparer: StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, Task<byte[]?>> InFlightIcons = new(StringComparer.OrdinalIgnoreCase);
 
@@ -437,7 +452,7 @@ public static class ModrinthApiService
     {
         try
         {
-            var bytes = await Http.GetByteArrayAsync(url).ConfigureAwait(false);
+            var bytes = await IconHttp.GetByteArrayAsync(url).ConfigureAwait(false);
             if (bytes != null && bytes.Length > 0)
             {
                 if (bytes.Length <= 131072)

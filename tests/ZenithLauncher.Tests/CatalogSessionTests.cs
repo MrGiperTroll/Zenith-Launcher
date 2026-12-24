@@ -128,4 +128,42 @@ public sealed class CatalogSessionTests
             CatalogFirstPageCache.Clear();
         }
     }
+
+    [Fact]
+    public async Task ProgressiveSearchEmitsFastSourceBeforeSlowSourceCompletes()
+    {
+        var releaseSlow = new TaskCompletionSource<CatalogPage?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var partials = new List<CatalogHit>();
+        var sawFastBeforeSlow = false;
+
+        var session = new CatalogSearchSession(Query(ContentSource.All), null, (source, _, _) =>
+        {
+            if (source == ContentSource.Modrinth)
+            {
+                return Task.FromResult<CatalogPage?>(new CatalogPage(
+                    [new CatalogHit { Source = ContentSource.Modrinth, ProjectId = "mr-fast", Title = "Fast Pack" }], 1, 1));
+            }
+            return releaseSlow.Task;
+        });
+
+        var nextTask = session.NextAsync([], false, CancellationToken.None, hits =>
+        {
+            partials.AddRange(hits);
+            if (!releaseSlow.Task.IsCompleted && partials.Count == 1 && partials[0].ProjectId == "mr-fast")
+            {
+                sawFastBeforeSlow = true;
+                releaseSlow.SetResult(new CatalogPage(
+                [
+                    new CatalogHit { Source = ContentSource.CurseForge, ProjectId = "cf-dup", Title = "Fast Pack" },
+                    new CatalogHit { Source = ContentSource.CurseForge, ProjectId = "cf-slow", Title = "Slow Pack" }
+                ], 2, 2));
+            }
+        });
+
+        var (remaining, failed) = await nextTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(sawFastBeforeSlow);
+        Assert.False(failed);
+        Assert.Empty(remaining);
+        Assert.Equal(["mr-fast", "cf-slow"], partials.ConvertAll(h => h.ProjectId));
+    }
 }

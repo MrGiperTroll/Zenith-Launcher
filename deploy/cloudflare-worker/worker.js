@@ -22,6 +22,7 @@ const AI_MAX_LOG_BYTES = 8192;
 const AI_MAX_MODS = 400;
 const AI_MAX_BODY_BYTES = 65536;
 const AI_REQUEST_TIMEOUT_MS = 50000;
+const CURSEFORGE_REQUEST_TIMEOUT_MS = 12000;
 const AI_PROVIDER_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_DEFAULT_RATE_LIMIT_MAX = 10;
 const AI_DEFAULT_RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
@@ -181,14 +182,20 @@ async function proxyCurseForge(request, url, env) {
 		headers.set("Content-Type", incomingCt);
 	}
 
+	const hasClientApiKey = Boolean(request.headers.get("x-api-key"));
+	const isCacheableSearch = method === "GET" && !hasClientApiKey && url.pathname === "/v1/mods/search";
+
 	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), AI_REQUEST_TIMEOUT_MS);
+	const timer = setTimeout(() => controller.abort(), CURSEFORGE_REQUEST_TIMEOUT_MS);
 	try {
 		const init = {
 			method,
 			headers,
 			signal: controller.signal,
 		};
+		if (isCacheableSearch) {
+			init.cf = { cacheTtl: 120, cacheEverything: true };
+		}
 		if (method !== "GET" && method !== "HEAD") {
 			init.body = await request.arrayBuffer();
 		}
@@ -199,7 +206,11 @@ async function proxyCurseForge(request, url, env) {
 		const respEtag = upstream.headers.get("ETag");
 		if (respEtag) respHeaders.set("ETag", respEtag);
 		const respCc = upstream.headers.get("Cache-Control");
-		if (respCc) respHeaders.set("Cache-Control", respCc);
+		if (isCacheableSearch && upstream.ok) {
+			respHeaders.set("Cache-Control", "public, max-age=120");
+		} else if (respCc) {
+			respHeaders.set("Cache-Control", respCc);
+		}
 
 		return new Response(method === "HEAD" ? null : upstream.body, {
 			status: upstream.status,

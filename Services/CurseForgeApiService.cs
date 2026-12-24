@@ -19,13 +19,13 @@ public static class CurseForgeApiService
     {
         PooledConnectionLifetime = TimeSpan.FromMinutes(1),
         PooledConnectionIdleTimeout = TimeSpan.FromSeconds(15),
-        MaxConnectionsPerServer = 6,
+        MaxConnectionsPerServer = 8,
         AutomaticDecompression = System.Net.DecompressionMethods.All
     };
 
     private static readonly HttpClient Http = new(HttpHandler)
     {
-        Timeout = TimeSpan.FromMinutes(5)
+        Timeout = TimeSpan.FromSeconds(45)
     };
 
     // Standard CurseForge Minecraft GameId
@@ -139,7 +139,7 @@ public static class CurseForgeApiService
         }
 
         using var request = CreateRequest(HttpMethod.Get, path, apiKey);
-        using var response = await Http.SendAsync(request, token).ConfigureAwait(false);
+        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         if (response.StatusCode == System.Net.HttpStatusCode.Forbidden || response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
         {
             return new CurseForgeSearchResult(new List<CatalogHit>(), 0, offset, pageSize);
@@ -147,7 +147,7 @@ public static class CurseForgeApiService
 
         response.EnsureSuccessStatusCode();
 
-        using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
 
         var hits = new List<CatalogHit>();
@@ -319,11 +319,11 @@ public static class CurseForgeApiService
         }
 
         using var request = CreateRequest(HttpMethod.Get, path, apiKey);
-        using var response = await Http.SendAsync(request, token).ConfigureAwait(false);
+        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         if (strict && response.StatusCode != System.Net.HttpStatusCode.NotFound) response.EnsureSuccessStatusCode();
         if (!response.IsSuccessStatusCode) return null;
 
-        using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
 
         if (doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
@@ -368,10 +368,10 @@ public static class CurseForgeApiService
         try
         {
             using var request = CreateRequest(HttpMethod.Get, $"mods/{projectId}/files?pageSize=25", apiKey);
-            using var response = await Http.SendAsync(request, token).ConfigureAwait(false);
+            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode) return list;
 
-            using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+            await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
             using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
             if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
                 return list;
@@ -474,10 +474,10 @@ public static class CurseForgeApiService
 
         var path = $"mods/{projectId}/files?pageSize=50";
         using var request = CreateRequest(HttpMethod.Get, path, apiKey);
-        using var response = await Http.SendAsync(request, token).ConfigureAwait(false);
+        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode) return new();
 
-        using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
 
         var list = new List<ModrinthProjectVersion>();
@@ -572,10 +572,10 @@ public static class CurseForgeApiService
         var path = $"mods/{projectId}";
         using var request = CreateRequest(HttpMethod.Get, path, apiKey);
 
-        using var response = await Http.SendAsync(request, token).ConfigureAwait(false);
+        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode) return null;
 
-        using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
 
         if (!doc.RootElement.TryGetProperty("data", out var item)) return null;

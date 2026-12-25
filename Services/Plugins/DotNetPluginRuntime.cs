@@ -462,6 +462,8 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
                 simple.Equals("Zenith Launcher", StringComparison.OrdinalIgnoreCase) ||
                 simple.Equals("ZenithLauncher", StringComparison.OrdinalIgnoreCase) ||
                 simple.StartsWith("Avalonia", StringComparison.OrdinalIgnoreCase) ||
+                simple.Equals("SkiaSharp", StringComparison.OrdinalIgnoreCase) ||
+                simple.StartsWith("SkiaSharp.", StringComparison.OrdinalIgnoreCase) ||
                 simple.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
                 simple.Equals("netstandard", StringComparison.OrdinalIgnoreCase) ||
                 simple.Equals("mscorlib", StringComparison.OrdinalIgnoreCase) ||

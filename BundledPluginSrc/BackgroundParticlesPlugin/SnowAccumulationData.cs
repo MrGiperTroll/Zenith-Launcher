@@ -4,9 +4,8 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using ZenithLauncher.Services;
 
-namespace ZenithLauncher.Models;
+namespace ZenithLauncher.Plugins.BackgroundParticles;
 
 /// <summary>
 /// Legacy v1/v2 snow-only heightmap schema (kept for transparent migration into weather_accumulation.json).
@@ -53,18 +52,23 @@ public sealed class WeatherAccumulationData
 public static class WeatherAccumulationStore
 {
     private static readonly object FileGate = new();
+    private static readonly JsonSerializerOptions CompactJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        WriteIndented = false
+    };
 
     public static WeatherAccumulationData Load()
     {
         try
         {
-            var path = ZenithPaths.WeatherAccumulationFilePath;
+            var path = ParticlePaths.WeatherAccumulationFilePath;
             if (File.Exists(path))
             {
                 var json = File.ReadAllText(path, Encoding.UTF8);
                 if (!string.IsNullOrWhiteSpace(json))
                 {
-                    var data = JsonSerializer.Deserialize(json, LauncherJsonContext.Compact.WeatherAccumulationData);
+                    var data = JsonSerializer.Deserialize<WeatherAccumulationData>(json, CompactJsonOptions);
                     if (data != null)
                     {
                         data.Modes ??= new Dictionary<string, Dictionary<string, Dictionary<string, byte[]>>>(StringComparer.Ordinal);
@@ -76,13 +80,13 @@ public static class WeatherAccumulationStore
             }
 
             // One-time fallback migration from legacy snow_accumulation.json
-            var legacyPath = ZenithPaths.SnowAccumulationFilePath;
+            var legacyPath = ParticlePaths.SnowAccumulationFilePath;
             if (File.Exists(legacyPath))
             {
                 var legacyJson = File.ReadAllText(legacyPath, Encoding.UTF8);
                 if (!string.IsNullOrWhiteSpace(legacyJson))
                 {
-                    var legacy = JsonSerializer.Deserialize(legacyJson, LauncherJsonContext.Compact.SnowAccumulationData);
+                    var legacy = JsonSerializer.Deserialize<SnowAccumulationData>(legacyJson, CompactJsonOptions);
                     if (legacy?.Pages is { Count: > 0 })
                     {
                         var migrated = new WeatherAccumulationData { Version = legacy.Version >= 2 ? 3 : 1 };
@@ -94,7 +98,7 @@ public static class WeatherAccumulationStore
         }
         catch (Exception ex)
         {
-            LauncherLog.Warn($"Failed to load weather accumulation data: {ex.Message}");
+            PluginLog.Warn($"Failed to load weather accumulation data: {ex.Message}");
         }
         return new WeatherAccumulationData();
     }
@@ -106,16 +110,16 @@ public static class WeatherAccumulationStore
         {
             try
             {
-                ZenithPaths.EnsureAppDataExists();
-                var path = ZenithPaths.WeatherAccumulationFilePath;
+                Directory.CreateDirectory(ParticlePaths.AppDataDir);
+                var path = ParticlePaths.WeatherAccumulationFilePath;
                 var tmpPath = path + ".tmp";
-                var json = JsonSerializer.Serialize(data, LauncherJsonContext.Compact.WeatherAccumulationData);
+                var json = JsonSerializer.Serialize(data, CompactJsonOptions);
                 File.WriteAllText(tmpPath, json, Encoding.UTF8);
                 File.Move(tmpPath, path, overwrite: true);
             }
             catch (Exception ex)
             {
-                LauncherLog.Warn($"Failed to save weather accumulation data: {ex.Message}");
+                PluginLog.Warn($"Failed to save weather accumulation data: {ex.Message}");
             }
         }
     }
@@ -126,14 +130,14 @@ public static class WeatherAccumulationStore
         {
             try
             {
-                DeleteIfExists(ZenithPaths.WeatherAccumulationFilePath);
-                DeleteIfExists(ZenithPaths.WeatherAccumulationFilePath + ".tmp");
-                DeleteIfExists(ZenithPaths.SnowAccumulationFilePath);
-                DeleteIfExists(ZenithPaths.SnowAccumulationFilePath + ".tmp");
+                DeleteIfExists(ParticlePaths.WeatherAccumulationFilePath);
+                DeleteIfExists(ParticlePaths.WeatherAccumulationFilePath + ".tmp");
+                DeleteIfExists(ParticlePaths.SnowAccumulationFilePath);
+                DeleteIfExists(ParticlePaths.SnowAccumulationFilePath + ".tmp");
             }
             catch (Exception ex)
             {
-                LauncherLog.Warn($"Failed to clear weather accumulation file: {ex.Message}");
+                PluginLog.Warn($"Failed to clear weather accumulation file: {ex.Message}");
             }
         }
     }

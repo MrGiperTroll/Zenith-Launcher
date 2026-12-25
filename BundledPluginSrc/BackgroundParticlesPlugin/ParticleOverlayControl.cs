@@ -15,10 +15,9 @@ using Avalonia.Rendering.Composition;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using SkiaSharp;
-using ZenithLauncher.Models;
-using ZenithLauncher.Services;
+using ZenithLauncher.PluginApi;
 
-namespace ZenithLauncher.Controls;
+namespace ZenithLauncher.Plugins.BackgroundParticles;
 
 public enum ParticleKind
 {
@@ -261,8 +260,9 @@ public partial class ParticleOverlayControl : Control
     private bool _syncQueued;
     private bool _snowDataRequested;
     private long _contextSwitchTicks;
-    private readonly List<ColliderSnapshot> _stagingSnapshots = [];
+    private readonly List<PluginColliderSnapshot> _stagingSnapshots = [];
     private SharedPhysicsBridge _bridge = new();
+    internal ISnowColliderService? ColliderService { get; set; }
     internal Func<bool>? HasModalOverlay { get; set; }
 
     public ParticleOverlayControl()
@@ -489,8 +489,11 @@ public partial class ParticleOverlayControl : Control
             if (!_physicsHooksAttached && _hostWindow != null)
             {
                 _physicsHooksAttached = true;
-                SnowColliderRegistry.IsCollectionActive = true;
-                SnowColliderRegistry.LayoutDirty += OnColliderLayoutDirty;
+                if (ColliderService != null)
+                {
+                    ColliderService.IsCollectionActive = true;
+                    ColliderService.LayoutDirty += OnColliderLayoutDirty;
+                }
                 _hostWindow.LayoutUpdated += OnHostWindowLayoutUpdated;
                 _hostWindow.AddHandler(PointerPressedEvent, OnHostPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
                 _hostWindow.AddHandler(PointerReleasedEvent, OnHostPointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -528,8 +531,11 @@ public partial class ParticleOverlayControl : Control
     {
         if (!_physicsHooksAttached) return;
         _physicsHooksAttached = false;
-        SnowColliderRegistry.IsCollectionActive = false;
-        SnowColliderRegistry.LayoutDirty -= OnColliderLayoutDirty;
+        if (ColliderService != null)
+        {
+            ColliderService.IsCollectionActive = false;
+            ColliderService.LayoutDirty -= OnColliderLayoutDirty;
+        }
         if (_hostWindow != null)
         {
             _hostWindow.LayoutUpdated -= OnHostWindowLayoutUpdated;
@@ -584,7 +590,10 @@ public partial class ParticleOverlayControl : Control
         if (!IsSnowPhysicsActive || !this.IsAttachedToVisualTree() || _customVisual == null)
             return;
 
-        SnowColliderRegistry.CollectSnapshots(this, _stagingSnapshots);
+        if (ColliderService != null)
+            ColliderService.CollectSnapshots(this, _stagingSnapshots);
+        else
+            _stagingSnapshots.Clear();
 
         if (_contextSwitchTicks != 0)
         {

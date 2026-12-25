@@ -734,7 +734,44 @@ public sealed class PluginOverlayDescriptor
     public string Id { get; init; } = string.Empty;
     public int ZIndex { get; init; } = 0;
     public bool IsHitTestVisible { get; init; } = false;
+    /// <summary>When true, mounts strictly inside the Row 1 workspace layer below the top header, console drawer, and modals.</summary>
+    public bool WorkspaceOnly { get; init; }
     public Func<Control?> Factory { get; init; } = static () => null;
+}
+
+public struct PluginColliderSnapshot
+{
+    public int RuntimeId;
+    public string PageKey;
+    public string SurfaceId;
+    public float Left;
+    public float Top;
+    public float Right;
+    public float Bottom;
+    public float ClipLeft;
+    public float ClipTop;
+    public float ClipRight;
+    public float ClipBottom;
+    public float CornerRadiusLeft;
+    public float CornerRadiusRight;
+    public float ScrollOffsetX;
+    public float ScrollOffsetY;
+    public bool IsVisible;
+    public bool IsScopeActive;
+    public bool HasClipRect;
+}
+
+/// <summary>Exposes host-annotated layout collider snapshots and workspace lifecycle cues for overlay plugins.</summary>
+public interface ISnowColliderService
+{
+    string AppDataDir { get; }
+    bool IsCollectionActive { get; set; }
+    string ActivePageKey { get; }
+    bool IsModalOccluded { get; }
+    event Action? LayoutDirty;
+    event Action<string>? ActivePageChanged;
+    event Action? FlushRequested;
+    void CollectSnapshots(Avalonia.Visual overlayRoot, List<PluginColliderSnapshot> output);
 }
 
 public sealed class PluginServerPingResult

@@ -209,31 +209,27 @@
             </Grid>
         </Grid>
 
-        <!-- Particle Layer: over Row 1 workspace content, strictly below TopHeader, ConsoleDrawer and ModalsHost -->
-        <controls:ParticleOverlayControl
-            x:Name="ParticleOverlay"
-            Grid.Row="1"
-            ParticleType="{Binding LauncherSettingsVm.ParticleType}"
-            LeafPalette="{Binding LauncherSettingsVm.ParticleLeafPalette}"
-            CustomImagePath="{Binding LauncherSettingsVm.ParticleCustomImagePath}"
-            ParticleCount="{Binding LauncherSettingsVm.ParticleCount}"
-            ParticleSpeed="{Binding LauncherSettingsVm.ParticleSpeed}"
-            ParticleWind="{Binding LauncherSettingsVm.ParticleWind}"
-            ParticleSize="{Binding LauncherSettingsVm.ParticleSize}"
-            ParticleOpacity="{Binding LauncherSettingsVm.ParticleOpacity}"
-            SnowPhysicsEnabled="{Binding LauncherSettingsVm.SnowPhysicsEnabled}"
-            WeatherSnowEnabled="{Binding LauncherSettingsVm.WeatherSnowEnabled}"
-            WeatherLeavesEnabled="{Binding LauncherSettingsVm.WeatherLeavesEnabled}"
-            WeatherSakuraEnabled="{Binding LauncherSettingsVm.WeatherSakuraEnabled}"
-            SnowBottomAccumulationEnabled="{Binding LauncherSettingsVm.SnowBottomAccumulationEnabled}"
-            SnowCursorInteractionEnabled="{Binding LauncherSettingsVm.SnowCursorInteractionEnabled}"
-            SnowCursorWakeEnabled="{Binding LauncherSettingsVm.SnowCursorWakeEnabled}"
-            SnowHoverPopEnabled="{Binding LauncherSettingsVm.SnowHoverPopEnabled}"
-            SnowPersistenceEnabled="{Binding LauncherSettingsVm.SnowPersistenceEnabled}"
-            SnowAccumulationRate="{Binding LauncherSettingsVm.SnowAccumulationRate}"
-            SnowMaxHeight="{Binding LauncherSettingsVm.SnowMaxHeight}"
-            ActivePageKey="{Binding CurrentWeatherContextKey}"
-            IsHitTestVisible="False"/>
+        <!-- Plugin Workspace Overlay Layer (.dll plugins, strictly over Row 1 below TopHeader, ConsoleDrawer and ModalsHost) -->
+        <ItemsControl x:Name="PluginWorkspaceOverlayHost"
+                      Grid.Row="1"
+                      ItemsSource="{Binding PluginWorkspaceOverlays}"
+                      IsVisible="{Binding HasPluginWorkspaceOverlays}"
+                      Background="{x:Null}"
+                      IsHitTestVisible="False">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <Grid/>
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="plugins:PluginOverlayItem">
+                    <ContentControl Content="{Binding Content}"
+                                    ZIndex="{Binding ZIndex}"
+                                    IsHitTestVisible="{Binding IsHitTestVisible}"
+                                    Background="{x:Null}"/>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
 
         <!-- Plugin Free Overlay Layer (.dll plugins, strictly below ConsoleDrawer and ModalsHost) -->
         <ItemsControl x:Name="PluginOverlayHost"

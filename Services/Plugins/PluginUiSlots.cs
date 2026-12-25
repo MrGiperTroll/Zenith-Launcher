@@ -179,13 +179,15 @@ public sealed class PluginOverlayItem
         string slotId,
         int zIndex,
         bool isHitTestVisible,
-        Control content)
+        Control content,
+        bool workspaceOnly = false)
     {
         PluginId = pluginId;
         SlotId = slotId;
         FullId = $"{pluginId}:{slotId}";
         ZIndex = zIndex;
         IsHitTestVisible = isHitTestVisible;
+        WorkspaceOnly = workspaceOnly;
         Content = content;
     }
 
@@ -194,6 +196,7 @@ public sealed class PluginOverlayItem
     public string FullId { get; }
     public int ZIndex { get; }
     public bool IsHitTestVisible { get; }
+    public bool WorkspaceOnly { get; }
     public Control Content { get; }
 }
 
@@ -243,6 +246,7 @@ internal sealed class PluginUiSlotRegistry
     public ObservableCollection<PluginHomeWidgetItem> TopHomeWidgets { get; } = new();
     public ObservableCollection<PluginHomeWidgetItem> BottomHomeWidgets { get; } = new();
     public ObservableCollection<PluginOverlayItem> Overlays { get; } = new();
+    public ObservableCollection<PluginOverlayItem> WorkspaceOverlays { get; } = new();
 
     public event Action? SlotsChanged;
 
@@ -388,7 +392,7 @@ internal sealed class PluginUiSlotRegistry
             built.ZIndex = descriptor.ZIndex;
             built.IsHitTestVisible = descriptor.IsHitTestVisible;
 
-            var item = new PluginOverlayItem(pluginId, slotId, descriptor.ZIndex, descriptor.IsHitTestVisible, built);
+            var item = new PluginOverlayItem(pluginId, slotId, descriptor.ZIndex, descriptor.IsHitTestVisible, built, descriptor.WorkspaceOnly);
 
             lock (_lock)
             {
@@ -653,17 +657,23 @@ internal sealed class PluginUiSlotRegistry
 
     private void SyncOverlaysToUi()
     {
-        List<PluginOverlayItem> snapshot;
+        List<PluginOverlayItem> full;
+        List<PluginOverlayItem> workspace;
         lock (_lock)
         {
-            snapshot = _overlays.OrderBy(o => o.ZIndex).ToList();
+            full = _overlays.Where(o => !o.WorkspaceOnly).OrderBy(o => o.ZIndex).ToList();
+            workspace = _overlays.Where(o => o.WorkspaceOnly).OrderBy(o => o.ZIndex).ToList();
         }
 
         PluginUiDispatch.Run(() =>
         {
             Overlays.Clear();
-            foreach (var item in snapshot)
+            foreach (var item in full)
                 Overlays.Add(item);
+
+            WorkspaceOverlays.Clear();
+            foreach (var item in workspace)
+                WorkspaceOverlays.Add(item);
         });
     }
 

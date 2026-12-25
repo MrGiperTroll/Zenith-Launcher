@@ -4,9 +4,9 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using SkiaSharp;
-using ZenithLauncher.Controls;
+using ZenithLauncher.PluginApi;
 
-namespace ZenithLauncher.Services;
+namespace ZenithLauncher.Plugins.BackgroundParticles;
 
 /// <summary>
 /// Extracts original ambient particle textures (cherry_*, leaf_*, snow.png components)
@@ -22,7 +22,7 @@ public static class MinecraftParticleSpriteCache
     private static readonly object DiskExtractLock = new();
     private static readonly HashSet<ParticleKind> DiskCacheAttempted = new();
 
-    public static string CacheRootDir => Path.Combine(ZenithPaths.AppDataDir, "cache", "particles");
+    public static string CacheRootDir => Path.Combine(ParticlePaths.AppDataDir, "cache", "particles");
 
     /// <summary>
     /// Returns freshly allocated crisp SKBitmaps for the requested mode.
@@ -54,7 +54,7 @@ public static class MinecraftParticleSpriteCache
         }
         catch (Exception ex)
         {
-            LauncherLog.Warn($"Particle sprite cache load fallback for {kind}: {ex.Message}");
+            PluginLog.Warn($"Particle sprite cache load fallback for {kind}: {ex.Message}");
         }
 
         if (result.Count == 0)
@@ -107,7 +107,7 @@ public static class MinecraftParticleSpriteCache
 
                     if (extracted)
                     {
-                        LauncherLog.Info($"Extracted {kind} particle textures from {Path.GetFileName(jarPath)}");
+                        PluginLog.Info($"Extracted {kind} particle textures from {Path.GetFileName(jarPath)}");
                         return;
                     }
                 }
@@ -123,7 +123,7 @@ public static class MinecraftParticleSpriteCache
     {
         var dirs = new List<string>
         {
-            Path.Combine(ZenithPaths.AppDataDir, "versions"),
+            Path.Combine(ParticlePaths.AppDataDir, "versions"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ".minecraft", "versions")
         };
 

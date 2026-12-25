@@ -53,7 +53,6 @@ public partial class MainWindow : Window
         TitleUpdateBtn.PointerExited += (_, _) => SetTitleUpdateExpanded(false);
         TitleUpdateBtn.GotFocus += (_, _) => SetTitleUpdateExpanded(true);
         TitleUpdateBtn.LostFocus += (_, _) => SetTitleUpdateExpanded(false);
-        ParticleOverlay.HasModalOverlay = () => HasVisibleModalOverlay(ConsoleDrawer) || HasVisibleModalOverlay(ModalsHost);
 
         PropertyChanged += (s, e) =>
         {
@@ -99,8 +98,7 @@ public partial class MainWindow : Window
             _observedVm.PropertyChanged -= OnMainVmPropertyChanged;
             _observedVm.VisualPatchService.ClearMountedScreens();
             _observedVm.RegisterMainWindowService(null);
-            if (_observedVm.LauncherSettingsVm != null)
-                _observedVm.LauncherSettingsVm.ClearSnowAccumulationRequested = null;
+            _observedVm.AttachSnowOcclusionProbe(null);
             _observedVm = null;
         }
 
@@ -112,8 +110,7 @@ public partial class MainWindow : Window
             _lastPageVmInstance = GetPageSubVm(vm, vm.CurrentPage);
             vm.PropertyChanged += OnMainVmPropertyChanged;
             vm.RegisterMainWindowService(this);
-            if (vm.LauncherSettingsVm != null)
-                vm.LauncherSettingsVm.ClearSnowAccumulationRequested = () => ParticleOverlay?.ClearSnowAccumulation();
+            vm.AttachSnowOcclusionProbe(() => HasVisibleModalOverlay(ConsoleDrawer) || HasVisibleModalOverlay(ModalsHost) || HasVisibleModalOverlay(EditInstancePane));
             MountStaticScreens(vm);
             _launchBarVisible = vm.IsLaunchBarVisible;
             ZenithMotion.SyncVisibilityImmediate(BottomBarHost, _launchBarVisible);
@@ -223,7 +220,7 @@ public partial class MainWindow : Window
         _lastPageVmInstance = null;
         try { _observedVm?.CurrentEditInstanceVm?.FlushSettings(syncToDisk: true); } catch { }
         try { _observedVm?.FlushPendingConfigSave(syncToDisk: true); } catch { }
-        try { ParticleOverlay?.FlushSnowPersistence(); } catch { }
+        try { _observedVm?.RequestSnowFlush(); } catch { }
         if (_observedVm != null)
         {
             var closing = _observedVm;
@@ -233,8 +230,7 @@ public partial class MainWindow : Window
                 closing.PropertyChanged -= OnMainVmPropertyChanged;
                 closing.VisualPatchService.ClearMountedScreens();
                 closing.RegisterMainWindowService(null);
-                if (closing.LauncherSettingsVm != null)
-                    closing.LauncherSettingsVm.ClearSnowAccumulationRequested = null;
+                closing.AttachSnowOcclusionProbe(null);
             }
             finally { closing.Dispose(); }
         }
@@ -472,7 +468,7 @@ public partial class MainWindow : Window
     {
         try { _observedVm?.CurrentEditInstanceVm?.FlushSettings(syncToDisk: true); } catch { }
         try { _observedVm?.FlushPendingConfigSave(syncToDisk: true); } catch { }
-        try { ParticleOverlay?.FlushSnowPersistence(); } catch { }
+        try { _observedVm?.RequestSnowFlush(); } catch { }
         if (!_isExplicitExit && e.CloseReason != WindowCloseReason.ApplicationShutdown)
         {
             try

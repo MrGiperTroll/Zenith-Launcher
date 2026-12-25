@@ -1,7 +1,6 @@
 using System;
-using ZenithLauncher.Models;
 
-namespace ZenithLauncher.Controls;
+namespace ZenithLauncher.Plugins.BackgroundParticles;
 
 public partial class ParticleOverlayControl
 {

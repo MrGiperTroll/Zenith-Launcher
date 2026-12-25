@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>BackgroundParticlesPlugin</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ZenithLauncher.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\PluginApi\ZenithLauncher.PluginApi.csproj" Private="false" ExcludeAssets="runtime" />
+    <PackageReference Include="Avalonia" Version="12.1.1" ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="Avalonia.Skia" Version="12.1.1" ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="SkiaSharp" Version="3.119.4" ExcludeAssets="runtime" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

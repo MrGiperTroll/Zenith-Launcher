@@ -7,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using ZenithLauncher.Controls;
 using ZenithLauncher.Models;
 using ZenithLauncher.PluginApi;
 using ZenithLauncher.Services;
@@ -21,6 +22,7 @@ namespace ZenithLauncher.ViewModels;
 public partial class MainWindowViewModel
 {
     private readonly ShellRuntime _runtime;
+    private SnowColliderService? _snowColliderService;
 
     private void OnGameStopped()
     {
@@ -61,11 +63,13 @@ public partial class MainWindowViewModel
     public ObservableCollection<PluginHomeWidgetItem> PluginTopHomeWidgets => PluginsManager.TopHomeWidgets;
     public ObservableCollection<PluginHomeWidgetItem> PluginBottomHomeWidgets => PluginsManager.BottomHomeWidgets;
     public ObservableCollection<PluginOverlayItem> PluginOverlays => PluginsManager.Overlays;
+    public ObservableCollection<PluginOverlayItem> PluginWorkspaceOverlays => PluginsManager.WorkspaceOverlays;
 
     public bool HasPluginSidebarPages => PluginsManager.HasSidebarPages;
     public bool HasPluginTopHomeWidgets => PluginsManager.HasTopHomeWidgets;
     public bool HasPluginBottomHomeWidgets => PluginsManager.HasBottomHomeWidgets;
     public bool HasPluginOverlays => PluginsManager.HasOverlays;
+    public bool HasPluginWorkspaceOverlays => PluginsManager.HasWorkspaceOverlays;
 
     [ObservableProperty] private Control? _activePluginSidebarContent;
 
@@ -111,6 +115,14 @@ public partial class MainWindowViewModel
                 OnPropertyChanged(nameof(HasPluginBottomHomeWidgets));
             else if (e.PropertyName is nameof(PluginManager.HasOverlays))
                 OnPropertyChanged(nameof(HasPluginOverlays));
+            else if (e.PropertyName is nameof(PluginManager.HasWorkspaceOverlays))
+                OnPropertyChanged(nameof(HasPluginWorkspaceOverlays));
+        };
+
+        PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(CurrentWeatherContextKey))
+                _snowColliderService?.NotifyActivePageChanged(CurrentWeatherContextKey);
         };
 
         PluginsManager.UiSlotsChanged += OnPluginUiSlotsChanged;
@@ -154,12 +166,17 @@ public partial class MainWindowViewModel
         PluginServices.Register(pluginHost.CatalogResolver);
         PluginServices.Register(pluginHost.JavaInventory);
         PluginServices.Register<IPluginJavaService>(pluginHost.JavaInventory);
+        _snowColliderService = new SnowColliderService(() => CurrentWeatherContextKey);
+        PluginServices.Register<ISnowColliderService>(_snowColliderService);
         PluginServices.Register(this);
         PluginServices.Register<IPluginHost>(pluginHost);
 
         pluginHost.AttachV2Services(PluginServices, PluginModals, PluginThemeService, VisualPatchService);
         PluginsManager.Initialize(pluginHost, seedBundledPlugins);
     }
+
+    internal void AttachSnowOcclusionProbe(Func<bool>? probe) => _snowColliderService?.AttachOcclusionProbe(probe);
+    internal void RequestSnowFlush() => _snowColliderService?.RequestFlush();
 
     internal void RegisterMainWindowService(Window? window)
     {
@@ -222,6 +239,7 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(HasPluginTopHomeWidgets));
         OnPropertyChanged(nameof(HasPluginBottomHomeWidgets));
         OnPropertyChanged(nameof(HasPluginOverlays));
+        OnPropertyChanged(nameof(HasPluginWorkspaceOverlays));
         SyncActivePluginSidebarPage();
     }
 

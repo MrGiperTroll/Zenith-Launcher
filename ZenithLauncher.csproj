@@ -20,7 +20,7 @@
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <NoWarn>AVLN3001</NoWarn>
-    <DefaultItemExcludes>$(DefaultItemExcludes);PluginApi\**;PluginExamples\DotNetSamplePlugin\**;Plugins\**;BundledPlugins\**;tests\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);PluginApi\**;PluginExamples\DotNetSamplePlugin\**;Plugins\**;BundledPlugins\**;BundledPluginSrc\**;tests\**</DefaultItemExcludes>
     <!-- GC and Memory Optimization -->
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
@@ -82,6 +82,32 @@
       <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
     </Content>
   </ItemGroup>
+  <Target Name="BuildAndStageBundledPlugins" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
+    <MSBuild Projects="BundledPluginSrc\BackgroundParticlesPlugin\BackgroundParticlesPlugin.csproj"
+             Targets="Restore;Build"
+             Properties="Configuration=$(Configuration)"
+             Condition="!Exists('BundledPluginSrc\BackgroundParticlesPlugin\obj\project.assets.json')" />
+    <MSBuild Projects="BundledPluginSrc\BackgroundParticlesPlugin\BackgroundParticlesPlugin.csproj"
+             Targets="Build"
+             Properties="Configuration=$(Configuration)" />
+    <MakeDir Directories="$(OutDir)BundledPlugins\background-particles" />
+    <Copy SourceFiles="BundledPluginSrc\BackgroundParticlesPlugin\bin\$(Configuration)\net10.0-windows\BackgroundParticlesPlugin.dll"
+          DestinationFolder="$(OutDir)BundledPlugins\background-particles"
+          SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishBundledPlugins" AfterTargets="Publish" Condition="'$(DesignTimeBuild)' != 'true'">
+    <MSBuild Projects="BundledPluginSrc\BackgroundParticlesPlugin\BackgroundParticlesPlugin.csproj"
+             Targets="Restore;Build"
+             Properties="Configuration=$(Configuration)"
+             Condition="!Exists('BundledPluginSrc\BackgroundParticlesPlugin\obj\project.assets.json')" />
+    <MSBuild Projects="BundledPluginSrc\BackgroundParticlesPlugin\BackgroundParticlesPlugin.csproj"
+             Targets="Build"
+             Properties="Configuration=$(Configuration)" />
+    <MakeDir Directories="$(PublishDir)BundledPlugins\background-particles" />
+    <Copy SourceFiles="BundledPluginSrc\BackgroundParticlesPlugin\bin\$(Configuration)\net10.0-windows\BackgroundParticlesPlugin.dll"
+          DestinationFolder="$(PublishDir)BundledPlugins\background-particles"
+          SkipUnchangedFiles="true" />
+  </Target>
 </Project>
 
 

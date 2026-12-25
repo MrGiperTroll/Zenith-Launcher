@@ -21,7 +21,6 @@ public partial class LauncherSettingsViewModel : ViewModelBase
     public ThemeSettingsViewModel ThemeSettingsVm { get; }
 
     public Action? SaveConfigRequested { get; set; }
-    public Action? ClearSnowAccumulationRequested { get; set; }
     public Action? VersionFiltersChanged { get; set; }
     public Action<string>? LanguageChanged { get; set; }
     public Action<bool>? DiscordRpcChanged { get; set; }
@@ -171,7 +170,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsSettingsTabLauncher));
     }
 
-    internal void RefreshLanguage() => OnPropertyChanged(nameof(ParticleCustomImageDisplayName));
+    internal void RefreshLanguage() { }
 
     public LauncherSettingsViewModel(ThemeSettingsViewModel themeSettingsVm)
     {
@@ -226,26 +225,6 @@ public partial class LauncherSettingsViewModel : ViewModelBase
             UiAnimPopupsEnabled = cfg.UiAnimPopupsEnabled;
             SmoothScrollEnabled = cfg.SmoothScrollEnabled;
             SyncMotionConfiguration();
-
-            ParticleType = string.IsNullOrWhiteSpace(cfg.ParticleType) ? "Off" : cfg.ParticleType;
-            ParticleLeafPalette = string.IsNullOrWhiteSpace(cfg.ParticleLeafPalette) ? "Autumn" : cfg.ParticleLeafPalette;
-            ParticleCustomImagePath = cfg.ParticleCustomImagePath ?? string.Empty;
-            ParticleCount = Math.Clamp(cfg.ParticleCount > 0 ? cfg.ParticleCount : 45, 10, 160);
-            ParticleSpeed = Math.Clamp(cfg.ParticleSpeed > 0 ? cfg.ParticleSpeed : 1.0, 0.2, 2.5);
-            ParticleWind = Math.Clamp(cfg.ParticleWind, -1.5, 1.5);
-            ParticleSize = Math.Clamp(cfg.ParticleSize > 0 ? cfg.ParticleSize : 1.0, 0.4, 2.2);
-            ParticleOpacity = Math.Clamp(cfg.ParticleOpacity > 0 ? cfg.ParticleOpacity : 0.65, 0.15, 1.0);
-            SnowPhysicsEnabled = cfg.SnowPhysicsEnabled;
-            WeatherSnowEnabled = cfg.WeatherSnowEnabled;
-            WeatherLeavesEnabled = cfg.WeatherLeavesEnabled;
-            WeatherSakuraEnabled = cfg.WeatherSakuraEnabled;
-            SnowBottomAccumulationEnabled = cfg.SnowBottomAccumulationEnabled;
-            SnowCursorInteractionEnabled = cfg.SnowCursorInteractionEnabled;
-            SnowCursorWakeEnabled = cfg.SnowCursorWakeEnabled;
-            SnowHoverPopEnabled = cfg.SnowHoverPopEnabled;
-            SnowPersistenceEnabled = cfg.SnowPersistenceEnabled;
-            SnowAccumulationRate = Math.Clamp(cfg.SnowAccumulationRate > 0 ? cfg.SnowAccumulationRate : 1.0, 0.3, 3.0);
-            SnowMaxHeight = Math.Clamp(cfg.SnowMaxHeight > 0 ? cfg.SnowMaxHeight : 24.0, 6.0, 48.0);
             _isSyncingHardwareAccel = true;
             try
             {
@@ -380,25 +359,6 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         cfg.UiAnimSidebarsEnabled = UiAnimSidebarsEnabled;
         cfg.UiAnimPopupsEnabled = UiAnimPopupsEnabled;
         cfg.SmoothScrollEnabled = SmoothScrollEnabled;
-        cfg.ParticleType = ParticleType;
-        cfg.ParticleLeafPalette = ParticleLeafPalette;
-        cfg.ParticleCustomImagePath = ParticleCustomImagePath;
-        cfg.ParticleCount = ParticleCount;
-        cfg.ParticleSpeed = ParticleSpeed;
-        cfg.ParticleWind = ParticleWind;
-        cfg.ParticleSize = ParticleSize;
-        cfg.ParticleOpacity = ParticleOpacity;
-        cfg.SnowPhysicsEnabled = SnowPhysicsEnabled;
-        cfg.WeatherSnowEnabled = WeatherSnowEnabled;
-        cfg.WeatherLeavesEnabled = WeatherLeavesEnabled;
-        cfg.WeatherSakuraEnabled = WeatherSakuraEnabled;
-        cfg.SnowBottomAccumulationEnabled = SnowBottomAccumulationEnabled;
-        cfg.SnowCursorInteractionEnabled = SnowCursorInteractionEnabled;
-        cfg.SnowCursorWakeEnabled = SnowCursorWakeEnabled;
-        cfg.SnowHoverPopEnabled = SnowHoverPopEnabled;
-        cfg.SnowPersistenceEnabled = SnowPersistenceEnabled;
-        cfg.SnowAccumulationRate = SnowAccumulationRate;
-        cfg.SnowMaxHeight = SnowMaxHeight;
         cfg.HardwareAcceleration = HardwareAcceleration;
         cfg.CurseForgeApiKey = CurseForgeApiKey;
         cfg.LauncherScale = LauncherScale;

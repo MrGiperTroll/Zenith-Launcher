@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using Xunit;
 using ZenithLauncher.Controls;
 using ZenithLauncher.Models;
+using ZenithLauncher.Plugins.BackgroundParticles;
 using ZenithLauncher.Services;
 using ZenithLauncher.ViewModels;
 using ZenithLauncher.Views;
@@ -96,6 +97,10 @@ public class OpenFolderAndSnowTests
     public void SnowDriftPhysics_RespectsOrganicHeightCap_AndClearsSmoothlyAlongSegment()
     {
         using var scope = new TempAppDataScope();
+        var prevOverride = ParticlePaths.AppDataDirOverride;
+        ParticlePaths.AppDataDirOverride = ZenithPaths.AppDataDir;
+        try
+        {
 
         var surface = new ParticleOverlayControl.DriftSurface
         {
@@ -216,6 +221,11 @@ public class OpenFolderAndSnowTests
 
         Assert.True(surface.MaxHeight <= reducedCaps.Max() + 0.05f);
         Assert.True(surface.Heights![56] <= reducedCaps[56] + 0.05f);
+        }
+        finally
+        {
+            ParticlePaths.AppDataDirOverride = prevOverride;
+        }
     }
 
     [AvaloniaFact]

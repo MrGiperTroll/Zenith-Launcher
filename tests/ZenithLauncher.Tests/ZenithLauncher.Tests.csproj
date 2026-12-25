@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\ZenithLauncher.csproj" />
+    <ProjectReference Include="..\..\BundledPluginSrc\BackgroundParticlesPlugin\BackgroundParticlesPlugin.csproj" />
     <ProjectReference Include="Fixtures\V3TestPlugin\V3TestPlugin.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

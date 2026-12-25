@@ -230,6 +230,8 @@ public sealed class PluginOverlayDescriptor
     public string Id { get; init; } = string.Empty;
     public int ZIndex { get; init; } = 0;
     public bool IsHitTestVisible { get; init; } = false;
+    /// <summary>When true, mounts strictly inside the Row 1 workspace layer below the top header, console drawer, and modals.</summary>
+    public bool WorkspaceOnly { get; init; }
     public Func<Control?> Factory { get; init; } = static () => null;
 }
 

@@ -89,7 +89,7 @@ if (-not (Test-Path -LiteralPath $stagedApi -PathType Leaf) -or (Get-Item -Liter
     throw "Missing or empty staged Plugin API: $stagedApi"
 }
 
-# Ensure built-in Crash Doctor plugin ships in BundledPlugins\
+# Ensure built-in bundled plugins ship in BundledPlugins\
 $bundledSrc = Join-Path $root 'BundledPlugins'
 $bundledDest = Join-Path $publishDir 'BundledPlugins'
 if (-not (Test-Path -LiteralPath $bundledSrc)) { throw "Missing BundledPlugins directory at $bundledSrc" }
@@ -97,7 +97,13 @@ if (Test-Path -LiteralPath $bundledDest) { Remove-Item -LiteralPath $bundledDest
 New-Item -ItemType Directory -Force -Path $bundledDest | Out-Null
 Copy-Item -Path (Join-Path $bundledSrc '*') -Destination $bundledDest -Recurse -Force
 
-foreach ($requiredBundled in @('crash-doctor.js')) {
+$particlesDll = Join-Path $root 'BundledPluginSrc\BackgroundParticlesPlugin\bin\Release\net10.0-windows\BackgroundParticlesPlugin.dll'
+if (-not (Test-Path -LiteralPath $particlesDll -PathType Leaf)) { throw "Missing bundled BackgroundParticlesPlugin: $particlesDll" }
+$particlesDest = Join-Path $bundledDest 'background-particles'
+New-Item -ItemType Directory -Force -Path $particlesDest | Out-Null
+Copy-Item -LiteralPath $particlesDll -Destination (Join-Path $particlesDest 'BackgroundParticlesPlugin.dll') -Force
+
+foreach ($requiredBundled in @('crash-doctor.js', 'background-particles\BackgroundParticlesPlugin.dll')) {
     $checkPath = Join-Path $bundledDest $requiredBundled
     if (-not (Test-Path -LiteralPath $checkPath -PathType Leaf)) {
         throw "Missing staged bundled plugin asset: $checkPath"

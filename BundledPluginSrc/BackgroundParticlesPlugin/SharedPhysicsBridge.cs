@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using SkiaSharp;
-using ZenithLauncher.Models;
+using ZenithLauncher.PluginApi;
 
-namespace ZenithLauncher.Controls;
+namespace ZenithLauncher.Plugins.BackgroundParticles;
 
 public partial class ParticleOverlayControl
 {
@@ -16,7 +16,7 @@ public partial class ParticleOverlayControl
     internal sealed class SharedPhysicsBridge
     {
         private readonly object _snapshotLock = new();
-        private ColliderSnapshot[] _buffer = [];
+        private PluginColliderSnapshot[] _buffer = [];
         private int _count;
         private int _version;
 
@@ -32,14 +32,14 @@ public partial class ParticleOverlayControl
         private readonly object _persistLock = new();
         private WeatherAccumulationData? _latestPersistence;
 
-        public void PublishSnapshots(List<ColliderSnapshot> list)
+        public void PublishSnapshots(List<PluginColliderSnapshot> list)
         {
             lock (_snapshotLock)
             {
                 int needed = list.Count;
                 if (_buffer.Length < needed)
                 {
-                    _buffer = new ColliderSnapshot[Math.Max(needed, _buffer.Length * 2)];
+                    _buffer = new PluginColliderSnapshot[Math.Max(needed, _buffer.Length * 2)];
                 }
                 for (int i = 0; i < needed; i++)
                 {
@@ -50,7 +50,7 @@ public partial class ParticleOverlayControl
             }
         }
 
-        public bool TryCopySnapshots(ref ColliderSnapshot[] target, out int count, ref int lastVersion)
+        public bool TryCopySnapshots(ref PluginColliderSnapshot[] target, out int count, ref int lastVersion)
         {
             lock (_snapshotLock)
             {
@@ -64,7 +64,7 @@ public partial class ParticleOverlayControl
                 count = _count;
                 if (target.Length < count)
                 {
-                    target = new ColliderSnapshot[Math.Max(count, target.Length * 2)];
+                    target = new PluginColliderSnapshot[Math.Max(count, target.Length * 2)];
                 }
                 if (count > 0)
                 {

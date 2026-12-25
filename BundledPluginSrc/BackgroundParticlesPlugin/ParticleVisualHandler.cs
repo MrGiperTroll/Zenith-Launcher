@@ -6,8 +6,9 @@ using Avalonia.Media;
 using Avalonia.Rendering.Composition;
 using Avalonia.Skia;
 using SkiaSharp;
+using ZenithLauncher.PluginApi;
 
-namespace ZenithLauncher.Controls;
+namespace ZenithLauncher.Plugins.BackgroundParticles;
 
 public partial class ParticleOverlayControl
 {
@@ -135,7 +136,7 @@ public partial class ParticleOverlayControl
         private int _activePopShards;
         private readonly Random _rng = new(0x5EED42);
 
-        private ColliderSnapshot[] _localSnapshots = new ColliderSnapshot[64];
+        private PluginColliderSnapshot[] _localSnapshots = new PluginColliderSnapshot[64];
         private int _localSnapshotCount;
         private int _lastSnapshotVersion = -1;
 

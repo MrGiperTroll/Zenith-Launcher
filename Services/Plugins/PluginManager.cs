@@ -56,6 +56,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
     public ObservableCollection<PluginHomeWidgetItem> TopHomeWidgets => _slotRegistry.TopHomeWidgets;
     public ObservableCollection<PluginHomeWidgetItem> BottomHomeWidgets => _slotRegistry.BottomHomeWidgets;
     public ObservableCollection<PluginOverlayItem> Overlays => _slotRegistry.Overlays;
+    public ObservableCollection<PluginOverlayItem> WorkspaceOverlays => _slotRegistry.WorkspaceOverlays;
 
     public bool HasPlugins => Plugins.Count > 0;
     public bool HasProfileMenuItems => ProfileMenuItems.Count > 0;
@@ -63,6 +64,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
     public bool HasTopHomeWidgets => TopHomeWidgets.Count > 0;
     public bool HasBottomHomeWidgets => BottomHomeWidgets.Count > 0;
     public bool HasOverlays => Overlays.Count > 0;
+    public bool HasWorkspaceOverlays => WorkspaceOverlays.Count > 0;
     public int LoadedPluginsCount => _loadedInstances.Count;
 
     public IRelayCommand<object?> ExecuteProfileActionCommand { get; }
@@ -111,6 +113,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasTopHomeWidgets));
         OnPropertyChanged(nameof(HasBottomHomeWidgets));
         OnPropertyChanged(nameof(HasOverlays));
+        OnPropertyChanged(nameof(HasWorkspaceOverlays));
     }
 
     private void OnHostThemeApplied(string accentHex)

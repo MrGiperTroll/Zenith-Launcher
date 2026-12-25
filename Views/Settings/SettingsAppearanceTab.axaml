@@ -13,9 +13,8 @@
                 controls:SnowCollider.IsPageScope="True">
 
         <settings:SettingsThemeCard/>
-        <settings:SettingsParticlesCard/>
 
-        <!-- Card 3: Interface Language, Typography & Scale -->
+        <!-- Card 2: Interface Language, Typography & Scale -->
         <Border Classes="settingsCard" IsVisible="{Binding IsSearchAppearanceVisible}"
                 controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="settings_card_language">
             <StackPanel Spacing="14">

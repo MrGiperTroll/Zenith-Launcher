@@ -519,3 +519,70 @@ internal static class SnowColliderRegistry
         }
     }
 }
+
+internal sealed class SnowColliderService : ZenithLauncher.PluginApi.ISnowColliderService
+{
+    private readonly List<ColliderSnapshot> _scratch = new();
+    private readonly Func<string> _getActivePageKey;
+    private Func<bool>? _getIsModalOccluded;
+
+    public SnowColliderService(Func<string> getActivePageKey)
+    {
+        _getActivePageKey = getActivePageKey;
+    }
+
+    public string AppDataDir => ZenithLauncher.Services.ZenithPaths.AppDataDir;
+
+    public bool IsCollectionActive
+    {
+        get => SnowColliderRegistry.IsCollectionActive;
+        set => SnowColliderRegistry.IsCollectionActive = value;
+    }
+
+    public string ActivePageKey => _getActivePageKey();
+    public bool IsModalOccluded => _getIsModalOccluded?.Invoke() ?? false;
+
+    public event Action? LayoutDirty
+    {
+        add => SnowColliderRegistry.LayoutDirty += value;
+        remove => SnowColliderRegistry.LayoutDirty -= value;
+    }
+
+    public event Action<string>? ActivePageChanged;
+    public event Action? FlushRequested;
+
+    public void AttachOcclusionProbe(Func<bool>? probe) => _getIsModalOccluded = probe;
+    public void NotifyActivePageChanged(string pageKey) => ActivePageChanged?.Invoke(pageKey);
+    public void RequestFlush() => FlushRequested?.Invoke();
+
+    public void CollectSnapshots(Visual overlayRoot, List<ZenithLauncher.PluginApi.PluginColliderSnapshot> output)
+    {
+        output.Clear();
+        SnowColliderRegistry.CollectSnapshots(overlayRoot, _scratch);
+        for (int i = 0; i < _scratch.Count; i++)
+        {
+            var s = _scratch[i];
+            output.Add(new ZenithLauncher.PluginApi.PluginColliderSnapshot
+            {
+                RuntimeId = s.RuntimeId,
+                PageKey = s.PageKey,
+                SurfaceId = s.SurfaceId,
+                Left = s.Left,
+                Top = s.Top,
+                Right = s.Right,
+                Bottom = s.Bottom,
+                ClipLeft = s.ClipLeft,
+                ClipTop = s.ClipTop,
+                ClipRight = s.ClipRight,
+                ClipBottom = s.ClipBottom,
+                CornerRadiusLeft = s.CornerRadiusLeft,
+                CornerRadiusRight = s.CornerRadiusRight,
+                ScrollOffsetX = s.ScrollOffsetX,
+                ScrollOffsetY = s.ScrollOffsetY,
+                IsVisible = s.IsVisible,
+                IsScopeActive = s.IsScopeActive,
+                HasClipRect = s.HasClipRect
+            });
+        }
+    }
+}

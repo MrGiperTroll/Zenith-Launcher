@@ -1,7 +1,8 @@
 using System;
 using SkiaSharp;
+using ZenithLauncher.PluginApi;
 
-namespace ZenithLauncher.Controls;
+namespace ZenithLauncher.Plugins.BackgroundParticles;
 
 public partial class ParticleOverlayControl
 {

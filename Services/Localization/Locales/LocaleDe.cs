@@ -60,6 +60,8 @@ internal static class LocaleDe
         ["theme_mode_system"] = "System",
         ["theme_mode_light"] = "Hell",
         ["theme_mode_dark"] = "Dunkel",
+        ["theme_material_you"] = "Material You",
+        ["theme_material_you_hint"] = "Oberflächen und Rahmen dezent an die gewählte Akzentfarbe anpassen.",
         ["set_search_placeholder"] = "Einstellungen suchen...",
         ["set_window_resolution"] = "Fenster & Auflösung",
         ["set_window_resolution_hint"] = "Standardfenstergröße und Vollbildverhalten beim Spielstart.",

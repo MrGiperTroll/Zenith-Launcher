@@ -184,6 +184,19 @@
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
+
+            <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16" VerticalAlignment="Center">
+                <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                    <TextBlock Classes="itemTitle" Text="{l10n:Tr theme_material_you}"/>
+                    <TextBlock Classes="itemDesc" Text="{l10n:Tr theme_material_you_hint}"/>
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1"
+                              IsChecked="{Binding MaterialYouEnabled, Mode=TwoWay}"
+                              OnContent="{x:Null}" OffContent="{x:Null}"
+                              HorizontalAlignment="Right" VerticalAlignment="Center"/>
+            </Grid>
         </StackPanel>
     </Border>
 </UserControl>

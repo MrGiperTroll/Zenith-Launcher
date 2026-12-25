@@ -38,7 +38,7 @@ internal sealed class ThemePreferences
             });
     }
 
-    public static void ApplyPalette(LauncherConfigData cfg, string cardId, string customAccent)
+    public static void ApplyPalette(LauncherConfigData cfg, string cardId, string customAccent, bool materialYou = false)
     {
         cfg.AccentColor = cardId switch
         {
@@ -52,13 +52,18 @@ internal sealed class ThemePreferences
             _ => "#8B5CF6"
         };
         cfg.SimpleAccentColor = cfg.AccentColor;
-        var harmonized = ZenithTheme.GenerateHarmonizedPalette(cfg.AccentColor, "Dark");
+        cfg.MaterialYouEnabled = materialYou;
+        var harmonized = ZenithTheme.GenerateHarmonizedPalette(cfg.AccentColor, "Dark", materialYou);
         cfg.BgColor = harmonized.BgColor;
         cfg.SidebarBgColor = harmonized.SidebarBgColor;
         cfg.SurfaceColor = harmonized.SurfaceColor;
         cfg.CardColor = harmonized.CardColor;
         cfg.PanelColor = harmonized.PanelColor;
         cfg.FieldColor = harmonized.FieldColor;
+        cfg.HoverColor = harmonized.HoverColor;
+        cfg.BorderDarkColor = harmonized.BorderDarkColor;
+        cfg.TextPrimaryColor = harmonized.TextPrimaryColor;
+        cfg.TextSecondaryColor = harmonized.TextSecondaryColor;
     }
 
     public void ScheduleSave(Action request)

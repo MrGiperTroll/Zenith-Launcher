@@ -171,4 +171,80 @@ public class LiveThemeTests
             window.Close();
         }
     }
+
+    [AvaloniaFact]
+    public void MaterialYou_DerivesSeedTintedSurfaces_KeepsAaContrast_AndRestoresNeutralWhenDisabled()
+    {
+        using var scope = new TempAppDataScope();
+        try
+        {
+            var seeds = new[] { "#8B5CF6", "#3B82F6", "#06B6D4", "#EAB308", "#FB923C", "#E11D48", "#EC4899", "#FFFFFF" };
+            var surfaceKeys = new[] { "BgBrush", "SidebarBgBrush", "CardBrush", "FieldBrush", "ChipBrush", "RowHoverBrush" };
+
+            foreach (var mode in new[] { "Dark", "Light" })
+            {
+                foreach (var seed in seeds)
+                {
+                    var cfg = new LauncherConfigData
+                    {
+                        AccentColor = seed,
+                        SimpleAccentColor = seed,
+                        ThemeMode = mode,
+                        MaterialYouEnabled = true
+                    };
+                    ZenithTheme.Apply(cfg);
+                    Dispatcher.UIThread.RunJobs();
+
+                    var textPrimary = Assert.IsAssignableFrom<ISolidColorBrush>(Application.Current!.Resources["TextPrimaryBrush"]).Color;
+                    var textSecondary = Assert.IsAssignableFrom<ISolidColorBrush>(Application.Current!.Resources["TextSecondaryBrush"]).Color;
+
+                    foreach (var key in surfaceKeys)
+                    {
+                        var bg = Assert.IsAssignableFrom<ISolidColorBrush>(Application.Current!.Resources[key]).Color;
+                        var pRatio = Contrast(textPrimary, bg);
+                        var sRatio = Contrast(textSecondary, bg);
+                        Assert.True(pRatio >= 4.5, $"{mode} {seed} TextPrimary on {key}: {pRatio:F2}");
+                        Assert.True(sRatio >= 4.5, $"{mode} {seed} TextSecondary on {key}: {sRatio:F2}");
+                    }
+                }
+            }
+
+            // Different chromatic accents must produce distinct tonal surfaces and borders in Material You mode.
+            ZenithTheme.Apply(new LauncherConfigData { AccentColor = "#3B82F6", ThemeMode = "Dark", MaterialYouEnabled = true });
+            var cobaltBg = Assert.IsAssignableFrom<ISolidColorBrush>(Application.Current!.Resources["BgBrush"]).Color;
+            var cobaltBorder = Assert.IsAssignableFrom<ISolidColorBrush>(Application.Current!.Resources["BorderStrongBrush"]).Color;
+
+            ZenithTheme.Apply(new LauncherConfigData { AccentColor = "#E11D48", ThemeMode = "Dark", MaterialYouEnabled = true });
+            var crimsonBg = Assert.IsAssignableFrom<ISolidColorBrush>(Application.Current!.Resources["BgBrush"]).Color;
+            var crimsonBorder = Assert.IsAssignableFrom<ISolidColorBrush>(Application.Current!.Resources["BorderStrongBrush"]).Color;
+
+            Assert.NotEqual(cobaltBg, crimsonBg);
+            Assert.NotEqual(cobaltBorder, crimsonBorder);
+
+            // Live toggle through LauncherSettingsViewModel updates immediately and reverts cleanly to neutral graphite.
+            using var instances = new InstanceService();
+            using var vm = new MainWindowViewModel(new FakeLaunchService(), instances, new FakeAccountService(), initializeDiscordRpc: false);
+            vm.LauncherSettingsVm.SelectThemeCardCommand.Execute("mint");
+            vm.LauncherSettingsVm.MaterialYouEnabled = true;
+            Dispatcher.UIThread.RunJobs();
+            var mintTonalBg = Assert.IsAssignableFrom<ISolidColorBrush>(Application.Current!.Resources["BgBrush"]).Color;
+            Assert.NotEqual(Color.Parse("#131416"), mintTonalBg);
+
+            vm.LauncherSettingsVm.MaterialYouEnabled = false;
+            Dispatcher.UIThread.RunJobs();
+            var neutralBg = Assert.IsAssignableFrom<ISolidColorBrush>(Application.Current!.Resources["BgBrush"]).Color;
+            Assert.Equal(Color.Parse("#131416"), neutralBg);
+        }
+        finally
+        {
+            ZenithTheme.Apply(new LauncherConfigData());
+        }
+    }
+
+    private static double Contrast(Color fg, Color bg)
+    {
+        var a = Luminance(fg) + 0.05;
+        var b = Luminance(bg) + 0.05;
+        return Math.Max(a, b) / Math.Min(a, b);
+    }
 }

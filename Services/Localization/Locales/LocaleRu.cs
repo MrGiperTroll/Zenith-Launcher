@@ -83,6 +83,8 @@ internal static class LocaleRu
         ["theme_mode_system"] = "Системная",
         ["theme_mode_light"] = "Светлая",
         ["theme_mode_dark"] = "Тёмная",
+        ["theme_material_you"] = "Material You",
+        ["theme_material_you_hint"] = "Мягко тонировать поверхности и рамки от выбранного акцента.",
         ["set_search_placeholder"] = "Поиск настроек...",
         ["set_window_resolution"] = "Окно и разрешение",
         ["set_window_resolution_hint"] = "Размер окна и полноэкранный режим при запуске игры.",

@@ -60,6 +60,8 @@ internal static class LocaleTr
         ["theme_mode_system"] = "Sistem",
         ["theme_mode_light"] = "Açık",
         ["theme_mode_dark"] = "Koyu",
+        ["theme_material_you"] = "Material You",
+        ["theme_material_you_hint"] = "Yüzeyleri ve kenarlıkları seçili vurgu rengine göre hafifçe tonla.",
         ["set_search_placeholder"] = "Ayarları ara...",
         ["set_window_resolution"] = "Pencere ve Çözünürlük",
         ["set_window_resolution_hint"] = "Oyun başlatılırken uygulanan pencere boyutu ve tam ekran davranışı.",

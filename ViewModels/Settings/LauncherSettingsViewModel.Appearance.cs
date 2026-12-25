@@ -89,7 +89,16 @@ public partial class LauncherSettingsViewModel
     // --- Appearance & Theming ---
     [ObservableProperty] private string _selectedThemeCardId = "zenith";
     [ObservableProperty] private string _selectedThemeMode = "Dark";
+    [ObservableProperty] private bool _materialYouEnabled;
     [ObservableProperty] private string _selectedFontStyle = "Sans";
+
+    partial void OnMaterialYouEnabledChanged(bool value)
+    {
+        ThemeSettingsVm.MaterialYouEnabled = value;
+        if (_isLoadingConfig) return;
+        ApplyCurrentThemeLive();
+        SaveConfigRequested?.Invoke();
+    }
     [ObservableProperty] private string _customFontPath = string.Empty;
     [ObservableProperty] private string _customFontDisplayName = string.Empty;
 

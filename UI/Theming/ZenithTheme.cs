@@ -112,13 +112,14 @@ public static class ZenithTheme
         var pressed = Darken(accent, 0.2f);
 
         var useAdvanced = string.Equals(cfg.ThemeSubTab, "Advanced", StringComparison.OrdinalIgnoreCase);
-        var palette = GenerateHarmonizedPalette(AccentHex, cfg.ThemeMode);
+        var materialYou = cfg.MaterialYouEnabled && !useAdvanced;
+        var palette = GenerateHarmonizedPalette(AccentHex, cfg.ThemeMode, cfg.MaterialYouEnabled);
         var bg = Color.Parse(useAdvanced && TryParse(cfg.BgColor) ? cfg.BgColor : palette.BgColor);
         // At this luminance black and white have equal contrast against the background.
         var isLight = RelativeLuminance(bg) > 0.179;
         app.RequestedThemeVariant = isLight ? ThemeVariant.Light : ThemeVariant.Dark;
         if (isLight != (palette.ThemeMode == "Light"))
-            palette = GenerateHarmonizedPalette(AccentHex, isLight ? "Light" : "Dark");
+            palette = GenerateHarmonizedPalette(AccentHex, isLight ? "Light" : "Dark", cfg.MaterialYouEnabled);
 
         // Missing fields in older custom themes deserialize to the dark config defaults.
         var defaults = useAdvanced && isLight ? new Models.LauncherConfigData() : null;
@@ -159,12 +160,13 @@ public static class ZenithTheme
         SetBrushColor(r, "TabHoverBrush", Blend(accent, sidebarBg, 0.14f));
         SetBrushColor(r, "TabPressedBrush", Blend(pressed, sidebarBg, 0.28f));
 
-        // Derive light borders from the palette so custom surfaces stay consistent.
-        var borderStrong = isLight ? Blend(textPrimary, borderDark, 0.18f) : Color.Parse("#2E3038");
-        var borderCardSoft = isLight ? Blend(borderDark, card, 0.8f) : Color.Parse("#26282E");
-        var borderInput = isLight ? Blend(textPrimary, borderDark, 0.1f) : Color.Parse("#282A30");
-        var borderHover = isLight ? Blend(textPrimary, borderDark, 0.35f) : Color.Parse("#3A3D46");
-        var borderSoft = isLight ? Blend(borderDark, bg, 0.6f) : Color.Parse("#222428");
+        // Derive borders from the tonal palette when Material You or Light mode is active.
+        var materialTokens = materialYou ? MaterialYouPalette.Generate(accent, isLight) : (MaterialYouTokens?)null;
+        var borderStrong = materialTokens?.BorderStrong ?? (isLight ? Blend(textPrimary, borderDark, 0.18f) : Color.Parse("#2E3038"));
+        var borderCardSoft = materialTokens?.BorderCardSoft ?? (isLight ? Blend(borderDark, card, 0.8f) : Color.Parse("#26282E"));
+        var borderInput = materialTokens?.BorderInput ?? (isLight ? Blend(textPrimary, borderDark, 0.1f) : Color.Parse("#282A30"));
+        var borderHover = materialTokens?.BorderHover ?? (isLight ? Blend(textPrimary, borderDark, 0.35f) : Color.Parse("#3A3D46"));
+        var borderSoft = materialTokens?.BorderSoft ?? (isLight ? Blend(borderDark, bg, 0.6f) : Color.Parse("#222428"));
 
         SetBrushColor(r, "BorderDarkBrush", borderDark);
         SetBrushColor(r, "BorderStrongBrush", borderStrong);
@@ -320,7 +322,7 @@ public static class ZenithTheme
         catch { return false; }
     }
 
-    private static double RelativeLuminance(Color color)
+    internal static double RelativeLuminance(Color color)
     {
         static double Linear(double c) => c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
         return 0.2126 * Linear(color.R / 255d) + 0.7152 * Linear(color.G / 255d) + 0.0722 * Linear(color.B / 255d);
@@ -344,11 +346,14 @@ public static class ZenithTheme
             (byte)(fg.G * alpha + bg.G * (1 - alpha)),
             (byte)(fg.B * alpha + bg.B * (1 - alpha)));
 
-    public static Models.LauncherConfigData GenerateHarmonizedPalette(string accentHex, string themeMode = "Dark")
+    public static Models.LauncherConfigData GenerateHarmonizedPalette(string accentHex, string themeMode = "Dark", bool materialYou = false)
     {
         if (!TryParse(accentHex)) accentHex = DefaultAccent;
 
         var light = string.Equals(themeMode, "Light", StringComparison.OrdinalIgnoreCase);
+        if (materialYou)
+            return MaterialYouPalette.ToConfig(accentHex, light);
+
         return new Models.LauncherConfigData
         {
             AccentColor = accentHex,

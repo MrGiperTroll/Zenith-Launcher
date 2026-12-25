@@ -144,7 +144,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         IsSearchJvmArgsVisible = "jvm arguments flags аргументы jvm".Contains(q);
         IsSearchLanguageVisible = "language localization english russian язык".Contains(q);
         IsSearchDiscordVisible = "discord rich presence rpc дискорд статус".Contains(q);
-        IsSearchAppearanceVisible = "appearance theme color accent name branding внешний вид тема цвет акцент оформление launcher лаунчер настройки scale масштаб интерфейс animations animation motion плавность анимации анимация анімації переходы particles snow leaves sakura image custom скролл прокрутка частицы снег листья сакура weather dynamic погода динамическая physics accumulation сугробы физика сніг".Contains(q);
+        IsSearchAppearanceVisible = "appearance theme color accent name branding внешний вид тема цвет акцент оформление launcher лаунчер настройки scale масштаб интерфейс animations animation motion плавность анимации анимация анімації переходы particles snow leaves sakura image custom скролл прокрутка частицы снег листья сакура weather dynamic погода динамическая physics accumulation сугробы физика сніг material you materialu tonal материал".Contains(q);
         IsSearchPluginsVisible = "plugins plugin beta script js dll dotnet .net extension плагины плагин скрипт скрипты расширения плагіни".Contains(q);
     }
 
@@ -272,6 +272,8 @@ public partial class LauncherSettingsViewModel : ViewModelBase
                 CurseForgeApiKey = cfg.CurseForgeApiKey;
 
             SelectedThemeMode = "Dark";
+            MaterialYouEnabled = cfg.MaterialYouEnabled;
+            ThemeSettingsVm.MaterialYouEnabled = cfg.MaterialYouEnabled;
             SelectedFontStyle = string.IsNullOrWhiteSpace(cfg.FontStyle) ? "Sans" : cfg.FontStyle;
             CustomFontPath = cfg.CustomFontPath ?? string.Empty;
             CustomFontDisplayName = !string.IsNullOrWhiteSpace(CustomFontPath) ? Path.GetFileName(CustomFontPath) : string.Empty;
@@ -411,6 +413,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         cfg.Language = SelectedLanguage;
 
         cfg.ThemeMode = "Dark";
+        cfg.MaterialYouEnabled = MaterialYouEnabled;
         cfg.FontStyle = SelectedFontStyle;
         cfg.CustomFontPath = CustomFontPath;
 
@@ -418,6 +421,6 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         cfg.CustomAccentColor = CustomAccentHex;
         cfg.IsCustomTheme = SelectedThemeCardId == "custom";
 
-        ThemePreferences.ApplyPalette(cfg, SelectedThemeCardId, CustomAccentHex);
+        ThemePreferences.ApplyPalette(cfg, SelectedThemeCardId, CustomAccentHex, MaterialYouEnabled);
     }
 }

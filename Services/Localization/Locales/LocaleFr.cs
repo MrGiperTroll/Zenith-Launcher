@@ -60,6 +60,8 @@ internal static class LocaleFr
         ["theme_mode_system"] = "Système",
         ["theme_mode_light"] = "Clair",
         ["theme_mode_dark"] = "Sombre",
+        ["theme_material_you"] = "Material You",
+        ["theme_material_you_hint"] = "Teinter légèrement les surfaces et bordures selon la couleur d'accent.",
         ["set_search_placeholder"] = "Rechercher dans les paramètres...",
         ["set_window_resolution"] = "Fenêtre et résolution",
         ["set_window_resolution_hint"] = "Taille de fenêtre et plein écran par défaut au lancement.",

@@ -84,6 +84,8 @@ internal static class LocaleEn
         ["theme_mode_system"] = "System",
         ["theme_mode_light"] = "Light",
         ["theme_mode_dark"] = "Dark",
+        ["theme_material_you"] = "Material You",
+        ["theme_material_you_hint"] = "Tint surfaces and borders softly from the active accent color.",
         ["set_search_placeholder"] = "Search settings...",
         ["set_window_resolution"] = "Window & Resolution",
         ["set_window_resolution_hint"] = "Default window size and fullscreen behavior applied on game launch.",

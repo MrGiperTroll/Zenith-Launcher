@@ -70,6 +70,9 @@ public partial class ThemeSettingsViewModel : ViewModelBase
     [ObservableProperty]
     private string _themeSubTab = "Simple";
 
+    [ObservableProperty]
+    private bool _materialYouEnabled;
+
     public bool IsThemeSubTabSimple => ThemeSubTab == "Simple";
     public bool IsThemeSubTabAdvanced => ThemeSubTab == "Advanced";
 
@@ -102,7 +105,7 @@ public partial class ThemeSettingsViewModel : ViewModelBase
             try
             {
                 SimpleAccentHex = value;
-                var harmonized = ZenithTheme.GenerateHarmonizedPalette(value);
+                var harmonized = ZenithTheme.GenerateHarmonizedPalette(value, materialYou: MaterialYouEnabled);
                 BgHex = harmonized.BgColor!;
                 SidebarBgHex = harmonized.SidebarBgColor!;
                 SurfaceHex = harmonized.SurfaceColor!;
@@ -213,7 +216,7 @@ public partial class ThemeSettingsViewModel : ViewModelBase
             SimpleAccentHex = hex;
             CurrentAccentHex = hex;
             CustomThemeHex = hex;
-            var harmonized = ZenithTheme.GenerateHarmonizedPalette(hex);
+            var harmonized = ZenithTheme.GenerateHarmonizedPalette(hex, materialYou: MaterialYouEnabled);
             BgHex = harmonized.BgColor!;
             SidebarBgHex = harmonized.SidebarBgColor!;
             SurfaceHex = harmonized.SurfaceColor!;
@@ -279,7 +282,7 @@ public partial class ThemeSettingsViewModel : ViewModelBase
         _isLoadingConfig = true;
         try
         {
-            var harmonized = ZenithTheme.GenerateHarmonizedPalette(hex, "Dark");
+            var harmonized = ZenithTheme.GenerateHarmonizedPalette(hex, "Dark", MaterialYouEnabled);
             ThemeSubTab = "Simple";
             SimpleAccentHex = hex;
             CurrentAccentHex = hex;
@@ -431,6 +434,7 @@ public partial class ThemeSettingsViewModel : ViewModelBase
         _isLoadingConfig = true;
         try
         {
+            MaterialYouEnabled = cfg.MaterialYouEnabled;
             if (!string.IsNullOrWhiteSpace(cfg.ThemeSubTab))
             {
                 ThemeSubTab = cfg.ThemeSubTab;
@@ -499,5 +503,6 @@ public partial class ThemeSettingsViewModel : ViewModelBase
         cfg.BorderDarkColor = BorderDarkHex;
         cfg.ThemeSubTab = ThemeSubTab;
         cfg.SimpleAccentColor = SimpleAccentHex;
+        cfg.MaterialYouEnabled = MaterialYouEnabled;
     }
 }

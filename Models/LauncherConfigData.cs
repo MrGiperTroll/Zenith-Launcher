@@ -83,6 +83,7 @@ public class LauncherConfigData
 
     public string ThemeSubTab { get; set; } = "Simple";
     public string ThemeMode { get; set; } = "Dark";
+    public bool MaterialYouEnabled { get; set; } = false;
     public string SelectedThemeCardId { get; set; } = "zenith";
     public bool IsCustomTheme { get; set; } = false;
     public string CustomAccentColor { get; set; } = string.Empty;

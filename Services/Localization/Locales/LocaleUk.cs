@@ -60,6 +60,8 @@ internal static class LocaleUk
         ["theme_mode_system"] = "Системна",
         ["theme_mode_light"] = "Світла",
         ["theme_mode_dark"] = "Темна",
+        ["theme_material_you"] = "Material You",
+        ["theme_material_you_hint"] = "М'яко тонувати поверхні та рамки від вибраного акценту.",
         ["set_search_placeholder"] = "Пошук налаштувань...",
         ["set_window_resolution"] = "Вікно та роздільна здатність",
         ["set_window_resolution_hint"] = "Розмір вікна та повноекранний режим під час запуску гри.",

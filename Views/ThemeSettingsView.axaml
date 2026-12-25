@@ -57,7 +57,7 @@
         <Style Selector="Button.primaryBtn.applyHighlight">
             <Setter Property="Background" Value="{DynamicResource AccentBrushHover}"/>
             <Setter Property="BorderThickness" Value="2"/>
-            <Setter Property="BorderBrush" Value="#FFFFFF"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource TextPrimaryBrush}"/>
         </Style>
         <Style Selector="Button.previewSampleBtn">
             <Setter Property="Background" Value="{Binding PreviewAccentBrush}"/>

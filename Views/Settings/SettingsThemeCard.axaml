@@ -104,6 +104,20 @@
             <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
         </Style>
+        <Style Selector="Border.themePreviewCard">
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderDarkBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+        <Style Selector="Border.themePreviewCard.selected">
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="BorderThickness" Value="1.5"/>
+        </Style>
+        <Style Selector="TextBlock.themeCardName">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        </Style>
+        <Style Selector="TextBlock.themeCardName.selected">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        </Style>
     </UserControl.Styles>
 
     <!-- Card 1: Theme Settings -->
@@ -145,12 +159,12 @@
                             </Button.Styles>
                             <StackPanel Spacing="7" Width="144">
                                 <!-- Outer Card Container -->
-                                <Border Background="{DynamicResource CardBrush}"
+                                <Border Classes="themePreviewCard"
+                                        Classes.selected="{Binding IsSelected}"
+                                        Background="{DynamicResource CardBrush}"
                                         CornerRadius="8"
                                         Height="84"
-                                        Padding="12,10"
-                                        BorderThickness="{Binding CardBorderThickness}"
-                                        BorderBrush="{Binding CardBorderBrush}">
+                                        Padding="12,10">
                                     <Grid RowDefinitions="Auto,Auto,*">
                                         <!-- Row 0: Top Accent Pill -->
                                         <Border Grid.Row="0" Width="48" Height="6" CornerRadius="3" Background="{Binding AccentBrush}" HorizontalAlignment="Left" VerticalAlignment="Center"/>
@@ -170,14 +184,16 @@
 
                                 <!-- Theme Name Label -->
                                 <Panel HorizontalAlignment="Center">
-                                    <TextBlock Text="{Binding Name}" FontSize="12"
+                                    <TextBlock Classes="themeCardName"
+                                               Classes.selected="{Binding IsSelected}"
+                                               Text="{Binding Name}" FontSize="12"
                                                IsVisible="{Binding !IsCustom}"
-                                               HorizontalAlignment="Center"
-                                               Foreground="{Binding NameForegroundBrush}"/>
-                                    <TextBlock Text="{l10n:Tr Key=theme_custom_card}" FontSize="12"
+                                               HorizontalAlignment="Center"/>
+                                    <TextBlock Classes="themeCardName"
+                                               Classes.selected="{Binding IsSelected}"
+                                               Text="{l10n:Tr Key=theme_custom_card}" FontSize="12"
                                                IsVisible="{Binding IsCustom}"
-                                               HorizontalAlignment="Center"
-                                               Foreground="{Binding NameForegroundBrush}"/>
+                                               HorizontalAlignment="Center"/>
                                 </Panel>
                             </StackPanel>
                         </Button>

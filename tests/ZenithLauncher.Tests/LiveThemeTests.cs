@@ -249,6 +249,102 @@ public class LiveThemeTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task SettingsAndEditInstanceSidebar_IconsAndLabels_FollowLiveThemeChanges()
+    {
+        using var scope = new TempAppDataScope();
+        using var instances = new InstanceService();
+        var instance = await instances.CreateInstanceAsync("ThemeTest", "1.21.1", "Fabric");
+        Assert.NotNull(instance);
+        using var mainVm = new MainWindowViewModel(new FakeLaunchService(), instances, new FakeAccountService(), initializeDiscordRpc: false);
+        using var editVm = new EditInstanceViewModel(instance!, mainVm, instances);
+
+        var prevMotion = ZenithLauncher.UI.Animations.ZenithMotion.IsEnabled;
+        ZenithLauncher.UI.Animations.ZenithMotion.SetEnabled(false);
+
+        var settingsView = new LauncherSettingsView { DataContext = mainVm.LauncherSettingsVm };
+        var editView = new EditInstanceView { DataContext = editVm };
+        var window = new Window
+        {
+            Width = 1280,
+            Height = 820,
+            Content = new StackPanel { Children = { settingsView, editView } }
+        };
+        window.Show();
+        try
+        {
+            mainVm.LauncherSettingsVm.SwitchSettingsTabCommand.Execute("Appearance");
+            editVm.SelectTabCommand.Execute("Resource Packs");
+            Dispatcher.UIThread.RunJobs();
+
+            var settingsTabs = settingsView.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("sideTab")).ToList();
+            var editTabs = editView.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("sideTab")).ToList();
+            var themeCards = settingsView.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("themePreviewCard")).ToList();
+            var themeLabels = settingsView.GetVisualDescendants().OfType<TextBlock>().Where(b => b.Classes.Contains("themeCardName")).ToList();
+            Assert.Equal(5, settingsTabs.Count);
+            Assert.Contains(editTabs, b => (b.CommandParameter as string) == "Resource Packs");
+            Assert.Contains(editTabs, b => (b.CommandParameter as string) == "Shader Packs");
+            Assert.NotEmpty(themeCards);
+            Assert.NotEmpty(themeLabels);
+
+            void VerifySidebar(LauncherConfigData cfg)
+            {
+                ZenithTheme.Apply(cfg);
+                Dispatcher.UIThread.RunJobs();
+
+                var expectedAccent = Assert.IsAssignableFrom<ISolidColorBrush>(Application.Current!.Resources["AccentBrush"]).Color;
+                var expectedBorder = Assert.IsAssignableFrom<ISolidColorBrush>(Application.Current!.Resources["BorderDarkBrush"]).Color;
+                var expectedPrimary = Assert.IsAssignableFrom<ISolidColorBrush>(Application.Current!.Resources["TextPrimaryBrush"]).Color;
+                var expectedSecondary = Assert.IsAssignableFrom<ISolidColorBrush>(Application.Current!.Resources["TextSecondaryBrush"]).Color;
+
+                foreach (var tab in settingsTabs)
+                {
+                    var isActive = tab.Classes.Contains("active");
+                    var icon = tab.GetVisualDescendants().OfType<PathIcon>().First();
+                    var label = tab.GetVisualDescendants().OfType<TextBlock>().First();
+                    Assert.Equal(isActive ? expectedAccent : expectedSecondary, Assert.IsAssignableFrom<ISolidColorBrush>(icon.Foreground).Color);
+                    Assert.Equal(isActive ? expectedPrimary : expectedSecondary, Assert.IsAssignableFrom<ISolidColorBrush>(label.Foreground).Color);
+                }
+
+                foreach (var tab in editTabs.Where(t => t.IsEffectivelyVisible))
+                {
+                    var isActive = tab.Classes.Contains("active");
+                    var icon = tab.GetVisualDescendants().OfType<PathIcon>().First();
+                    var label = tab.GetVisualDescendants().OfType<TextBlock>().First();
+                    Assert.Equal(isActive ? expectedAccent : expectedSecondary, Assert.IsAssignableFrom<ISolidColorBrush>(icon.Foreground).Color);
+                    Assert.Equal(isActive ? expectedPrimary : expectedSecondary, Assert.IsAssignableFrom<ISolidColorBrush>(label.Foreground).Color);
+                }
+
+                foreach (var card in themeCards)
+                {
+                    var isSelected = card.Classes.Contains("selected");
+                    Assert.Equal(isSelected ? expectedAccent : expectedBorder, Assert.IsAssignableFrom<ISolidColorBrush>(card.BorderBrush).Color);
+                }
+
+                foreach (var label in themeLabels.Where(l => l.IsEffectivelyVisible))
+                {
+                    var isSelected = label.Classes.Contains("selected");
+                    Assert.Equal(isSelected ? expectedPrimary : expectedSecondary, Assert.IsAssignableFrom<ISolidColorBrush>(label.Foreground).Color);
+                }
+            }
+
+            VerifySidebar(new LauncherConfigData { AccentColor = "#8B5CF6", SimpleAccentColor = "#8B5CF6", ThemeMode = "Dark" });
+            VerifySidebar(new LauncherConfigData { AccentColor = "#E11D48", SimpleAccentColor = "#E11D48", ThemeMode = "Light" });
+            VerifySidebar(new LauncherConfigData { AccentColor = "#06B6D4", SimpleAccentColor = "#06B6D4", ThemeMode = "Dark", MaterialYouEnabled = true });
+
+            // Switching active tab to Plugins and Shader Packs also updates colors cleanly
+            mainVm.LauncherSettingsVm.SwitchSettingsTabCommand.Execute("Plugins");
+            editVm.SelectTabCommand.Execute("Shader Packs");
+            VerifySidebar(new LauncherConfigData { AccentColor = "#FB923C", SimpleAccentColor = "#FB923C", ThemeMode = "Light" });
+        }
+        finally
+        {
+            ZenithLauncher.UI.Animations.ZenithMotion.SetEnabled(prevMotion);
+            window.Close();
+            ZenithTheme.Apply(new LauncherConfigData());
+        }
+    }
+
     private static double Contrast(Color fg, Color bg)
     {
         var a = Luminance(fg) + 0.05;

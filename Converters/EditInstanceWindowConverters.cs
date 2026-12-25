@@ -1,9 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
+using Avalonia;
 using Avalonia.Data.Converters;
 using Avalonia.Media;
-using Avalonia.Styling;
 
 namespace ZenithLauncher.Converters;
 
@@ -11,25 +11,27 @@ public static class EditInstanceWindowConverters
 {
     private sealed class BoolToBrushConverter : IValueConverter
     {
-        private readonly string _inactiveHex;
+        private readonly string _activeKey;
+        private readonly string _inactiveKey;
 
-        public BoolToBrushConverter(string inactiveHex)
+        public BoolToBrushConverter(string activeKey, string inactiveKey)
         {
-            _inactiveHex = inactiveHex;
+            _activeKey = activeKey;
+            _inactiveKey = inactiveKey;
         }
 
         public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-            => new SolidColorBrush(Color.Parse(value is bool b && b ? ActiveHex() : _inactiveHex));
+        {
+            var key = value is bool b && b ? _activeKey : _inactiveKey;
+            if (Application.Current is { } app &&
+                app.Resources.TryGetResource(key, app.ActualThemeVariant, out var res) &&
+                res is IBrush brush)
+                return brush;
+            return AvaloniaProperty.UnsetValue;
+        }
 
         public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
             => throw new NotImplementedException();
-    }
-
-    private static string ActiveHex()
-    {
-        if (Avalonia.Application.Current?.Resources.TryGetResource("AccentBrush", ThemeVariant.Default, out var res) == true && res is ISolidColorBrush brush)
-            return brush.Color.ToString();
-        return "#10B981";
     }
 
     private sealed class StringNotEmptyConverter : IValueConverter
@@ -126,9 +128,9 @@ public static class EditInstanceWindowConverters
             => values.Count >= 2 && string.Equals(values[0]?.ToString(), values[1]?.ToString(), StringComparison.Ordinal);
     }
 
-    public static IValueConverter ActiveIcon { get; } = new BoolToBrushConverter("#5A667E");
-    public static IValueConverter ActiveText { get; } = new BoolToBrushConverter("#78859E");
-    public static IValueConverter ActiveBorderBrush { get; } = new BoolToBrushConverter("#202227");
+    public static IValueConverter ActiveIcon { get; } = new BoolToBrushConverter("AccentBrush", "TextSecondaryBrush");
+    public static IValueConverter ActiveText { get; } = new BoolToBrushConverter("TextPrimaryBrush", "TextSecondaryBrush");
+    public static IValueConverter ActiveBorderBrush { get; } = new BoolToBrushConverter("AccentBrush", "BorderDarkBrush");
     public static IValueConverter ActiveBorderThickness { get; } = BoolToThicknessConverter.Instance;
     public static IValueConverter IsZero { get; } = BoolToZeroConverter.Instance;
     public static IValueConverter IsNonZero { get; } = BoolToNonZeroConverter.Instance;

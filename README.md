@@ -22,7 +22,7 @@ Import your Minecraft profiles from Prism Launcher or MultiMC, or start with a f
 
 ## Get started on Windows 10 or 11 (x64)
 
-1. Open the [latest release (`v1.6.0`)](https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest). Under **Assets**, download `ZenithLauncher_Setup_v1.6.0.exe`. You can [verify the download](SECURITY.md) with `SHA256SUMS.txt`.
+1. Open the [latest release (`v1.6.1`)](https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest). Under **Assets**, download `ZenithLauncher_Setup_v1.6.1.exe`. You can [verify the download](SECURITY.md) with `SHA256SUMS.txt`.
 2. Run the installer. It installs for your Windows account without administrator rights.
 3. In **Profiles**, choose **Create Profile** to pick a Minecraft version or **Import** to open an existing folder, `.mrpack` or `.zip` file.
 

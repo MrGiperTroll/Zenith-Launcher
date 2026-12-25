@@ -5,6 +5,16 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.1] - 2026-12-26
+
+### Fixed
+
+- **Theme switching on sidebar tabs & cards**: Sidebar icons and labels in **Settings** and **Edit Instance**, theme card borders and labels, the active **Apply** button border, and author profile cards now update immediately when switching between Dark, Light, Material You, and custom themes.
+- **Safer custom data folder changes**: Changing or resetting the `.zenith` folder now waits until restart consistently across the launcher, flushes pending settings before copying, checks free disk space and running games, skips log/temp files and linked folders, and locks the setting when overridden by `ZENITH_APPDATA_DIR`.
+- **Accounts, profiles & cache data safety**: Unreadable or temporarily locked `accounts.json`, `plugins_state.json`, and skin index files are backed up instead of wiped; tokens are never saved unencrypted if Windows encryption fails; **Clear Cache** keeps crash logs, old launcher logs, and saved content tracking; world backups never delete the previous archive before finishing; custom Java paths stay intact when a drive is temporarily offline; and reordering, renaming, or deleting profiles can no longer drop profiles or follow linked parent folders.
+- **Downloads, updates & game launch safety**: Launcher updates block downgrades, verify the release tag and file hash again before running, and use the full Windows PowerShell path. Modpack updates roll back moved files and version info properly on failure, and `authlib-injector`, Forge, NeoForge, Modrinth, CurseForge, and Adoptium downloads verify file hashes and reject unsafe redirects. Imported profiles no longer carry over unsafe custom Java paths or launch flags, desktop shortcuts are created directly without temporary PowerShell scripts, and project page links only open `http://` and `https://` URLs.
+- **Plugin permission & privacy hardening**: Plugin trust prompts stay above overlays and reset plugin theme overrides cleanly (including when two prompts overlap), file checks match the exact approved bytes, plugins can no longer bypass launch flag, file access, or hidden-file limits, and Crash Doctor strips more personal paths and tokens before optional AI checks while keeping automatic fixes inside the active profile's own folders.
+
 ## [1.6.0] - 2026-12-25
 
 ### Added

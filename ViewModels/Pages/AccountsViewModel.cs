@@ -300,6 +300,10 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
         foreach (var r in AccountRows)
             r.Dispose();
         AccountRows.Clear();
+        ClearCapes();
+        foreach (var s in SavedSkins)
+            s.Dispose();
+        SavedSkins.Clear();
         Accounts.Clear();
     }
 }

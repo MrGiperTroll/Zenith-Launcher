@@ -3,95 +3,403 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Threading.Tasks;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using ZenithLauncher.Controls;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services;
 
 namespace ZenithLauncher.ViewModels.Pages;
 
-public sealed record CapeOption(string Id, string Alias)
+public sealed partial class CapeOption : ObservableObject, IDisposable
 {
+    public string Id { get; }
+    public string Alias { get; }
+    public string Url { get; }
+    public byte[]? TextureBytes { get; set; }
+    [ObservableProperty] private Bitmap? _previewBitmap;
+    public bool HasPreview => PreviewBitmap != null;
+
+    public CapeOption(string id, string alias, string url = "")
+    {
+        Id = id;
+        Alias = alias;
+        Url = url;
+    }
+
+    partial void OnPreviewBitmapChanged(Bitmap? value) => OnPropertyChanged(nameof(HasPreview));
     public override string ToString() => Alias;
+    public void Dispose()
+    {
+        PreviewBitmap?.Dispose();
+        PreviewBitmap = null;
+    }
+}
+
+public sealed partial class SavedSkinItemViewModel : ObservableObject, IDisposable
+{
+    public SavedSkinEntry Entry { get; }
+    public string Id => Entry.Id;
+    public string Name => Entry.Name;
+    public string Variant => Entry.Variant;
+    public bool IsSlim => string.Equals(Entry.Variant, "slim", StringComparison.OrdinalIgnoreCase);
+    [ObservableProperty] private Bitmap? _thumbnail;
+    [ObservableProperty] private bool _isSelected;
+    public bool HasThumbnail => Thumbnail != null;
+
+    public SavedSkinItemViewModel(SavedSkinEntry entry, Bitmap? thumbnail)
+    {
+        Entry = entry;
+        _thumbnail = thumbnail;
+    }
+
+    partial void OnThumbnailChanged(Bitmap? value) => OnPropertyChanged(nameof(HasThumbnail));
+    public void Dispose()
+    {
+        Thumbnail?.Dispose();
+        Thumbnail = null;
+    }
 }
 
 public partial class AccountsViewModel
 {
-    public ObservableCollection<string> SkinVariants { get; } = new(new[] { "Classic", "Slim" });
-    public ObservableCollection<CapeOption> AvailableCapes { get; } = new();
+    private static readonly HttpClient SkinAssetHttp = new() { Timeout = TimeSpan.FromSeconds(15) };
 
-    [ObservableProperty] private string _selectedSkinVariant = "Classic";
+    public ObservableCollection<CapeOption> AvailableCapes { get; } = new();
+    public ObservableCollection<SavedSkinItemViewModel> SavedSkins { get; } = new();
+
+    [ObservableProperty] private bool _isSkinManagerOpen;
+    [ObservableProperty] private AccountModel? _skinTargetAccount;
+    [ObservableProperty] private byte[]? _previewSkinBytes;
+    [ObservableProperty] private byte[]? _previewCapeBytes;
+    [ObservableProperty] private bool _isPreviewSlim;
+    [ObservableProperty] private bool _isPreviewElytra;
     [ObservableProperty] private CapeOption? _selectedCape;
+    [ObservableProperty] private SavedSkinItemViewModel? _selectedSavedSkin;
     [ObservableProperty] private bool _isSkinBusy;
     [ObservableProperty] private string _skinStatusText = string.Empty;
     [ObservableProperty] private string _skinErrorText = string.Empty;
+    [ObservableProperty] private bool _isSkinUrlModalOpen;
+    [ObservableProperty] private bool _isSkinUsernameModalOpen;
+    [ObservableProperty] private string _skinImportInput = string.Empty;
+    [ObservableProperty] private string _skinImportName = string.Empty;
+    [ObservableProperty] private bool _isCapeDropdownOpen;
 
-    public bool IsActiveMicrosoft => SelectedAccount?.Type == AccountType.Microsoft;
-    public bool IsActiveElyBy => SelectedAccount?.Type == AccountType.ElyBy;
-    public bool IsActiveOffline => SelectedAccount == null || SelectedAccount.Type == AccountType.Offline;
-    public bool HasCapesLoaded => AvailableCapes.Count > 0;
+    private bool _skinChangedForUpload;
+    private string? _initialCapeId;
+    private bool _capeTouched;
 
-    private string? _lastLoadedCapeAccountId;
-
-    partial void OnSelectedAccountChanged(AccountModel? value)
+    public string SkinTargetName => SkinTargetAccount?.Username ?? string.Empty;
+    public bool IsSkinTargetMicrosoft => SkinTargetAccount?.Type == AccountType.Microsoft;
+    public bool IsSkinTargetElyBy => SkinTargetAccount?.Type == AccountType.ElyBy;
+    public bool IsSkinTargetOffline => SkinTargetAccount == null || SkinTargetAccount.Type == AccountType.Offline;
+    public bool IsPreviewClassic
     {
-        OnPropertyChanged(nameof(IsActiveMicrosoft));
-        OnPropertyChanged(nameof(IsActiveElyBy));
-        OnPropertyChanged(nameof(IsActiveOffline));
+        get => !IsPreviewSlim;
+        set { if (value) IsPreviewSlim = false; }
+    }
+    public string SelectedCapeLabel => SelectedCape?.Alias ?? L10n.T("acc_cape_none");
+    public Bitmap? SelectedCapePreview => SelectedCape?.PreviewBitmap;
+    public bool HasSelectedCapePreview => SelectedCape?.PreviewBitmap != null;
+    public bool HasNoSavedSkins => SavedSkins.Count == 0;
+
+    partial void OnIsPreviewSlimChanged(bool value) => OnPropertyChanged(nameof(IsPreviewClassic));
+
+    partial void OnSelectedCapeChanged(CapeOption? value)
+    {
+        PreviewCapeBytes = value?.TextureBytes;
+        OnPropertyChanged(nameof(SelectedCapeLabel));
+        OnPropertyChanged(nameof(SelectedCapePreview));
+        OnPropertyChanged(nameof(HasSelectedCapePreview));
+    }
+
+    partial void OnSkinTargetAccountChanged(AccountModel? value)
+    {
+        OnPropertyChanged(nameof(SkinTargetName));
+        OnPropertyChanged(nameof(IsSkinTargetMicrosoft));
+        OnPropertyChanged(nameof(IsSkinTargetElyBy));
+        OnPropertyChanged(nameof(IsSkinTargetOffline));
+    }
+
+    [RelayCommand]
+    public async Task OpenSkinManagerAsync(AccountModel? account)
+    {
+        var target = account ?? SelectedAccount ?? _accountService.GetActiveAccount();
+        if (target == null || _disposed) return;
+
+        SkinTargetAccount = target;
         SkinStatusText = string.Empty;
         SkinErrorText = string.Empty;
+        _skinChangedForUpload = false;
+        _capeTouched = false;
+        _initialCapeId = null;
+        IsPreviewElytra = false;
+        IsSkinUrlModalOpen = false;
+        IsSkinUsernameModalOpen = false;
+        IsCapeDropdownOpen = false;
+        PreviewSkinBytes = null;
+        PreviewCapeBytes = null;
+        ClearCapes();
+        ReloadSavedSkinsLibrary();
+        IsSkinManagerOpen = true;
 
-        if (value?.Type == AccountType.Microsoft &&
-            !string.Equals(_lastLoadedCapeAccountId, value.Id, StringComparison.Ordinal))
+        await LoadAccountSkinAndCapesAsync(target);
+    }
+
+    [RelayCommand]
+    public void CloseSkinManager()
+    {
+        IsSkinUrlModalOpen = false;
+        IsSkinUsernameModalOpen = false;
+        IsCapeDropdownOpen = false;
+        IsSkinManagerOpen = false;
+        SkinStatusText = string.Empty;
+        SkinErrorText = string.Empty;
+    }
+
+    private void ClearCapes()
+    {
+        foreach (var c in AvailableCapes) c.Dispose();
+        AvailableCapes.Clear();
+        SelectedCape = null;
+    }
+
+    private void ReloadSavedSkinsLibrary()
+    {
+        foreach (var s in SavedSkins) s.Dispose();
+        SavedSkins.Clear();
+        foreach (var entry in MinecraftSkinLibrary.LoadAll())
         {
-            _lastLoadedCapeAccountId = value.Id;
-            _ = LoadCapesAsync();
+            var bytes = MinecraftSkinLibrary.ReadBytes(entry);
+            var thumb = MinecraftSkin3DControl.RenderSkinThumbnail(bytes, string.Equals(entry.Variant, "slim", StringComparison.OrdinalIgnoreCase));
+            SavedSkins.Add(new SavedSkinItemViewModel(entry, thumb));
         }
-        else if (value?.Type != AccountType.Microsoft)
+        OnPropertyChanged(nameof(HasNoSavedSkins));
+    }
+
+    private async Task LoadAccountSkinAndCapesAsync(AccountModel acc)
+    {
+        IsSkinBusy = true;
+        try
         {
-            _lastLoadedCapeAccountId = null;
-            AvailableCapes.Clear();
-            SelectedCape = null;
-            OnPropertyChanged(nameof(HasCapesLoaded));
+            if (acc.Type == AccountType.Microsoft)
+            {
+                var fresh = await _accountService.EnsureSessionFreshAsync(acc.Id) ?? acc;
+                var profile = await MinecraftSkinService.GetProfileAsync(fresh.AccessToken);
+                if (_disposed || SkinTargetAccount?.Id != acc.Id) return;
+
+                IsPreviewSlim = string.Equals(profile.ActiveVariant, "slim", StringComparison.OrdinalIgnoreCase);
+
+                if (!string.IsNullOrWhiteSpace(profile.ActiveSkinUrl) &&
+                    Uri.TryCreate(profile.ActiveSkinUrl, UriKind.Absolute, out var skinUri))
+                {
+                    try
+                    {
+                        var skinBytes = await MinecraftSkinLibrary.ReadBoundedBytesAsync(
+                            SkinAssetHttp, skinUri, MinecraftSkinLibrary.MaxAssetDownloadBytes, default);
+                        if (_disposed || SkinTargetAccount?.Id != acc.Id) return;
+                        PreviewSkinBytes = skinBytes;
+                    }
+                    catch (Exception ex) { LauncherLog.Warn($"[Skins] Failed loading active skin image: {ex.Message}"); }
+                }
+
+                var noneOpt = new CapeOption(string.Empty, L10n.T("acc_cape_none"));
+                AvailableCapes.Add(noneOpt);
+                CapeOption active = noneOpt;
+
+                foreach (var cape in profile.Capes)
+                {
+                    var opt = new CapeOption(cape.Id, cape.Alias, cape.Url);
+                    AvailableCapes.Add(opt);
+                    if (cape.IsActive)
+                    {
+                        active = opt;
+                        _initialCapeId = cape.Id;
+                    }
+                    _ = LoadCapeTextureAsync(opt, acc.Id);
+                }
+
+                _initialCapeId ??= string.Empty;
+                SelectedCape = active;
+            }
+            else if (!string.IsNullOrWhiteSpace(acc.Username))
+            {
+                try
+                {
+                    var (bytes, variant) = await MinecraftSkinLibrary.FetchByUsernameAsync(acc.Username);
+                    if (_disposed || SkinTargetAccount?.Id != acc.Id) return;
+                    PreviewSkinBytes = bytes;
+                    IsPreviewSlim = string.Equals(variant, "slim", StringComparison.OrdinalIgnoreCase);
+                }
+                catch { }
+            }
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"[Skins] Failed loading skin/capes for '{acc.Username}': {ex.Message}");
+            SkinErrorText = L10n.T("acc_skin_load_failed");
+        }
+        finally
+        {
+            IsSkinBusy = false;
+        }
+    }
+
+    private async Task LoadCapeTextureAsync(CapeOption opt, string accountId)
+    {
+        if (string.IsNullOrWhiteSpace(opt.Url) || !Uri.TryCreate(opt.Url, UriKind.Absolute, out var capeUri)) return;
+        try
+        {
+            var bytes = await MinecraftSkinLibrary.ReadBoundedBytesAsync(
+                SkinAssetHttp, capeUri, MinecraftSkinLibrary.MaxAssetDownloadBytes, default);
+            if (_disposed || bytes.Length == 0 || SkinTargetAccount?.Id != accountId) return;
+            var preview = MinecraftSkin3DControl.RenderCapePreview(bytes, scaleFactor: 10);
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (_disposed || SkinTargetAccount?.Id != accountId || !AvailableCapes.Contains(opt))
+                {
+                    preview?.Dispose();
+                    return;
+                }
+                opt.TextureBytes = bytes;
+                opt.PreviewBitmap = preview;
+                if (ReferenceEquals(SelectedCape, opt))
+                {
+                    PreviewCapeBytes = bytes;
+                    OnPropertyChanged(nameof(SelectedCapePreview));
+                    OnPropertyChanged(nameof(HasSelectedCapePreview));
+                }
+            });
+        }
+        catch (Exception ex) { LauncherLog.Warn($"[Skins] Failed loading cape texture '{opt.Alias}': {ex.Message}"); }
+    }
+
+    [RelayCommand]
+    private void SelectCape(CapeOption? option)
+    {
+        if (option == null) return;
+        SelectedCape = option;
+        _capeTouched = true;
+        IsCapeDropdownOpen = false;
+    }
+
+    [RelayCommand]
+    private void SelectSavedSkin(SavedSkinItemViewModel? item)
+    {
+        if (item == null) return;
+        foreach (var s in SavedSkins) s.IsSelected = ReferenceEquals(s, item);
+        SelectedSavedSkin = item;
+        var bytes = MinecraftSkinLibrary.ReadBytes(item.Entry);
+        if (bytes != null)
+        {
+            PreviewSkinBytes = bytes;
+            IsPreviewSlim = item.IsSlim;
+            _skinChangedForUpload = true;
         }
     }
 
     [RelayCommand]
-    public async Task LoadCapesAsync()
+    private void DeleteSavedSkin(SavedSkinItemViewModel? item)
     {
-        var acc = SelectedAccount;
-        if (acc == null || acc.Type != AccountType.Microsoft || IsSkinBusy || _disposed) return;
+        if (item == null) return;
+        MinecraftSkinLibrary.Delete(item.Id);
+        SavedSkins.Remove(item);
+        item.Dispose();
+        if (ReferenceEquals(SelectedSavedSkin, item)) SelectedSavedSkin = null;
+        OnPropertyChanged(nameof(HasNoSavedSkins));
+    }
 
+    [RelayCommand]
+    private void OpenSkinsFolder() => MinecraftSkinLibrary.OpenFolder();
+
+    [RelayCommand]
+    private void OpenSkinUrlModal()
+    {
+        SkinImportInput = string.Empty;
+        SkinImportName = string.Empty;
+        IsSkinUsernameModalOpen = false;
+        IsSkinUrlModalOpen = true;
+    }
+
+    [RelayCommand]
+    private void OpenSkinUsernameModal()
+    {
+        SkinImportInput = string.Empty;
+        SkinImportName = string.Empty;
+        IsSkinUrlModalOpen = false;
+        IsSkinUsernameModalOpen = true;
+    }
+
+    [RelayCommand]
+    private void CloseSkinImportModals()
+    {
+        IsSkinUrlModalOpen = false;
+        IsSkinUsernameModalOpen = false;
+    }
+
+    [RelayCommand]
+    private async Task ConfirmImportSkinUrlAsync()
+    {
+        var url = SkinImportInput?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(url)) return;
         IsSkinBusy = true;
         SkinErrorText = string.Empty;
         try
         {
-            var fresh = await _accountService.EnsureSessionFreshAsync(acc.Id) ?? acc;
-            var profile = await MinecraftSkinService.GetProfileAsync(fresh.AccessToken);
-            if (_disposed || SelectedAccount?.Id != acc.Id) return;
-
-            SelectedSkinVariant = string.Equals(profile.ActiveVariant, "slim", StringComparison.OrdinalIgnoreCase)
-                ? "Slim" : "Classic";
-
-            AvailableCapes.Clear();
-            var noneOpt = new CapeOption(string.Empty, L10n.T("acc_cape_none"));
-            AvailableCapes.Add(noneOpt);
-            CapeOption? active = noneOpt;
-            foreach (var cape in profile.Capes)
-            {
-                var opt = new CapeOption(cape.Id, cape.Alias);
-                AvailableCapes.Add(opt);
-                if (cape.IsActive) active = opt;
-            }
-            SelectedCape = active;
-            OnPropertyChanged(nameof(HasCapesLoaded));
+            var bytes = await MinecraftSkinLibrary.DownloadFromUrlAsync(url);
+            var label = string.IsNullOrWhiteSpace(SkinImportName) ? "Imported skin" : SkinImportName.Trim();
+            var entry = MinecraftSkinLibrary.AddFromBytes(bytes, label, IsPreviewSlim ? "slim" : "classic");
+            ReloadSavedSkinsLibrary();
+            var created = SavedSkins.FirstOrDefault(s => s.Id == entry.Id);
+            if (created != null) SelectSavedSkin(created);
+            IsSkinUrlModalOpen = false;
+            SkinStatusText = L10n.T("acc_skin_imported");
+        }
+        catch (InvalidDataException ex)
+        {
+            SkinErrorText = ex.Message;
         }
         catch (Exception ex)
         {
-            LauncherLog.Warn($"[Skins] Failed loading Minecraft profile for '{acc.Username}': {ex.Message}");
+            LauncherLog.Warn($"[Skins] URL import failed for '{url}': {ex.Message}");
+            SkinErrorText = L10n.T(ex is InvalidOperationException ? "imp_url_invalid" : "acc_skin_load_failed");
+        }
+        finally
+        {
+            IsSkinBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task ConfirmImportSkinUsernameAsync()
+    {
+        var name = SkinImportInput?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(name)) return;
+        IsSkinBusy = true;
+        SkinErrorText = string.Empty;
+        try
+        {
+            var (bytes, variant) = await MinecraftSkinLibrary.FetchByUsernameAsync(name);
+            var label = string.IsNullOrWhiteSpace(SkinImportName) ? name : SkinImportName.Trim();
+            var entry = MinecraftSkinLibrary.AddFromBytes(bytes, label, variant);
+            ReloadSavedSkinsLibrary();
+            var created = SavedSkins.FirstOrDefault(s => s.Id == entry.Id);
+            if (created != null) SelectSavedSkin(created);
+            IsSkinUsernameModalOpen = false;
+            SkinStatusText = L10n.T("acc_skin_imported");
+        }
+        catch (InvalidDataException ex)
+        {
+            SkinErrorText = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"[Skins] Username import failed for '{name}': {ex.Message}");
             SkinErrorText = L10n.T("acc_skin_load_failed");
         }
         finally
@@ -101,11 +409,8 @@ public partial class AccountsViewModel
     }
 
     [RelayCommand]
-    public async Task UploadSkinAsync()
+    private async Task ImportSkinFromFileAsync()
     {
-        var acc = SelectedAccount;
-        if (acc == null || acc.Type != AccountType.Microsoft || IsSkinBusy || _disposed) return;
-
         var topLevel = Avalonia.Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
             ? desktop.MainWindow
             : null;
@@ -113,41 +418,66 @@ public partial class AccountsViewModel
 
         var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = L10n.T("acc_skin_upload"),
+            Title = L10n.T("acc_skin_import_file"),
             AllowMultiple = false,
             FileTypeFilter = new[] { new FilePickerFileType("PNG Skin") { Patterns = new[] { "*.png" } } }
         });
         if (files.Count == 0) return;
-
         var path = files[0].TryGetLocalPath();
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
 
-        IsSkinBusy = true;
-        SkinStatusText = string.Empty;
         SkinErrorText = string.Empty;
         try
         {
             var bytes = await File.ReadAllBytesAsync(path);
-            var (valid, err) = MinecraftSkinService.ValidateSkinPng(bytes);
-            if (!valid)
-            {
-                SkinErrorText = err ?? L10n.T("acc_skin_invalid_file");
-                return;
-            }
-
-            var fresh = await _accountService.EnsureSessionFreshAsync(acc.Id) ?? acc;
-            var variant = string.Equals(SelectedSkinVariant, "Slim", StringComparison.OrdinalIgnoreCase) ? "slim" : "classic";
-            await MinecraftSkinService.UploadSkinAsync(fresh.AccessToken, bytes, variant);
-
-            AccountRow.InvalidateCache(acc.Username);
-            var row = AccountRows.FirstOrDefault(r => r.Model.Id == acc.Id);
-            if (row != null) _ = row.LoadHeadAsync();
-            SkinStatusText = L10n.T("acc_skin_uploaded");
+            var entry = MinecraftSkinLibrary.AddFromBytes(bytes, Path.GetFileNameWithoutExtension(path), IsPreviewSlim ? "slim" : "classic");
+            ReloadSavedSkinsLibrary();
+            var created = SavedSkins.FirstOrDefault(s => s.Id == entry.Id);
+            if (created != null) SelectSavedSkin(created);
+            SkinStatusText = L10n.T("acc_skin_imported");
+        }
+        catch (InvalidDataException ex)
+        {
+            SkinErrorText = ex.Message;
         }
         catch (Exception ex)
         {
-            LauncherLog.Error($"[Skins] Failed uploading skin for '{acc.Username}'", ex);
-            SkinErrorText = ex.Message;
+            LauncherLog.Warn($"[Skins] File import failed for '{path}': {ex.Message}");
+            SkinErrorText = L10n.T("acc_skin_invalid_file");
+        }
+    }
+
+    [RelayCommand]
+    private async Task ResetSkinAsync()
+    {
+        var acc = SkinTargetAccount;
+        if (acc == null || IsSkinBusy || _disposed) return;
+
+        if (acc.Type != AccountType.Microsoft)
+        {
+            PreviewSkinBytes = null;
+            SkinStatusText = L10n.T("acc_skin_reset_done");
+            return;
+        }
+
+        IsSkinBusy = true;
+        SkinErrorText = string.Empty;
+        SkinStatusText = string.Empty;
+        try
+        {
+            var fresh = await _accountService.EnsureSessionFreshAsync(acc.Id) ?? acc;
+            await MinecraftSkinService.ResetSkinAsync(fresh.AccessToken);
+            AccountRow.InvalidateCache(acc.Username);
+            var row = AccountRows.FirstOrDefault(r => r.Model.Id == acc.Id);
+            if (row != null) _ = row.LoadHeadAsync();
+            await LoadAccountSkinAndCapesAsync(acc);
+            _skinChangedForUpload = false;
+            SkinStatusText = L10n.T("acc_skin_reset_done");
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"[Skins] Reset failed for '{acc.Username}': {ex.Message}");
+            SkinErrorText = L10n.T("acc_skin_load_failed");
         }
         finally
         {
@@ -156,24 +486,47 @@ public partial class AccountsViewModel
     }
 
     [RelayCommand]
-    public async Task ApplyCapeAsync()
+    private async Task ApplySkinAndCapeAsync()
     {
-        var acc = SelectedAccount;
-        if (acc == null || acc.Type != AccountType.Microsoft || IsSkinBusy || _disposed) return;
+        var acc = SkinTargetAccount;
+        if (acc == null || IsSkinBusy || _disposed) return;
+
+        if (acc.Type != AccountType.Microsoft)
+        {
+            CloseSkinManager();
+            return;
+        }
 
         IsSkinBusy = true;
-        SkinStatusText = string.Empty;
         SkinErrorText = string.Empty;
+        SkinStatusText = string.Empty;
         try
         {
             var fresh = await _accountService.EnsureSessionFreshAsync(acc.Id) ?? acc;
-            await MinecraftSkinService.SetActiveCapeAsync(fresh.AccessToken, SelectedCape?.Id);
-            SkinStatusText = L10n.T("acc_cape_updated");
+            bool changedAny = false;
+
+            if (_skinChangedForUpload && PreviewSkinBytes is { Length: > 0 })
+            {
+                await MinecraftSkinService.UploadSkinAsync(fresh.AccessToken, PreviewSkinBytes, IsPreviewSlim ? "slim" : "classic");
+                AccountRow.InvalidateCache(acc.Username);
+                var row = AccountRows.FirstOrDefault(r => r.Model.Id == acc.Id);
+                if (row != null) _ = row.LoadHeadAsync();
+                changedAny = true;
+            }
+
+            if (_capeTouched || !string.Equals(SelectedCape?.Id ?? string.Empty, _initialCapeId ?? string.Empty, StringComparison.Ordinal))
+            {
+                await MinecraftSkinService.SetActiveCapeAsync(fresh.AccessToken, SelectedCape?.Id);
+                changedAny = true;
+            }
+
+            OnStatusMessage?.Invoke(L10n.T(changedAny ? "acc_skin_uploaded" : "acc_skin_saved_no_changes"));
+            CloseSkinManager();
         }
         catch (Exception ex)
         {
-            LauncherLog.Error($"[Skins] Failed updating cape for '{acc.Username}'", ex);
-            SkinErrorText = ex.Message;
+            LauncherLog.Error($"[Skins] Failed applying skin/cape for '{acc.Username}'", ex);
+            SkinErrorText = L10n.T("acc_skin_load_failed");
         }
         finally
         {

@@ -31,8 +31,8 @@ public partial class AccountsView : UserControl
             if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
             {
                 var visual = e.Source as Visual;
-                var delBtn = visual?.FindAncestorOfType<Button>(includeSelf: true);
-                if (delBtn != null && delBtn.Classes.Contains("delAccBtn"))
+                var btn = visual?.FindAncestorOfType<Button>(includeSelf: true);
+                if (btn != null && (btn.Classes.Contains("delAccBtn") || btn.Classes.Contains("skinAccBtn")))
                     return;
 
                 var card = visual?.FindAncestorOfType<Border>(includeSelf: true);

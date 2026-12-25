@@ -1,0 +1,307 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:pages="using:ZenithLauncher.ViewModels.Pages"
+             xmlns:controls="using:ZenithLauncher.Controls"
+             xmlns:converters="using:ZenithLauncher.Converters"
+             xmlns:l10n="using:ZenithLauncher.Extensions"
+             x:Class="ZenithLauncher.Views.Accounts.SkinManagerView"
+             x:DataType="pages:AccountsViewModel"
+             x:CompileBindings="True"
+             UseLayoutRounding="True"
+             Background="{DynamicResource BgBrush}">
+
+    <UserControl.Styles>
+        <Style Selector="Border.skinTile">
+            <Setter Property="Background" Value="{DynamicResource CardBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderCardSoftBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+        </Style>
+        <Style Selector="Border.skinTile:pointerover">
+            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}"/>
+        </Style>
+        <Style Selector="Border.skinTile.selected">
+            <Setter Property="Background" Value="{DynamicResource AccentDimBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Panel>
+        <Grid RowDefinitions="Auto,*,Auto" RowSpacing="12">
+            <!-- Header bar -->
+            <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
+                <Button Grid.Column="0" Classes="subBtn" Command="{Binding CloseSkinManagerCommand}"
+                        Content="{l10n:Tr Key=btn_back}" Height="30" Padding="12,0" FontSize="12"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding SkinTargetName}" FontFamily="{DynamicResource AppFontFamily}"
+                               FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding SkinStatusText}" FontSize="11.5" Foreground="{DynamicResource AccentBrush}"
+                               VerticalAlignment="Center"
+                               IsVisible="{Binding SkinStatusText, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}"/>
+                </StackPanel>
+                <Button Grid.Column="2" Classes="subBtn" Content="{l10n:Tr Key=acc_ely_skins_btn}"
+                        Command="{Binding OpenElySkinsPageCommand}" IsVisible="{Binding IsSkinTargetElyBy}"
+                        Height="30" Padding="12,0" FontSize="11.5"/>
+            </Grid>
+
+            <!-- Main 2-column Prism-style layout -->
+            <Grid Grid.Row="1" ColumnDefinitions="280,*" ColumnSpacing="16">
+                <!-- LEFT: 3D preview + Model + Cape -->
+                <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="12" Margin="0,0,4,0">
+                        <!-- 3D interactive model viewport -->
+                        <Border CornerRadius="10" ClipToBounds="True"
+                                BorderBrush="{DynamicResource BorderCardSoftBrush}" BorderThickness="1"
+                                Height="270" HorizontalAlignment="Stretch">
+                            <controls:MinecraftSkin3DControl SkinBytes="{Binding PreviewSkinBytes}"
+                                                             CapeBytes="{Binding PreviewCapeBytes}"
+                                                             IsSlim="{Binding IsPreviewSlim}"
+                                                             ShowElytra="{Binding IsPreviewElytra}"
+                                                             CheckerBrushA="{DynamicResource FieldBrush}"
+                                                             CheckerBrushB="{DynamicResource CardBrush}"
+                                                             HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+                        </Border>
+
+                        <!-- Model selector (Classic / Slim) -->
+                        <Border Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderCardSoftBrush}"
+                                BorderThickness="1" CornerRadius="8" Padding="12,10">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="{l10n:Tr Key=acc_skin_model}" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                <StackPanel Orientation="Horizontal" Spacing="18">
+                                    <RadioButton Content="{l10n:Tr Key=acc_skin_classic}"
+                                                 IsChecked="{Binding IsPreviewClassic, Mode=TwoWay}"
+                                                 Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12"/>
+                                    <RadioButton Content="{l10n:Tr Key=acc_skin_slim}"
+                                                 IsChecked="{Binding IsPreviewSlim, Mode=TwoWay}"
+                                                 Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Cape section (Microsoft accounts) -->
+                        <Border Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderCardSoftBrush}"
+                                BorderThickness="1" CornerRadius="8" Padding="12,10"
+                                IsVisible="{Binding IsSkinTargetMicrosoft}">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="{l10n:Tr Key=acc_cape_section}" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+
+                                <CheckBox Content="{l10n:Tr Key=acc_cape_elytra_preview}"
+                                          IsChecked="{Binding IsPreviewElytra}"
+                                          Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12"/>
+
+                                <!-- Custom Flyout dropdown (Zenith standard) -->
+                                <Button Classes="filterDropdownBtn" HorizontalAlignment="Stretch">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                        <Image Grid.Column="0" Source="{Binding SelectedCapePreview}"
+                                               Width="14" Height="22" Stretch="Uniform"
+                                               RenderOptions.BitmapInterpolationMode="None"
+                                               IsVisible="{Binding HasSelectedCapePreview}" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding SelectedCapeLabel}"
+                                                   FontFamily="{DynamicResource AppFontFamily}"
+                                                   FontSize="12" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}"
+                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                        <PathIcon Grid.Column="2" Data="M7 10l5 5 5-5z" Width="10" Height="10"
+                                                  Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                    </Grid>
+                                    <Button.Flyout>
+                                        <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard"
+                                                IsOpen="{Binding IsCapeDropdownOpen, Mode=TwoWay}">
+                                            <Flyout.FlyoutPresenterTheme>
+                                                <ControlTheme TargetType="FlyoutPresenter">
+                                                    <Setter Property="Padding" Value="0"/>
+                                                    <Setter Property="Background" Value="{x:Null}"/>
+                                                    <Setter Property="BorderBrush" Value="{x:Null}"/>
+                                                    <Setter Property="BorderThickness" Value="0"/>
+                                                    <Setter Property="Template">
+                                                        <ControlTemplate>
+                                                            <ContentPresenter Name="PART_ContentPresenter"
+                                                                              Content="{TemplateBinding Content}"
+                                                                              ContentTemplate="{TemplateBinding ContentTemplate}"/>
+                                                        </ControlTemplate>
+                                                    </Setter>
+                                                </ControlTheme>
+                                            </Flyout.FlyoutPresenterTheme>
+                                            <Border MinWidth="248" MaxHeight="260"
+                                                    Background="{DynamicResource CardBrush}"
+                                                    BorderBrush="{DynamicResource BorderCardSoftBrush}"
+                                                    BorderThickness="1" CornerRadius="8"
+                                                    BoxShadow="{DynamicResource PopupBoxShadow}" Padding="2">
+                                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                                    <ItemsControl ItemsSource="{Binding AvailableCapes}">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate x:DataType="pages:CapeOption">
+                                                                <Button Classes="flyoutOptionBtn"
+                                                                        Command="{Binding $parent[UserControl].((pages:AccountsViewModel)DataContext).SelectCapeCommand}"
+                                                                        CommandParameter="{Binding}">
+                                                                    <Classes.selected>
+                                                                        <MultiBinding Converter="{x:Static converters:EditInstanceWindowConverters.AreStringsEqual}">
+                                                                            <Binding Path="Id"/>
+                                                                            <Binding Path="$parent[UserControl].((pages:AccountsViewModel)DataContext).SelectedCape.Id"/>
+                                                                        </MultiBinding>
+                                                                    </Classes.selected>
+                                                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                                        <Image Source="{Binding PreviewBitmap}" Width="12" Height="20"
+                                                                               RenderOptions.BitmapInterpolationMode="None"
+                                                                               IsVisible="{Binding HasPreview}" VerticalAlignment="Center"/>
+                                                                        <TextBlock Text="{Binding Alias}" FontFamily="{DynamicResource AppFontFamily}"
+                                                                                   FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                                                                   VerticalAlignment="Center"/>
+                                                                    </StackPanel>
+                                                                </Button>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </ScrollViewer>
+                                            </Border>
+                                        </Flyout>
+                                    </Button.Flyout>
+                                </Button>
+
+                                <!-- Large crisp cape preview -->
+                                <Border Background="{DynamicResource FieldBrush}" CornerRadius="8" Padding="10"
+                                        HorizontalAlignment="Center" IsVisible="{Binding HasSelectedCapePreview}">
+                                    <Image Source="{Binding SelectedCapePreview}" Width="100" Height="160"
+                                           Stretch="Uniform" RenderOptions.BitmapInterpolationMode="None"/>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Info hint for non-Microsoft accounts -->
+                        <TextBlock Text="{l10n:Tr Key=acc_ely_skins_hint}" FontSize="11.5"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"
+                                   IsVisible="{Binding IsSkinTargetElyBy}"/>
+                        <TextBlock Text="{l10n:Tr Key=acc_offline_skins_hint}" FontSize="11.5"
+                                   Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                   IsVisible="{Binding IsSkinTargetOffline}"/>
+
+                        <Border Background="{DynamicResource DangerSoftBrush}" BorderBrush="{DynamicResource DangerBorderBrush}"
+                                BorderThickness="1" CornerRadius="8" Padding="10,8"
+                                IsVisible="{Binding SkinErrorText, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}">
+                            <TextBlock Text="{Binding SkinErrorText}" FontSize="11.5"
+                                       Foreground="{DynamicResource DangerLightBrush}" TextWrapping="Wrap"/>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- RIGHT: Saved skins library grid -->
+                <Border Grid.Column="1" Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource BorderCardSoftBrush}" BorderThickness="1"
+                        CornerRadius="10" Padding="12">
+                    <ScrollViewer VerticalScrollBarVisibility="Visible">
+                        <Panel>
+                            <ItemsControl ItemsSource="{Binding SavedSkins}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel Orientation="Horizontal"/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="pages:SavedSkinItemViewModel">
+                                        <Border Classes="skinTile" Classes.selected="{Binding IsSelected}"
+                                                Width="128" Margin="0,0,10,10" Padding="8">
+                                            <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="6">
+                                                <Button Grid.Row="0" Background="Transparent" BorderThickness="0" Padding="0"
+                                                        Cursor="Hand" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                                        Command="{Binding $parent[UserControl].((pages:AccountsViewModel)DataContext).SelectSavedSkinCommand}"
+                                                        CommandParameter="{Binding}">
+                                                    <Image Source="{Binding Thumbnail}" Width="72" Height="64"
+                                                           Stretch="Uniform" RenderOptions.BitmapInterpolationMode="None"/>
+                                                </Button>
+                                                <TextBlock Grid.Row="1" Text="{Binding Name}" FontSize="11.5" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                                           TextTrimming="CharacterEllipsis" HorizontalAlignment="Center"/>
+                                                <Button Grid.Row="2" Classes="subBtn" Content="{l10n:Tr Key=acc_remove}"
+                                                        Command="{Binding $parent[UserControl].((pages:AccountsViewModel)DataContext).DeleteSavedSkinCommand}"
+                                                        CommandParameter="{Binding}"
+                                                        Height="24" FontSize="10.5" Padding="6,0" HorizontalAlignment="Stretch"/>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <TextBlock Text="{l10n:Tr Key=acc_skin_empty_lib}" FontSize="12"
+                                       Foreground="{DynamicResource TextPlaceholderBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       IsVisible="{Binding HasNoSavedSkins}" Margin="0,40"/>
+                        </Panel>
+                    </ScrollViewer>
+                </Border>
+            </Grid>
+
+            <!-- Bottom action bar (Prism-style) -->
+            <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
+                <Button Grid.Column="0" Classes="subBtn" Content="{l10n:Tr Key=btn_open_folder}"
+                        Command="{Binding OpenSkinsFolderCommand}" Height="34" Padding="12,0" FontSize="11.5"/>
+                <Button Grid.Column="1" Classes="subBtn" Content="{l10n:Tr Key=acc_skin_reset}"
+                        Command="{Binding ResetSkinCommand}" IsEnabled="{Binding !IsSkinBusy}"
+                        Height="34" Padding="12,0" FontSize="11.5"/>
+                <Button Grid.Column="3" Classes="subBtn" Content="{l10n:Tr Key=acc_skin_import_url}"
+                        Command="{Binding OpenSkinUrlModalCommand}" IsEnabled="{Binding !IsSkinBusy}"
+                        Height="34" Padding="12,0" FontSize="11.5"/>
+                <Button Grid.Column="4" Classes="subBtn" Content="{l10n:Tr Key=acc_skin_import_user}"
+                        Command="{Binding OpenSkinUsernameModalCommand}" IsEnabled="{Binding !IsSkinBusy}"
+                        Height="34" Padding="12,0" FontSize="11.5"/>
+                <Button Grid.Column="5" Classes="subBtn" Content="{l10n:Tr Key=acc_skin_import_file}"
+                        Command="{Binding ImportSkinFromFileCommand}" IsEnabled="{Binding !IsSkinBusy}"
+                        Height="34" Padding="12,0" FontSize="11.5"/>
+                <Button Grid.Column="6" Classes="primaryBtn" Content="{l10n:Tr Key=btn_ok}"
+                        Command="{Binding ApplySkinAndCapeCommand}" IsEnabled="{Binding !IsSkinBusy}"
+                        Height="34" MinWidth="78" Padding="16,0" FontSize="12"/>
+                <Button Grid.Column="7" Classes="subBtn" Content="{l10n:Tr Key=cancel}"
+                        Command="{Binding CloseSkinManagerCommand}"
+                        Height="34" MinWidth="84" Padding="14,0" FontSize="12"/>
+            </Grid>
+        </Grid>
+
+        <!-- Inline modal: Import skin from URL -->
+        <Border IsVisible="{Binding IsSkinUrlModalOpen}" Background="{DynamicResource OverlayBrush}"
+                HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="50">
+            <Border Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}"
+                    BorderThickness="1" CornerRadius="12" Width="400" Padding="20"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="{l10n:Tr Key=acc_skin_import_url}" FontSize="15" FontWeight="Bold"
+                               Foreground="{DynamicResource TextPrimaryBrush}"/>
+                    <TextBox Classes="darkInput" Text="{Binding SkinImportName, Mode=TwoWay}"
+                             PlaceholderText="{l10n:Tr Key=acc_skin_name_ph}" Height="34" FontSize="12"/>
+                    <TextBox Classes="darkInput" Text="{Binding SkinImportInput, Mode=TwoWay}"
+                             PlaceholderText="https://..." Height="34" FontSize="12"/>
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8" Margin="0,4,0,0">
+                        <Button Grid.Column="0" Classes="subBtn" Content="{l10n:Tr Key=cancel}"
+                                Command="{Binding CloseSkinImportModalsCommand}" Height="34" HorizontalAlignment="Stretch"/>
+                        <Button Grid.Column="1" Classes="primaryBtn" Content="{l10n:Tr Key=acc_skin_import_btn}"
+                                Command="{Binding ConfirmImportSkinUrlCommand}" IsEnabled="{Binding !IsSkinBusy}"
+                                Height="34" HorizontalAlignment="Stretch"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- Inline modal: Import skin by Username -->
+        <Border IsVisible="{Binding IsSkinUsernameModalOpen}" Background="{DynamicResource OverlayBrush}"
+                HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="50">
+            <Border Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}"
+                    BorderThickness="1" CornerRadius="12" Width="380" Padding="20"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="{l10n:Tr Key=acc_skin_import_user}" FontSize="15" FontWeight="Bold"
+                               Foreground="{DynamicResource TextPrimaryBrush}"/>
+                    <TextBox Classes="darkInput" Text="{Binding SkinImportInput, Mode=TwoWay}"
+                             PlaceholderText="{l10n:Tr Key=placeholder_player}" Height="34" FontSize="12"/>
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8" Margin="0,4,0,0">
+                        <Button Grid.Column="0" Classes="subBtn" Content="{l10n:Tr Key=cancel}"
+                                Command="{Binding CloseSkinImportModalsCommand}" Height="34" HorizontalAlignment="Stretch"/>
+                        <Button Grid.Column="1" Classes="primaryBtn" Content="{l10n:Tr Key=acc_skin_import_btn}"
+                                Command="{Binding ConfirmImportSkinUsernameCommand}" IsEnabled="{Binding !IsSkinBusy}"
+                                Height="34" HorizontalAlignment="Stretch"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </Border>
+    </Panel>
+</UserControl>

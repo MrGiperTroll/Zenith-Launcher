@@ -47,6 +47,9 @@ public static class MinecraftSkinService
                 return (false, L10n.T("acc_skin_invalid_file"));
         }
 
+        if (bytes[12] != (byte)'I' || bytes[13] != (byte)'H' || bytes[14] != (byte)'D' || bytes[15] != (byte)'R')
+            return (false, L10n.T("acc_skin_invalid_file"));
+
         uint width = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(16, 4));
         uint height = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(20, 4));
         if (width != 64 || (height != 64 && height != 32))
@@ -60,6 +63,8 @@ public static class MinecraftSkinService
         CancellationToken ct = default,
         HttpMessageHandler? handler = null)
     {
+        if (string.IsNullOrWhiteSpace(accessToken))
+            throw new ArgumentException("Minecraft access token is required.", nameof(accessToken));
         using var client = handler != null ? new HttpClient(handler, disposeHandler: false) : null;
         var http = client ?? SharedHttp;
         using var req = new HttpRequestMessage(HttpMethod.Get, ProfileUrl);
@@ -117,6 +122,8 @@ public static class MinecraftSkinService
         CancellationToken ct = default,
         HttpMessageHandler? handler = null)
     {
+        if (string.IsNullOrWhiteSpace(accessToken))
+            throw new ArgumentException("Minecraft access token is required.", nameof(accessToken));
         var (valid, error) = ValidateSkinPng(pngBytes);
         if (!valid)
             throw new InvalidDataException(error ?? "Invalid skin PNG.");
@@ -145,6 +152,8 @@ public static class MinecraftSkinService
         CancellationToken ct = default,
         HttpMessageHandler? handler = null)
     {
+        if (string.IsNullOrWhiteSpace(accessToken))
+            throw new ArgumentException("Minecraft access token is required.", nameof(accessToken));
         using var client = handler != null ? new HttpClient(handler, disposeHandler: false) : null;
         var http = client ?? SharedHttp;
 
@@ -169,5 +178,21 @@ public static class MinecraftSkinService
             if (!resp.IsSuccessStatusCode)
                 throw new InvalidOperationException($"Cape update failed (HTTP {(int)resp.StatusCode}).");
         }
+    }
+
+    public static async Task ResetSkinAsync(
+        string accessToken,
+        CancellationToken ct = default,
+        HttpMessageHandler? handler = null)
+    {
+        if (string.IsNullOrWhiteSpace(accessToken))
+            throw new ArgumentException("Minecraft access token is required.", nameof(accessToken));
+        using var client = handler != null ? new HttpClient(handler, disposeHandler: false) : null;
+        var http = client ?? SharedHttp;
+        using var req = new HttpRequestMessage(HttpMethod.Delete, $"{SkinsUrl}/active");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        using var resp = await http.SendAsync(req, ct).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode)
+            throw new InvalidOperationException($"Skin reset failed (HTTP {(int)resp.StatusCode}).");
     }
 }

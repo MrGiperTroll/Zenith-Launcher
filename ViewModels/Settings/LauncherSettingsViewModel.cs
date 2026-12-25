@@ -267,7 +267,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
             OnPropertyChanged(nameof(EffectiveDataDirDisplay));
             DataDirStatusText = string.Empty;
 
-            SelectedThemeMode = "Dark";
+            SelectedThemeMode = string.Equals(cfg.ThemeMode, "Light", StringComparison.OrdinalIgnoreCase) ? "Light" : "Dark";
             MaterialYouEnabled = cfg.MaterialYouEnabled;
             ThemeSettingsVm.MaterialYouEnabled = cfg.MaterialYouEnabled;
             SelectedFontStyle = string.IsNullOrWhiteSpace(cfg.FontStyle) ? "Sans" : cfg.FontStyle;
@@ -392,7 +392,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
 
         cfg.Language = SelectedLanguage;
 
-        cfg.ThemeMode = "Dark";
+        cfg.ThemeMode = string.Equals(SelectedThemeMode, "Light", StringComparison.OrdinalIgnoreCase) ? "Light" : "Dark";
         cfg.MaterialYouEnabled = MaterialYouEnabled;
         cfg.FontStyle = SelectedFontStyle;
         cfg.CustomFontPath = CustomFontPath;

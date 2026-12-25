@@ -55,7 +55,7 @@ internal sealed class ThemePreferences
         };
         cfg.SimpleAccentColor = cfg.AccentColor;
         cfg.MaterialYouEnabled = materialYou;
-        var harmonized = ZenithTheme.GenerateHarmonizedPalette(cfg.AccentColor, "Dark", materialYou);
+        var harmonized = ZenithTheme.GenerateHarmonizedPalette(cfg.AccentColor, cfg.ThemeMode, materialYou);
         cfg.BgColor = harmonized.BgColor;
         cfg.SidebarBgColor = harmonized.SidebarBgColor;
         cfg.SurfaceColor = harmonized.SurfaceColor;

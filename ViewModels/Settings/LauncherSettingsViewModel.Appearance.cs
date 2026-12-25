@@ -88,9 +88,31 @@ public partial class LauncherSettingsViewModel
 
     // --- Appearance & Theming ---
     [ObservableProperty] private string _selectedThemeCardId = "zenith";
-    [ObservableProperty] private string _selectedThemeMode = "Dark";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsDarkThemeMode))]
+    [NotifyPropertyChangedFor(nameof(IsLightThemeMode))]
+    private string _selectedThemeMode = "Dark";
     [ObservableProperty] private bool _materialYouEnabled;
     [ObservableProperty] private string _selectedFontStyle = "Sans";
+
+    public bool IsDarkThemeMode => !IsLightThemeMode;
+    public bool IsLightThemeMode => string.Equals(SelectedThemeMode, "Light", StringComparison.OrdinalIgnoreCase);
+
+    partial void OnSelectedThemeModeChanged(string value)
+    {
+        if (_isLoadingConfig) return;
+        ApplyCurrentThemeLive();
+        SaveConfigRequested?.Invoke();
+    }
+
+    [RelayCommand]
+    private void SelectThemeMode(string? mode)
+    {
+        var normalized = string.Equals(mode, "Light", StringComparison.OrdinalIgnoreCase) ? "Light" : "Dark";
+        if (string.Equals(SelectedThemeMode, normalized, StringComparison.OrdinalIgnoreCase))
+            return;
+        SelectedThemeMode = normalized;
+    }
 
     partial void OnMaterialYouEnabledChanged(bool value)
     {

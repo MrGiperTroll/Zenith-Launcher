@@ -345,6 +345,46 @@ public class LiveThemeTests
         }
     }
 
+    [AvaloniaFact]
+    public void SettingsThemeModeToggle_SwitchesDarkAndLightLive_AndPersistsToConfig()
+    {
+        using var scope = new TempAppDataScope();
+        using var instances = new InstanceService();
+        using var vm = new MainWindowViewModel(new FakeLaunchService(), instances, new FakeAccountService(), initializeDiscordRpc: false);
+        var settings = vm.LauncherSettingsVm;
+        try
+        {
+            settings.SelectThemeModeCommand.Execute("Light");
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(settings.IsLightThemeMode);
+            Assert.False(settings.IsDarkThemeMode);
+            Assert.Equal(ThemeVariant.Light, Application.Current!.RequestedThemeVariant);
+
+            var savedLight = new LauncherConfigData();
+            settings.ApplyToConfig(savedLight);
+            Assert.Equal("Light", savedLight.ThemeMode);
+            Assert.Equal("#F5F6F8", savedLight.BgColor);
+
+            settings.LoadFromConfig(savedLight);
+            Assert.True(settings.IsLightThemeMode);
+
+            settings.SelectThemeModeCommand.Execute("Dark");
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(settings.IsDarkThemeMode);
+            Assert.False(settings.IsLightThemeMode);
+            Assert.Equal(ThemeVariant.Dark, Application.Current!.RequestedThemeVariant);
+
+            var savedDark = new LauncherConfigData();
+            settings.ApplyToConfig(savedDark);
+            Assert.Equal("Dark", savedDark.ThemeMode);
+            Assert.Equal("#131416", savedDark.BgColor);
+        }
+        finally
+        {
+            ZenithTheme.Apply(new LauncherConfigData());
+        }
+    }
+
     private static double Contrast(Color fg, Color bg)
     {
         var a = Luminance(fg) + 0.05;

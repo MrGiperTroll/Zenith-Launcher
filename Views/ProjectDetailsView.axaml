@@ -9,18 +9,25 @@
 
     <UserControl.Styles>
         <Style Selector="ScrollViewer">
-            <Setter Property="AllowAutoHide" Value="True"/>
+            <Setter Property="AllowAutoHide" Value="False"/>
         </Style>
 
         <!-- Primary Action Button (shared across header and version tabs) -->
         <Style Selector="Button.actionBtn">
             <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
             <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="MinWidth" Value="132"/>
+            <Setter Property="Height" Value="36"/>
+            <Setter Property="Padding" Value="16,0"/>
+            <Setter Property="FontSize" Value="12.5"/>
             <Setter Property="FontWeight" Value="Bold"/>
             <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="HorizontalContentAlignment" Value="Center"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="RenderTransform" Value="none"/>
             <Setter Property="Transitions" Value="{DynamicResource MotionCtrlBgTransitions}"/>
         </Style>
         <Style Selector="Button.actionBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
@@ -57,21 +64,18 @@
 
             <!-- ========== BODY ========== -->
             <Grid Grid.Row="1" Margin="0,0,0,16">
-                <ScrollViewer x:Name="DetailsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" AllowAutoHide="True" Padding="0,0,10,0">
+                <ScrollViewer x:Name="DetailsScroll" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled" AllowAutoHide="False" Padding="0,0,10,0">
                     <StackPanel>
                         <!-- VERSION DETAIL VIEW (Active when a version is selected) -->
                         <catalog:ProjectVersionDetailControl x:Name="VersionDetailPanel" IsVisible="{Binding IsVersionDetailActive}"/>
 
                         <!-- REGULAR TABS (Visible when no version detail active) -->
                         <StackPanel x:Name="RegularTabsPanel" ClipToBounds="True" IsVisible="{Binding !IsVersionDetailActive}">
+                            <catalog:ProjectDetailTabsBar/>
                             <catalog:ProjectDescriptionTab x:Name="DescriptionPanel" IsVisible="{Binding IsDescriptionTab}"/>
-
-                            <StackPanel IsVisible="{Binding !IsDescriptionTab}">
-                                <catalog:ProjectDetailTabsBar/>
-                                <catalog:ProjectGalleryTab x:Name="GalleryPanel" IsVisible="{Binding IsGalleryTab}"/>
-                                <catalog:ProjectChangelogTab x:Name="ChangelogPanel" IsVisible="{Binding IsChangelogTab}"/>
-                                <catalog:ProjectVersionsTab x:Name="VersionsPanel" IsVisible="{Binding IsVersionsTab}"/>
-                            </StackPanel>
+                            <catalog:ProjectGalleryTab x:Name="GalleryPanel" IsVisible="{Binding IsGalleryTab}"/>
+                            <catalog:ProjectChangelogTab x:Name="ChangelogPanel" IsVisible="{Binding IsChangelogTab}"/>
+                            <catalog:ProjectVersionsTab x:Name="VersionsPanel" IsVisible="{Binding IsVersionsTab}"/>
                         </StackPanel>
                     </StackPanel>
                 </ScrollViewer>

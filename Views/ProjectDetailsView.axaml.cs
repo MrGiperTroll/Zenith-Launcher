@@ -13,7 +13,6 @@ public partial class ProjectDetailsView : UserControl
     private INotifyPropertyChanged? _boundVm;
     private bool _lastVersionDetailActive;
     private string _lastDetailTab = string.Empty;
-    private int _lastDetailTabIndex;
 
     public ProjectDetailsView()
     {
@@ -39,7 +38,6 @@ public partial class ProjectDetailsView : UserControl
             _boundVm = npc;
             _lastVersionDetailActive = CatalogViewHelper.GetIsVersionDetailActive(DataContext);
             _lastDetailTab = CatalogViewHelper.GetSelectedDetailTab(DataContext);
-            _lastDetailTabIndex = GetDetailTabIndex(_lastDetailTab);
         }
     }
 
@@ -66,11 +64,11 @@ public partial class ProjectDetailsView : UserControl
         _lastVersionDetailActive = isVersion;
         if (ReferenceEquals(panel, VersionDetailPanel) && isVersion)
         {
-            ZenithMotion.AnimateEntrance(VersionDetailPanel, offsetX: 46, offsetY: 0, startScale: 0.98, startOpacity: 0.0, durationMs: 290, category: MotionCategory.InternalTabs);
+            ZenithMotion.AnimateEntrance(VersionDetailPanel, offsetX: 0, offsetY: 8, startScale: 1.0, startOpacity: 0.0, durationMs: 160, category: MotionCategory.InternalTabs);
         }
         else if (ReferenceEquals(panel, RegularTabsPanel) && !isVersion)
         {
-            ZenithMotion.AnimateEntrance(RegularTabsPanel, offsetX: -38, offsetY: 0, startScale: 0.985, startOpacity: 0.0, durationMs: 265, category: MotionCategory.InternalTabs);
+            ZenithMotion.AnimateEntrance(RegularTabsPanel, offsetX: 0, offsetY: 8, startScale: 1.0, startOpacity: 0.0, durationMs: 160, category: MotionCategory.InternalTabs);
         }
     }
 
@@ -89,22 +87,11 @@ public partial class ProjectDetailsView : UserControl
         string currentTab = CatalogViewHelper.GetSelectedDetailTab(DataContext);
         if (!string.Equals(currentTab, _lastDetailTab, StringComparison.OrdinalIgnoreCase))
         {
-            int newIndex = GetDetailTabIndex(currentTab);
-            int dir = newIndex >= _lastDetailTabIndex ? 1 : -1;
             _lastDetailTab = currentTab;
-            _lastDetailTabIndex = newIndex;
-            ZenithMotion.AnimateDirectionalTab(panel, dir, distance: 46.0, durationMs: 280);
+            DetailsScroll.Offset = Vector.Zero;
+            ZenithMotion.AnimateEntrance(panel, offsetX: 0, offsetY: 6, startScale: 1.0, startOpacity: 0.0, durationMs: 150, category: MotionCategory.InternalTabs);
         }
     }
-
-    private static int GetDetailTabIndex(string? tab) => (tab ?? "").Trim().ToLowerInvariant() switch
-    {
-        "description" => 0,
-        "gallery" => 1,
-        "changelog" => 2,
-        "versions" => 3,
-        _ => 0
-    };
 
     private void OnGalleryViewerPointerWheel(object? sender, PointerWheelEventArgs e)
     {

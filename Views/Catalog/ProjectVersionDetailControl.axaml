@@ -91,9 +91,9 @@
             </StackPanel>
 
             <!-- Download Button -->
-            <Button Grid.Column="1" Classes="actionBtn" Padding="18,8" VerticalAlignment="Center"
+            <Button Grid.Column="1" Classes="actionBtn" VerticalAlignment="Center"
                     Command="{Binding DownloadVersionCommand}" CommandParameter="{Binding SelectedDetailVersion}">
-                <TextBlock Text="{l10n:Tr Key=rp_btn_download}" FontWeight="Bold" FontSize="13"/>
+                <TextBlock Text="{l10n:Tr Key=rp_btn_download}" FontWeight="Bold" FontSize="12.5"/>
             </Button>
         </Grid>
 

@@ -29,8 +29,6 @@
     <Grid ColumnDefinitions="*,270" ColumnSpacing="16">
         <!-- LEFT: Description Content -->
         <StackPanel Grid.Column="0" Spacing="10">
-            <catalog:ProjectDetailTabsBar/>
-
             <md:MarkdownBlocksControl Blocks="{Binding FullProject.DescriptionBlocks}"/>
 
             <!-- Fallback if blocks are empty -->

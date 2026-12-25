@@ -5,6 +5,26 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-25
+
+### Added
+
+- Added a **Material You** toggle in **Settings → Appearance** that softly tints surfaces, borders, buttons, and active highlights from your chosen accent color across both dark and light palettes.
+- Moved **Background Particles** into a built-in plugin installed and enabled automatically with the launcher. All particle effects, leaf palettes, custom image sprites, drift physics, and snow settings now live under **Settings → Plugins**, keeping Appearance settings focused on theme, language, font, scale, and motion.
+
+### Changed
+
+- Simplified the **Import Instance** dialog by removing the duplicate source heading and right-hand card backing, and hiding the empty preview box until a file, folder, link, or error is shown.
+- Streamlined the **Add to Instance** dialog by removing the left panel backing, the bottom profile counter, and the duplicate **Cancel** button, expanding the profile list with compact rows, a visible scrollbar, and recently played profiles sorted first.
+- Removed the redundant **Add Server** heading inside the server dialog.
+
+### Fixed
+
+- Aligned the bottom divider above the account bar in the left sidebar with the divider above **Launch / Kill / Close** in the instance view, extended the sidebar section dividers edge-to-edge, and closed the rounded border around all four window corners.
+- Fixed the dark slider thumb when **Material You** is enabled so it stays clearly visible against the slider track.
+- Removed the extra divider line above the **Material You** toggle and tightened its spacing under the theme cards.
+- Softened snowdrift edges on rounded cards so settled snow tapers naturally instead of ending in a flat vertical wall, and prevented background particles from drawing on top of instance dialogs such as **Add Server**.
+
 ## [1.4.6] - 2026-12-24
 
 ### Added

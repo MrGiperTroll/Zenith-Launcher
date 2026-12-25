@@ -4,6 +4,7 @@ using System.Linq;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace ZenithLauncher.Services;
@@ -24,14 +25,42 @@ public static class MinecraftServerPinger
     private const int DefaultPort = 25565;
     private const int MaxPayload = 64 * 1024;
 
-    private static (string Host, int Port) Parse(string hostPort)
+    internal static (string Host, int Port) ParseHostPort(string hostPort)
     {
-        var host = hostPort;
-        var port = DefaultPort;
-        var idx = hostPort.LastIndexOf(':');
-        if (idx > 0 && int.TryParse(hostPort[(idx + 1)..], out var p) && p > 0 && p < 65536)
+        var trimmed = hostPort?.Trim() ?? string.Empty;
+        if (trimmed.Length == 0)
+            return (string.Empty, DefaultPort);
+
+        if (trimmed[0] == '[')
         {
-            host = hostPort[..idx];
+            var closeIdx = trimmed.IndexOf(']');
+            if (closeIdx <= 1)
+                return (string.Empty, DefaultPort);
+
+            var ipv6Host = trimmed[1..closeIdx].Trim();
+            var remainder = trimmed[(closeIdx + 1)..];
+            if (remainder.Length == 0)
+                return (ipv6Host, DefaultPort);
+
+            if (remainder[0] == ':' &&
+                int.TryParse(remainder[1..], out var v6Port) &&
+                v6Port > 0 && v6Port < 65536)
+            {
+                return (ipv6Host, v6Port);
+            }
+
+            return (string.Empty, DefaultPort);
+        }
+
+        if (trimmed.Count(c => c == ':') > 1)
+            return (trimmed, DefaultPort);
+
+        var host = trimmed;
+        var port = DefaultPort;
+        var idx = trimmed.LastIndexOf(':');
+        if (idx > 0 && int.TryParse(trimmed[(idx + 1)..], out var p) && p > 0 && p < 65536)
+        {
+            host = trimmed[..idx];
             port = p;
         }
         return (host.Trim(), port);
@@ -39,25 +68,25 @@ public static class MinecraftServerPinger
 
     public static async Task<ServerStatusResult?> PingAsync(string hostPort, int timeoutMs = 4000)
     {
-        var (host, port) = Parse(hostPort);
+        var (host, port) = ParseHostPort(hostPort);
         if (string.IsNullOrWhiteSpace(host)) return null;
+
+        var effectiveTimeoutMs = Math.Clamp(timeoutMs <= 0 ? 4000 : timeoutMs, 100, 30000);
+        using var cts = new CancellationTokenSource(effectiveTimeoutMs);
+        var ct = cts.Token;
 
         var sw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             using var client = new TcpClient();
-            var connect = client.ConnectAsync(host, port);
-            var timedOut = await Task.WhenAny(connect, Task.Delay(timeoutMs));
-            if (timedOut != connect) return null;
-            await connect;
+            await client.ConnectAsync(host, port, ct).ConfigureAwait(false);
             if (!client.Connected) return null;
 
-            using var stream = client.GetStream();
-            stream.ReadTimeout = timeoutMs;
-            stream.WriteTimeout = timeoutMs;
+            await using var stream = client.GetStream();
 
-            // --- Handshake (state 1 = status) ---
+            // --- Handshake (state 1 = status) + Status request ---
             var hostBytes = Encoding.UTF8.GetBytes(host);
+            using var outBuf = new MemoryStream();
             using (var hs = new MemoryStream())
             {
                 WriteVarInt(hs, -1);
@@ -67,32 +96,34 @@ public static class MinecraftServerPinger
                 hs.WriteByte((byte)(port & 0xFF));
                 WriteVarInt(hs, 1);
                 var payload = hs.ToArray();
-                WriteVarInt(stream, payload.Length + 1);
-                WriteVarInt(stream, 0); // packet id 0x00
-                stream.Write(payload, 0, payload.Length);
+                WriteVarInt(outBuf, payload.Length + 1);
+                WriteVarInt(outBuf, 0); // packet id 0x00
+                outBuf.Write(payload, 0, payload.Length);
             }
 
-            // --- Status request (packet id 0x00, empty payload) ---
-            stream.WriteByte(1);   // length
-            stream.WriteByte(0);   // packet id 0x00
-            stream.Flush();
+            // Status request (packet id 0x00, empty payload)
+            outBuf.WriteByte(1);
+            outBuf.WriteByte(0);
+            var packetBytes = outBuf.ToArray();
+            await stream.WriteAsync(packetBytes, ct).ConfigureAwait(false);
+            await stream.FlushAsync(ct).ConfigureAwait(false);
 
-            int len = ReadVarInt(stream); if (len < 0 || len > MaxPayload) return null;
-            if (ReadVarInt(stream) != 0) return null;                                  // status response id
-            int jsonLen = ReadVarInt(stream); if (jsonLen < 0 || jsonLen > MaxPayload) return null;
+            int len = await ReadVarIntAsync(stream, ct).ConfigureAwait(false);
+            if (len <= 0 || len > MaxPayload) return null;
+            if (await ReadVarIntAsync(stream, ct).ConfigureAwait(false) != 0) return null; // status response id
+            int jsonLen = await ReadVarIntAsync(stream, ct).ConfigureAwait(false);
+            if (jsonLen < 0 || jsonLen > MaxPayload) return null;
             var jsonBytes = new byte[jsonLen];
-            var read = 0;
-            while (read < jsonLen)
-            {
-                var n = stream.Read(jsonBytes, read, jsonLen - read);
-                if (n <= 0) return null;
-                read += n;
-            }
+            await stream.ReadExactlyAsync(jsonBytes, ct).ConfigureAwait(false);
 
             var result = ParseJson(Encoding.UTF8.GetString(jsonBytes, 0, jsonLen));
             if (result != null)
                 result.LatencyMs = sw.ElapsedMilliseconds;
             return result;
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            return null;
         }
         catch (Exception ex)
         {
@@ -180,14 +211,15 @@ public static class MinecraftServerPinger
         } while (v != 0);
     }
 
-    private static int ReadVarInt(Stream stream)
+    private static async Task<int> ReadVarIntAsync(Stream stream, CancellationToken ct)
     {
         var value = 0;
         var shift = 0;
+        var oneByte = new byte[1];
         for (var i = 0; i < 5; i++)
         {
-            var b = stream.ReadByte();
-            if (b < 0) throw new EndOfStreamException();
+            await stream.ReadExactlyAsync(oneByte, ct).ConfigureAwait(false);
+            var b = oneByte[0];
             value |= (b & 0x7F) << shift;
             if ((b & 0x80) == 0) return value;
             shift += 7;

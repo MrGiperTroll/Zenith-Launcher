@@ -13,7 +13,8 @@ public sealed record ContentUpdateCandidate(
     string DownloadUrl,
     string NewFileName,
     string? ExpectedSha512,
-    string Source);
+    string Source,
+    string? ExpectedSha1 = null);
 
 public sealed record ContentUpdateProgress(
     int Completed,

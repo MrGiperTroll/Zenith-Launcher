@@ -23,7 +23,10 @@ namespace ZenithLauncher.Services;
 /// </summary>
 public static class ResilientDownloadService
 {
-    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = true })
+    private const int MaxRedirects = 5;
+    private const long MaxDownloadBytes = 2L * 1024 * 1024 * 1024; // 2 GB
+
+    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false })
     {
         Timeout = TimeSpan.FromMinutes(10),
     };
@@ -94,75 +97,164 @@ public static class ResilientDownloadService
         throw lastError ?? new InvalidOperationException("Download failed for an unknown reason.");
     }
 
+    private static Uri ValidateDownloadUri(string rawUrl, bool wasHttps)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl) || !Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri))
+            throw new HttpRequestException($"Invalid download URL: '{rawUrl}'.");
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+            throw new HttpRequestException($"Download URL must not contain credentials: '{uri.Host}'.");
+
+        var isHttps = string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+        var isLoopbackHttp = !wasHttps &&
+            string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+            uri.IsLoopback;
+
+        if (!isHttps && !isLoopbackHttp)
+            throw new HttpRequestException(wasHttps
+                ? "Blocked HTTPS-to-HTTP downgrade or unsupported redirect scheme."
+                : "Only https:// download URLs (or loopback http://) are allowed.");
+
+        return uri;
+    }
+
+    private static bool IsRedirectStatus(HttpStatusCode statusCode) =>
+        statusCode is HttpStatusCode.MovedPermanently
+            or HttpStatusCode.Found
+            or HttpStatusCode.SeeOther
+            or HttpStatusCode.TemporaryRedirect
+            or HttpStatusCode.PermanentRedirect;
+
     private static async Task DownloadOneAsync(HttpClient http, string url, string partPath, CancellationToken ct, IProgress<double>? progress, bool restart = false)
     {
-        long existing = !restart && File.Exists(partPath) ? new FileInfo(partPath).Length : 0;
+        var currentUri = ValidateDownloadUri(url, wasHttps: false);
+        var wasHttps = string.Equals(currentUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        long existing = !restart && File.Exists(partPath) ? new FileInfo(partPath).Length : 0;
         var validatorPath = partPath + ".validator";
         // A strong ETag identifies a representation only within the same resource.
         var sourceKey = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(url)));
+        EntityTagHeaderValue? resumeTag = null;
         if (existing > 0)
         {
             var saved = File.Exists(validatorPath) ? File.ReadAllLines(validatorPath) : [];
             if (saved.Length == 2 && saved[0] == sourceKey &&
                 EntityTagHeaderValue.TryParse(saved[1], out var previous) && !previous.IsWeak)
             {
-                request.Headers.Range = new RangeHeaderValue(existing, null);
-                request.Headers.IfRange = new RangeConditionHeaderValue(previous);
+                resumeTag = previous;
             }
             else existing = 0;
         }
 
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        if (existing > 0 && response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
+        HttpResponseMessage? response = null;
+        try
         {
-            response.Dispose();
-            await DownloadOneAsync(http, url, partPath, ct, progress, restart: true).ConfigureAwait(false);
-            return;
-        }
-        response.EnsureSuccessStatusCode();
-        var resume = response.StatusCode == HttpStatusCode.PartialContent;
-        var range = response.Content.Headers.ContentRange;
-        var tag = response.Headers.ETag;
-        var previousTag = request.Headers.IfRange?.EntityTag;
-        if (resume && (existing == 0 || range?.From != existing || range.Unit != "bytes" || range.To == null || range.Length == null ||
-            range.To != range.Length - 1 ||
-            (previousTag != null && tag != null && !previousTag.Equals(tag))))
-            throw new HttpRequestException("Unexpected range or entity tag");
-        if (!resume && response.StatusCode != HttpStatusCode.OK)
-            throw new HttpRequestException("Unexpected download status");
-        if (!resume) existing = 0;
-        var totalLength = resume ? range!.Length!.Value : response.Content.Headers.ContentLength ?? -1;
+            for (var hop = 0; ; hop++)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
+                if (existing > 0 && resumeTag != null)
+                {
+                    request.Headers.Range = new RangeHeaderValue(existing, null);
+                    request.Headers.IfRange = new RangeConditionHeaderValue(resumeTag);
+                }
 
-        await using var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        await using var target = new FileStream(
-            partPath,
-            resume ? FileMode.Append : FileMode.Create,
-            FileAccess.Write,
-            FileShare.None,
-            bufferSize: 81920,
-            useAsync: true);
+                response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                if (response.RequestMessage?.RequestUri is { } finalReqUri)
+                {
+                    ValidateDownloadUri(finalReqUri.AbsoluteUri, wasHttps);
+                    wasHttps |= string.Equals(finalReqUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+                }
 
-        if (!resume)
-        {
-            if (tag is { IsWeak: false }) AtomicFileWriter.WriteAllText(validatorPath, $"{sourceKey}\n{tag}");
-            else File.Delete(validatorPath);
+                if (IsRedirectStatus(response.StatusCode))
+                {
+                    var location = response.Headers.Location;
+                    response.Dispose();
+                    response = null;
+                    if (location == null)
+                        throw new HttpRequestException("Redirect response missing Location header.");
+                    if (hop >= MaxRedirects)
+                        throw new HttpRequestException("Too many download redirects.");
+                    var nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+                    currentUri = ValidateDownloadUri(nextUri.AbsoluteUri, wasHttps);
+                    wasHttps |= string.Equals(currentUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+                    continue;
+                }
+
+                break;
+            }
+
+            if (existing > 0 && !restart && response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
+            {
+                response.Dispose();
+                response = null;
+                await DownloadOneAsync(http, url, partPath, ct, progress, restart: true).ConfigureAwait(false);
+                return;
+            }
+
+            response.EnsureSuccessStatusCode();
+            var resume = response.StatusCode == HttpStatusCode.PartialContent;
+            var range = response.Content.Headers.ContentRange;
+            var tag = response.Headers.ETag;
+            if (resume && (existing == 0 || range?.From != existing || range.Unit != "bytes" || range.To == null || range.Length == null ||
+                range.To != range.Length - 1 ||
+                tag == null || tag.IsWeak || resumeTag == null || !resumeTag.Equals(tag)))
+                throw new HttpRequestException("Unexpected range or entity tag");
+            if (!resume && response.StatusCode != HttpStatusCode.OK)
+                throw new HttpRequestException("Unexpected download status");
+            if (!resume) existing = 0;
+            var totalLength = resume ? range!.Length!.Value : response.Content.Headers.ContentLength ?? -1;
+            if (totalLength > MaxDownloadBytes)
+            {
+                TryDeleteFile(partPath);
+                TryDeleteFile(validatorPath);
+                throw new InvalidDataException($"Download exceeds maximum allowed size ({MaxDownloadBytes} bytes).");
+            }
+
+            var exceededMax = false;
+            await using (var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+            await using (var target = new FileStream(
+                partPath,
+                resume ? FileMode.Append : FileMode.Create,
+                FileAccess.Write,
+                FileShare.None,
+                bufferSize: 81920,
+                useAsync: true))
+            {
+                if (!resume)
+                {
+                    if (tag is { IsWeak: false }) AtomicFileWriter.WriteAllText(validatorPath, $"{sourceKey}\n{tag}");
+                    else File.Delete(validatorPath);
+                }
+                var buffer = new byte[81920];
+                long written = 0;
+                int read;
+                while ((read = await source.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                {
+                    if (existing + written + read > MaxDownloadBytes)
+                    {
+                        exceededMax = true;
+                        break;
+                    }
+                    if (totalLength >= 0 && existing + written + read > totalLength)
+                        throw new HttpRequestException("Download exceeds advertised size");
+                    await target.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                    written += read;
+                    if (progress != null && totalLength > 0)
+                        progress.Report(Math.Min(1.0, (existing + written) / (double)totalLength));
+                }
+                if (!exceededMax && totalLength >= 0 && existing + written != totalLength)
+                    throw new EndOfStreamException("Incomplete HTTP download");
+            }
+            if (exceededMax)
+            {
+                TryDeleteFile(partPath);
+                TryDeleteFile(validatorPath);
+                throw new InvalidDataException($"Download exceeds maximum allowed size ({MaxDownloadBytes} bytes).");
+            }
         }
-        var buffer = new byte[81920];
-        long written = 0;
-        int read;
-        while ((read = await source.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+        finally
         {
-            if (totalLength >= 0 && existing + written + read > totalLength)
-                throw new HttpRequestException("Download exceeds advertised size");
-            await target.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-            written += read;
-            if (progress != null && totalLength > 0)
-                progress.Report(Math.Min(1.0, (existing + written) / (double)totalLength));
+            response?.Dispose();
         }
-        if (totalLength >= 0 && existing + written != totalLength)
-            throw new EndOfStreamException("Incomplete HTTP download");
     }
 
     private static void VerifyOrThrow(string path, string? sha256Hex)
@@ -178,12 +270,27 @@ public static class ResilientDownloadService
         using (var stream = info.OpenRead())
             actual = Convert.ToHexString(SHA256.HashData(stream));
         actual = actual.Replace("-", "");
+        var expected = sha256Hex.Replace("-", "").Trim();
 
-        if (!actual.Equals(sha256Hex.Replace("-", ""), StringComparison.OrdinalIgnoreCase))
+        if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
         {
-            try { File.Delete(path); } catch { }
+            TryDeleteFile(path);
+            TryDeleteFile(path + ".validator");
+            var actualPrefix = actual[..Math.Min(12, actual.Length)];
+            var expectedPrefix = expected[..Math.Min(12, expected.Length)];
             throw new InvalidDataException(
-                $"SHA-256 checksum mismatch ({actual[..12]}... != expected {sha256Hex[..12]}...).");
+                $"SHA-256 checksum mismatch ({actualPrefix}... != expected {expectedPrefix}...).");
         }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (IOException ex) { LauncherLog.Warn(ex.Message); }
+        catch (UnauthorizedAccessException ex) { LauncherLog.Warn(ex.Message); }
     }
 }

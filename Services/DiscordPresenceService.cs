@@ -68,6 +68,7 @@ public static class DiscordPresenceService
     private static volatile bool _shutdownRequested;
     private static string _appId = string.Empty;
     private static bool _watchdogRunning;
+    private static Thread? _watchdogThread;
 
     // The CURRENT ACTIVITY is stored logically (what + parameters), never as
     // pre-rendered text, so a language switch can instantly re-render and
@@ -433,29 +434,53 @@ public static class DiscordPresenceService
     /// </summary>
     private static void EnsureWatchdogStarted()
     {
-        if (_watchdogRunning)
+        if (_watchdogRunning && _watchdogThread is { IsAlive: true })
             return;
         _watchdogRunning = true;
 
-        new Thread(() =>
+        Thread? self = null;
+        self = new Thread(() =>
         {
-            while (true)
+            try
             {
-                Thread.Sleep(WatchdogIntervalMs);
+                while (true)
+                {
+                    Thread.Sleep(WatchdogIntervalMs);
 
+                    lock (Gate)
+                    {
+                        if (_shutdownRequested || !_enabled || string.IsNullOrEmpty(_appId))
+                        {
+                            if (ReferenceEquals(_watchdogThread, self))
+                            {
+                                _watchdogRunning = false;
+                                _watchdogThread = null;
+                            }
+                            return; // service stopped - thread ends
+                        }
+
+                        if (_client != null && _client.IsInitialized)
+                            continue; // healthy - nothing to do
+
+                        TryInitializeInternal();
+                    }
+                }
+            }
+            finally
+            {
                 lock (Gate)
                 {
-                    if (_shutdownRequested || !_enabled || string.IsNullOrEmpty(_appId))
-                        return; // service stopped - thread ends
-
-                    if (_client != null && _client.IsInitialized)
-                        continue; // healthy - nothing to do
-
-                    TryInitializeInternal();
+                    if (ReferenceEquals(_watchdogThread, self))
+                    {
+                        _watchdogRunning = false;
+                        _watchdogThread = null;
+                    }
                 }
             }
         })
-        { IsBackground = true, Name = "DiscordRPC-Watchdog" }.Start();
+        { IsBackground = true, Name = "DiscordRPC-Watchdog" };
+        _watchdogThread = self;
+        self.Start();
     }
 
     // -------------------------------------------------------------- internals
@@ -581,46 +606,69 @@ public static class DiscordPresenceService
                 {
                     if (_shutdownRequested || !_enabled ||
                         !ReferenceEquals(_client, client))
-                        goto exit;
+                        return;
 
                     if (client.IsDisposed || !client.IsInitialized)
                     {
                         if (ReferenceEquals(_client, client))
                             _client = null; // let the Watchdog rebuild cleanly
-                        goto exit;
+                        return;
                     }
+                }
 
-                    try
+                try
+                {
+                    client.Invoke();
+                    consecutiveFailures = 0;
+                }
+                catch (NullReferenceException)
+                {
+                    // Upstream library bug: Assets.Merge NRE when Discord
+                    // echoes a presence with null assets. The pipe is alive;
+                    // ignore — do NOT count toward zombie-pipe threshold.
+                    consecutiveFailures = 0;
+                }
+                catch (ObjectDisposedException)
+                {
+                    lock (Gate)
                     {
-                        client.Invoke();
-                        consecutiveFailures = 0;
+                        if (ReferenceEquals(_client, client))
+                            _client = null;
                     }
-                    catch (NullReferenceException)
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    var shouldExit = false;
+                    var shouldDispose = false;
+                    lock (Gate)
                     {
-                        // Upstream library bug: Assets.Merge NRE when Discord
-                        // echoes a presence with null assets. The pipe is alive;
-                        // ignore — do NOT count toward zombie-pipe threshold.
-                        consecutiveFailures = 0;
-                    }
-                    catch (Exception ex)
-                    {
+                        if (_shutdownRequested || !_enabled ||
+                            !ReferenceEquals(_client, client))
+                            return;
+
                         consecutiveFailures++;
                         LauncherLog.Error(
                             $"Discord RPC: IPC error ({consecutiveFailures}/{MaxConsecutiveInvokeFailures}).", ex);
                         if (consecutiveFailures >= MaxConsecutiveInvokeFailures)
                         {
                             LauncherLog.Info("Discord RPC: pipe appears dead - scheduling reconnect.");
-                            try { client.Dispose(); } catch { }
                             if (ReferenceEquals(_client, client))
                                 _client = null;
-                            goto exit;
+                            shouldDispose = true;
+                            shouldExit = true;
                         }
                     }
+
+                    if (shouldDispose)
+                    {
+                        try { client.Dispose(); }
+                        catch (Exception dispEx) { LauncherLog.Warn($"Discord RPC: dispose failed: {dispEx.Message}"); }
+                    }
+                    if (shouldExit)
+                        return;
                 }
             }
-
-            exit:
-            return;
         })
         { IsBackground = true, Name = "DiscordRPC-EventPump" }.Start();
     }

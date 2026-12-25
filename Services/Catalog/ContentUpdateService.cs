@@ -23,7 +23,10 @@ public sealed class ContentUpdateService
     public const string ModrinthUpdateEndpoint = "https://api.modrinth.com/v2/version_files/update";
     public const int ModrinthHashBatchSize = 100;
 
-    private static readonly HttpClient SharedHttpClient = CreateClient(new HttpClientHandler());
+    private const int MaxRedirects = 5;
+    private const long MaxContentDownloadBytes = 512L * 1024 * 1024; // 512 MB
+
+    private static readonly HttpClient SharedHttpClient = CreateClient(new HttpClientHandler { AllowAutoRedirect = false });
 
     private readonly HttpClient _httpClient;
     private readonly string? _curseForgeApiKey;
@@ -115,7 +118,7 @@ public sealed class ContentUpdateService
 
             matchedPaths.Add(file.FullPath);
             var primary = latest.Files.FirstOrDefault(f => f.Primary) ?? latest.Files.FirstOrDefault();
-            if (primary == null || string.IsNullOrWhiteSpace(primary.Url) || string.IsNullOrWhiteSpace(primary.FileName))
+            if (primary == null || !IsHttpsUrl(primary.Url) || string.IsNullOrWhiteSpace(primary.FileName))
                 continue;
 
             string? remoteSha512 = null;
@@ -174,9 +177,7 @@ public sealed class ContentUpdateService
         if (string.IsNullOrWhiteSpace(instance.Path))
             return new ContentUpdateApplyResult(false, null, null, "Instance path is empty.");
 
-        if (string.IsNullOrWhiteSpace(candidate.DownloadUrl) ||
-            !Uri.TryCreate(candidate.DownloadUrl, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        if (!IsHttpsUrl(candidate.DownloadUrl))
         {
             return new ContentUpdateApplyResult(false, null, null, "Invalid download URL.");
         }
@@ -223,6 +224,16 @@ public sealed class ContentUpdateService
                 {
                     LauncherLog.Error($"[ContentUpdate] SHA-512 mismatch for '{sanitizedNewName}'. Expected {candidate.ExpectedSha512}, got {actualSha512}.");
                     return new ContentUpdateApplyResult(false, null, null, $"SHA-512 verification failed for '{sanitizedNewName}'.");
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(candidate.ExpectedSha1))
+            {
+                using var fs = File.OpenRead(tmpPath);
+                var actualSha1 = Convert.ToHexStringLower(System.Security.Cryptography.SHA1.HashData(fs));
+                if (!string.Equals(actualSha1, candidate.ExpectedSha1.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    LauncherLog.Error($"[ContentUpdate] SHA-1 mismatch for '{sanitizedNewName}'. Expected {candidate.ExpectedSha1}, got {actualSha1}.");
+                    return new ContentUpdateApplyResult(false, null, null, $"SHA-1 verification failed for '{sanitizedNewName}'.");
                 }
             }
 
@@ -410,7 +421,7 @@ public sealed class ContentUpdateService
                     }
 
                     var f = v.Files.FirstOrDefault(x => x.IsPrimary) ?? v.Files.FirstOrDefault();
-                    return f != null && !string.IsNullOrWhiteSpace(f.Url) && !string.IsNullOrWhiteSpace(f.Filename);
+                    return f != null && IsHttpsUrl(f.Url) && !string.IsNullOrWhiteSpace(f.Filename);
                 })
                 .OrderByDescending(v => v.DatePublished)
                 .FirstOrDefault();
@@ -435,7 +446,8 @@ public sealed class ContentUpdateService
                     DownloadUrl: primaryFile.Url.Trim(),
                     NewFileName: primaryFile.Filename.Trim(),
                     ExpectedSha512: null,
-                    Source: "CurseForge"));
+                    Source: "CurseForge",
+                    ExpectedSha1: primaryFile.Sha1));
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -451,14 +463,73 @@ public sealed class ContentUpdateService
 
     private async Task DownloadToFileAsync(string url, string destinationPath, CancellationToken cancellationToken)
     {
-        using var response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-            .ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
+        if (!IsHttpsUrl(url))
+            throw new HttpRequestException("Only https:// download URLs are allowed.");
 
-        await using var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        await using var target = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true);
-        await source.CopyToAsync(target, cancellationToken).ConfigureAwait(false);
+        var currentUri = new Uri(url, UriKind.Absolute);
+        HttpResponseMessage? response = null;
+        try
+        {
+            for (var hop = 0; ; hop++)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
+                response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                    .ConfigureAwait(false);
+                if (response.RequestMessage?.RequestUri is { } finalReqUri &&
+                    !string.Equals(finalReqUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new HttpRequestException("Blocked HTTPS-to-HTTP redirect downgrade.");
+                }
+
+                if (response.StatusCode is System.Net.HttpStatusCode.MovedPermanently
+                    or System.Net.HttpStatusCode.Found
+                    or System.Net.HttpStatusCode.SeeOther
+                    or System.Net.HttpStatusCode.TemporaryRedirect
+                    or System.Net.HttpStatusCode.PermanentRedirect)
+                {
+                    var location = response.Headers.Location;
+                    response.Dispose();
+                    response = null;
+                    if (location == null || hop >= MaxRedirects)
+                        throw new HttpRequestException("Redirect missing Location or exceeded redirect limit.");
+                    var nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+                    if (!IsHttpsUrl(nextUri.AbsoluteUri))
+                        throw new HttpRequestException("Blocked HTTPS-to-HTTP downgrade or unsupported redirect scheme.");
+                    currentUri = nextUri;
+                    continue;
+                }
+
+                break;
+            }
+
+            response.EnsureSuccessStatusCode();
+            var contentLength = response.Content.Headers.ContentLength;
+            if (contentLength.HasValue && contentLength.Value > MaxContentDownloadBytes)
+                throw new InvalidDataException($"Download exceeds maximum allowed size ({MaxContentDownloadBytes} bytes).");
+
+            await using var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            await using var target = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+            var buffer = new byte[81920];
+            long written = 0;
+            int read;
+            while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                written += read;
+                if (written > MaxContentDownloadBytes)
+                    throw new InvalidDataException($"Download exceeds maximum allowed size ({MaxContentDownloadBytes} bytes).");
+                await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            response?.Dispose();
+        }
     }
+
+    private static bool IsHttpsUrl(string? url) =>
+        !string.IsNullOrWhiteSpace(url) &&
+        Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) &&
+        string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
 
     private static List<ScannedContentFile> ScanAndHashFiles(
         string targetDir,
@@ -623,16 +694,36 @@ public sealed class ContentUpdateService
             ? fileName[..^".disabled".Length]
             : fileName;
 
-    private static string? SanitizeFileName(string? rawName)
+    private static readonly HashSet<string> WindowsReservedNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
+    internal static string? SanitizeFileName(string? rawName)
     {
         if (string.IsNullOrWhiteSpace(rawName))
             return null;
 
-        var trimmed = rawName.Trim();
-        if (trimmed.Contains('/') || trimmed.Contains('\\') || trimmed.Contains(".."))
+        if (rawName.EndsWith(' ') || rawName.EndsWith('.'))
             return null;
 
-        if (trimmed.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        var trimmed = rawName.Trim();
+        if (trimmed is "." or ".." ||
+            trimmed.Contains('/') || trimmed.Contains('\\') || trimmed.Contains("..") || trimmed.Contains(':'))
+            return null;
+
+        if (trimmed.EndsWith('.') || trimmed.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            return null;
+
+        foreach (var ch in trimmed)
+        {
+            if (ch < 0x20)
+                return null;
+        }
+
+        if (WindowsPathSafety.IsWindowsReservedName(trimmed))
             return null;
 
         return trimmed;

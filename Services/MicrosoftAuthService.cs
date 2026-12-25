@@ -128,17 +128,25 @@ public class MicrosoftAuthService : IMicrosoftSignIn
                 var query = ctx.Request.QueryString;
                 var code = query["code"];
                 var error = query["error"];
+                var queryState = query["state"];
+
+                if (!string.Equals(queryState, state, StringComparison.Ordinal))
+                {
+                    // Stray request (favicon.ico etc.) or forged callback - answer and keep waiting.
+                    await WriteLoopbackResponse(ctx.Response, 404,
+                        "<html><body style='font-family:sans-serif'>Not found.</body></html>").ConfigureAwait(false);
+                    continue;
+                }
 
                 if (!string.IsNullOrEmpty(error))
-                    throw new InvalidOperationException(
-                        $"Microsoft sign-in failed: {error}" +
-                        (string.IsNullOrEmpty(query["error_description"])
-                            ? ""
-                            : $" ({query["error_description"]})"));
-
-                if (string.IsNullOrEmpty(code) || query["state"] != state)
                 {
-                    // Stray request (favicon.ico etc.) - answer and keep waiting.
+                    await WriteLoopbackResponse(ctx.Response, 400,
+                        "<html><body style='font-family:sans-serif'>Sign-in failed.</body></html>").ConfigureAwait(false);
+                    throw new InvalidOperationException($"Microsoft sign-in failed: {SanitizeOAuthError(error)}");
+                }
+
+                if (string.IsNullOrEmpty(code))
+                {
                     await WriteLoopbackResponse(ctx.Response, 404,
                         "<html><body style='font-family:sans-serif'>Not found.</body></html>").ConfigureAwait(false);
                     continue;
@@ -206,6 +214,18 @@ public class MicrosoftAuthService : IMicrosoftSignIn
         {
             try { response.Close(); } catch { }
         }
+    }
+
+    private static string SanitizeOAuthError(string error)
+    {
+        var trimmed = error.Trim();
+        if (trimmed.Length > 64) trimmed = trimmed[..64];
+        foreach (var ch in trimmed)
+        {
+            if (!char.IsAsciiLetterOrDigit(ch) && ch is not ('_' or '-' or '.'))
+                return "oauth_error";
+        }
+        return trimmed;
     }
 
     private static int GetFreePort()

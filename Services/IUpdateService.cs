@@ -55,6 +55,10 @@ public sealed class GitHubUpdateService : IUpdateService
     private const string Repo = "Zenith-Launcher";
     private const string Releases = $"https://github.com/{Owner}/{Repo}/releases";
 
+    private const int MaxRedirects = 5;
+    private const long MaxChecksumsBytes = 64 * 1024;
+    private const long MaxInstallerBytes = 512L * 1024 * 1024;
+
     private static readonly HttpClient SharedHttp = new(new SocketsHttpHandler
     {
         PooledConnectionLifetime = TimeSpan.FromMinutes(2)
@@ -65,7 +69,7 @@ public sealed class GitHubUpdateService : IUpdateService
 
     private static readonly HttpClient DownloadHttp = new(new SocketsHttpHandler
     {
-        AllowAutoRedirect = true,
+        AllowAutoRedirect = false,
         AutomaticDecompression = System.Net.DecompressionMethods.All,
         PooledConnectionLifetime = TimeSpan.FromMinutes(2)
     })
@@ -225,7 +229,23 @@ public sealed class GitHubUpdateService : IUpdateService
                 return false;
             }
 
-            var (sumsUrl, expectedAssetName) = ResolveChecksumSource(update.DownloadUrl, update.Version);
+            var currentVersion = typeof(GitHubUpdateService).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+            var cleanTargetVer = (update.Version ?? string.Empty).Trim().TrimStart('v', 'V');
+            if (!IsStrictReleaseVersion(cleanTargetVer) || CompareVersions(cleanTargetVer, currentVersion) <= 0)
+            {
+                LastFailureKind = UpdateFailureKind.UntrustedUrl;
+                LauncherLog.Error($"Rejected update downgrade or invalid version '{update.Version}' (current: '{currentVersion}').");
+                return false;
+            }
+
+            if (!DownloadUrlMatchesVersion(update.DownloadUrl, cleanTargetVer))
+            {
+                LastFailureKind = UpdateFailureKind.UntrustedUrl;
+                LauncherLog.Error($"Rejected update URL tag mismatch for version '{cleanTargetVer}': '{update.DownloadUrl}'.");
+                return false;
+            }
+
+            var (sumsUrl, expectedAssetName) = ResolveChecksumSource(update.DownloadUrl, cleanTargetVer);
             if (string.IsNullOrEmpty(sumsUrl) || !IsTrustedDownloadUrl(sumsUrl) || string.IsNullOrEmpty(expectedAssetName))
             {
                 LastFailureKind = UpdateFailureKind.ChecksumUnavailable;
@@ -241,25 +261,25 @@ public sealed class GitHubUpdateService : IUpdateService
                 return false;
             }
 
-            var cleanVersion = SanitizeVersionToken(update.Version);
+            var cleanVersion = SanitizeVersionToken(cleanTargetVer);
             tempFile = Path.Combine(Path.GetTempPath(), $"Zenith_Setup_{cleanVersion}_{Guid.NewGuid():N}.exe");
 
-            using var dlReq = new HttpRequestMessage(HttpMethod.Get, update.DownloadUrl);
-            dlReq.Headers.UserAgent.ParseAdd("ZenithLauncher");
-            dlReq.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
-
-            using (var response = await _downloadHttp.SendAsync(dlReq, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+            using (var response = await SendTrustedGetAsync(update.DownloadUrl, ct).ConfigureAwait(false))
             {
-                var finalUri = response.RequestMessage?.RequestUri?.AbsoluteUri;
-                if (!string.IsNullOrEmpty(finalUri) && !IsTrustedDownloadUrl(finalUri))
+                if (response == null)
                 {
                     LastFailureKind = UpdateFailureKind.UntrustedUrl;
-                    LauncherLog.Error($"Rejected untrusted redirect URL during update download: '{finalUri}'.");
                     return false;
                 }
 
                 response.EnsureSuccessStatusCode();
                 var total = response.Content.Headers.ContentLength ?? -1L;
+                if (total > MaxInstallerBytes)
+                {
+                    LastFailureKind = UpdateFailureKind.NetworkError;
+                    LauncherLog.Error($"Update installer exceeds maximum allowed size ({MaxInstallerBytes} bytes).");
+                    return false;
+                }
                 await using (var fs = new FileStream(tempFile, FileMode.Create, FileAccess.Write, FileShare.None))
                 await using (var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
                 {
@@ -268,6 +288,8 @@ public sealed class GitHubUpdateService : IUpdateService
                     int read;
                     while ((read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false)) > 0)
                     {
+                        if (downloaded + read > MaxInstallerBytes)
+                            throw new InvalidDataException($"Update installer exceeds maximum allowed size ({MaxInstallerBytes} bytes).");
                         await fs.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
                         downloaded += read;
                         if (progress != null && total > 0)
@@ -309,7 +331,7 @@ public sealed class GitHubUpdateService : IUpdateService
             helperScript = Path.Combine(Path.GetTempPath(), $"zenith_updater_{Guid.NewGuid():N}.ps1");
             await File.WriteAllTextAsync(helperScript, UpdaterHelperScriptBody, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), ct).ConfigureAwait(false);
 
-            var psi = BuildUpdaterProcessStartInfo(helperScript, currentPid, tempFile, appDir, exePath);
+            var psi = BuildUpdaterProcessStartInfo(helperScript, currentPid, tempFile, appDir, exePath, actualSha256);
             _startProcess(psi);
 
             return true;
@@ -337,7 +359,8 @@ public sealed class GitHubUpdateService : IUpdateService
             [Parameter(Mandatory=$true)][int]$WaitPid,
             [Parameter(Mandatory=$true)][string]$InstallerPath,
             [Parameter(Mandatory=$true)][string]$InstallDir,
-            [Parameter(Mandatory=$true)][string]$RelaunchExePath
+            [Parameter(Mandatory=$true)][string]$RelaunchExePath,
+            [Parameter(Mandatory=$true)][string]$ExpectedSha256
         )
         try {
             $proc = Get-Process -Id $WaitPid -ErrorAction SilentlyContinue
@@ -346,6 +369,17 @@ public sealed class GitHubUpdateService : IUpdateService
             }
         } catch {}
         Start-Sleep -Milliseconds 500
+        if ([string]::IsNullOrWhiteSpace($ExpectedSha256) -or $ExpectedSha256 -notmatch '^[0-9a-fA-F]{64}$') {
+            Remove-Item -LiteralPath $InstallerPath -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+            exit 2
+        }
+        $actualHash = (Get-FileHash -LiteralPath $InstallerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actualHash -ne $ExpectedSha256.ToLowerInvariant()) {
+            Remove-Item -LiteralPath $InstallerPath -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+            exit 2
+        }
         $installArgs = @(
             '/VERYSILENT',
             '/SUPPRESSMSGBOXES',
@@ -368,11 +402,18 @@ public sealed class GitHubUpdateService : IUpdateService
         int waitPid,
         string installerPath,
         string installDir,
-        string relaunchExePath)
+        string relaunchExePath,
+        string? expectedSha256 = null)
     {
+        var powerShellPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.System),
+            "WindowsPowerShell",
+            "v1.0",
+            "powershell.exe");
+
         var psi = new ProcessStartInfo
         {
-            FileName = "powershell.exe",
+            FileName = powerShellPath,
             CreateNoWindow = true,
             UseShellExecute = false,
             WindowStyle = ProcessWindowStyle.Hidden
@@ -393,6 +434,11 @@ public sealed class GitHubUpdateService : IUpdateService
         psi.ArgumentList.Add(installDir);
         psi.ArgumentList.Add("-RelaunchExePath");
         psi.ArgumentList.Add(relaunchExePath);
+        if (!string.IsNullOrEmpty(expectedSha256))
+        {
+            psi.ArgumentList.Add("-ExpectedSha256");
+            psi.ArgumentList.Add(expectedSha256);
+        }
         return psi;
     }
 
@@ -455,22 +501,73 @@ public sealed class GitHubUpdateService : IUpdateService
         return ($"{Releases}/download/{cleanTag}/SHA256SUMS.txt", assetName);
     }
 
+    private async Task<HttpResponseMessage?> SendTrustedGetAsync(string startUrl, CancellationToken ct)
+    {
+        var currentUri = new Uri(startUrl, UriKind.Absolute);
+        for (var hop = 0; ; hop++)
+        {
+            if (!IsTrustedDownloadUrl(currentUri.AbsoluteUri))
+            {
+                LauncherLog.Error($"Rejected untrusted update URL: '{currentUri.AbsoluteUri}'.");
+                return null;
+            }
+
+            using var req = new HttpRequestMessage(HttpMethod.Get, currentUri);
+            req.Headers.UserAgent.ParseAdd("ZenithLauncher");
+            req.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
+
+            var response = await _downloadHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            var finalUri = response.RequestMessage?.RequestUri?.AbsoluteUri;
+            if (!string.IsNullOrEmpty(finalUri) && !IsTrustedDownloadUrl(finalUri))
+            {
+                response.Dispose();
+                LauncherLog.Error($"Rejected untrusted redirect URL during update download: '{finalUri}'.");
+                return null;
+            }
+
+            if (response.StatusCode is HttpStatusCode.MovedPermanently
+                or HttpStatusCode.Found
+                or HttpStatusCode.SeeOther
+                or HttpStatusCode.TemporaryRedirect
+                or HttpStatusCode.PermanentRedirect)
+            {
+                var location = response.Headers.Location;
+                response.Dispose();
+                if (location == null || hop >= MaxRedirects)
+                {
+                    LauncherLog.Error("Update download redirect missing Location or exceeded redirect limit.");
+                    return null;
+                }
+                currentUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+                continue;
+            }
+
+            return response;
+        }
+    }
+
     private async Task<string?> FetchExpectedSha256Async(string sumsUrl, string expectedAssetName, CancellationToken ct)
     {
-        using var req = new HttpRequestMessage(HttpMethod.Get, sumsUrl);
-        req.Headers.UserAgent.ParseAdd("ZenithLauncher");
-        req.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
-
-        using var response = await _downloadHttp.SendAsync(req, ct).ConfigureAwait(false);
-        var finalUri = response.RequestMessage?.RequestUri?.AbsoluteUri;
-        if (!string.IsNullOrEmpty(finalUri) && !IsTrustedDownloadUrl(finalUri))
+        using var response = await SendTrustedGetAsync(sumsUrl, ct).ConfigureAwait(false);
+        if (response == null || !response.IsSuccessStatusCode)
             return null;
 
-        if (!response.IsSuccessStatusCode)
+        var contentLength = response.Content.Headers.ContentLength;
+        if (contentLength.HasValue && contentLength.Value > MaxChecksumsBytes)
             return null;
 
-        var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-        var text = DecodeChecksumText(bytes);
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var ms = new MemoryStream();
+        var buffer = new byte[4096];
+        int read;
+        while ((read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+        {
+            if (ms.Length + read > MaxChecksumsBytes)
+                return null;
+            ms.Write(buffer, 0, read);
+        }
+
+        var text = DecodeChecksumText(ms.ToArray());
         return TryParseExpectedSha256(text, expectedAssetName);
     }
 
@@ -556,6 +653,33 @@ public sealed class GitHubUpdateService : IUpdateService
         {
             LauncherLog.Warn($"Failed to delete temporary update file '{path}': {ex.Message}");
         }
+    }
+
+    private static bool IsStrictReleaseVersion(string version)
+    {
+        if (string.IsNullOrWhiteSpace(version)) return false;
+        var parts = version.Split('.');
+        if (parts.Length != 3) return false;
+        foreach (var part in parts)
+        {
+            if (part.Length == 0 || !int.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool DownloadUrlMatchesVersion(string downloadUrl, string cleanTargetVer)
+    {
+        if (!Uri.TryCreate(downloadUrl, UriKind.Absolute, out var uri))
+            return false;
+        var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var dlIdx = Array.FindIndex(segments, s => string.Equals(s, "download", StringComparison.OrdinalIgnoreCase));
+        if (dlIdx < 0 || dlIdx + 2 >= segments.Length)
+            return false;
+        var tag = segments[dlIdx + 1].TrimStart('v', 'V');
+        var fileName = segments[^1];
+        return string.Equals(tag, cleanTargetVer, StringComparison.Ordinal) &&
+               string.Equals(fileName, $"ZenithLauncher_Setup_v{cleanTargetVer}.exe", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Semantic-ish comparison: "1.10" > "1.9".</summary>

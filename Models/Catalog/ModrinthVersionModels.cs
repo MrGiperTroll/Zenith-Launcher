@@ -220,6 +220,8 @@ dependencies {{
 public class ModrinthVersionFile
 {
     public string? Sha256 { get; init; }
+    public string? Sha512 { get; init; }
+    public string? Sha1 { get; init; }
     public string Url { get; init; } = "";
     public string Filename { get; init; } = "";
     public long FileSize { get; init; } = 0;

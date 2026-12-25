@@ -92,17 +92,55 @@ public static class ModpackUpdateService
         }
     }
 
+    private static readonly HashSet<string> WindowsReservedNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
     internal static List<string> EnumerateRelativeFiles(string rootDir)
     {
         var result = new List<string>();
         if (!Directory.Exists(rootDir)) return result;
-        foreach (var file in Directory.GetFiles(rootDir, "*", SearchOption.AllDirectories))
+        foreach (var file in EnumerateNonReparseFiles(rootDir))
         {
             var rel = Path.GetRelativePath(rootDir, file).Replace('\\', '/');
             if (!IsProtectedRelativePath(rel))
                 result.Add(rel);
         }
         return result;
+    }
+
+    private static IEnumerable<string> EnumerateNonReparseFiles(string rootDir, CancellationToken ct = default)
+    {
+        if (!Directory.Exists(rootDir))
+            yield break;
+
+        if ((File.GetAttributes(rootDir) & FileAttributes.ReparsePoint) != 0)
+            yield break;
+
+        var stack = new Stack<string>();
+        stack.Push(rootDir);
+        while (stack.Count > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            var dir = stack.Pop();
+            foreach (var file in Directory.EnumerateFiles(dir))
+            {
+                ct.ThrowIfCancellationRequested();
+                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                    continue;
+                yield return file;
+            }
+            foreach (var subDir in Directory.EnumerateDirectories(dir))
+            {
+                ct.ThrowIfCancellationRequested();
+                if ((File.GetAttributes(subDir) & FileAttributes.ReparsePoint) != 0)
+                    continue;
+                stack.Push(subDir);
+            }
+        }
     }
 
     internal static bool IsProtectedRelativePath(string relativePath)
@@ -130,7 +168,7 @@ public static class ModpackUpdateService
             return null;
 
         var candidates = versions
-            .Where(v => v.Files.Any(f => !string.IsNullOrWhiteSpace(f.Url)))
+            .Where(v => v.Files.Any(f => IsHttpsUrl(f.Url)))
             .ToList();
         if (candidates.Count == 0)
             return null;
@@ -147,13 +185,20 @@ public static class ModpackUpdateService
                 .ToList();
         }
 
-        var latest = candidates
-            .OrderByDescending(v => v.DatePublished)
-            .FirstOrDefault();
+        ModrinthProjectVersion? latest = null;
+        string candidateVer = string.Empty;
+        foreach (var candidate in candidates.OrderByDescending(v => v.DatePublished))
+        {
+            var verText = !string.IsNullOrWhiteSpace(candidate.VersionNumber) ? candidate.VersionNumber.Trim() : candidate.Name.Trim();
+            if (!string.IsNullOrWhiteSpace(current) && IsDowngradeVersion(verText, current))
+                continue;
+            latest = candidate;
+            candidateVer = verText;
+            break;
+        }
         if (latest == null)
             return null;
 
-        var candidateVer = !string.IsNullOrWhiteSpace(latest.VersionNumber) ? latest.VersionNumber.Trim() : latest.Name.Trim();
         if (!string.IsNullOrWhiteSpace(current) &&
             (string.Equals(current, candidateVer, StringComparison.OrdinalIgnoreCase) ||
              string.Equals(current, latest.Id, StringComparison.OrdinalIgnoreCase) ||
@@ -162,7 +207,8 @@ public static class ModpackUpdateService
             return null;
         }
 
-        var primary = latest.Files.FirstOrDefault(f => f.IsPrimary) ?? latest.Files.First();
+        var primary = latest.Files.FirstOrDefault(f => f.IsPrimary && IsHttpsUrl(f.Url))
+            ?? latest.Files.First(f => IsHttpsUrl(f.Url));
         return new ModpackUpdateInfo(
             latest.Id,
             string.IsNullOrWhiteSpace(candidateVer) ? latest.Id : candidateVer,
@@ -170,6 +216,74 @@ public static class ModpackUpdateService
             primary.Url,
             instance.ModpackSource!.Value,
             latest.DatePublished);
+    }
+
+    internal static bool IsDowngradeVersion(string? candidateVer, string? currentVer)
+    {
+        if (!TryParseSemVerLike(candidateVer, out var cand, out var candPre) ||
+            !TryParseSemVerLike(currentVer, out var curr, out var currPre))
+            return false;
+
+        var maxLen = Math.Max(cand.Length, curr.Length);
+        for (var i = 0; i < maxLen; i++)
+        {
+            var c = i < cand.Length ? cand[i] : 0;
+            var cur = i < curr.Length ? curr[i] : 0;
+            if (c != cur)
+                return c < cur;
+        }
+        if (candPre == currPre) return false;
+        if (candPre) return true; // 1.0.0-beta < 1.0.0
+        return false;
+    }
+
+    private static bool TryParseSemVerLike(string? raw, out int[] parts, out bool isPrerelease)
+    {
+        parts = Array.Empty<int>();
+        isPrerelease = false;
+        if (string.IsNullOrWhiteSpace(raw))
+            return false;
+
+        var trimmed = raw.Trim().TrimStart('v', 'V');
+        var plusIdx = trimmed.IndexOf('+');
+        if (plusIdx >= 0) trimmed = trimmed[..plusIdx];
+        var dashIdx = trimmed.IndexOf('-');
+        if (dashIdx >= 0)
+        {
+            isPrerelease = dashIdx + 1 < trimmed.Length;
+            trimmed = trimmed[..dashIdx];
+        }
+        if (trimmed.Length == 0)
+            return false;
+
+        var tokens = trimmed.Split('.');
+        if (tokens.Length is < 1 or > 5)
+            return false;
+
+        var parsed = new int[tokens.Length];
+        for (var i = 0; i < tokens.Length; i++)
+        {
+            if (tokens[i].Length == 0 || !int.TryParse(tokens[i], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out parsed[i]))
+                return false;
+        }
+        parts = parsed;
+        return true;
+    }
+
+    private static bool IsHttpsUrl(string? url) =>
+        !string.IsNullOrWhiteSpace(url) &&
+        Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) &&
+        string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+        string.IsNullOrEmpty(uri.UserInfo);
+
+    private static string SanitizeArchiveFileName(string? fileName)
+    {
+        var raw = Path.GetFileName(string.IsNullOrWhiteSpace(fileName) ? "pack.zip" : fileName.Trim());
+        if (string.IsNullOrWhiteSpace(raw) || raw.Contains(':') || raw.EndsWith('.') || raw.EndsWith(' ') ||
+            raw.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || WindowsPathSafety.IsWindowsReservedName(raw))
+            return "pack.zip";
+
+        return raw;
     }
 
     public static async Task<ModpackUpdateResult> ApplyUpdateAsync(
@@ -180,8 +294,11 @@ public static class ModpackUpdateService
         Action<string>? status = null,
         CancellationToken ct = default)
     {
+        if (!IsHttpsUrl(update.DownloadUrl))
+            return new ModpackUpdateResult(false, instance.ModpackVersion, 0, 0, Error: "Only https:// download URLs are allowed.");
+
         var tempDir = Path.Combine(ZenithPaths.StagingParentFor(instance.Path), $".mpupdate-{Guid.NewGuid():N}");
-        var zipPath = Path.Combine(tempDir, Path.GetFileName(string.IsNullOrWhiteSpace(update.FileName) ? "pack.zip" : update.FileName));
+        var zipPath = Path.Combine(tempDir, SanitizeArchiveFileName(update.FileName));
         var extractDir = Path.Combine(tempDir, "extracted");
         var stagedDir = Path.Combine(tempDir, "staged");
         Directory.CreateDirectory(tempDir);
@@ -201,7 +318,11 @@ public static class ModpackUpdateService
         }
         finally
         {
-            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                LauncherLog.Warn($"[ModpackUpdate] Temp cleanup failed: {ex.Message}");
+            }
         }
     }
 
@@ -311,7 +432,7 @@ public static class ModpackUpdateService
         var trackingPath = Path.Combine(instance.Path, TrackingFileName);
         var hadTrackingFile = File.Exists(trackingPath);
         byte[]? prevTrackingBytes = hadTrackingFile ? await File.ReadAllBytesAsync(trackingPath, ct).ConfigureAwait(false) : null;
-        var undo = new Stack<Action>();
+        var undo = new Stack<Func<Task>>();
         var prevMeta = (instance.Version, instance.LoaderType, instance.LoaderVersion, instance.ModpackVersion);
         int removedCount = 0;
         int updatedCount = 0;
@@ -330,6 +451,7 @@ public static class ModpackUpdateService
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(livePath)!);
                     if (File.Exists(backupPath)) File.Move(backupPath, livePath, overwrite: true);
+                    return Task.CompletedTask;
                 });
                 removedCount++;
             }
@@ -347,17 +469,26 @@ public static class ModpackUpdateService
                     var backupPath = RequiredPackFiles.Under(backupDir, rel);
                     Directory.CreateDirectory(Path.GetDirectoryName(backupPath)!);
                     File.Move(livePath, backupPath, overwrite: true);
-                    File.Move(stagedPath, livePath);
+                    // Register rollback immediately after moving livePath aside so a failed second move restores it.
                     undo.Push(() =>
                     {
-                        if (File.Exists(livePath)) File.Delete(livePath);
-                        if (File.Exists(backupPath)) File.Move(backupPath, livePath, overwrite: true);
+                        if (File.Exists(backupPath))
+                        {
+                            Directory.CreateDirectory(Path.GetDirectoryName(livePath)!);
+                            File.Move(backupPath, livePath, overwrite: true);
+                        }
+                        return Task.CompletedTask;
                     });
+                    File.Move(stagedPath, livePath);
                 }
                 else
                 {
                     File.Move(stagedPath, livePath);
-                    undo.Push(() => { if (File.Exists(livePath)) File.Delete(livePath); });
+                    undo.Push(() =>
+                    {
+                        if (File.Exists(livePath)) File.Delete(livePath);
+                        return Task.CompletedTask;
+                    });
                 }
                 updatedCount++;
             }
@@ -369,15 +500,17 @@ public static class ModpackUpdateService
                     AtomicFileWriter.WriteAllText(trackingPath, System.Text.Encoding.UTF8.GetString(prevTrackingBytes));
                 else if (File.Exists(trackingPath))
                     File.Delete(trackingPath);
+                return Task.CompletedTask;
             });
 
             await RunOnUiThreadAsync(() =>
                 (instance.Version, instance.LoaderType, instance.LoaderVersion, instance.ModpackVersion) =
                     (newMcVer, newLoader, newLoaderVer, newPackVersion)).ConfigureAwait(false);
-            undo.Push(() =>
+            undo.Push(async () =>
             {
-                RunOnUiThreadSync(() =>
-                    (instance.Version, instance.LoaderType, instance.LoaderVersion, instance.ModpackVersion) = prevMeta);
+                await RunOnUiThreadAsync(() =>
+                    (instance.Version, instance.LoaderType, instance.LoaderVersion, instance.ModpackVersion) = prevMeta)
+                    .ConfigureAwait(false);
                 instanceService.SaveInstance(instance);
             });
             instanceService.SaveInstance(instance);
@@ -388,7 +521,7 @@ public static class ModpackUpdateService
             var rollbackErrors = new List<string>();
             while (undo.TryPop(out var restore))
             {
-                try { restore(); }
+                try { await restore().ConfigureAwait(false); }
                 catch (Exception rbEx)
                 {
                     LauncherLog.Error($"[ModpackUpdate] Rollback step failed: {rbEx.Message}");
@@ -413,20 +546,10 @@ public static class ModpackUpdateService
         return Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(action).GetTask();
     }
 
-    private static void RunOnUiThreadSync(Action action)
-    {
-        if (Avalonia.Application.Current == null || Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
-        {
-            action();
-            return;
-        }
-        Avalonia.Threading.Dispatcher.UIThread.Post(action);
-    }
-
     private static void CopyOverridesExcludingProtected(string sourceDir, string destDir, CancellationToken ct)
     {
         if (!Directory.Exists(sourceDir)) return;
-        foreach (var file in Directory.GetFiles(sourceDir, "*", SearchOption.AllDirectories))
+        foreach (var file in EnumerateNonReparseFiles(sourceDir, ct))
         {
             ct.ThrowIfCancellationRequested();
             var rel = Path.GetRelativePath(sourceDir, file).Replace('\\', '/');

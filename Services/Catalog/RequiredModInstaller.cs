@@ -14,6 +14,7 @@ internal enum ModInstallStatus { Installed, MissingRequiredDependency, Incompati
 internal sealed record ModInstallResult(ModInstallStatus Status, string ProjectId, int Dependencies = 0)
 {
     internal ModrinthVersionDownload? Published { get; init; }
+    internal string? BackupPath { get; init; }
 }
 
 internal static class RequiredModInstaller
@@ -42,8 +43,9 @@ internal static class RequiredModInstaller
                 (loaders.Length > 0 && file.Loaders.Length > 0 && !file.Loaders.Intersect(loaders, StringComparer.OrdinalIgnoreCase).Any()))
                 return new(ModInstallStatus.Incompatible, project);
             if (string.IsNullOrWhiteSpace(file.FileUrl) || string.IsNullOrWhiteSpace(file.FileName) ||
-                Path.GetFileName(file.FileName) != file.FileName || file.FileName is "." or ".." ||
-                file.FileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !files.Add(file.FileName))
+                !WindowsPathSafety.IsSinglePathSegment(file.FileName) ||
+                !file.FileName.EndsWith(".jar", StringComparison.OrdinalIgnoreCase) ||
+                !files.Add(file.FileName))
                 return new(ModInstallStatus.DownloadFailed, project);
 
             selected.Add(project, file.Id); // Mark before descending: A -> B -> A terminates.
@@ -74,7 +76,9 @@ internal static class RequiredModInstaller
         }
 
         var staging = Path.Combine(root, $".mod-install-{Guid.NewGuid():N}");
+        var backupsDir = Path.Combine(root, ".zenith_backups", "mods");
         bool retain = false;
+        var backupPaths = new List<string>();
         try
         {
             var failure = await Visit(id, version);
@@ -88,6 +92,12 @@ internal static class RequiredModInstaller
                 bool ok = await download(plan[i].Version, path, token);
                 token.ThrowIfCancellationRequested();
                 if (!ok || !File.Exists(path) || new FileInfo(path).Length == 0)
+                    return new(ModInstallStatus.DownloadFailed, current);
+                if (!VerifyExpectedDigest(path, plan[i].Version.Sha512, plan[i].Version.Sha1))
+                    return new(ModInstallStatus.DownloadFailed, current);
+                if (plan[i].Version.FileName.EndsWith(".jar", StringComparison.OrdinalIgnoreCase) &&
+                    (!string.IsNullOrWhiteSpace(plan[i].Version.Sha512) || !string.IsNullOrWhiteSpace(plan[i].Version.Sha1)) &&
+                    !HasZipMagic(path))
                     return new(ModInstallStatus.DownloadFailed, current);
             }
             var mods = Directory.CreateDirectory(Path.Combine(root, "mods")).FullName;
@@ -104,7 +114,13 @@ internal static class RequiredModInstaller
                     token.ThrowIfCancellationRequested();
                     current = plan[i].Id;
                     var destination = Path.Combine(mods, plan[i].Version.FileName);
-                    if (File.Exists(destination)) Move(destination, Path.Combine(staging, $"old-{i}"));
+                    if (File.Exists(destination))
+                    {
+                        Directory.CreateDirectory(backupsDir);
+                        var backupTarget = Path.Combine(backupsDir, $"{plan[i].Version.FileName}.{DateTime.UtcNow:yyyyMMddHHmmssfff}.{Guid.NewGuid():N}.bak");
+                        Move(destination, backupTarget);
+                        backupPaths.Add(backupTarget);
+                    }
                     Move(Path.Combine(staging, i.ToString()), destination);
                 }
                 token.ThrowIfCancellationRequested();
@@ -112,21 +128,23 @@ internal static class RequiredModInstaller
             }
             catch
             {
+                var summary = backupPaths.Count > 0 ? string.Join(", ", backupPaths) : staging;
                 while (journal.TryPop(out var move))
                 {
                     try { File.Move(move.To, move.From); }
                     catch (Exception ex)
                     {
                         retain = true;
-                        LauncherLog.Error($"Mod rollback failed; check {staging}", ex);
+                        LauncherLog.Error($"Mod rollback failed; check {summary}", ex);
                     }
                 }
                 throw;
             }
             foreach (var op in operations) target?.Operations?.Complete(op);
-            return new(ModInstallStatus.Installed, id, plan.Count - 1) { Published = plan[^1].Version };
+            var lastBackup = backupPaths.Count > 0 ? backupPaths[^1] : null;
+            return new(ModInstallStatus.Installed, id, plan.Count - 1) { Published = plan[^1].Version, BackupPath = lastBackup };
         }
-        catch (OperationCanceledException) { return new(ModInstallStatus.Cancelled, current); }
+        catch (OperationCanceledException) { return new(ModInstallStatus.Cancelled, current) { BackupPath = retain ? (backupPaths.Count > 0 ? string.Join(", ", backupPaths) : staging) : null }; }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound && current != id)
         {
             return new(ModInstallStatus.MissingRequiredDependency, current);
@@ -134,12 +152,37 @@ internal static class RequiredModInstaller
         catch (Exception ex)
         {
             LauncherLog.Error($"Mod installation failed for {current}", ex);
-            return new(ModInstallStatus.DownloadFailed, current);
+            return new(ModInstallStatus.DownloadFailed, current) { BackupPath = retain ? (backupPaths.Count > 0 ? string.Join(", ", backupPaths) : staging) : null };
         }
         finally
         {
             try { if (!retain && Directory.Exists(staging)) Directory.Delete(staging, true); }
             catch (Exception ex) { LauncherLog.Error($"Failed to clean {staging}", ex); }
         }
+    }
+
+    private static bool HasZipMagic(string path)
+    {
+        using var fs = File.OpenRead(path);
+        Span<byte> header = stackalloc byte[4];
+        return fs.Read(header) == 4 && header[0] == (byte)'P' && header[1] == (byte)'K' &&
+               ((header[2] == 3 && header[3] == 4) || (header[2] == 5 && header[3] == 6) || (header[2] == 7 && header[3] == 8));
+    }
+
+    private static bool VerifyExpectedDigest(string path, string? expectedSha512, string? expectedSha1)
+    {
+        if (!string.IsNullOrWhiteSpace(expectedSha512))
+        {
+            using var fs = File.OpenRead(path);
+            var actual = Convert.ToHexStringLower(System.Security.Cryptography.SHA512.HashData(fs));
+            return string.Equals(actual, expectedSha512.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+        if (!string.IsNullOrWhiteSpace(expectedSha1))
+        {
+            using var fs = File.OpenRead(path);
+            var actual = Convert.ToHexStringLower(System.Security.Cryptography.SHA1.HashData(fs));
+            return string.Equals(actual, expectedSha1.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+        return true;
     }
 }

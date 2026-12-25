@@ -64,7 +64,7 @@ public class ElyAuthService : IElySignIn
         timeoutCts.CancelAfter(TimeSpan.FromMinutes(5));
 
         var state = GenerateState();
-        LauncherLog.Info($"ElyOAuth: opening browser (state={state})...");
+        LauncherLog.Info("ElyOAuth: opening browser...");
         var code = await RequestAuthorizationCodeAsync(state, timeoutCts.Token).ConfigureAwait(false);
         LauncherLog.Info("ElyOAuth: authorization code received, exchanging tokens directly...");
         var token = await ExchangeCodeForTokensAsync(code, timeoutCts.Token).ConfigureAwait(false);
@@ -153,9 +153,11 @@ public class ElyAuthService : IElySignIn
 
         if (!response.IsSuccessStatusCode)
         {
-            var detail = body.Length > 200 ? body[..200] : body;
+            var safeError = TryExtractSafeOAuthError(body);
             throw new InvalidOperationException(
-                $"Ely.by token exchange failed (HTTP {(int)response.StatusCode}). {detail}".Trim());
+                safeError != null
+                    ? $"Ely.by token exchange failed (HTTP {(int)response.StatusCode}, error: {safeError})."
+                    : $"Ely.by token exchange failed (HTTP {(int)response.StatusCode}).");
         }
 
         using var doc = JsonDocument.Parse(body);
@@ -189,9 +191,11 @@ public class ElyAuthService : IElySignIn
 
         if (!response.IsSuccessStatusCode)
         {
-            var detail = body.Length > 200 ? body[..200] : body;
+            var safeError = TryExtractSafeOAuthError(body);
             throw new InvalidOperationException(
-                $"Ely.by token refresh failed (HTTP {(int)response.StatusCode}). {detail}".Trim());
+                safeError != null
+                    ? $"Ely.by token refresh failed (HTTP {(int)response.StatusCode}, error: {safeError})."
+                    : $"Ely.by token refresh failed (HTTP {(int)response.StatusCode}).");
         }
 
         using var doc = JsonDocument.Parse(body);
@@ -240,6 +244,32 @@ public class ElyAuthService : IElySignIn
     {
         if (string.IsNullOrWhiteSpace(dashedUuid)) return Guid.NewGuid().ToString("N");
         return dashedUuid.Replace("-", "").ToLowerInvariant();
+    }
+
+    private static string? TryExtractSafeOAuthError(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+            return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (!doc.RootElement.TryGetProperty("error", out var errEl) || errEl.ValueKind != JsonValueKind.String)
+                return null;
+            var err = errEl.GetString()?.Trim();
+            if (string.IsNullOrEmpty(err) || err.Length > 64)
+                return null;
+            foreach (var ch in err)
+            {
+                if (!char.IsAsciiLetterOrDigit(ch) && ch is not ('_' or '-' or '.'))
+                    return null;
+            }
+            return err;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static string GenerateState()

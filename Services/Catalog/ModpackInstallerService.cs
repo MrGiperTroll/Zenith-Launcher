@@ -88,7 +88,11 @@ public static class ModpackInstallerService
         }
         finally
         {
-            try { Directory.Delete(tempDir, true); } catch { }
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                LauncherLog.Warn($"Failed to delete modpack temp directory '{tempDir}': {ex.Message}");
+            }
         }
     }
 
@@ -299,10 +303,12 @@ public static class ModpackInstallerService
                     await File.WriteAllBytesAsync(iconPath, iconBytes, token);
                     inst.IconPath = iconPath;
 
-                    var cacheDir = Path.Combine(ZenithPaths.AppDataDir, "cache", "icons");
+                    var cacheDir = Path.GetFullPath(Path.Combine(ZenithPaths.AppDataDir, "cache", "icons"));
                     Directory.CreateDirectory(cacheDir);
-                    await File.WriteAllBytesAsync(Path.Combine(cacheDir, $"{inst.Name}.png"), iconBytes, token);
-                    await File.WriteAllBytesAsync(Path.Combine(cacheDir, $"{project.ProjectId}.png"), iconBytes, token);
+                    await File.WriteAllBytesAsync(Path.Combine(cacheDir, $"{SanitizeFileNameComponent(inst.Name, "modpack")}.png"), iconBytes, token);
+                    var safeProjectId = SanitizeFileNameComponent(project.ProjectId, string.Empty);
+                    if (!string.IsNullOrEmpty(safeProjectId))
+                        await File.WriteAllBytesAsync(Path.Combine(cacheDir, $"{safeProjectId}.png"), iconBytes, token);
                 }
             }
             catch (OperationCanceledException) { throw; }
@@ -322,7 +328,10 @@ public static class ModpackInstallerService
                     File.Copy(localIcon, destIcon, true);
                     inst.IconPath = destIcon;
                 }
-                catch { }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    LauncherLog.Warn($"Failed to copy local modpack icon '{localIcon}': {ex.Message}");
+                }
             }
         }
 
@@ -341,6 +350,13 @@ public static class ModpackInstallerService
         return inst;
     }
 
+    private static readonly HashSet<string> WindowsReservedNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
     public static void CopyDirectoryRecursive(string sourceDir, string destDir, CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
@@ -349,20 +365,69 @@ public static class ModpackInstallerService
         foreach (var file in Directory.GetFiles(sourceDir))
         {
             token.ThrowIfCancellationRequested();
-            File.Copy(file, Path.Combine(destDir, Path.GetFileName(file)), true);
+            if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                continue;
+            var fileName = Path.GetFileName(file);
+            if (!IsSafeEntryName(fileName))
+                continue;
+            File.Copy(file, Path.Combine(destDir, fileName), true);
         }
         foreach (var dir in Directory.GetDirectories(sourceDir))
         {
-            if (string.Equals(Path.GetFileName(dir), "__MACOSX", StringComparison.OrdinalIgnoreCase))
+            token.ThrowIfCancellationRequested();
+            if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
                 continue;
-            CopyDirectoryRecursive(dir, Path.Combine(destDir, Path.GetFileName(dir)), token);
+            var dirName = Path.GetFileName(dir);
+            if (string.Equals(dirName, "__MACOSX", StringComparison.OrdinalIgnoreCase) || !IsSafeEntryName(dirName))
+                continue;
+            CopyDirectoryRecursive(dir, Path.Combine(destDir, dirName), token);
         }
+    }
+
+    internal static bool IsSafeEntryName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name is "." or "..")
+            return false;
+        if (name.Contains(':') || name.Contains('/') || name.Contains('\\') || name.EndsWith('.') || name.EndsWith(' '))
+            return false;
+        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            return false;
+        foreach (var ch in name)
+        {
+            if (ch < 0x20) return false;
+        }
+        var dotIdx = name.IndexOf('.');
+        var stem = dotIdx >= 0 ? name[..dotIdx] : name;
+        return !WindowsReservedNames.Contains(stem);
+    }
+
+    internal static string SanitizeFileNameComponent(string? rawName, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(rawName))
+            return fallback;
+
+        var invalid = Path.GetInvalidFileNameChars();
+        var chars = rawName.ToCharArray();
+        for (var i = 0; i < chars.Length; i++)
+        {
+            if (chars[i] < 0x20 || chars[i] is ':' or '/' or '\\' || Array.IndexOf(invalid, chars[i]) >= 0)
+                chars[i] = '_';
+        }
+        var safe = new string(chars).Trim().TrimEnd('.', ' ');
+        if (string.IsNullOrWhiteSpace(safe) || safe is "." or "..")
+            return fallback;
+
+        var dotIdx = safe.IndexOf('.');
+        var stem = dotIdx >= 0 ? safe[..dotIdx] : safe;
+        if (WindowsReservedNames.Contains(stem))
+            safe = "_" + safe;
+
+        return safe;
     }
 
     private static string ResolveUniqueInstanceName(string packName, IInstanceService instanceService)
     {
-        var safeName = string.Join("_", packName.Split(Path.GetInvalidFileNameChars(), StringSplitOptions.RemoveEmptyEntries)).Trim();
-        if (string.IsNullOrWhiteSpace(safeName)) safeName = "Modpack";
+        var safeName = SanitizeFileNameComponent(packName, "Modpack");
         var allNames = instanceService.GetInstances().Select(i => i.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var finalName = safeName;
         int num = 1;

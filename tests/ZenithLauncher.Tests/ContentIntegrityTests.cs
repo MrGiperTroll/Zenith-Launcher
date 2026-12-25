@@ -82,7 +82,7 @@ public class ContentIntegrityTests
             if (attempt == 2) throw new HttpRequestException("offline");
             var rest = new StringContent("def");
             rest.Headers.ContentRange = new ContentRangeHeaderValue(3, 5, 6);
-            return new(HttpStatusCode.PartialContent) { Content = rest };
+            return new(HttpStatusCode.PartialContent) { Content = rest, Headers = { ETag = new EntityTagHeaderValue("\"v1\"") } };
         }));
         Task Run() => ResilientDownloadService.DownloadCoreAsync(http, ["https://example.test/file"], file, null, TestContext.Current.CancellationToken, maxRounds: 1);
         await Assert.ThrowsAsync<EndOfStreamException>(Run);

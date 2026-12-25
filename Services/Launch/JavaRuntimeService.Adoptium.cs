@@ -191,15 +191,23 @@ internal static partial class JavaRuntimeService
             string? releaseName = release?.ReleaseName;
             string? comparableVer = release?.ComparableVersion;
 
-            if (string.IsNullOrEmpty(link))
+            if (string.IsNullOrEmpty(link) || !IsHttpsUrl(link) || !IsValidSha256Hex(expectedSha256))
+            {
+                releaseName = null;
+                comparableVer = null;
                 (link, expectedSha256) = await FindTemurinGitHubReleaseAsync(major, cancellationToken).ConfigureAwait(false);
+            }
 
-            if (string.IsNullOrEmpty(link))
+            if (string.IsNullOrEmpty(link) || !IsHttpsUrl(link))
                 throw new Exception($"No Adoptium build found for Java {major}");
 
+            if (!IsValidSha256Hex(expectedSha256))
+                throw new InvalidDataException($"Missing or invalid SHA-256 checksum for Java {major} archive.");
+
+            var normalizedSha256 = expectedSha256!.Replace("-", "").Trim().ToLowerInvariant();
             var temp = Path.Combine(staging, "adoptium.zip");
             log?.Invoke($"Downloading Java {major} from Adoptium...");
-            await ResilientDownloadService.DownloadFileAsync(new[] { link }, temp, expectedSha256,
+            await ResilientDownloadService.DownloadFileAsync(new[] { link }, temp, normalizedSha256,
                 ct: cancellationToken, progress: progress).ConfigureAwait(false);
             log?.Invoke($"Extracting Java {major}...");
             var installed = await InstallArchiveAsync(temp, major, javaDir, cancellationToken).ConfigureAwait(false);
@@ -271,7 +279,6 @@ internal static partial class JavaRuntimeService
         {
             $"https://api.adoptium.net/v3/assets/feature_releases/{major}/ga?release_type=ga&jvm_impl=hotspot&os=windows&arch=x64&image_type=jre&page_size=1",
             $"https://api.adoptium.net/v3/assets/feature_releases/{major}/ga?release_type=ga&jvm_impl=hotspot&os=windows&arch=x64&image_type=jdk&page_size=1",
-            $"https://api.adoptium.net/v3/assets/feature_releases/{major}/ea?release_type=ea&jvm_impl=hotspot&os=windows&arch=x64&image_type=jre&page_size=1",
         };
 
         AdoptiumReleaseInfo? result = null;
@@ -287,6 +294,11 @@ internal static partial class JavaRuntimeService
                 using var doc = JsonDocument.Parse(json);
                 foreach (var release in doc.RootElement.EnumerateArray())
                 {
+                    if (release.TryGetProperty("release_type", out var rt) &&
+                        rt.ValueKind == JsonValueKind.String &&
+                        !string.Equals(rt.GetString(), "ga", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
                     if (!release.TryGetProperty("binaries", out var binaries)) continue;
                     string? pkgLink = null;
                     string? checksum = null;
@@ -294,14 +306,17 @@ internal static partial class JavaRuntimeService
                     {
                         if (!binary.TryGetProperty("package", out var pkg)) continue;
                         var candidateLink = pkg.TryGetProperty("link", out var l) ? l.GetString() : null;
+                        var candidateChecksum = pkg.TryGetProperty("checksum", out var c) ? c.GetString() : null;
                         if (string.IsNullOrEmpty(candidateLink) ||
-                            !candidateLink.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                            !IsHttpsUrl(candidateLink) ||
+                            !candidateLink.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
+                            !IsValidSha256Hex(candidateChecksum))
                             continue;
                         pkgLink = candidateLink;
-                        checksum = pkg.TryGetProperty("checksum", out var c) ? c.GetString() : null;
+                        checksum = candidateChecksum!.Replace("-", "").Trim().ToLowerInvariant();
                         break;
                     }
-                    if (string.IsNullOrEmpty(pkgLink)) continue;
+                    if (string.IsNullOrEmpty(pkgLink) || string.IsNullOrEmpty(checksum)) continue;
 
                     var releaseName = release.TryGetProperty("release_name", out var rn) ? (rn.GetString() ?? "") : "";
                     var comparable = "";
@@ -413,49 +428,63 @@ internal static partial class JavaRuntimeService
             using var doc = JsonDocument.Parse(json);
             foreach (var release in doc.RootElement.EnumerateArray())
             {
+                if (release.TryGetProperty("prerelease", out var pre) && pre.ValueKind == JsonValueKind.True)
+                    continue;
+                if (release.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True)
+                    continue;
+                var tagName = release.TryGetProperty("tag_name", out var tn) && tn.ValueKind == JsonValueKind.String
+                    ? tn.GetString() ?? ""
+                    : "";
+                if (IsEarlyAccessTag(tagName))
+                    continue;
                 if (!release.TryGetProperty("assets", out var assets)) continue;
 
+                string? zipName = null;
                 string? zipUrl = null;
-                string? shaUrl = null;
+                var shaUrlsByZipName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var asset in assets.EnumerateArray())
                 {
                     var name = asset.TryGetProperty("name", out var n) ? n.GetString() : null;
                     var url = asset.TryGetProperty("browser_download_url", out var u) ? u.GetString() : null;
-                    if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(url)) continue;
+                    if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(url) || !IsHttpsUrl(url)) continue;
 
                     if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
                         name.IndexOf("jre_x64_windows_hotspot", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
                         if (zipUrl == null || name.Contains("_jre_", StringComparison.OrdinalIgnoreCase))
                         {
+                            zipName = name;
                             zipUrl = url;
                         }
                     }
-                    else if (shaUrl == null &&
-                             name.EndsWith(".zip.sha256.txt", StringComparison.OrdinalIgnoreCase) &&
+                    else if (name.EndsWith(".zip.sha256.txt", StringComparison.OrdinalIgnoreCase) &&
                              name.IndexOf("jre_x64_windows_hotspot", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
-                        shaUrl = url;
+                        shaUrlsByZipName[name[..^".sha256.txt".Length]] = url;
                     }
                 }
 
-                if (string.IsNullOrEmpty(zipUrl)) continue;
+                if (string.IsNullOrEmpty(zipUrl) || string.IsNullOrEmpty(zipName)) continue;
+                if (!shaUrlsByZipName.TryGetValue(zipName, out var shaUrl)) continue;
 
                 string? sha = null;
-                if (!string.IsNullOrEmpty(shaUrl))
+                try
                 {
-                    try
-                    {
-                        var txt = await LaunchService.SharedHttp.GetStringAsync(shaUrl, cancellationToken).ConfigureAwait(false);
-                        sha = txt.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)[0].Trim();
-                    }
-                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex) { LauncherLog.Error("Failed to retrieve Java archive checksum", ex); }
+                    var txt = await LaunchService.SharedHttp.GetStringAsync(shaUrl, cancellationToken).ConfigureAwait(false);
+                    var parts = txt.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length > 0)
+                        sha = parts[0].Trim();
                 }
-                return (zipUrl, sha);
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) { LauncherLog.Error("Failed to retrieve Java archive checksum", ex); }
+
+                if (!IsValidSha256Hex(sha))
+                    continue;
+
+                return (zipUrl, sha!.Replace("-", "").Trim().ToLowerInvariant());
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -464,5 +493,27 @@ internal static partial class JavaRuntimeService
         }
         catch (Exception ex) { LauncherLog.Error("Java release fallback lookup failed", ex); }
         return (null, null);
+    }
+
+    internal static bool IsEarlyAccessTag(string? tagName) =>
+        !string.IsNullOrWhiteSpace(tagName) &&
+        Regex.IsMatch(tagName, @"(?:^|[-_+])ea(?:$|[-_+.]|\d)", RegexOptions.IgnoreCase);
+
+    internal static bool IsHttpsUrl(string? url) =>
+        !string.IsNullOrWhiteSpace(url) &&
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+        string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsValidSha256Hex(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        var clean = value.Replace("-", "").Trim();
+        if (clean.Length != 64) return false;
+        foreach (var ch in clean)
+        {
+            if (!Uri.IsHexDigit(ch))
+                return false;
+        }
+        return true;
     }
 }

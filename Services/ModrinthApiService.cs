@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
@@ -41,7 +42,7 @@ public sealed class ModrinthDependency
     internal ModrinthVersionDownload WithFileName(string name) => new()
     {
         Id = Id, Name = Name, VersionNumber = VersionNumber, FileName = name, FileUrl = FileUrl,
-        FileSize = FileSize, GameVersions = GameVersions, Loaders = Loaders, Dependencies = Dependencies
+        FileSize = FileSize, Sha512 = Sha512, Sha1 = Sha1, GameVersions = GameVersions, Loaders = Loaders, Dependencies = Dependencies
     };
     public string Id { get; init; } = "";
     public string Name { get; init; } = "";
@@ -49,6 +50,8 @@ public sealed class ModrinthDependency
     public string FileName { get; init; } = "";
     public string FileUrl { get; init; } = "";
     public long FileSize { get; init; }
+    public string? Sha512 { get; init; }
+    public string? Sha1 { get; init; }
     public string[] GameVersions { get; init; } = Array.Empty<string>();
     public string[] Loaders { get; init; } = Array.Empty<string>();
     public List<ModrinthDependency> Dependencies { get; init; } = new();
@@ -61,6 +64,7 @@ public static class ModrinthApiService
 
     private static readonly SocketsHttpHandler HttpHandler = new()
     {
+        AllowAutoRedirect = false,
         PooledConnectionLifetime = TimeSpan.FromMinutes(1),
         PooledConnectionIdleTimeout = TimeSpan.FromSeconds(15),
         MaxConnectionsPerServer = 6,
@@ -77,8 +81,12 @@ public static class ModrinthApiService
         }
     };
 
+    private const int MaxIconRedirects = 5;
+    private const int MaxIconBytes = 8 * 1024 * 1024;
+
     private static readonly HttpClient IconHttp = new(new SocketsHttpHandler
     {
+        AllowAutoRedirect = false,
         PooledConnectionLifetime = TimeSpan.FromMinutes(2),
         PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30),
         MaxConnectionsPerServer = 8,
@@ -382,6 +390,13 @@ public static class ModrinthApiService
             var gameVers = GetStringArray(v, "game_versions");
             var loaders = GetStringArray(v, "loaders");
 
+            string? sha512 = null, sha1 = null;
+            if (chosen.TryGetProperty("hashes", out var hashesEl) && hashesEl.ValueKind == JsonValueKind.Object)
+            {
+                sha512 = GetString(hashesEl, "sha512");
+                sha1 = GetString(hashesEl, "sha1");
+            }
+
             return new ModrinthVersionDownload
             {
                 Id = GetString(v, "id") ?? "",
@@ -390,6 +405,8 @@ public static class ModrinthApiService
                 FileName = fileName,
                 FileUrl = fileUrl,
                 FileSize = GetLong(chosen, "size"),
+                Sha512 = sha512,
+                Sha1 = sha1,
                 GameVersions = gameVers,
                 Loaders = loaders,
                 Dependencies = deps
@@ -399,10 +416,70 @@ public static class ModrinthApiService
         return null;
     }
 
+    private const long MaxDownloadBytes = 256L * 1024 * 1024;
+
     public static async Task<byte[]?> DownloadAsync(string url, CancellationToken token = default)
     {
-        try { return await Http.GetByteArrayAsync(url, token); }
-        catch { return null; }
+        if (!IsSafePublicHttpsUrl(url, out var uri) || uri == null)
+            return null;
+        try
+        {
+            var currentUri = uri;
+            HttpResponseMessage? response = null;
+            try
+            {
+                for (int hop = 0; ; hop++)
+                {
+                    response = await Http.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+                    if (response.StatusCode is System.Net.HttpStatusCode.MovedPermanently
+                        or System.Net.HttpStatusCode.Found
+                        or System.Net.HttpStatusCode.SeeOther
+                        or System.Net.HttpStatusCode.TemporaryRedirect
+                        or System.Net.HttpStatusCode.PermanentRedirect)
+                    {
+                        var loc = response.Headers.Location;
+                        response.Dispose();
+                        response = null;
+                        if (loc == null || hop >= MaxIconRedirects)
+                            return null;
+                        var nextUri = loc.IsAbsoluteUri ? loc : new Uri(currentUri, loc);
+                        if (!IsSafePublicHttpsUrl(nextUri.AbsoluteUri, out var safeNext) || safeNext == null)
+                            return null;
+                        currentUri = safeNext;
+                        continue;
+                    }
+                    break;
+                }
+
+                if (response == null || !response.IsSuccessStatusCode)
+                    return null;
+                var contentLength = response.Content.Headers.ContentLength;
+                if (contentLength.HasValue && contentLength.Value > MaxDownloadBytes)
+                    return null;
+
+                await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+                using var ms = new MemoryStream();
+                var buffer = new byte[81920];
+                int read;
+                while ((read = await stream.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+                {
+                    if (ms.Length + read > MaxDownloadBytes)
+                        return null;
+                    ms.Write(buffer, 0, read);
+                }
+                return ms.ToArray();
+            }
+            finally
+            {
+                response?.Dispose();
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"Modrinth download failed: {ex.Message}");
+            return null;
+        }
     }
 
     public static async Task<byte[]?> GetIconAsync(string url)
@@ -448,13 +525,114 @@ public static class ModrinthApiService
         }
     }
 
+    internal static bool IsSafePublicHttpsUrl(string? url, out Uri? uri)
+    {
+        uri = null;
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var parsed))
+            return false;
+        if (!string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrEmpty(parsed.UserInfo))
+            return false;
+
+        var host = parsed.DnsSafeHost;
+        if (string.IsNullOrWhiteSpace(host) ||
+            host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (IPAddress.TryParse(host, out var ip))
+        {
+            if (ip.IsIPv4MappedToIPv6)
+                ip = ip.MapToIPv4();
+
+            if (IPAddress.IsLoopback(ip) ||
+                ip.Equals(IPAddress.Any) ||
+                ip.Equals(IPAddress.IPv6Any) ||
+                ip.Equals(IPAddress.Broadcast) ||
+                ip.IsIPv6LinkLocal ||
+                ip.IsIPv6SiteLocal ||
+                ip.IsIPv6Multicast)
+                return false;
+
+            var bytes = ip.GetAddressBytes();
+            if (bytes.Length == 4)
+            {
+                if (bytes[0] == 0 ||
+                    bytes[0] == 10 ||
+                    bytes[0] == 127 ||
+                    (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127) ||
+                    (bytes[0] == 169 && bytes[1] == 254) ||
+                    (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+                    (bytes[0] == 192 && bytes[1] == 168) ||
+                    bytes[0] >= 224)
+                    return false;
+            }
+            else if (bytes.Length == 16 && (bytes[0] & 0xFE) == 0xFC)
+            {
+                return false; // fc00::/7 unique local IPv6
+            }
+        }
+
+        uri = parsed;
+        return true;
+    }
+
     private static async Task<byte[]?> FetchAndCacheIconAsync(string url)
     {
+        if (!IsSafePublicHttpsUrl(url, out var currentUri) || currentUri == null)
+            return null;
+
         try
         {
-            var bytes = await IconHttp.GetByteArrayAsync(url).ConfigureAwait(false);
-            if (bytes != null && bytes.Length > 0)
+            HttpResponseMessage? response = null;
+            try
             {
+                for (var hop = 0; ; hop++)
+                {
+                    response = await IconHttp.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+                    if (response.StatusCode is HttpStatusCode.MovedPermanently
+                        or HttpStatusCode.Found
+                        or HttpStatusCode.SeeOther
+                        or HttpStatusCode.TemporaryRedirect
+                        or HttpStatusCode.PermanentRedirect)
+                    {
+                        var location = response.Headers.Location;
+                        response.Dispose();
+                        response = null;
+                        if (location == null || hop >= MaxIconRedirects)
+                            return null;
+                        var nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+                        if (!IsSafePublicHttpsUrl(nextUri.AbsoluteUri, out currentUri) || currentUri == null)
+                            return null;
+                        continue;
+                    }
+                    break;
+                }
+
+                if (!response.IsSuccessStatusCode)
+                    return null;
+
+                var contentLength = response.Content.Headers.ContentLength;
+                if (contentLength.HasValue && contentLength.Value > MaxIconBytes)
+                    return null;
+
+                await using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+                using var ms = new MemoryStream();
+                var buffer = new byte[8192];
+                int read;
+                while ((read = await stream.ReadAsync(buffer).ConfigureAwait(false)) > 0)
+                {
+                    if (ms.Length + read > MaxIconBytes)
+                        return null;
+                    ms.Write(buffer, 0, read);
+                }
+
+                var bytes = ms.ToArray();
+                if (bytes.Length == 0)
+                    return null;
+
                 if (bytes.Length <= 131072)
                 {
                     IconMemoryCache.Set(url, bytes);
@@ -471,18 +649,27 @@ public static class ModrinthApiService
                         File.WriteAllBytes(tmpPath, bytes);
                         File.Move(tmpPath, diskPath, overwrite: true);
                     }
-                    catch
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+                        try { if (File.Exists(tmpPath)) File.Delete(tmpPath); }
+                        catch (Exception delEx) when (delEx is IOException or UnauthorizedAccessException)
+                        {
+                            LauncherLog.Warn($"Icon cache temp cleanup failed: {delEx.Message}");
+                        }
                     }
                 });
 
                 return bytes;
             }
+            finally
+            {
+                response?.Dispose();
+            }
         }
-        catch { }
-
-        return null;
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+        {
+            return null;
+        }
     }
 
     private static string ComputeHash(string input)
@@ -637,11 +824,19 @@ public static class ModrinthApiService
                 {
                     foreach (var f in filesArr.EnumerateArray())
                     {
+                        string? sha512 = null, sha1 = null;
+                        if (f.TryGetProperty("hashes", out var fh) && fh.ValueKind == JsonValueKind.Object)
+                        {
+                            sha512 = GetString(fh, "sha512");
+                            sha1 = GetString(fh, "sha1");
+                        }
                         files.Add(new ModrinthVersionFile
                         {
                             Url = GetString(f, "url") ?? "",
                             Filename = GetString(f, "filename") ?? "",
                             FileSize = GetLong(f, "size"),
+                            Sha512 = sha512,
+                            Sha1 = sha1,
                             IsPrimary = f.TryGetProperty("primary", out var pr) && pr.ValueKind == JsonValueKind.True,
                         });
                     }

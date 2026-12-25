@@ -44,16 +44,52 @@ public static class ContentMetadataReader
 
     // ------------------------------------------------------------------ mods
 
+    private const int MaxMetadataBytes = 2 * 1024 * 1024;
+    private const int MaxIconBytes = 8 * 1024 * 1024;
+
+    private static byte[]? ReadEntryBounded(ZipArchiveEntry entry, int maxBytes)
+    {
+        if (entry.Length > maxBytes)
+            return null;
+
+        using var s = entry.Open();
+        using var ms = new MemoryStream();
+        var buffer = new byte[8192];
+        int total = 0;
+        int read;
+        while ((read = s.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            total += read;
+            if (total > maxBytes)
+                return null;
+            ms.Write(buffer, 0, read);
+        }
+        return ms.ToArray();
+    }
+
+    private static byte[]? ReadFileBounded(string path, int maxBytes)
+    {
+        var info = new FileInfo(path);
+        if (!info.Exists || info.Length <= 0 || info.Length > maxBytes)
+            return null;
+        return File.ReadAllBytes(path);
+    }
+
     private static string? ReadEntryText(ZipArchiveEntry? entry)
     {
         if (entry == null) return null;
         try
         {
-            using var s = entry.Open();
-            using var reader = new StreamReader(s);
+            var bytes = ReadEntryBounded(entry, MaxMetadataBytes);
+            if (bytes == null) return null;
+            using var ms = new MemoryStream(bytes);
+            using var reader = new StreamReader(ms, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
             return reader.ReadToEnd();
         }
-        catch { return null; }
+        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        {
+            return null;
+        }
     }
 
     private static void EnrichMod(InstanceFileEntry entry)
@@ -112,7 +148,8 @@ public static class ContentMetadataReader
                 {
                     if (File.Exists(sc))
                     {
-                        try { iconBytes = File.ReadAllBytes(sc); if (iconBytes != null) break; } catch { }
+                        try { iconBytes = ReadFileBounded(sc, MaxIconBytes); if (iconBytes != null) break; }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                     }
                 }
             }
@@ -236,11 +273,12 @@ public static class ContentMetadataReader
                     {
                         if (File.Exists(sc))
                         {
-                            try { packPng = File.ReadAllBytes(sc); if (packPng != null) break; } catch { }
+                            try { packPng = ReadFileBounded(sc, MaxIconBytes); if (packPng != null) break; }
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                         }
                     }
                 }
-                var mcmeta = ExtractEntry(zip, "pack.mcmeta");
+                var mcmeta = ExtractEntry(zip, "pack.mcmeta", MaxMetadataBytes);
                 if (mcmeta != null) ParsePackMcmeta(mcmeta, out description, out packFormat);
             }
             catch { }
@@ -502,19 +540,19 @@ public static class ContentMetadataReader
 
     private static string Normalize(string s) => s.Replace('\\', '/').TrimStart('/');
 
-    private static byte[]? ExtractEntry(ZipArchive zip, string path)
+    private static byte[]? ExtractEntry(ZipArchive zip, string path, int maxBytes = MaxIconBytes)
     {
         if (string.IsNullOrWhiteSpace(path)) return null;
         var entry = FindEntry(zip, path);
         if (entry == null) return null;
         try
         {
-            using var s = entry.Open();
-            using var ms = new MemoryStream();
-            s.CopyTo(ms);
-            return ms.ToArray();
+            return ReadEntryBounded(entry, maxBytes);
         }
-        catch { return null; }
+        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        {
+            return null;
+        }
     }
 
     private static byte[]? ExtractFirstNamedImage(ZipArchive zip, string imageName)
@@ -525,14 +563,11 @@ public static class ContentMetadataReader
             {
                 try
                 {
-                    using var s = e.Open();
-                    using var ms = new MemoryStream();
-                    s.CopyTo(ms);
-                    if (ms.Length > 1024 * 1024) continue;
-                    var arr = ms.ToArray();
+                    var arr = ReadEntryBounded(e, 1024 * 1024);
+                    if (arr == null) continue;
                     return arr;
                 }
-                catch { continue; }
+                catch (Exception ex) when (ex is IOException or InvalidDataException) { continue; }
             }
         }
         return null;
@@ -549,12 +584,10 @@ public static class ContentMetadataReader
                 {
                     try
                     {
-                        using var s = e.Open();
-                        using var ms = new MemoryStream();
-                        s.CopyTo(ms);
-                        return ms.ToArray();
+                        var arr = ReadEntryBounded(e, 5 * 1024 * 1024);
+                        if (arr != null) return arr;
                     }
-                    catch { continue; }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException) { continue; }
                 }
             }
         }

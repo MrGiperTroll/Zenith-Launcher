@@ -60,12 +60,18 @@ public static class ZenithTheme
         app.Resources["AppFontFamily"] = family;
     }
 
+    /// <summary>Optional hook run before restarting so callers can flush pending state.</summary>
+    public static Action? BeforeRestart { get; set; }
+
     public static void RestartLauncher()
     {
         try
         {
+            try { BeforeRestart?.Invoke(); }
+            catch (Exception ex) { LauncherLog.Warn($"Pre-restart flush callback failed: {ex.Message}"); }
             try { Services.DiscordPresenceService.Shutdown(); } catch { }
             try { (Application.Current as App)?.PrepareForRestart(); } catch { }
+            try { LauncherLog.Flush(); } catch { }
             try { Program.ReleaseSingleInstanceMutexForRestart(); } catch { }
 
             var exePath = Environment.ProcessPath;
@@ -89,6 +95,7 @@ public static class ZenithTheme
         }
         finally
         {
+            try { LauncherLog.Flush(); } catch { }
             Environment.Exit(0);
         }
     }

@@ -315,7 +315,17 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
                 ? JavaVersionHelper.RecommendedDisplay(inst.Version)
                 : L10n.T("java_display_auto");
         },
-        GetWindowTitle = () => WindowTitle
+        GetWindowTitle = () => WindowTitle,
+        FlushConfigBeforeDataDirCopy = () =>
+        {
+            SyncSettingsToRuntimeModels();
+            FlushPendingConfigSave(syncToDisk: true);
+        },
+        HasActiveGame = () => Instances.Any(i => i.IsRunning || i.IsLaunching || Launch.IsInstanceLaunching(i.Id)),
+        GetActiveInstanceIds = () => Instances
+            .Where(i => i.IsRunning || i.IsLaunching || Launch.IsInstanceLaunching(i.Id))
+            .Select(i => i.Id)
+            .ToArray()
     };
 
     private NavigationViewModel CreateNavigationViewModel() => new(
@@ -352,6 +362,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         // game's stdout/stderr pipe buffer fill up. Batching keeps both the UI responsive
         // and the pipe drained so the game never blocks waiting on the launcher.
         Console.HasActiveProcesses = () => Instances.Any(i => i.IsRunning || i.IsLaunching || Launch.IsInstanceLaunching(i.Id));
+        UI.Theming.ZenithTheme.BeforeRestart = OnBeforeRestart;
 
         ModLoaderService.Diagnostic += OnLoaderDiagnostic;
 
@@ -513,12 +524,22 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private void OnLoaderDiagnostic(string message) => Console.AppendLog($"[ModLoader] {message}");
 
+    private void OnBeforeRestart()
+    {
+        try { LauncherSettingsVm?.FlushPendingThemeSave(); } catch (Exception ex) { LauncherLog.Warn($"[Restart] Theme flush failed: {ex.Message}"); }
+        try { SyncSettingsToRuntimeModels(); FlushPendingConfigSave(syncToDisk: true); } catch (Exception ex) { LauncherLog.Warn($"[Restart] Config flush failed: {ex.Message}"); }
+        try { RequestSnowFlush(); } catch (Exception ex) { LauncherLog.Warn($"[Restart] Snow flush failed: {ex.Message}"); }
+    }
+
     public void Dispose()
     {
         if (_isDisposed)
             return;
 
         _isDisposed = true;
+        if (UI.Theming.ZenithTheme.BeforeRestart == OnBeforeRestart)
+            UI.Theming.ZenithTheme.BeforeRestart = null;
+        try { LauncherSettingsVm?.FlushPendingThemeSave(); } catch (Exception ex) { LauncherLog.Warn($"[Dispose] Theme flush failed: {ex.Message}"); }
         FlushPendingConfigSave();
         _configQueue.CancelPendingConfigDebounce();
         L10n.LanguageChanged -= RefreshLanguage;

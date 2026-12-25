@@ -21,6 +21,9 @@ public partial class LauncherSettingsViewModel : ViewModelBase
     public ThemeSettingsViewModel ThemeSettingsVm { get; }
 
     public Action? SaveConfigRequested { get; set; }
+    public Action? FlushConfigBeforeDataDirCopy { get; set; }
+    public Func<bool>? HasActiveGame { get; set; }
+    public Func<System.Collections.Generic.IReadOnlyCollection<string>>? GetActiveInstanceIds { get; set; }
     public Action? VersionFiltersChanged { get; set; }
     public Action<string>? LanguageChanged { get; set; }
     public Action<bool>? DiscordRpcChanged { get; set; }
@@ -256,7 +259,12 @@ public partial class LauncherSettingsViewModel : ViewModelBase
             CurseForgeApiService.UseDirectApi = cfg.UseDirectCurseForgeApi;
             AiCrashDoctorEnabled = cfg.AiCrashDoctorEnabled;
             AiCrashDoctorConsentAsked = cfg.AiCrashDoctorConsentAsked;
-            CustomDataDir = ZenithPaths.ReadConfiguredDataRoot() ?? string.Empty;
+            CustomDataDir = ZenithPaths.IsDataDirOverridden
+                ? string.Empty
+                : (ZenithPaths.ReadConfiguredDataRoot() ?? string.Empty);
+            OnPropertyChanged(nameof(IsDataDirOverridden));
+            OnPropertyChanged(nameof(HasCustomDataDir));
+            OnPropertyChanged(nameof(EffectiveDataDirDisplay));
             DataDirStatusText = string.Empty;
 
             SelectedThemeMode = "Dark";
@@ -395,4 +403,6 @@ public partial class LauncherSettingsViewModel : ViewModelBase
 
         ThemePreferences.ApplyPalette(cfg, SelectedThemeCardId, CustomAccentHex, MaterialYouEnabled);
     }
+
+    public void FlushPendingThemeSave() => _themePreferences.FlushPending();
 }

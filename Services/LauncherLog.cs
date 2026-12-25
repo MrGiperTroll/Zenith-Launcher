@@ -14,6 +14,7 @@ namespace ZenithLauncher.Services;
 public static class LauncherLog
 {
     private const long MaxLogBytes = 512 * 1024;
+    private const int MaxFlushBatches = 256;
     private static readonly ConcurrentQueue<string> Pending = new();
     private static readonly AutoResetEvent Signal = new(false);
     private static readonly object FileGate = new();
@@ -61,7 +62,11 @@ public static class LauncherLog
 
     public static void Flush()
     {
-        DrainBatch();
+        for (int i = 0; i < MaxFlushBatches && !Pending.IsEmpty; i++)
+        {
+            if (!DrainBatch())
+                break;
+        }
     }
 
     private static void EnsureWorker()
@@ -69,7 +74,7 @@ public static class LauncherLog
         if (Interlocked.Exchange(ref _workerStarted, 1) != 0)
             return;
 
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => DrainBatch();
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => Flush();
         Task.Factory.StartNew(WorkerLoop, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
@@ -82,22 +87,22 @@ public static class LauncherLog
         }
     }
 
-    private static void DrainBatch()
+    private static bool DrainBatch()
     {
-        if (Pending.IsEmpty) return;
-
-        var batch = new StringBuilder();
-        while (Pending.TryDequeue(out var entry))
-        {
-            batch.Append(entry);
-            if (batch.Length >= 65536) break;
-        }
-        if (batch.Length == 0) return;
-
         try
         {
             lock (FileGate)
             {
+                if (Pending.IsEmpty) return false;
+
+                var batch = new StringBuilder();
+                while (Pending.TryDequeue(out var entry))
+                {
+                    batch.Append(entry);
+                    if (batch.Length >= 65536) break;
+                }
+                if (batch.Length == 0) return false;
+
                 var path = LogFilePath;
                 RotateIfNeeded(path);
                 File.AppendAllText(path, batch.ToString());
@@ -110,6 +115,8 @@ public static class LauncherLog
 
         if (!Pending.IsEmpty)
             Signal.Set();
+
+        return true;
     }
 
     private static void RotateIfNeeded(string path)

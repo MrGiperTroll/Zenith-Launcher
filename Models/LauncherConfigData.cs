@@ -95,6 +95,9 @@ public class LauncherConfigData
 
     public bool IsSetupCompleted { get; set; }
 
+    private static readonly System.StringComparison PathComparison =
+        System.OperatingSystem.IsWindows() ? System.StringComparison.OrdinalIgnoreCase : System.StringComparison.Ordinal;
+
     private static LauncherConfigData? _cached;
     private static string? _cachedPath;
     private static System.DateTime _cachedWriteUtc;
@@ -118,14 +121,18 @@ public class LauncherConfigData
         try
         {
             var writeUtc = System.IO.File.Exists(path) ? System.IO.File.GetLastWriteTimeUtc(path) : System.DateTime.UtcNow;
+            var snapshot = (LauncherConfigData)config.MemberwiseClone();
             lock (CacheGate)
             {
-                _cached = config;
+                _cached = snapshot;
                 _cachedPath = path;
                 _cachedWriteUtc = writeUtc;
             }
         }
-        catch { }
+        catch (System.Exception ex)
+        {
+            ZenithLauncher.Services.LauncherLog.Warn($"[Config] Could not update config cache for '{path}': {ex.Message}");
+        }
     }
 
     public static LauncherConfigData Load()
@@ -138,22 +145,25 @@ public class LauncherConfigData
                 var writeUtc = System.IO.File.GetLastWriteTimeUtc(path);
                 lock (CacheGate)
                 {
-                    if (_cached != null && _cachedPath == path && _cachedWriteUtc == writeUtc)
-                        return _cached;
+                    if (_cached != null && string.Equals(_cachedPath, path, PathComparison) && _cachedWriteUtc == writeUtc)
+                        return (LauncherConfigData)_cached.MemberwiseClone();
                 }
 
                 var json = System.IO.File.ReadAllText(path);
                 var parsed = System.Text.Json.JsonSerializer.Deserialize(json, LauncherJsonContext.Default.LauncherConfigData) ?? new LauncherConfigData();
                 lock (CacheGate)
                 {
-                    _cached = parsed;
+                    _cached = (LauncherConfigData)parsed.MemberwiseClone();
                     _cachedPath = path;
                     _cachedWriteUtc = writeUtc;
                 }
                 return parsed;
             }
         }
-        catch { }
+        catch (System.Exception ex)
+        {
+            ZenithLauncher.Services.LauncherLog.Error("[Config] Failed to load launcher_config.json, falling back to defaults.", ex);
+        }
         return new LauncherConfigData();
     }
 
@@ -161,7 +171,7 @@ public class LauncherConfigData
     {
         var writeUtc = System.IO.File.GetLastWriteTimeUtc(path);
         lock (CacheGate)
-            return _cachedPath == path && _cachedWriteUtc == writeUtc
+            return string.Equals(_cachedPath, path, PathComparison) && _cachedWriteUtc == writeUtc
                 ? (LauncherConfigData?)_cached?.MemberwiseClone() : null;
     }
 }

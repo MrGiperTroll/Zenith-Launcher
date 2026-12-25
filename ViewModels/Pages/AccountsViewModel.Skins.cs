@@ -493,6 +493,12 @@ public partial class AccountsViewModel
         SkinErrorText = string.Empty;
         try
         {
+            var info = new FileInfo(path);
+            if (info.Length > 2 * 1024 * 1024)
+            {
+                SkinErrorText = L10n.T("acc_skin_too_large");
+                return;
+            }
             var bytes = await File.ReadAllBytesAsync(path);
             var entry = MinecraftSkinLibrary.AddFromBytes(bytes, Path.GetFileNameWithoutExtension(path), IsPreviewSlim ? "slim" : "classic");
             ReloadSavedSkinsLibrary();

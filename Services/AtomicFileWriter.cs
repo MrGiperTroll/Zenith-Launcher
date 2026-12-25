@@ -14,7 +14,7 @@ public static class AtomicFileWriter
 {
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
-    public static void WriteAllText(string targetPath, string content, bool flushToDisk = false)
+    public static void WriteAllText(string targetPath, string content, bool flushToDisk = true)
     {
         if (string.IsNullOrWhiteSpace(targetPath))
             throw new ArgumentException("Target path cannot be empty.", nameof(targetPath));
@@ -47,7 +47,7 @@ public static class AtomicFileWriter
     public static async Task WriteAllTextAsync(
         string targetPath,
         string content,
-        bool flushToDisk = false,
+        bool flushToDisk = true,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(targetPath))

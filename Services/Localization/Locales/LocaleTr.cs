@@ -1048,6 +1048,8 @@ internal static class LocaleTr
         ["set_data_dir_switched"] = "Mevcut profiller kopyalanmadan veri klasörü değiştirildi. Yeniden başlatın.",
         ["set_data_dir_invalid"] = "Sürücü kökü veya mevcut veri klasörünün içi olmayan geçerli bir klasör seçin.",
         ["set_data_dir_error"] = "Veri klasörü değiştirilemedi: {0}",
+        ["set_data_dir_overridden"] = "Veri klasörü ZENITH_APPDATA_DIR ortam değişkeni ile geçersiz kılınmış.",
+        ["set_data_dir_game_running"] = "Veri klasörünü değiştirmeden önce çalışan Minecraft örneklerini kapatın.",
         ["mp_update_btn"] = "Paketi güncelle",
         ["mp_update_checking"] = "Mod paketi güncellemeleri denetleniyor...",
         ["mp_update_up_to_date"] = "Mod paketi zaten güncel.",

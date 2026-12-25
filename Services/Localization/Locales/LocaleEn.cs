@@ -1053,6 +1053,8 @@ internal static class LocaleEn
         ["set_data_dir_switched"] = "Data folder updated without copying existing profiles. Restart to apply.",
         ["set_data_dir_invalid"] = "Choose a valid folder that is not a drive root or inside the current data folder.",
         ["set_data_dir_error"] = "Could not change data folder: {0}",
+        ["set_data_dir_overridden"] = "Data folder is overridden by the ZENITH_APPDATA_DIR environment variable.",
+        ["set_data_dir_game_running"] = "Close running Minecraft instances before changing the data folder.",
         ["mp_update_btn"] = "Update Pack",
         ["mp_update_checking"] = "Checking for modpack updates...",
         ["mp_update_up_to_date"] = "Modpack is already up to date.",

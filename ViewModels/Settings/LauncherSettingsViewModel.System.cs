@@ -73,9 +73,15 @@ public partial class LauncherSettingsViewModel
         if (IsClearingCache) return;
         IsClearingCache = true;
         CacheStatusText = string.Empty;
-        var bytesFreed = await SettingsMaintenance.ClearCacheAsync();
-
-        IsClearingCache = false;
+        long bytesFreed;
+        try
+        {
+            bytesFreed = await SettingsMaintenance.ClearCacheAsync(GetActiveInstanceIds?.Invoke());
+        }
+        finally
+        {
+            IsClearingCache = false;
+        }
         var mb = Math.Max(0.1, Math.Round(bytesFreed / (1024.0 * 1024.0), 1));
         CacheStatusText = bytesFreed > 0
             ? $"{L10n.T("cache_cleared")} ({mb:0.#} MB)"
@@ -116,22 +122,42 @@ public partial class LauncherSettingsViewModel
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EffectiveDataDirDisplay))]
     [NotifyPropertyChangedFor(nameof(HasCustomDataDir))]
+    [NotifyPropertyChangedFor(nameof(CanResetDataDir))]
     private string _customDataDir = string.Empty;
 
     [ObservableProperty] private bool _copyDataWhenChangingFolder = true;
-    [ObservableProperty] private bool _isChangingDataDir;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanChangeDataDir))]
+    [NotifyPropertyChangedFor(nameof(CanResetDataDir))]
+    private bool _isChangingDataDir;
     [ObservableProperty] private string _dataDirStatusText = string.Empty;
 
-    public bool HasCustomDataDir => !string.IsNullOrWhiteSpace(CustomDataDir);
+    public bool IsDataDirOverridden => ZenithPaths.IsDataDirOverridden;
+    public bool HasCustomDataDir => !IsDataDirOverridden && !string.IsNullOrWhiteSpace(CustomDataDir);
+    public bool CanChangeDataDir => !IsChangingDataDir && !IsDataDirOverridden;
+    public bool CanResetDataDir => !IsChangingDataDir && HasCustomDataDir;
     public string EffectiveDataDirDisplay =>
-        !string.IsNullOrWhiteSpace(CustomDataDir)
-            ? CustomDataDir
-            : ZenithPaths.DefaultAppDataDir;
+        IsDataDirOverridden
+            ? ZenithPaths.AppDataDir
+            : (!string.IsNullOrWhiteSpace(CustomDataDir)
+                ? CustomDataDir
+                : ZenithPaths.DefaultAppDataDir);
 
     [RelayCommand]
     private async Task BrowseDataDirAsync()
     {
         if (IsChangingDataDir) return;
+        if (IsDataDirOverridden)
+        {
+            DataDirStatusText = L10n.T("set_data_dir_overridden");
+            return;
+        }
+        if (HasActiveGame?.Invoke() == true)
+        {
+            DataDirStatusText = L10n.T("set_data_dir_game_running");
+            return;
+        }
+
         var topLevel = Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop
             ? desktop.MainWindow
             : null;
@@ -152,10 +178,18 @@ public partial class LauncherSettingsViewModel
             return;
         }
 
+        if (HasActiveGame?.Invoke() == true)
+        {
+            DataDirStatusText = L10n.T("set_data_dir_game_running");
+            return;
+        }
+
         IsChangingDataDir = true;
         DataDirStatusText = string.Empty;
         try
         {
+            FlushConfigBeforeDataDirCopy?.Invoke();
+
             if (CopyDataWhenChangingFolder)
             {
                 DataDirStatusText = L10n.T("set_data_dir_copying");
@@ -175,7 +209,7 @@ public partial class LauncherSettingsViewModel
                 var srcCfg = System.IO.Path.Combine(currentDir, "launcher_config.json");
                 var dstCfg = System.IO.Path.Combine(normalized, "launcher_config.json");
                 if (System.IO.File.Exists(srcCfg) && !System.IO.File.Exists(dstCfg))
-                    System.IO.File.Copy(srcCfg, dstCfg, overwrite: false);
+                    ZenithPaths.CopyFileNoOverwriteAtomic(srcCfg, dstCfg);
 
                 ZenithPaths.SaveConfiguredDataRoot(normalized);
                 CustomDataDir = normalized;
@@ -197,6 +231,11 @@ public partial class LauncherSettingsViewModel
     private void ResetDataDir()
     {
         if (IsChangingDataDir) return;
+        if (IsDataDirOverridden)
+        {
+            DataDirStatusText = L10n.T("set_data_dir_overridden");
+            return;
+        }
         try
         {
             ZenithPaths.SaveConfiguredDataRoot(null);

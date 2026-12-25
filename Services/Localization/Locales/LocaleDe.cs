@@ -1048,6 +1048,8 @@ internal static class LocaleDe
         ["set_data_dir_switched"] = "Datenordner ohne Kopieren bestehender Profile geändert. Neustart erforderlich.",
         ["set_data_dir_invalid"] = "Wähle einen gültigen Ordner (kein Laufwerksstamm und nicht im aktuellen Datenordner).",
         ["set_data_dir_error"] = "Datenordner konnte nicht geändert werden: {0}",
+        ["set_data_dir_overridden"] = "Der Datenordner wird durch die Umgebungsvariable ZENITH_APPDATA_DIR überschrieben.",
+        ["set_data_dir_game_running"] = "Schließe laufende Minecraft-Instanzen, bevor du den Datenordner änderst.",
         ["mp_update_btn"] = "Pack aktualisieren",
         ["mp_update_checking"] = "Suche nach Modpack-Updates...",
         ["mp_update_up_to_date"] = "Modpack ist bereits aktuell.",

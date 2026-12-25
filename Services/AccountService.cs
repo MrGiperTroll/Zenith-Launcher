@@ -31,20 +31,26 @@ public class AccountService : IAccountService
     private readonly string _accountsFilePath;
     private readonly IElySignIn _elyAuth;
     private readonly IMicrosoftSignIn _msAuth;
+    private readonly Func<string, string> _encryptToken;
     private readonly object _lock = new();
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _refreshLocks = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _lastRefreshedUtc = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _undecryptableAccessTokens = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _undecryptableRefreshTokens = new(StringComparer.Ordinal);
     private List<AccountModel> _accounts = new();
     private string? _activeAccountId;
+    private bool _loadFailure;
+    private string? _loadFailureReason;
 
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("ZenithLauncher_v1");
 
     public AccountService() : this(new MicrosoftAuthService()) { }
 
-    internal AccountService(IMicrosoftSignIn signIn, IElySignIn? elySignIn = null)
+    internal AccountService(IMicrosoftSignIn signIn, IElySignIn? elySignIn = null, Func<string, string>? encryptToken = null)
     {
         _msAuth = signIn;
         _elyAuth = elySignIn ?? new ElyAuthService();
+        _encryptToken = encryptToken ?? DefaultEncryptToken;
         var baseDir = ZenithPaths.AppDataDir;
         Directory.CreateDirectory(baseDir);
         _accountsFilePath = ZenithPaths.AccountsFilePath;
@@ -74,10 +80,20 @@ public class AccountService : IAccountService
         var op = Operations?.Begin(PluginApi.PluginOperationKind.AccountSwitch, subject: previous, value: accountId);
         lock (_lock)
         {
+            EnsureAccountsWritableLocked();
             if (op != null && _accounts.Any(a => a.Id == op.Value)) accountId = op.Value;
             if (op != null && !_accounts.Any(a => a.Id == accountId)) return;
+            var prevActive = _activeAccountId;
             _activeAccountId = accountId;
-            SaveAccountsLocked();
+            try
+            {
+                SaveAccountsLocked();
+            }
+            catch
+            {
+                _activeAccountId = prevActive;
+                throw;
+            }
         }
         if (op != null) Operations?.Complete(op with { Value = accountId });
     }
@@ -147,14 +163,63 @@ public class AccountService : IAccountService
         string active;
         lock (_lock)
         {
+            EnsureAccountsWritableLocked();
+            var prevAccounts = _accounts.ToList();
+            var prevActive = _activeAccountId;
+            var prevUndecAccess = new HashSet<string>(_undecryptableAccessTokens, StringComparer.Ordinal);
+            var prevUndecRefresh = new HashSet<string>(_undecryptableRefreshTokens, StringComparer.Ordinal);
+
+            List<string>? removedIds = null;
             if (account.Type != AccountType.Offline)
-                _accounts.RemoveAll(a => a.Username == account.Username && a.Type == account.Type);
+            {
+                removedIds = _accounts
+                    .Where(a => MatchesExistingNonOffline(a, account))
+                    .Select(a => a.Id)
+                    .ToList();
+                _accounts.RemoveAll(a => MatchesExistingNonOffline(a, account));
+            }
             _accounts.Add(account);
+            _undecryptableAccessTokens.Remove(account.Id);
+            _undecryptableRefreshTokens.Remove(account.Id);
             active = _activeAccountId = op != null && _accounts.Any(a => a.Id == op.Value) ? op.Value : account.Id;
-            SaveAccountsLocked();
+            try
+            {
+                SaveAccountsLocked();
+            }
+            catch
+            {
+                _accounts = prevAccounts;
+                _activeAccountId = prevActive;
+                _undecryptableAccessTokens.Clear();
+                _undecryptableAccessTokens.UnionWith(prevUndecAccess);
+                _undecryptableRefreshTokens.Clear();
+                _undecryptableRefreshTokens.UnionWith(prevUndecRefresh);
+                throw;
+            }
+
+            if (removedIds != null)
+            {
+                foreach (var id in removedIds)
+                {
+                    if (id == account.Id) continue;
+                    _undecryptableAccessTokens.Remove(id);
+                    _undecryptableRefreshTokens.Remove(id);
+                }
+            }
         }
         if (op != null) Operations?.Complete(op with { Value = active });
         return account;
+    }
+
+    private static bool MatchesExistingNonOffline(AccountModel existing, AccountModel incoming)
+    {
+        if (existing.Type != incoming.Type)
+            return false;
+
+        if (!string.IsNullOrWhiteSpace(incoming.Uuid) && !string.IsNullOrWhiteSpace(existing.Uuid))
+            return string.Equals(existing.Uuid, incoming.Uuid, StringComparison.OrdinalIgnoreCase);
+
+        return string.Equals(existing.Username, incoming.Username, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -322,12 +387,31 @@ public class AccountService : IAccountService
             var acc = _accounts.FirstOrDefault(a => a.Id == accountId);
             if (acc == null) return false;
 
+            EnsureAccountsWritableLocked();
+            var prevAccess = acc.AccessToken;
+            var prevRefresh = acc.RefreshToken;
+            var prevExpiry = acc.AccessTokenExpiresAtUtc;
+            var hadUndecAccess = _undecryptableAccessTokens.Remove(accountId);
+            var hadUndecRefresh = !string.IsNullOrEmpty(refreshToken) && _undecryptableRefreshTokens.Remove(accountId);
+
             acc.AccessToken = accessToken;
             if (!string.IsNullOrEmpty(refreshToken))
                 acc.RefreshToken = refreshToken;
             acc.AccessTokenExpiresAtUtc = expiresAtUtc;
-            // Persist without touching the active-account pointer.
-            SaveAccountsLocked();
+            try
+            {
+                // Persist without touching the active-account pointer.
+                SaveAccountsLocked();
+            }
+            catch
+            {
+                acc.AccessToken = prevAccess;
+                acc.RefreshToken = prevRefresh;
+                acc.AccessTokenExpiresAtUtc = prevExpiry;
+                if (hadUndecAccess) _undecryptableAccessTokens.Add(accountId);
+                if (hadUndecRefresh) _undecryptableRefreshTokens.Add(accountId);
+                throw;
+            }
             return true;
         }
     }
@@ -341,10 +425,24 @@ public class AccountService : IAccountService
             var acc = _accounts.FirstOrDefault(a => a.Id == accountId);
             if (acc != null)
             {
+                EnsureAccountsWritableLocked();
+                var prevAccounts = _accounts.ToList();
+                var prevActive = _activeAccountId;
                 _accounts.Remove(acc);
                 if (_activeAccountId == accountId)
                     _activeAccountId = op != null && _accounts.Any(a => a.Id == op.Value) ? op.Value : _accounts.FirstOrDefault()?.Id;
-                SaveAccountsLocked();
+                try
+                {
+                    SaveAccountsLocked();
+                }
+                catch
+                {
+                    _accounts = prevAccounts;
+                    _activeAccountId = prevActive;
+                    throw;
+                }
+                _undecryptableAccessTokens.Remove(accountId);
+                _undecryptableRefreshTokens.Remove(accountId);
             }
             else return;
         }
@@ -359,6 +457,8 @@ public class AccountService : IAccountService
             var target = _accounts.FirstOrDefault(a => a.Id == targetId);
             if (source == null || target == null || source == target) return;
 
+            EnsureAccountsWritableLocked();
+            var prevAccounts = _accounts.ToList();
             _accounts.Remove(source);
             int targetIdx = _accounts.IndexOf(target);
             if (targetIdx < 0)
@@ -372,7 +472,15 @@ public class AccountService : IAccountService
                 if (insertIdx > _accounts.Count) insertIdx = _accounts.Count;
                 _accounts.Insert(insertIdx, source);
             }
-            SaveAccountsLocked();
+            try
+            {
+                SaveAccountsLocked();
+            }
+            catch
+            {
+                _accounts = prevAccounts;
+                throw;
+            }
         }
     }
 
@@ -380,6 +488,11 @@ public class AccountService : IAccountService
     {
         lock (_lock)
         {
+            _loadFailure = false;
+            _loadFailureReason = null;
+            _undecryptableAccessTokens.Clear();
+            _undecryptableRefreshTokens.Clear();
+
             if (!File.Exists(_accountsFilePath)) return;
 
             try
@@ -404,41 +517,88 @@ public class AccountService : IAccountService
                     store = JsonSerializer.Deserialize(json, LauncherJsonContext.Default.AccountsStore);
                 }
 
-                if (store != null)
-                {
-                    _accounts = store.Accounts ?? new();
-                    _activeAccountId = store.ActiveAccountId ?? _accounts.FirstOrDefault()?.Id;
+                if (store == null)
+                    throw new JsonException("Accounts file deserialized to null.");
 
-                    // Decrypt tokens (skip offline placeholders to avoid startup FormatException overhead)
-                    foreach (var acc in _accounts)
-                    {
-                        if (acc.Type == AccountType.Offline) continue;
-                        acc.AccessToken = TryDecrypt(acc.AccessToken, acc.Username);
-                        acc.RefreshToken = TryDecrypt(acc.RefreshToken, acc.Username);
-                    }
+                _accounts = store.Accounts ?? new();
+                _activeAccountId = store.ActiveAccountId ?? _accounts.FirstOrDefault()?.Id;
+
+                // Decrypt tokens (skip offline placeholders to avoid startup FormatException overhead)
+                foreach (var acc in _accounts)
+                {
+                    if (acc.Type == AccountType.Offline) continue;
+                    acc.AccessToken = TryDecrypt(acc.AccessToken, acc.Username, out var accessFailed);
+                    if (accessFailed) _undecryptableAccessTokens.Add(acc.Id);
+                    acc.RefreshToken = TryDecrypt(acc.RefreshToken, acc.Username, out var refreshFailed);
+                    if (refreshFailed) _undecryptableRefreshTokens.Add(acc.Id);
                 }
+            }
+            catch (FileNotFoundException)
+            {
+                return;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return;
+            }
+            catch (JsonException ex)
+            {
+                _accounts = new();
+                _activeAccountId = null;
+                var backupPath = $"{_accountsFilePath}.{Guid.NewGuid():N}.bak";
+                try
+                {
+                    File.Copy(_accountsFilePath, backupPath, overwrite: false);
+                    LauncherLog.Error($"Accounts file was corrupted; preserved original backup at '{backupPath}'.", ex);
+                }
+                catch (Exception backupEx)
+                {
+                    _loadFailure = true;
+                    _loadFailureReason = $"Accounts file '{_accountsFilePath}' is corrupted and could not be backed up: {backupEx.Message}";
+                    LauncherLog.Error(_loadFailureReason, ex);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _accounts = new();
+                _activeAccountId = null;
+                _loadFailure = true;
+                _loadFailureReason = $"Accounts file '{_accountsFilePath}' could not be read ({ex.Message}); refusing to overwrite it.";
+                LauncherLog.Error(_loadFailureReason, ex);
             }
             catch (Exception ex)
             {
-                LauncherLog.Error("Failed to load accounts file", ex);
                 _accounts = new();
+                _activeAccountId = null;
+                _loadFailure = true;
+                _loadFailureReason = $"Unexpected error reading accounts file '{_accountsFilePath}' ({ex.Message}); refusing to overwrite it.";
+                LauncherLog.Error(_loadFailureReason, ex);
             }
         }
     }
 
+    private void EnsureAccountsWritableLocked()
+    {
+        if (_loadFailure)
+            throw new InvalidOperationException(_loadFailureReason ?? "Accounts file could not be loaded safely; refusing to overwrite existing accounts.");
+    }
+
     private void SaveAccountsLocked()
     {
-        // Serialize with encrypted tokens (caller must hold _lock)
+        EnsureAccountsWritableLocked();
+
+        // Serialize with encrypted tokens (caller must hold _lock).
+        // Tokens that failed decryption on load stay verbatim so ciphertext is never double-encrypted.
         var clone = _accounts.Select(a => new AccountModel
         {
             Id = a.Id,
             Username = a.Username,
             Uuid = a.Uuid,
-            AccessToken = a.Type != AccountType.Offline && !string.IsNullOrEmpty(a.AccessToken)
-                ? EncryptToken(a.AccessToken)
+            AccessToken = a.Type != AccountType.Offline && !string.IsNullOrEmpty(a.AccessToken) && !_undecryptableAccessTokens.Contains(a.Id)
+                ? _encryptToken(a.AccessToken)
                 : a.AccessToken,
-            RefreshToken = a.Type != AccountType.Offline && !string.IsNullOrEmpty(a.RefreshToken)
-                ? EncryptToken(a.RefreshToken)
+            RefreshToken = a.Type != AccountType.Offline && !string.IsNullOrEmpty(a.RefreshToken) && !_undecryptableRefreshTokens.Contains(a.Id)
+                ? _encryptToken(a.RefreshToken)
                 : a.RefreshToken,
             AccessTokenExpiresAtUtc = a.AccessTokenExpiresAtUtc,
             Type = a.Type
@@ -454,8 +614,9 @@ public class AccountService : IAccountService
         AtomicFileWriter.WriteAllText(_accountsFilePath, json);
     }
 
-    private static string TryDecrypt(string value, string username)
+    private static string TryDecrypt(string value, string username, out bool failed)
     {
+        failed = false;
         if (string.IsNullOrEmpty(value)) return value;
         try
         {
@@ -465,12 +626,13 @@ public class AccountService : IAccountService
         }
         catch (Exception ex)
         {
+            failed = true;
             LauncherLog.Error($"Failed to decrypt token for account '{username}' (leaving as-is)", ex);
             return value;
         }
     }
 
-    private static string EncryptToken(string token)
+    private static string DefaultEncryptToken(string token)
     {
         try
         {
@@ -480,8 +642,8 @@ public class AccountService : IAccountService
         }
         catch (Exception ex)
         {
-            LauncherLog.Error("DPAPI encryption failed — storing token as plaintext (less secure).", ex);
-            return token;
+            LauncherLog.Error("DPAPI encryption failed; refusing to store account token as plaintext.", ex);
+            throw new InvalidOperationException("Failed to encrypt account token securely.", ex);
         }
     }
 }

@@ -24,10 +24,9 @@ public partial class App : Application
         {
             try
             {
-                var crashPath = System.IO.Path.Combine(ZenithPaths.AppDataDir, "logs", "crash.log");
-                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(crashPath)!);
-                System.IO.File.AppendAllText(crashPath, $"\n[{DateTime.Now}] UNHANDLED CRASH: {e.ExceptionObject}\n");
+                AppendCrashLog($"\n[{DateTime.Now}] UNHANDLED CRASH: {e.ExceptionObject}\n");
                 LauncherLog.Error("Unhandled crash", e.ExceptionObject as Exception ?? new Exception($"{e.ExceptionObject}"));
+                LauncherLog.Flush();
             }
             catch { }
         };
@@ -35,9 +34,9 @@ public partial class App : Application
         {
             try
             {
-                var crashPath = System.IO.Path.Combine(ZenithPaths.AppDataDir, "logs", "crash.log");
-                System.IO.File.AppendAllText(crashPath, $"\n[{DateTime.Now}] UNOBSERVED TASK: {e.Exception}\n");
+                AppendCrashLog($"\n[{DateTime.Now}] UNOBSERVED TASK: {e.Exception}\n");
                 LauncherLog.Error("Unobserved task exception", e.Exception);
+                LauncherLog.Flush();
             }
             catch { }
         };
@@ -63,7 +62,12 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            try { System.IO.File.AppendAllText(ZenithPaths.CrashLogPath, $"[FRAMEWORK INIT EXCEPTION] {ex}\n"); } catch { }
+            try
+            {
+                AppendCrashLog($"[FRAMEWORK INIT EXCEPTION] {ex}\n");
+                LauncherLog.Flush();
+            }
+            catch { }
             throw;
         }
     }
@@ -117,13 +121,21 @@ public partial class App : Application
         return $"Zenith Launcher failed to start:\n\n{summary}\n\nCrash log saved to:\n{crashLogPath}";
     }
 
+    private static void AppendCrashLog(string entry)
+    {
+        var crashPath = ZenithPaths.CrashLogPath;
+        var crashDir = System.IO.Path.GetDirectoryName(crashPath);
+        if (!string.IsNullOrEmpty(crashDir))
+            System.IO.Directory.CreateDirectory(crashDir);
+        System.IO.File.AppendAllText(crashPath, entry);
+    }
+
     private static void ReportFatalStartupCrash(Exception ex)
     {
         var crashLogPath = ZenithPaths.CrashLogPath;
         try
         {
-            System.IO.Directory.CreateDirectory(ZenithPaths.AppDataDir);
-            System.IO.File.AppendAllText(crashLogPath, $"[{DateTime.Now}] [DESKTOP STARTUP CRASH] {ex}\n");
+            AppendCrashLog($"[{DateTime.Now}] [DESKTOP STARTUP CRASH] {ex}\n");
         }
         catch { }
 

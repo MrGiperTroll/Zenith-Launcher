@@ -273,7 +273,13 @@ public partial class LauncherSettingsViewModel
 
     private void ScheduleAutoSaveCustomTheme()
     {
-        _themePreferences.ScheduleSave(() => Dispatcher.UIThread.Post(() => SaveConfigRequested?.Invoke()));
+        _themePreferences.ScheduleSave(() =>
+        {
+            if (Dispatcher.UIThread.CheckAccess())
+                SaveConfigRequested?.Invoke();
+            else
+                Dispatcher.UIThread.Post(() => SaveConfigRequested?.Invoke());
+        });
     }
 
     public void SaveCustomThemeImmediately()

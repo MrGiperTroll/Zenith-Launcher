@@ -1048,6 +1048,8 @@ internal static class LocaleFr
         ["set_data_dir_switched"] = "Dossier de données modifié sans copier les profils existants. Redémarrez pour appliquer.",
         ["set_data_dir_invalid"] = "Choisissez un dossier valide (pas une racine de disque ni un sous-dossier actuel).",
         ["set_data_dir_error"] = "Impossible de changer le dossier de données : {0}",
+        ["set_data_dir_overridden"] = "Le dossier de données est remplacé par la variable d'environnement ZENITH_APPDATA_DIR.",
+        ["set_data_dir_game_running"] = "Fermez les instances Minecraft en cours avant de changer le dossier de données.",
         ["mp_update_btn"] = "Mettre à jour",
         ["mp_update_checking"] = "Recherche de mises à jour du modpack...",
         ["mp_update_up_to_date"] = "Le modpack est déjà à jour.",

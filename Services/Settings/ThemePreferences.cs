@@ -9,7 +9,9 @@ namespace ZenithLauncher.Services.Settings;
 
 internal sealed class ThemePreferences
 {
+    private readonly object _gate = new();
     private CancellationTokenSource? _customSaveDebounceCts;
+    private Action? _pendingSave;
 
     public static bool HasFont(string path) => !string.IsNullOrWhiteSpace(path) && File.Exists(path);
 
@@ -68,28 +70,73 @@ internal sealed class ThemePreferences
 
     public void ScheduleSave(Action request)
     {
-        _customSaveDebounceCts?.Cancel();
-        _customSaveDebounceCts?.Dispose();
+        CancellationTokenSource? previous;
         var cts = new CancellationTokenSource();
-        _customSaveDebounceCts = cts;
         var token = cts.Token;
+
+        lock (_gate)
+        {
+            previous = _customSaveDebounceCts;
+            _customSaveDebounceCts = cts;
+            _pendingSave = request;
+        }
+
+        previous?.Cancel();
+        previous?.Dispose();
 
         _ = Task.Run(async () =>
         {
             try
             {
                 await Task.Delay(160, token);
-                if (!cts.IsCancellationRequested)
-                    request();
+                Action? toRun = null;
+                lock (_gate)
+                {
+                    if (ReferenceEquals(_customSaveDebounceCts, cts) && !cts.IsCancellationRequested)
+                    {
+                        toRun = _pendingSave;
+                        _pendingSave = null;
+                        _customSaveDebounceCts = null;
+                    }
+                }
+                toRun?.Invoke();
             }
             catch (OperationCanceledException) { }
+            finally
+            {
+                cts.Dispose();
+            }
         });
+    }
+
+    public void FlushPending()
+    {
+        CancellationTokenSource? cts;
+        Action? toRun;
+        lock (_gate)
+        {
+            cts = _customSaveDebounceCts;
+            _customSaveDebounceCts = null;
+            toRun = _pendingSave;
+            _pendingSave = null;
+        }
+
+        cts?.Cancel();
+        cts?.Dispose();
+        toRun?.Invoke();
     }
 
     public void CancelSave()
     {
-        _customSaveDebounceCts?.Cancel();
-        _customSaveDebounceCts?.Dispose();
-        _customSaveDebounceCts = null;
+        CancellationTokenSource? cts;
+        lock (_gate)
+        {
+            cts = _customSaveDebounceCts;
+            _customSaveDebounceCts = null;
+            _pendingSave = null;
+        }
+
+        cts?.Cancel();
+        cts?.Dispose();
     }
 }

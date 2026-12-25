@@ -27,11 +27,14 @@ internal static class JavaSettings
             (16, config.Java16Path), (11, config.Java11Path), (8, config.Java8Path)
         ];
         foreach (var (major, path) in slots)
-            if (Exists(path)) apply(major, path);
+            if (!string.IsNullOrWhiteSpace(path)) apply(major, path);
+
+        var emptySlots = slots.Where(slot => string.IsNullOrWhiteSpace(slot.Path)).ToArray();
+        if (emptySlots.Length == 0) return;
 
         _ = Task.Run(() =>
         {
-            var found = slots.Select(slot => (slot.Major, Path: Discover(slot.Major, slot.Path)))
+            var found = emptySlots.Select(slot => (slot.Major, Path: Discover(slot.Major)))
                 .Where(slot => slot.Path != null).ToArray();
             if (found.Length == 0) return;
             post(() =>

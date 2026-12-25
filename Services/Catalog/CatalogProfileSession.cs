@@ -46,6 +46,7 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
             candidateList.Add((inst, isCompatible));
         }
         return candidateList.OrderByDescending(x => x.Compatible)
+            .ThenByDescending(x => x.Inst.LastPlayed ?? DateTime.MinValue)
             .ThenBy(x => x.Inst.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 

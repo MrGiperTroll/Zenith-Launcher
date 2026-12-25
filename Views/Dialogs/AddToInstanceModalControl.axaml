@@ -21,7 +21,7 @@
                 HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
             <Border Background="{DynamicResource CardBrush}" CornerRadius="14" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1"
                     Width="690" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="22">
-                <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="16">
+                <Grid RowDefinitions="Auto,Auto" RowSpacing="16">
                     <!-- Top Row: Project Icon + Title / Meta Context + Close Button (Zero empty header space) -->
                     <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16" VerticalAlignment="Center">
                         <Border Grid.Column="0" Width="64" Height="64" Background="{DynamicResource IconChipBrush}"
@@ -62,10 +62,9 @@
                     </Grid>
 
                     <!-- Middle Two-Pane: Fixed Height prevents layout jitter -->
-                    <Grid Grid.Row="1" ColumnDefinitions="216,*" ColumnSpacing="14" Height="326">
+                    <Grid Grid.Row="1" ColumnDefinitions="216,*" ColumnSpacing="14" Height="372">
                         <!-- Left Rail: Version Selector + Compatibility & Group Filters / World Hint -->
-                        <Border Grid.Column="0" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderDarkBrush}"
-                                BorderThickness="1" CornerRadius="10" Padding="14">
+                        <Border Grid.Column="0" Background="Transparent" BorderThickness="0" Padding="0,2,4,0">
                             <Grid RowDefinitions="Auto,*,Auto" RowSpacing="12">
                                 <!-- Release Version Selector -->
                                 <StackPanel Grid.Row="0" Spacing="6">
@@ -117,8 +116,7 @@
 
                                 <!-- Middle Controls: Step 1 Filters vs Step 2 Target Profile Summary -->
                                 <StackPanel Grid.Row="1" Spacing="12" VerticalAlignment="Top" IsVisible="{Binding !ModpacksBrowser.IsSelectWorldStep}">
-                                    <Border Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderDarkBrush}"
-                                            BorderThickness="1" CornerRadius="8" Padding="10,8" Cursor="Hand" Tapped="OnCompatibleToggleRowTapped">
+                                    <Border Background="Transparent" BorderThickness="0" CornerRadius="8" Padding="0,4" Cursor="Hand" Tapped="OnCompatibleToggleRowTapped">
                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" VerticalAlignment="Center">
                                             <TextBlock Grid.Column="0" Text="{l10n:Tr Key=add_inst_compat_only}" FontSize="12" FontWeight="Medium"
                                                        Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center"/>
@@ -217,7 +215,7 @@
                                 </TextBox.InnerRightContent>
                             </TextBox>
 
-                            <ScrollViewer x:Name="AddInstancesScroll" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Loaded="OnSmoothScrollLoaded">
+                            <ScrollViewer x:Name="AddInstancesScroll" Grid.Row="1" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled" Padding="0,0,10,0" Loaded="OnSmoothScrollLoaded">
                                 <Panel>
                                     <Border IsVisible="{Binding ModpacksBrowser.HasNoMatchingInstances}"
                                             Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderDarkBrush}"
@@ -235,39 +233,41 @@
                                                   IsVisible="{Binding !ModpacksBrowser.HasNoMatchingInstances}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="dialogs:InstanceTargetItem">
-                                                <Border Classes="targetInstanceCard" Background="{DynamicResource FieldBrush}"
-                                                        BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1"
-                                                        CornerRadius="10" Padding="12,10" Margin="0,0,0,6"
+                                                <Border Classes="targetInstanceCard" BorderThickness="1"
+                                                        CornerRadius="8" Padding="10,6" Margin="0,0,0,3"
                                                         Tapped="OnInstanceTargetCardTapped" Cursor="Hand">
-                                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" VerticalAlignment="Center">
-                                                        <Border Width="38" Height="38" Background="{DynamicResource IconChipBrush}" CornerRadius="8" VerticalAlignment="Center" ClipToBounds="True">
+                                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
+                                                        <Border Width="32" Height="32" Background="{DynamicResource IconChipBrush}" CornerRadius="7" VerticalAlignment="Center" ClipToBounds="True">
                                                             <Panel HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                                <Path IsVisible="{Binding !HasIcon}" Data="{StaticResource ZenithLogoGeometry}" Fill="{DynamicResource SubtleEmeraldBrush}" Stretch="Uniform" Width="22" Height="22" Margin="0,2,0,0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                                <Image IsVisible="{Binding HasIcon}" Source="{Binding IconPath, Converter={x:Static converters:IconPathToBitmapConverter.Instance}}" Stretch="UniformToFill" Width="38" Height="38" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                <Path IsVisible="{Binding !HasIcon}" Data="{StaticResource ZenithLogoGeometry}" Fill="{DynamicResource SubtleEmeraldBrush}" Stretch="Uniform" Width="18" Height="18" Margin="0,1,0,0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                <Image IsVisible="{Binding HasIcon}" Source="{Binding IconPath, Converter={x:Static converters:IconPathToBitmapConverter.Instance}}" Stretch="UniformToFill" Width="32" Height="32" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                             </Panel>
                                                         </Border>
-                                                        <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
-                                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                                                <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" MaxWidth="190" VerticalAlignment="Center"/>
-                                                                <Border IsVisible="{Binding HasGroup}" Background="{DynamicResource ChipBrush}" CornerRadius="5" Padding="6,1" VerticalAlignment="Center">
-                                                                    <TextBlock Text="{Binding GroupName}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                                <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                                <Border Grid.Column="1" IsVisible="{Binding HasGroup}" Background="{DynamicResource ChipBrush}" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                                                    <TextBlock Text="{Binding GroupName}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}"/>
                                                                 </Border>
-                                                            </StackPanel>
+                                                            </Grid>
                                                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                                                 <TextBlock Text="{Binding VersionDisplay}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
-                                                                <Border IsVisible="{Binding IsCompatible}" Background="{DynamicResource SuccessBgBrush}" CornerRadius="5" Padding="6,1" VerticalAlignment="Center">
-                                                                    <TextBlock Text="{Binding CompatibilityLabel}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource SuccessBrush}"/>
-                                                                </Border>
-                                                                <Border IsVisible="{Binding !IsCompatible}" Background="{DynamicResource CardAltBrush}" CornerRadius="5" Padding="6,1" VerticalAlignment="Center">
-                                                                    <TextBlock Text="{Binding CompatibilityLabel}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}"/>
-                                                                </Border>
+                                                                <TextBlock Text="{Binding CompatibilityLabel}" FontSize="11" FontWeight="Medium" Foreground="{DynamicResource SuccessBrush}" VerticalAlignment="Center">
+                                                                    <TextBlock.IsVisible>
+                                                                        <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                                                            <Binding Path="IsCompatible"/>
+                                                                            <Binding Path="$parent[UserControl].((vm:MainWindowViewModel)DataContext).ModpacksBrowser.FilterCompatibleOnly" Converter="{x:Static BoolConverters.Not}"/>
+                                                                        </MultiBinding>
+                                                                    </TextBlock.IsVisible>
+                                                                </TextBlock>
+                                                                <TextBlock IsVisible="{Binding !IsCompatible}" Text="{Binding CompatibilityLabel}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
                                                             </StackPanel>
                                                         </StackPanel>
                                                         <Button Grid.Column="2" Classes="primaryBtn" Classes.installed="{Binding IsInstalled}"
                                                                 Command="{Binding InstallCommand}" IsEnabled="{Binding CanClickButton}"
                                                                 IsVisible="{Binding !IsDatapackSelection}"
                                                                 PointerEntered="OnTargetButtonHover" PointerExited="OnTargetButtonHoverOut"
-                                                                MinWidth="96" Height="32" Padding="14,0" FontSize="12">
+                                                                MinWidth="84" Height="30" Padding="12,0" FontSize="12">
                                                             <TextBlock Text="{Binding ButtonText}"/>
                                                         </Button>
                                                         <StackPanel Grid.Column="2" IsVisible="{Binding IsDatapackSelection}" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -296,8 +296,8 @@
                                            HorizontalAlignment="Right" VerticalAlignment="Center"/>
                             </Grid>
 
-                            <ScrollViewer x:Name="AddWorldsScroll" Grid.Row="1" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" Loaded="OnSmoothScrollLoaded">
-                                <StackPanel Spacing="6">
+                            <ScrollViewer x:Name="AddWorldsScroll" Grid.Row="1" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled" Padding="0,0,10,0" Loaded="OnSmoothScrollLoaded">
+                                <StackPanel Spacing="3">
                                     <Border IsVisible="{Binding ModpacksBrowser.HasNoWorldsFound}" Padding="20" Background="{DynamicResource FieldBrush}"
                                             BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1" CornerRadius="10" HorizontalAlignment="Stretch">
                                         <TextBlock Text="{l10n:Tr Key=modal_no_worlds_found}" Foreground="{DynamicResource TextPlaceholderBrush}"
@@ -306,30 +306,27 @@
                                     <ItemsControl ItemsSource="{Binding ModpacksBrowser.TargetWorlds}" IsVisible="{Binding !ModpacksBrowser.HasNoWorldsFound}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="dialogs:WorldTargetItem">
-                                                <Border Classes="targetInstanceCard" Background="{DynamicResource FieldBrush}"
-                                                        BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1"
-                                                        CornerRadius="10" Padding="12,10" Margin="0,0,0,6"
+                                                <Border Classes="targetInstanceCard" BorderThickness="1"
+                                                        CornerRadius="8" Padding="10,6" Margin="0,0,0,3"
                                                         Tapped="OnWorldTargetCardTapped" Cursor="Hand">
-                                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" VerticalAlignment="Center">
-                                                        <Border Width="40" Height="40" Background="{DynamicResource IconChipBrush}" CornerRadius="8" VerticalAlignment="Center" ClipToBounds="True">
+                                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
+                                                        <Border Width="32" Height="32" Background="{DynamicResource IconChipBrush}" CornerRadius="7" VerticalAlignment="Center" ClipToBounds="True">
                                                             <Panel HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                                <PathIcon IsVisible="{Binding !HasIcon}" Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z" Width="18" Height="18" Foreground="{DynamicResource AccentBrush}"/>
-                                                                <Image IsVisible="{Binding HasIcon}" Source="{Binding IconBitmap}" Stretch="UniformToFill" Width="40" Height="40"/>
+                                                                <PathIcon IsVisible="{Binding !HasIcon}" Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z" Width="16" Height="16" Foreground="{DynamicResource AccentBrush}"/>
+                                                                <Image IsVisible="{Binding HasIcon}" Source="{Binding IconBitmap}" Stretch="UniformToFill" Width="32" Height="32"/>
                                                             </Panel>
                                                         </Border>
-                                                        <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                                                             <TextBlock Text="{Binding WorldName}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
                                                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                                                 <TextBlock Text="{Binding SavesRelativePath}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
-                                                                <Border IsVisible="{Binding HasMetaSummary}" Background="{DynamicResource ChipBrush}" CornerRadius="5" Padding="6,1" VerticalAlignment="Center">
-                                                                    <TextBlock Text="{Binding MetaSummary}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                                                </Border>
+                                                                <TextBlock IsVisible="{Binding HasMetaSummary}" Text="{Binding MetaSummary}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
                                                             </StackPanel>
                                                         </StackPanel>
                                                         <Button Grid.Column="2" Classes="primaryBtn" Classes.installed="{Binding IsInstalled}"
                                                                 Command="{Binding InstallCommand}" IsEnabled="{Binding !IsInstalling}"
                                                                 PointerEntered="OnTargetButtonHover" PointerExited="OnTargetButtonHoverOut"
-                                                                MinWidth="96" Height="32" Padding="14,0" FontSize="12">
+                                                                MinWidth="84" Height="30" Padding="12,0" FontSize="12">
                                                             <TextBlock Text="{Binding ButtonText}"/>
                                                         </Button>
                                                     </Grid>
@@ -340,15 +337,6 @@
                                 </StackPanel>
                             </ScrollViewer>
                         </Grid>
-                    </Grid>
-
-                    <!-- Footer: Live Summary + Cancel -->
-                    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" VerticalAlignment="Center">
-                        <TextBlock Grid.Column="0" Text="{Binding ModpacksBrowser.AddToInstanceSummaryText}" FontSize="12"
-                                   Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
-                        <Button Grid.Column="1" Classes="subBtn" Content="{l10n:Tr Key=cancel}"
-                                Command="{Binding ModpacksBrowser.CloseAddToInstanceCommand}"
-                                Height="34" Padding="18,0" FontSize="12" FontWeight="SemiBold"/>
                     </Grid>
                 </Grid>
             </Border>

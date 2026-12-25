@@ -59,8 +59,13 @@
         <Style Selector="Border.instanceCard:pointerover">
             <Setter Property="Background" Value="{DynamicResource PanelBrush}"/>
         </Style>
+        <Style Selector="Border.targetInstanceCard">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+        </Style>
         <Style Selector="Border.targetInstanceCard:pointerover">
-            <Setter Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderDarkBrush}"/>
         </Style>
         <Style Selector="Border.instanceCard.dragging">
             <Setter Property="Opacity" Value="0.0"/>

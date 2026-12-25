@@ -186,13 +186,10 @@
                         </StackPanel>
 
                         <!-- Right Panel -->
-                        <Border x:Name="ImportTabContentCard" Grid.Column="1" Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1"
-                                CornerRadius="10" Padding="18" Height="296" ClipToBounds="True">
-                            <Grid x:Name="ImportTabContentInner" RowDefinitions="62,Auto,*" RowSpacing="12">
-                                <StackPanel Grid.Row="0" Spacing="4" VerticalAlignment="Top">
-                                    <TextBlock Text="{Binding InstancesManager.ImportTabHeading}" FontSize="14.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                    <TextBlock Text="{Binding InstancesManager.ImportTabDescription}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" LineHeight="17"/>
-                                </StackPanel>
+                        <Border x:Name="ImportTabContentCard" Grid.Column="1" Background="Transparent" BorderThickness="0"
+                                Padding="6,6,0,0" Height="296" ClipToBounds="True">
+                            <Grid x:Name="ImportTabContentInner" RowDefinitions="40,Auto,*" RowSpacing="12">
+                                <TextBlock Grid.Row="0" Text="{Binding InstancesManager.ImportTabDescription}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" LineHeight="17" VerticalAlignment="Top"/>
 
                                 <StackPanel Grid.Row="1" Spacing="6">
                                     <TextBlock Text="{l10n:Tr Key=imp_path_label}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>

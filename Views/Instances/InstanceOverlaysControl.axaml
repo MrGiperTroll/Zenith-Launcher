@@ -87,8 +87,6 @@
                     HorizontalAlignment="Center" VerticalAlignment="Center"
                     MinWidth="380" MaxWidth="480">
                 <StackPanel Spacing="16">
-                    <TextBlock Text="{l10n:Tr Key=sv_add_server}" FontSize="16" FontWeight="Bold"
-                               Foreground="{DynamicResource TextPrimaryBrush}"/>
                     <StackPanel Spacing="10">
                         <StackPanel Spacing="4">
                             <TextBlock Text="{l10n:Tr Key=sv_server_name_label}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}"/>

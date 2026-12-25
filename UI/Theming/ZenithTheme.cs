@@ -233,9 +233,10 @@ public static class ZenithTheme
         SetBrushColor(r, "SliderTrackValueFillPointerOver", hover);
         SetBrushColor(r, "SliderTrackValueFillPressed", pressed);
         var activeKnob = materialTokens?.OnAccent ?? Colors.White;
-        SetBrushColor(r, "SliderThumbBackground", activeKnob);
-        SetBrushColor(r, "SliderThumbBackgroundPointerOver", activeKnob);
-        SetBrushColor(r, "SliderThumbBackgroundPressed", activeKnob);
+        var sliderThumb = materialTokens?.Accent ?? Colors.White;
+        SetBrushColor(r, "SliderThumbBackground", sliderThumb);
+        SetBrushColor(r, "SliderThumbBackgroundPointerOver", materialTokens?.AccentHover ?? Colors.White);
+        SetBrushColor(r, "SliderThumbBackgroundPressed", materialTokens?.AccentPressed ?? Colors.White);
 
         // CheckBox dynamic overrides (follow surfaces + accent)
         SetBrushColor(r, "CheckBoxCheckBackgroundFillUnchecked", field);

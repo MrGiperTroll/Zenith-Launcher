@@ -677,6 +677,29 @@ public partial class ParticleOverlayControl
                 }
             }
 
+            // Non-synthetic card edges shed excess height naturally instead of forming vertical cliff walls.
+            if (!s.IsSynthetic && s.CellCount >= 6)
+            {
+                for (int edgeDist = 0; edgeDist < 3; edgeDist++)
+                {
+                    float edgeLimit = MaxSlopePerCell * (edgeDist + 1) * 1.15f;
+                    int leftIdx = edgeDist;
+                    int rightIdx = s.CellCount - 1 - edgeDist;
+                    if (h[leftIdx] > edgeLimit)
+                    {
+                        float spill = (h[leftIdx] - edgeLimit) * 0.25f;
+                        h[leftIdx] -= spill;
+                        movedAny = true;
+                    }
+                    if (h[rightIdx] > edgeLimit)
+                    {
+                        float spill = (h[rightIdx] - edgeLimit) * 0.25f;
+                        h[rightIdx] -= spill;
+                        movedAny = true;
+                    }
+                }
+            }
+
             RecomputeMaxHeight(s);
             return movedAny;
         }

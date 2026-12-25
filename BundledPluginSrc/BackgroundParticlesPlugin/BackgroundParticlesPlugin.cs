@@ -8,7 +8,7 @@ namespace ZenithLauncher.Plugins.BackgroundParticles;
 [ZenithPlugin(
     "background-particles",
     "Background Particles",
-    "1.0.0",
+    "1.0.1",
     "Zenith",
     "Ambient Minecraft-style falling particles (Snow, Leaves, Sakura, Custom Image) with optional interactive drift physics.")]
 public sealed class BackgroundParticlesPlugin : IZenithPlugin, ICustomSettingsViewPlugin

@@ -58,8 +58,8 @@ public partial class ParticleOverlayControl
 
                 float baseY = s.Top + 1.5f;
                 int n = s.CellCount;
-                float cornerPadL = MathF.Max(3.0f, s.CornerRadiusLeft * 0.35f);
-                float cornerPadR = MathF.Max(3.0f, s.CornerRadiusRight * 0.35f);
+                float cornerPadL = s.IsSynthetic ? 0f : MathF.Max(1.0f, s.CornerRadiusLeft * 0.25f);
+                float cornerPadR = s.IsSynthetic ? 0f : MathF.Max(1.0f, s.CornerRadiusRight * 0.25f);
                 float clampLeft = s.Left + cornerPadL;
                 float clampRight = s.Right - cornerPadR;
 
@@ -90,6 +90,8 @@ public partial class ParticleOverlayControl
                             h,
                             runStart,
                             runEnd,
+                            n,
+                            s.IsSynthetic,
                             s.Left,
                             CellWidthPx,
                             clampLeft,
@@ -315,6 +317,8 @@ public partial class ParticleOverlayControl
             float[] heights,
             int runStart,
             int runEnd,
+            int cellCount,
+            bool isSynthetic,
             float originLeft,
             float cellW,
             float clampLeft,
@@ -323,20 +327,23 @@ public partial class ParticleOverlayControl
             float peakHeight,
             float baseOpacityFactor)
         {
-            float xStart = MathF.Max(clampLeft, originLeft + runStart * cellW - cellW * 0.35f);
-            float xEnd = MathF.Min(clampRight, originLeft + (runEnd + 1) * cellW + cellW * 0.35f);
+            float xStart = MathF.Max(clampLeft, originLeft + runStart * cellW - cellW * 0.5f);
+            float xEnd = MathF.Min(clampRight, originLeft + (runEnd + 1) * cellW + cellW * 0.5f);
             if (xEnd - xStart < 4.0f) return;
+
+            bool taperLeft = !isSynthetic && runStart == 0;
+            bool taperRight = !isSynthetic && runEnd == cellCount - 1;
 
             var outer = _driftPath!;
             var inner = _driftInnerPath!;
             outer.Reset();
             inner.Reset();
 
-            BuildSmoothRidgePath(outer, heights, runStart, runEnd, originLeft, cellW, xStart, xEnd, baseY, heightOffset: 0f);
+            BuildSmoothRidgePath(outer, heights, runStart, runEnd, taperLeft, taperRight, originLeft, cellW, xStart, xEnd, baseY, heightOffset: 0f);
             bool hasInner = peakHeight > 1.55f;
             if (hasInner)
             {
-                BuildSmoothRidgePath(inner, heights, runStart, runEnd, originLeft, cellW, xStart, xEnd, baseY - 0.5f, heightOffset: 1.15f);
+                BuildSmoothRidgePath(inner, heights, runStart, runEnd, taperLeft, taperRight, originLeft, cellW, xStart, xEnd, baseY - 0.5f, heightOffset: 1.15f);
             }
 
             float thinFade = Math.Clamp(peakHeight / 1.45f, 0.42f, 1.0f);
@@ -369,11 +376,33 @@ public partial class ParticleOverlayControl
             }
         }
 
+        private static float ApplyEdgeTaper(float rawH, int cellIndex, int runStart, int runEnd, bool taperLeft, bool taperRight)
+        {
+            float factor = 1.0f;
+            if (taperLeft)
+            {
+                int d = cellIndex - runStart;
+                if (d == 0) factor = MathF.Min(factor, 0.14f);
+                else if (d == 1) factor = MathF.Min(factor, 0.48f);
+                else if (d == 2) factor = MathF.Min(factor, 0.80f);
+            }
+            if (taperRight)
+            {
+                int d = runEnd - cellIndex;
+                if (d == 0) factor = MathF.Min(factor, 0.14f);
+                else if (d == 1) factor = MathF.Min(factor, 0.48f);
+                else if (d == 2) factor = MathF.Min(factor, 0.80f);
+            }
+            return rawH * factor;
+        }
+
         private static void BuildSmoothRidgePath(
             SKPath path,
             float[] heights,
             int runStart,
             int runEnd,
+            bool taperLeft,
+            bool taperRight,
             float originLeft,
             float cellW,
             float xStart,
@@ -383,7 +412,7 @@ public partial class ParticleOverlayControl
         {
             path.MoveTo(xStart, baseY);
 
-            float firstH = MathF.Max(0f, heights[runStart] - heightOffset);
+            float firstH = MathF.Max(0f, ApplyEdgeTaper(heights[runStart], runStart, runStart, runEnd, taperLeft, taperRight) - heightOffset);
             float prevX = Math.Clamp(originLeft + (runStart + 0.5f) * cellW, xStart, xEnd);
             float prevY = baseY - firstH;
 
@@ -394,7 +423,7 @@ public partial class ParticleOverlayControl
 
             for (int c = runStart + 1; c <= runEnd; c++)
             {
-                float h = MathF.Max(0f, heights[c] - heightOffset);
+                float h = MathF.Max(0f, ApplyEdgeTaper(heights[c], c, runStart, runEnd, taperLeft, taperRight) - heightOffset);
                 float cx = Math.Clamp(originLeft + (c + 0.5f) * cellW, xStart, xEnd);
                 float cy = baseY - h;
                 float midX = (prevX + cx) * 0.5f;

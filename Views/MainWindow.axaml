@@ -37,11 +37,11 @@
         <converters:BoolToBorderBrushConverter x:Key="BoolToBorderBrushConverter"/>
     </Window.Resources>
 
+    <Panel>
     <Border x:Name="WindowRootBorder"
             CornerRadius="12"
             Background="{DynamicResource BgBrush}"
-            BorderBrush="{DynamicResource BorderDarkBrush}"
-            BorderThickness="1"
+            BorderThickness="0"
             ClipToBounds="True"
             UseLayoutRounding="True">
     <Panel Background="{DynamicResource BgBrush}">
@@ -262,4 +262,11 @@
     </LayoutTransformControl>
     </Panel>
     </Border>
+    <Border x:Name="WindowChromeBorder"
+            CornerRadius="12"
+            BorderBrush="{DynamicResource BorderDarkBrush}"
+            BorderThickness="1"
+            IsHitTestVisible="False"
+            UseLayoutRounding="True"/>
+    </Panel>
 </Window>

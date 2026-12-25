@@ -214,9 +214,15 @@
                                     </StackPanel>
                                 </StackPanel>
 
-                                <!-- Detected Info / Error Box -->
+                                <!-- Detected Info / Error Box (hidden when empty) -->
                                 <Border Grid.Row="2" Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="1"
-                                        CornerRadius="8" Padding="12,10" Height="60" VerticalAlignment="Bottom">
+                                        CornerRadius="8" Padding="12,10" MinHeight="48" VerticalAlignment="Bottom">
+                                    <Border.IsVisible>
+                                        <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                                            <Binding Path="InstancesManager.HasImportError"/>
+                                            <Binding Path="InstancesManager.HasImportPreview"/>
+                                        </MultiBinding>
+                                    </Border.IsVisible>
                                     <Panel VerticalAlignment="Center">
                                         <TextBlock IsVisible="{Binding InstancesManager.HasImportError}"
                                                    Text="{Binding InstancesManager.ImportErrorText}"
@@ -224,15 +230,6 @@
                                         <TextBlock IsVisible="{Binding InstancesManager.HasImportPreview}"
                                                    Text="{Binding InstancesManager.ImportPreviewText}"
                                                    FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap"/>
-                                        <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" LineHeight="16"
-                                                   Text="{l10n:Tr Key=imp_preview_empty}">
-                                            <TextBlock.IsVisible>
-                                                <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                                    <Binding Path="!InstancesManager.HasImportError"/>
-                                                    <Binding Path="!InstancesManager.HasImportPreview"/>
-                                                </MultiBinding>
-                                            </TextBlock.IsVisible>
-                                        </TextBlock>
                                     </Panel>
                                 </Border>
                             </Grid>

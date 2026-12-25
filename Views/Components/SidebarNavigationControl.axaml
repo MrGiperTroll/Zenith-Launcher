@@ -33,7 +33,7 @@
                                     </Grid>
                                 </Button>
 
-                                <Border Height="1" Background="{DynamicResource BorderDarkBrush}" Margin="2,8,2,8"/>
+                                <Border Height="1" Background="{DynamicResource BorderDarkBrush}" Margin="-10,8,-10,8"/>
 
                                 <Button Classes="discordNavBtn" Command="{Binding OpenRootDirectoryCommand}" ToolTip.Tip="{l10n:Tr Key=nav_dir}">
                                     <Grid ColumnDefinitions="30,*" VerticalAlignment="Center">
@@ -51,7 +51,7 @@
 
                                 <!-- Plugin-contributed Sidebar Pages -->
                                 <StackPanel Spacing="4" IsVisible="{Binding HasPluginSidebarPages}">
-                                    <Border Height="1" Background="{DynamicResource BorderDarkBrush}" Margin="2,8,2,8"/>
+                                    <Border Height="1" Background="{DynamicResource BorderDarkBrush}" Margin="-10,8,-10,8"/>
                                     <ItemsControl ItemsSource="{Binding PluginSidebarPages}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="plugins:PluginSidebarPageItem">
@@ -71,8 +71,8 @@
                                 </StackPanel>
                             </StackPanel>
 
-                            <!-- Row 1: Pinned Discord User Account Bar (flush at bottom) -->
-                            <Border Grid.Row="1" Height="52" Background="{DynamicResource SidebarBgBrush}"
+                            <!-- Row 1: Pinned Discord User Account Bar (flush at bottom, aligned with EditInstance footer) -->
+                            <Border Grid.Row="1" Height="56" Background="{DynamicResource SidebarBgBrush}"
                                     BorderBrush="{DynamicResource BorderDarkBrush}" BorderThickness="0,1,0,0"
                                     CornerRadius="0" Padding="8,0">
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" VerticalAlignment="Center">

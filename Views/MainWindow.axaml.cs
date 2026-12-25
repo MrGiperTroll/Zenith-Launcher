@@ -508,7 +508,13 @@ public partial class MainWindow : Window
         if (rootBorder != null)
         {
             rootBorder.CornerRadius = isMaximized ? new CornerRadius(0) : new CornerRadius(12);
-            rootBorder.BorderThickness = isMaximized ? new Thickness(0) : new Thickness(1);
+        }
+
+        var chromeBorder = this.FindControl<Border>("WindowChromeBorder");
+        if (chromeBorder != null)
+        {
+            chromeBorder.CornerRadius = isMaximized ? new CornerRadius(0) : new CornerRadius(12);
+            chromeBorder.BorderThickness = isMaximized ? new Thickness(0) : new Thickness(1);
         }
 
         var closeBtn = this.FindControl<Button>("CloseWindowBtn");

@@ -402,11 +402,7 @@ public partial class InstanceService
     private bool IsLauncherReservedSubdir(string dirName) =>
         dirName.StartsWith(".zenith_", StringComparison.OrdinalIgnoreCase) ||
         dirName.StartsWith(".install-", StringComparison.OrdinalIgnoreCase) ||
-        dirName.StartsWith(".deleting-", StringComparison.OrdinalIgnoreCase) ||
-        (!string.IsNullOrWhiteSpace(ZenithPaths.CustomInstancesDirOverride) &&
-         string.Equals(DirectoryKey(_instancesDir), DirectoryKey(ZenithPaths.SharedRootDir), StringComparison.OrdinalIgnoreCase) &&
-         (dirName.Equals("families", StringComparison.OrdinalIgnoreCase) ||
-          dirName.Equals("shared_game", StringComparison.OrdinalIgnoreCase)));
+        dirName.StartsWith(".deleting-", StringComparison.OrdinalIgnoreCase);
 
     private void CaptureDiskSnapshotLocked()
     {

@@ -198,8 +198,6 @@ class Program
         try
         {
             var cfg = Models.LauncherConfigData.Load();
-            if (!string.IsNullOrWhiteSpace(cfg.CustomInstancesDir) && Path.IsPathRooted(cfg.CustomInstancesDir))
-                ZenithPaths.CustomInstancesDirOverride = cfg.CustomInstancesDir.Trim();
             StartupHardwareAcceleration = cfg.HardwareAcceleration;
             if (!cfg.HardwareAcceleration && OperatingSystem.IsWindows())
             {

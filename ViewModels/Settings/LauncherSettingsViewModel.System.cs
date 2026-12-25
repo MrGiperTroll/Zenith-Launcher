@@ -114,25 +114,24 @@ public partial class LauncherSettingsViewModel
     [ObservableProperty] private bool _aiCrashDoctorEnabled;
     [ObservableProperty] private bool _aiCrashDoctorConsentAsked;
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(EffectiveInstancesDirDisplay))]
-    [NotifyPropertyChangedFor(nameof(HasCustomInstancesDir))]
-    private string _customInstancesDir = string.Empty;
+    [NotifyPropertyChangedFor(nameof(EffectiveDataDirDisplay))]
+    [NotifyPropertyChangedFor(nameof(HasCustomDataDir))]
+    private string _customDataDir = string.Empty;
 
-    public bool HasCustomInstancesDir => !string.IsNullOrWhiteSpace(CustomInstancesDir);
-    public string EffectiveInstancesDirDisplay =>
-        !string.IsNullOrWhiteSpace(CustomInstancesDir)
-            ? CustomInstancesDir
-            : ZenithPaths.DefaultInstancesDir;
+    [ObservableProperty] private bool _copyDataWhenChangingFolder = true;
+    [ObservableProperty] private bool _isChangingDataDir;
+    [ObservableProperty] private string _dataDirStatusText = string.Empty;
 
-    partial void OnCustomInstancesDirChanged(string value)
-    {
-        if (!_isLoadingConfig)
-            SaveConfigRequested?.Invoke();
-    }
+    public bool HasCustomDataDir => !string.IsNullOrWhiteSpace(CustomDataDir);
+    public string EffectiveDataDirDisplay =>
+        !string.IsNullOrWhiteSpace(CustomDataDir)
+            ? CustomDataDir
+            : ZenithPaths.DefaultAppDataDir;
 
     [RelayCommand]
-    private async Task BrowseInstancesDirAsync()
+    private async Task BrowseDataDirAsync()
     {
+        if (IsChangingDataDir) return;
         var topLevel = Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop
             ? desktop.MainWindow
             : null;
@@ -140,33 +139,83 @@ public partial class LauncherSettingsViewModel
 
         var folders = await topLevel.StorageProvider.OpenFolderPickerAsync(new Avalonia.Platform.Storage.FolderPickerOpenOptions
         {
-            Title = L10n.T("set_instances_dir"),
+            Title = L10n.T("set_data_dir"),
             AllowMultiple = false
         });
         if (folders.Count == 0) return;
         var chosen = folders[0].TryGetLocalPath();
-        if (string.IsNullOrWhiteSpace(chosen) || !System.IO.Path.IsPathRooted(chosen)) return;
-        var normalized = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(chosen));
-        var root = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetPathRoot(normalized) ?? string.Empty);
-        var appData = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(ZenithPaths.AppDataDir));
-        if (string.Equals(normalized, root, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(normalized, appData, StringComparison.OrdinalIgnoreCase))
+        var currentDir = ZenithPaths.AppDataDir;
+        var (valid, normalized) = ZenithPaths.ValidateDataRootCandidate(currentDir, chosen);
+        if (!valid || normalized == null)
         {
-            LauncherLog.Warn($"Rejected invalid custom instances directory: '{normalized}'");
+            DataDirStatusText = L10n.T("set_data_dir_invalid");
             return;
         }
-        CustomInstancesDir = normalized;
+
+        IsChangingDataDir = true;
+        DataDirStatusText = string.Empty;
+        try
+        {
+            if (CopyDataWhenChangingFolder)
+            {
+                DataDirStatusText = L10n.T("set_data_dir_copying");
+                var (ok, err, copied) = await Task.Run(() => ZenithPaths.CopyDataRootSafely(currentDir, normalized));
+                if (!ok)
+                {
+                    DataDirStatusText = string.Format(L10n.T("set_data_dir_error"), err ?? "IO error");
+                    return;
+                }
+                ZenithPaths.SaveConfiguredDataRoot(normalized);
+                CustomDataDir = normalized;
+                DataDirStatusText = string.Format(L10n.T("set_data_dir_copied"), copied);
+            }
+            else
+            {
+                System.IO.Directory.CreateDirectory(normalized);
+                var srcCfg = System.IO.Path.Combine(currentDir, "launcher_config.json");
+                var dstCfg = System.IO.Path.Combine(normalized, "launcher_config.json");
+                if (System.IO.File.Exists(srcCfg) && !System.IO.File.Exists(dstCfg))
+                    System.IO.File.Copy(srcCfg, dstCfg, overwrite: false);
+
+                ZenithPaths.SaveConfiguredDataRoot(normalized);
+                CustomDataDir = normalized;
+                DataDirStatusText = L10n.T("set_data_dir_switched");
+            }
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Error($"[Settings] Failed changing data folder to '{normalized}'", ex);
+            DataDirStatusText = string.Format(L10n.T("set_data_dir_error"), ex.Message);
+        }
+        finally
+        {
+            IsChangingDataDir = false;
+        }
     }
 
     [RelayCommand]
-    private void ResetInstancesDir() => CustomInstancesDir = string.Empty;
+    private void ResetDataDir()
+    {
+        if (IsChangingDataDir) return;
+        try
+        {
+            ZenithPaths.SaveConfiguredDataRoot(null);
+            CustomDataDir = string.Empty;
+            DataDirStatusText = L10n.T("set_data_dir_switched");
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"Cannot reset data folder: {ex.Message}");
+            DataDirStatusText = string.Format(L10n.T("set_data_dir_error"), ex.Message);
+        }
+    }
 
     [RelayCommand]
-    private void OpenInstancesDir()
+    private void OpenDataDir()
     {
-        var target = EffectiveInstancesDirDisplay;
+        var target = EffectiveDataDirDisplay;
         try { FolderOpener.EnsureAndOpen(target); }
-        catch (Exception ex) { LauncherLog.Warn($"Cannot open instances folder '{target}': {ex.Message}"); }
+        catch (Exception ex) { LauncherLog.Warn($"Cannot open data folder '{target}': {ex.Message}"); }
     }
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CurseForgeKeyPasswordChar))]

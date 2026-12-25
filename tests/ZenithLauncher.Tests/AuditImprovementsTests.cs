@@ -266,21 +266,38 @@ public class AuditImprovementsTests
     }
 
     [Fact]
-    public void ZenithPaths_CustomInstancesDir_OverridesInstancesAndSharedRoot()
+    public void ZenithPaths_DataRootValidationAndSafeCopy_PreservesSourceAndTargetFiles()
     {
-        var prev = ZenithPaths.CustomInstancesDirOverride;
         using var scope = new TempAppDataScope();
-        try
-        {
-            var custom = Path.Combine(scope.Dir, "custom-profiles");
-            ZenithPaths.CustomInstancesDirOverride = custom;
-            Assert.Equal(Path.GetFullPath(custom), ZenithPaths.InstancesDir);
-            Assert.Equal(Path.GetFullPath(custom), ZenithPaths.SharedRootDir);
-        }
-        finally
-        {
-            ZenithPaths.CustomInstancesDirOverride = prev;
-        }
+        var src = Directory.CreateDirectory(Path.Combine(scope.Dir, "src-zenith")).FullName;
+        var dst = Path.Combine(scope.Dir, "dst-zenith");
+        var nested = Path.Combine(src, "child");
+        var volumeRoot = Path.GetPathRoot(src)!;
+
+        Assert.False(ZenithPaths.ValidateDataRootCandidate(src, volumeRoot).Valid);
+        Assert.False(ZenithPaths.ValidateDataRootCandidate(src, src).Valid);
+        Assert.False(ZenithPaths.ValidateDataRootCandidate(src, nested).Valid);
+        Assert.True(ZenithPaths.ValidateDataRootCandidate(src, dst).Valid);
+
+        Directory.CreateDirectory(Path.Combine(src, "instances", "WorldPack"));
+        var srcProfile = Path.Combine(src, "instances", "WorldPack", "options.txt");
+        File.WriteAllText(srcProfile, "fov:90");
+        File.WriteAllText(Path.Combine(src, "data_root.txt"), "ignore-me");
+        File.WriteAllText(Path.Combine(src, "crash.log"), "ignore-me");
+
+        // Pre-existing destination file must never be overwritten.
+        Directory.CreateDirectory(Path.Combine(dst, "instances", "WorldPack"));
+        var existingDst = Path.Combine(dst, "instances", "WorldPack", "existing.txt");
+        File.WriteAllText(existingDst, "keep-dst");
+
+        var (ok, err, copied) = ZenithPaths.CopyDataRootSafely(src, dst, TestContext.Current.CancellationToken);
+        Assert.True(ok, err);
+        Assert.Equal(1, copied);
+        Assert.True(File.Exists(srcProfile)); // Source never deleted
+        Assert.Equal("fov:90", File.ReadAllText(Path.Combine(dst, "instances", "WorldPack", "options.txt")));
+        Assert.Equal("keep-dst", File.ReadAllText(existingDst));
+        Assert.False(File.Exists(Path.Combine(dst, "data_root.txt")));
+        Assert.False(File.Exists(Path.Combine(dst, "crash.log")));
     }
 
     [Fact]
@@ -427,28 +444,11 @@ public class AuditImprovementsTests
     }
 
     [Fact]
-    public void InstanceService_CustomInstancesDir_ExcludesFamiliesAndSharedGame()
+    public void ZenithPaths_InstancesDir_IsAlwaysUnderAppDataDir()
     {
-        var prev = ZenithPaths.CustomInstancesDirOverride;
         using var scope = new TempAppDataScope();
-        try
-        {
-            var custom = Directory.CreateDirectory(Path.Combine(scope.Dir, "custom-root")).FullName;
-            Directory.CreateDirectory(Path.Combine(custom, "families"));
-            Directory.CreateDirectory(Path.Combine(custom, "shared_game"));
-            Directory.CreateDirectory(Path.Combine(custom, "RealProfile"));
-            ZenithPaths.CustomInstancesDirOverride = custom;
-
-            using var svc = new InstanceService();
-            var names = svc.GetInstances().Select(i => i.Name).ToArray();
-            Assert.Contains("RealProfile", names);
-            Assert.DoesNotContain("families", names);
-            Assert.DoesNotContain("shared_game", names);
-        }
-        finally
-        {
-            ZenithPaths.CustomInstancesDirOverride = prev;
-        }
+        Assert.Equal(Path.Combine(ZenithPaths.AppDataDir, "instances"), ZenithPaths.InstancesDir);
+        Assert.Equal(ZenithPaths.AppDataDir, ZenithPaths.SharedRootDir);
     }
 
     [Fact]

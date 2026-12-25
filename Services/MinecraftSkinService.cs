@@ -58,6 +58,20 @@ public static class MinecraftSkinService
         return (true, null);
     }
 
+    private static async Task ThrowApiErrorAsync(string action, HttpResponseMessage resp, CancellationToken ct)
+    {
+        string detail = string.Empty;
+        try
+        {
+            var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(body))
+                detail = body.Length > 240 ? body[..240] : body;
+        }
+        catch { }
+        LauncherLog.Warn($"[Skins] {action} returned HTTP {(int)resp.StatusCode}: {detail}");
+        throw new InvalidOperationException($"{action} failed (HTTP {(int)resp.StatusCode}).");
+    }
+
     public static async Task<MinecraftSkinProfile> GetProfileAsync(
         string accessToken,
         CancellationToken ct = default,
@@ -71,10 +85,10 @@ public static class MinecraftSkinService
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
 
         using var resp = await http.SendAsync(req, ct).ConfigureAwait(false);
-        var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
-            throw new InvalidOperationException($"Minecraft profile request failed (HTTP {(int)resp.StatusCode}).");
+            await ThrowApiErrorAsync("Minecraft profile request", resp, ct).ConfigureAwait(false);
 
+        var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         return ParseProfileJson(body);
     }
 
@@ -143,7 +157,7 @@ public static class MinecraftSkinService
 
         using var resp = await http.SendAsync(req, ct).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
-            throw new InvalidOperationException($"Skin upload failed (HTTP {(int)resp.StatusCode}).");
+            await ThrowApiErrorAsync("Skin upload", resp, ct).ConfigureAwait(false);
     }
 
     public static async Task SetActiveCapeAsync(
@@ -176,7 +190,7 @@ public static class MinecraftSkinService
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
             using var resp = await http.SendAsync(req, ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
-                throw new InvalidOperationException($"Cape update failed (HTTP {(int)resp.StatusCode}).");
+                await ThrowApiErrorAsync("Cape update", resp, ct).ConfigureAwait(false);
         }
     }
 
@@ -193,6 +207,6 @@ public static class MinecraftSkinService
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         using var resp = await http.SendAsync(req, ct).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
-            throw new InvalidOperationException($"Skin reset failed (HTTP {(int)resp.StatusCode}).");
+            await ThrowApiErrorAsync("Skin reset", resp, ct).ConfigureAwait(false);
     }
 }

@@ -256,7 +256,8 @@ public partial class LauncherSettingsViewModel : ViewModelBase
             CurseForgeApiService.UseDirectApi = cfg.UseDirectCurseForgeApi;
             AiCrashDoctorEnabled = cfg.AiCrashDoctorEnabled;
             AiCrashDoctorConsentAsked = cfg.AiCrashDoctorConsentAsked;
-            CustomInstancesDir = cfg.CustomInstancesDir ?? string.Empty;
+            CustomDataDir = ZenithPaths.ReadConfiguredDataRoot() ?? string.Empty;
+            DataDirStatusText = string.Empty;
 
             SelectedThemeMode = "Dark";
             MaterialYouEnabled = cfg.MaterialYouEnabled;
@@ -372,7 +373,6 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         cfg.UseDirectCurseForgeApi = UseDirectCurseForgeApi;
         cfg.AiCrashDoctorEnabled = AiCrashDoctorEnabled;
         cfg.AiCrashDoctorConsentAsked = AiCrashDoctorConsentAsked;
-        cfg.CustomInstancesDir = CustomInstancesDir;
         cfg.LauncherScale = LauncherScale;
 
         cfg.Java25Path = Java25Location;

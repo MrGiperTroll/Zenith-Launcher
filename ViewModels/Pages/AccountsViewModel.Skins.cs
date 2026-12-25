@@ -97,6 +97,7 @@ public partial class AccountsViewModel
 
     private bool _skinChangedForUpload;
     private string? _initialCapeId;
+    private string? _initialVariant;
     private bool _capeTouched;
     private byte[]? _currentAccountSkinBytes;
     private bool _currentAccountSkinSlim;
@@ -145,6 +146,7 @@ public partial class AccountsViewModel
         _skinChangedForUpload = false;
         _capeTouched = false;
         _initialCapeId = null;
+        _initialVariant = null;
         _currentAccountSkinBytes = null;
         _currentAccountSkinSlim = false;
         IsPreviewElytra = false;
@@ -249,6 +251,7 @@ public partial class AccountsViewModel
                 if (_disposed || SkinTargetAccount?.Id != acc.Id) return;
 
                 IsPreviewSlim = string.Equals(profile.ActiveVariant, "slim", StringComparison.OrdinalIgnoreCase);
+                _initialVariant = IsPreviewSlim ? "slim" : "classic";
 
                 if (!string.IsNullOrWhiteSpace(profile.ActiveSkinUrl) &&
                     Uri.TryCreate(profile.ActiveSkinUrl, UriKind.Absolute, out var skinUri))
@@ -564,11 +567,22 @@ public partial class AccountsViewModel
         try
         {
             var fresh = await _accountService.EnsureSessionFreshAsync(acc.Id) ?? acc;
-            bool changedAny = false;
-
-            if (_skinChangedForUpload && PreviewSkinBytes is { Length: > 0 })
+            if (string.IsNullOrWhiteSpace(fresh.AccessToken))
             {
-                await MinecraftSkinService.UploadSkinAsync(fresh.AccessToken, PreviewSkinBytes, IsPreviewSlim ? "slim" : "classic");
+                SkinErrorText = L10n.T("acc_skin_load_failed");
+                return;
+            }
+            bool changedAny = false;
+            var currentVariant = IsPreviewSlim ? "slim" : "classic";
+            bool variantChanged = _initialVariant != null &&
+                                  !string.Equals(currentVariant, _initialVariant, StringComparison.OrdinalIgnoreCase);
+
+            if ((_skinChangedForUpload || variantChanged) && PreviewSkinBytes is { Length: > 0 })
+            {
+                await MinecraftSkinService.UploadSkinAsync(fresh.AccessToken, PreviewSkinBytes, currentVariant);
+                _initialVariant = currentVariant;
+                _currentAccountSkinBytes = PreviewSkinBytes;
+                _currentAccountSkinSlim = IsPreviewSlim;
                 AccountRow.InvalidateCache(acc.Username);
                 var row = AccountRows.FirstOrDefault(r => r.Model.Id == acc.Id);
                 if (row != null) _ = row.LoadHeadAsync();

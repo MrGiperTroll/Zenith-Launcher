@@ -132,20 +132,29 @@
 
                 <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
 
-                <StackPanel Spacing="6">
-                    <TextBlock Classes="itemTitle" Text="{l10n:Tr set_instances_dir}"/>
-                    <TextBlock Classes="itemDesc" Text="{l10n:Tr set_instances_dir_hint}" TextWrapping="Wrap"/>
+                <StackPanel Spacing="8">
+                    <TextBlock Classes="itemTitle" Text="{l10n:Tr set_data_dir}"/>
+                    <TextBlock Classes="itemDesc" Text="{l10n:Tr set_data_dir_hint}" TextWrapping="Wrap"/>
                     <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
                         <TextBox Grid.Column="0" Classes="darkInput"
-                                 Text="{Binding EffectiveInstancesDirDisplay, Mode=OneWay}"
+                                 Text="{Binding EffectiveDataDirDisplay, Mode=OneWay}"
                                  IsReadOnly="True" Height="32" FontSize="12"/>
-                        <Button Grid.Column="1" Classes="subBtn" Command="{Binding BrowseInstancesDirCommand}"
+                        <Button Grid.Column="1" Classes="subBtn" Command="{Binding BrowseDataDirCommand}"
+                                IsEnabled="{Binding !IsChangingDataDir}"
                                 Content="{l10n:Tr btn_browse}" Height="32" Padding="12,0"/>
-                        <Button Grid.Column="2" Classes="subBtn" Command="{Binding OpenInstancesDirCommand}"
+                        <Button Grid.Column="2" Classes="subBtn" Command="{Binding OpenDataDirCommand}"
                                 Content="{l10n:Tr btn_open_folder}" Height="32" Padding="12,0"/>
-                        <Button Grid.Column="3" Classes="subBtn" Command="{Binding ResetInstancesDirCommand}"
-                                Content="{l10n:Tr set_reset}" IsEnabled="{Binding HasCustomInstancesDir}" Height="32" Padding="12,0"/>
+                        <Button Grid.Column="3" Classes="subBtn" Command="{Binding ResetDataDirCommand}"
+                                Content="{l10n:Tr set_reset}" IsEnabled="{Binding HasCustomDataDir}" Height="32" Padding="12,0"/>
                     </Grid>
+                    <CheckBox Content="{l10n:Tr Key=set_data_dir_copy}"
+                              IsChecked="{Binding CopyDataWhenChangingFolder}"
+                              IsEnabled="{Binding !IsChangingDataDir}"
+                              Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12"/>
+                    <TextBlock Text="{Binding DataDirStatusText}"
+                               FontSize="11.5" Foreground="{DynamicResource AccentBrush}"
+                               TextWrapping="Wrap"
+                               IsVisible="{Binding DataDirStatusText, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}"/>
                 </StackPanel>
             </StackPanel>
         </Border>

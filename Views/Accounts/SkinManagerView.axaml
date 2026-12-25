@@ -145,8 +145,8 @@
                                     </Button.Flyout>
                                 </Button>
 
-                                <!-- Labeled Elytra preview toggle -->
-                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
+                                <!-- Labeled Elytra preview toggle aligned flush with dropdown -->
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" VerticalAlignment="Center">
                                     <TextBlock Grid.Column="0" Text="{l10n:Tr Key=acc_cape_elytra_preview}"
                                                FontFamily="{DynamicResource AppFontFamily}"
                                                FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
@@ -154,7 +154,8 @@
                                     <ToggleSwitch Grid.Column="1"
                                                   IsChecked="{Binding IsPreviewElytra}"
                                                   OnContent="{x:Null}" OffContent="{x:Null}"
-                                                  MinWidth="0" Padding="0"
+                                                  MinWidth="0" Padding="0" Margin="0,0,-8,0"
+                                                  HorizontalAlignment="Right"
                                                   AutomationProperties.Name="{l10n:Tr Key=acc_cape_elytra_preview}"
                                                   VerticalAlignment="Center"/>
                                 </Grid>

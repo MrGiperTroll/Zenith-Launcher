@@ -1,36 +1,172 @@
 ﻿using System;
 using System.IO;
+using System.Threading;
 
 namespace ZenithLauncher.Services;
 
 public static class ZenithPaths
 {
+    private const string DataRootPointerFileName = "data_root.txt";
+
     internal static string? AppDataDirOverride { get; set; }
-    public static string CustomInstancesDirOverride { get; set; } = string.Empty;
 
     private static bool IsOverridden =>
         !string.IsNullOrWhiteSpace(AppDataDirOverride) ||
         !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ZENITH_APPDATA_DIR"));
 
-    public static string DefaultInstancesDir => Path.Combine(AppDataDir, "instances");
+    public static string DefaultAppDataDir =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ".zenith");
 
-    public static string InstancesDir
+    private static string DataRootPointerPath =>
+        Path.Combine(DefaultAppDataDir, DataRootPointerFileName);
+
+    public static string DefaultInstancesDir => Path.Combine(AppDataDir, "instances");
+    public static string InstancesDir => DefaultInstancesDir;
+    public static string SharedRootDir => AppDataDir;
+
+    /// <summary>
+    /// Reads the user-selected custom .zenith root path from the default OS AppData pointer file.
+    /// Returns null if unset, invalid, or on an unmounted volume so startup safely falls back.
+    /// </summary>
+    public static string? ReadConfiguredDataRoot()
     {
-        get
+        try
         {
-            if (!string.IsNullOrWhiteSpace(CustomInstancesDirOverride) &&
-                Path.IsPathRooted(CustomInstancesDirOverride))
-            {
-                return Path.GetFullPath(CustomInstancesDirOverride.Trim());
-            }
-            return DefaultInstancesDir;
+            var pointer = DataRootPointerPath;
+            if (!File.Exists(pointer)) return null;
+            var raw = File.ReadAllText(pointer).Trim();
+            if (string.IsNullOrWhiteSpace(raw) || !Path.IsPathRooted(raw)) return null;
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(raw));
+            var volume = Path.GetPathRoot(full);
+            if (string.IsNullOrWhiteSpace(volume) || !Directory.Exists(volume)) return null;
+            if (string.Equals(full, Path.TrimEndingDirectorySeparator(volume), StringComparison.OrdinalIgnoreCase))
+                return null;
+            return full;
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"[Paths] Could not read data_root.txt: {ex.Message}");
+            return null;
         }
     }
 
-    public static string SharedRootDir =>
-        !string.IsNullOrWhiteSpace(CustomInstancesDirOverride) && Path.IsPathRooted(CustomInstancesDirOverride)
-            ? Path.GetFullPath(CustomInstancesDirOverride.Trim())
-            : AppDataDir;
+    public static void SaveConfiguredDataRoot(string? targetPath)
+    {
+        Directory.CreateDirectory(DefaultAppDataDir);
+        if (string.IsNullOrWhiteSpace(targetPath))
+        {
+            if (File.Exists(DataRootPointerPath))
+                File.Delete(DataRootPointerPath);
+            return;
+        }
+
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetPath.Trim()));
+        var defaultFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(DefaultAppDataDir));
+        if (string.Equals(full, defaultFull, StringComparison.OrdinalIgnoreCase))
+        {
+            if (File.Exists(DataRootPointerPath))
+                File.Delete(DataRootPointerPath);
+            return;
+        }
+
+        AtomicFileWriter.WriteAllText(DataRootPointerPath, full);
+    }
+
+    /// <summary>
+    /// Validates whether <paramref name="targetDir"/> is a safe destination for relocating the .zenith root.
+    /// </summary>
+    public static (bool Valid, string? NormalizedPath) ValidateDataRootCandidate(string? sourceDir, string? targetDir)
+    {
+        if (string.IsNullOrWhiteSpace(targetDir) || !Path.IsPathRooted(targetDir))
+            return (false, null);
+
+        var target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetDir.Trim()));
+        var volume = Path.TrimEndingDirectorySeparator(Path.GetPathRoot(target) ?? string.Empty);
+        if (string.IsNullOrWhiteSpace(volume) || string.Equals(target, volume, StringComparison.OrdinalIgnoreCase))
+            return (false, null);
+
+        if (!string.IsNullOrWhiteSpace(sourceDir))
+        {
+            var source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceDir.Trim()));
+            if (string.Equals(target, source, StringComparison.OrdinalIgnoreCase))
+                return (false, null);
+            var sourcePrefix = source + Path.DirectorySeparatorChar;
+            if (target.StartsWith(sourcePrefix, StringComparison.OrdinalIgnoreCase))
+                return (false, null);
+        }
+
+        return (true, target);
+    }
+
+    /// <summary>
+    /// Copies launcher data from <paramref name="sourceDir"/> into <paramref name="targetDir"/> without ever
+    /// deleting source files or overwriting existing files at the destination.
+    /// </summary>
+    public static (bool Ok, string? Error, int CopiedFiles) CopyDataRootSafely(
+        string sourceDir,
+        string targetDir,
+        CancellationToken ct = default)
+    {
+        var (valid, normalizedTarget) = ValidateDataRootCandidate(sourceDir, targetDir);
+        if (!valid || normalizedTarget == null)
+            return (false, "Invalid target folder.", 0);
+
+        var normalizedSource = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceDir));
+        int copied = 0;
+        try
+        {
+            Directory.CreateDirectory(normalizedTarget);
+            if (!Directory.Exists(normalizedSource))
+                return (true, null, 0);
+
+            foreach (var srcFile in Directory.EnumerateFiles(normalizedSource, "*", SearchOption.AllDirectories))
+            {
+                ct.ThrowIfCancellationRequested();
+                var rel = Path.GetRelativePath(normalizedSource, srcFile);
+                if (ShouldSkipDataRootMigrationEntry(rel))
+                    continue;
+
+                var dstFile = Path.Combine(normalizedTarget, rel);
+                var dstParent = Path.GetDirectoryName(dstFile);
+                if (!string.IsNullOrEmpty(dstParent))
+                    Directory.CreateDirectory(dstParent);
+
+                if (File.Exists(dstFile))
+                    continue;
+
+                File.Copy(srcFile, dstFile, overwrite: false);
+                copied++;
+            }
+
+            return (true, null, copied);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            LauncherLog.Error($"[Paths] Failed copying data root from '{normalizedSource}' to '{normalizedTarget}'", ex);
+            return (false, ex.Message, copied);
+        }
+    }
+
+    private static bool ShouldSkipDataRootMigrationEntry(string relativePath)
+    {
+        var norm = relativePath.Replace('\\', '/');
+        if (norm.Equals(DataRootPointerFileName, StringComparison.OrdinalIgnoreCase) ||
+            norm.Equals("crash.log", StringComparison.OrdinalIgnoreCase) ||
+            norm.EndsWith(".lock", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        var parts = norm.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var part in parts)
+        {
+            if (part.Equals(".zenith_staging", StringComparison.OrdinalIgnoreCase) ||
+                part.StartsWith(".install-", StringComparison.OrdinalIgnoreCase) ||
+                part.StartsWith(".deleting-", StringComparison.OrdinalIgnoreCase) ||
+                part.StartsWith(".mpupdate-", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
 
     /// <summary>
     /// Returns a staging parent directory guaranteed to sit on the same volume as <paramref name="targetDir"/>
@@ -81,7 +217,7 @@ public static class ZenithPaths
             if (!string.IsNullOrWhiteSpace(envOverride))
                 return envOverride;
 
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ".zenith");
+            return ReadConfiguredDataRoot() ?? DefaultAppDataDir;
         }
     }
 

@@ -107,10 +107,7 @@ public static class ZenithTheme
 
         ApplyFont(cfg.FontStyle, cfg.CustomFontPath);
 
-        var accent = Color.Parse(AccentHex);
-        var hover = Lighten(accent, 0.16f);
-        var pressed = Darken(accent, 0.2f);
-
+        var seedAccent = Color.Parse(AccentHex);
         var useAdvanced = string.Equals(cfg.ThemeSubTab, "Advanced", StringComparison.OrdinalIgnoreCase);
         var materialYou = cfg.MaterialYouEnabled && !useAdvanced;
         var palette = GenerateHarmonizedPalette(AccentHex, cfg.ThemeMode, cfg.MaterialYouEnabled);
@@ -120,6 +117,11 @@ public static class ZenithTheme
         app.RequestedThemeVariant = isLight ? ThemeVariant.Light : ThemeVariant.Dark;
         if (isLight != (palette.ThemeMode == "Light"))
             palette = GenerateHarmonizedPalette(AccentHex, isLight ? "Light" : "Dark", cfg.MaterialYouEnabled);
+
+        var materialTokens = materialYou ? MaterialYouPalette.Generate(seedAccent, isLight) : (MaterialYouTokens?)null;
+        var accent = materialTokens?.Accent ?? seedAccent;
+        var hover = materialTokens?.AccentHover ?? Lighten(accent, 0.16f);
+        var pressed = materialTokens?.AccentPressed ?? Darken(accent, 0.2f);
 
         // Missing fields in older custom themes deserialize to the dark config defaults.
         var defaults = useAdvanced && isLight ? new Models.LauncherConfigData() : null;
@@ -154,14 +156,13 @@ public static class ZenithTheme
         // Hovers and Tabs
         SetBrushColor(r, "RowHoverBrush", hoverTint);
         SetBrushColor(r, "RowHoverBrushTransparent", Color.FromArgb(0, hoverTint.R, hoverTint.G, hoverTint.B));
-        var tabActive = Blend(accent, sidebarBg, 0.22f);
+        var tabActive = materialTokens?.AccentContainer ?? Blend(accent, sidebarBg, 0.22f);
         SetBrushColor(r, "TabActiveBrush", tabActive);
         SetBrushColor(r, "TabActiveBrushTransparent", Color.FromArgb(0, tabActive.R, tabActive.G, tabActive.B));
-        SetBrushColor(r, "TabHoverBrush", Blend(accent, sidebarBg, 0.14f));
+        SetBrushColor(r, "TabHoverBrush", materialTokens is { } mt ? Blend(mt.Accent, sidebarBg, 0.12f) : Blend(accent, sidebarBg, 0.14f));
         SetBrushColor(r, "TabPressedBrush", Blend(pressed, sidebarBg, 0.28f));
 
         // Derive borders from the tonal palette when Material You or Light mode is active.
-        var materialTokens = materialYou ? MaterialYouPalette.Generate(accent, isLight) : (MaterialYouTokens?)null;
         var borderStrong = materialTokens?.BorderStrong ?? (isLight ? Blend(textPrimary, borderDark, 0.18f) : Color.Parse("#2E3038"));
         var borderCardSoft = materialTokens?.BorderCardSoft ?? (isLight ? Blend(borderDark, card, 0.8f) : Color.Parse("#26282E"));
         var borderInput = materialTokens?.BorderInput ?? (isLight ? Blend(textPrimary, borderDark, 0.1f) : Color.Parse("#282A30"));
@@ -179,14 +180,14 @@ public static class ZenithTheme
 
         // Accents
         var luminance = (0.299 * accent.R + 0.587 * accent.G + 0.114 * accent.B) / 255.0;
-        var onAccent = luminance > 0.65 ? Color.Parse("#131416") : Colors.White;
+        var onAccent = materialTokens?.OnAccent ?? (luminance > 0.65 ? Color.Parse("#131416") : Colors.White);
 
         SetBrushColor(r, "AccentBrush", accent);
         SetBrushColor(r, "AccentBrushHover", hover);
         SetBrushColor(r, "AccentPressed", pressed);
         SetBrushColor(r, "OnAccentBrush", onAccent);
-        SetBrushColor(r, "AccentSoftBrush", Blend(accent, bg, 0.22f));
-        SetBrushColor(r, "AccentDimBrush", Blend(accent, bg, 0.12f));
+        SetBrushColor(r, "AccentSoftBrush", materialTokens?.AccentSoft ?? Blend(accent, bg, 0.22f));
+        SetBrushColor(r, "AccentDimBrush", materialTokens?.AccentContainer ?? Blend(accent, bg, 0.12f));
         SetBrushColor(r, "AccentBorderBrush", Blend(accent, borderDark, 0.55f));
         SetBrushColor(r, "AccentTranslucentBrush", Color.FromArgb(0x22, accent.R, accent.G, accent.B));
 
@@ -231,9 +232,10 @@ public static class ZenithTheme
         SetBrushColor(r, "SliderTrackValueFill", accent);
         SetBrushColor(r, "SliderTrackValueFillPointerOver", hover);
         SetBrushColor(r, "SliderTrackValueFillPressed", pressed);
-        SetBrushColor(r, "SliderThumbBackground", Colors.White);
-        SetBrushColor(r, "SliderThumbBackgroundPointerOver", Colors.White);
-        SetBrushColor(r, "SliderThumbBackgroundPressed", Colors.White);
+        var activeKnob = materialTokens?.OnAccent ?? Colors.White;
+        SetBrushColor(r, "SliderThumbBackground", activeKnob);
+        SetBrushColor(r, "SliderThumbBackgroundPointerOver", activeKnob);
+        SetBrushColor(r, "SliderThumbBackgroundPressed", activeKnob);
 
         // CheckBox dynamic overrides (follow surfaces + accent)
         SetBrushColor(r, "CheckBoxCheckBackgroundFillUnchecked", field);
@@ -273,8 +275,8 @@ public static class ZenithTheme
         SetBrushColor(r, "ToggleSwitchStrokeOnPointerOver", hover);
         SetBrushColor(r, "ToggleSwitchKnobFillOff", textPrimary);
         SetBrushColor(r, "ToggleSwitchKnobFillOffPointerOver", textPrimary);
-        SetBrushColor(r, "ToggleSwitchKnobFillOn", Colors.White);
-        SetBrushColor(r, "ToggleSwitchKnobFillOnPointerOver", Colors.White);
+        SetBrushColor(r, "ToggleSwitchKnobFillOn", activeKnob);
+        SetBrushColor(r, "ToggleSwitchKnobFillOnPointerOver", activeKnob);
 
         // Menu / ContextMenu / Submenu dynamic overrides
         var cardAlt = Blend(card, surface, 0.45f);

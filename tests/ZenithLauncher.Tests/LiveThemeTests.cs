@@ -197,6 +197,14 @@ public class LiveThemeTests
 
                     var textPrimary = Assert.IsAssignableFrom<ISolidColorBrush>(Application.Current!.Resources["TextPrimaryBrush"]).Color;
                     var textSecondary = Assert.IsAssignableFrom<ISolidColorBrush>(Application.Current!.Resources["TextSecondaryBrush"]).Color;
+                    var accent = Assert.IsAssignableFrom<ISolidColorBrush>(Application.Current!.Resources["AccentBrush"]).Color;
+                    var onAccent = Assert.IsAssignableFrom<ISolidColorBrush>(Application.Current!.Resources["OnAccentBrush"]).Color;
+                    var card = Assert.IsAssignableFrom<ISolidColorBrush>(Application.Current!.Resources["CardBrush"]).Color;
+                    var borderDark = Assert.IsAssignableFrom<ISolidColorBrush>(Application.Current!.Resources["BorderDarkBrush"]).Color;
+
+                    Assert.True(Contrast(onAccent, accent) >= 4.5, $"{mode} {seed} OnAccent on Accent: {Contrast(onAccent, accent):F2}");
+                    // Dividers stay subtle in Material 3 (no harsh chalk lines against cards).
+                    Assert.True(Contrast(borderDark, card) <= 1.35, $"{mode} {seed} BorderDark too harsh on Card: {Contrast(borderDark, card):F2}");
 
                     foreach (var key in surfaceKeys)
                     {

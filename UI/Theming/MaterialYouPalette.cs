@@ -5,10 +5,17 @@ using ZenithLauncher.Models;
 namespace ZenithLauncher.UI.Theming;
 
 /// <summary>
-/// Derives Material 3 style tonal surface, border, and text tokens from a single seed accent color
-/// while keeping surface chroma restrained and enforcing WCAG AA text contrast across all elevations.
+/// Derives Material Design 3 tonal-spot color roles from a seed accent color:
+/// quiet elevated surface containers, whisper-soft outline-variant dividers,
+/// pastel Tone-80 primary + deep Tone-20 onPrimary in Dark mode, and Tone-40 primary in Light mode.
 /// </summary>
 internal readonly record struct MaterialYouTokens(
+    Color Accent,
+    Color AccentHover,
+    Color AccentPressed,
+    Color OnAccent,
+    Color AccentContainer,
+    Color AccentSoft,
     Color Bg,
     Color SidebarBg,
     Color Surface,
@@ -28,32 +35,54 @@ internal readonly record struct MaterialYouTokens(
 internal static class MaterialYouPalette
 {
     private const double MinSecondaryContrast = 4.6;
+    private const double MinPrimaryButtonContrast = 4.6;
 
     public static MaterialYouTokens Generate(Color seed, bool isLight)
     {
         var (h, s, _) = ToHsl(seed);
-        // Near-achromatic seeds (white/grey) stay cleanly neutral instead of picking arbitrary hue noise.
-        var chroma = s < 0.06 ? 0.0 : Math.Clamp(s, 0.25, 1.0);
+        var isAchromatic = s < 0.06;
+        // Material 3 neutral palettes carry very low, refined chroma (~0.05-0.14) so surfaces feel warm/cool, never neon.
+        var surfS = isAchromatic ? 0.0 : Math.Clamp(s * 0.14, 0.06, 0.14);
+        var outlineS = isAchromatic ? 0.0 : Math.Clamp(s * 0.12, 0.05, 0.12);
+        var primaryS = isAchromatic ? 0.0 : Math.Clamp(s, 0.35, 0.82);
 
         if (isLight)
         {
-            var bg = FromHsl(h, chroma * 0.26, 0.968);
-            var sidebar = FromHsl(h, chroma * 0.28, 0.928);
-            var surface = FromHsl(h, chroma * 0.22, 0.985);
-            var card = FromHsl(h, chroma * 0.22, 0.988);
-            var panel = FromHsl(h, chroma * 0.27, 0.940);
-            var field = FromHsl(h, chroma * 0.24, 0.955);
-            var hover = FromHsl(h, chroma * 0.30, 0.892);
-            var textPrimary = FromHsl(h, Math.Min(chroma * 0.20, 0.18), 0.105);
+            var bg = FromHsl(h, surfS * 0.70, 0.976);            // surface (Tone 98)
+            var sidebar = FromHsl(h, surfS * 0.95, 0.946);       // surfaceContainerLow (Tone 95)
+            var surface = FromHsl(h, surfS * 0.90, 0.942);       // surfaceContainer (Tone 94)
+            var card = FromHsl(h, surfS * 0.85, 0.945);          // surfaceContainer (Tone 94)
+            var panel = FromHsl(h, surfS * 1.00, 0.922);         // surfaceContainerHigh (Tone 92)
+            var field = FromHsl(h, surfS * 0.95, 0.908);         // surfaceContainerHighest (Tone 90)
+            var hover = FromHsl(h, surfS * 1.15, 0.880);         // state-layer lift
+            var textPrimary = FromHsl(h, surfS * 0.80, 0.110);   // onSurface (Tone 10)
             var textSecondary = EnsureContrast(
                 h,
-                Math.Min(chroma * 0.16, 0.14),
+                surfS * 0.65,
                 0.310,
                 isLight: true,
                 MinSecondaryContrast,
                 bg, sidebar, surface, card, field, hover);
 
+            // Light-mode M3 Tone 40: darken high-luminance hues (cyan, yellow) so white onPrimary always hits >= 4.6:1.
+            var lightPrimaryS = isAchromatic ? 0 : Math.Clamp(primaryS, 0.42, 0.78);
+            var accent = isAchromatic
+                ? FromHsl(0, 0, 0.25)
+                : EnsureContrast(h, lightPrimaryS, 0.44, isLight: true, MinPrimaryButtonContrast, Colors.White);
+            var onAccent = Colors.White;
+            var (_, resolvedS, resolvedL) = ToHsl(accent);
+            var accentHover = FromHsl(h, resolvedS, Math.Max(0.10, resolvedL - 0.05));
+            var accentPressed = FromHsl(h, resolvedS, Math.Max(0.08, resolvedL - 0.10));
+            var accentContainer = FromHsl(h, isAchromatic ? 0 : Math.Clamp(s * 0.70, 0.30, 0.65), 0.90);
+            var accentSoft = FromHsl(h, isAchromatic ? 0 : Math.Clamp(s * 0.50, 0.20, 0.45), 0.92);
+
             return new MaterialYouTokens(
+                Accent: accent,
+                AccentHover: accentHover,
+                AccentPressed: accentPressed,
+                OnAccent: onAccent,
+                AccentContainer: accentContainer,
+                AccentSoft: accentSoft,
                 Bg: bg,
                 SidebarBg: sidebar,
                 Surface: surface,
@@ -61,34 +90,55 @@ internal static class MaterialYouPalette
                 Panel: panel,
                 Field: field,
                 Hover: hover,
-                BorderDark: FromHsl(h, chroma * 0.20, 0.815),
-                BorderStrong: FromHsl(h, chroma * 0.22, 0.710),
-                BorderCardSoft: FromHsl(h, chroma * 0.18, 0.855),
-                BorderInput: FromHsl(h, chroma * 0.20, 0.775),
-                BorderHover: FromHsl(h, chroma * 0.26, 0.620),
-                BorderSoft: FromHsl(h, chroma * 0.16, 0.875),
+                // Whisper-soft dividers and edges so containers separate primarily through tonal steps.
+                BorderDark: FromHsl(h, outlineS, 0.882),
+                BorderStrong: FromHsl(h, outlineS * 1.1, 0.820),
+                BorderCardSoft: FromHsl(h, outlineS * 0.9, 0.892),
+                BorderInput: FromHsl(h, outlineS * 1.1, 0.815),
+                BorderHover: FromHsl(h, outlineS * 1.3, 0.700),
+                BorderSoft: FromHsl(h, outlineS * 0.8, 0.902),
                 TextPrimary: textPrimary,
                 TextSecondary: textSecondary);
         }
         else
         {
-            var bg = FromHsl(h, chroma * 0.22, 0.080);
-            var sidebar = FromHsl(h, chroma * 0.24, 0.055);
-            var surface = FromHsl(h, chroma * 0.23, 0.112);
-            var card = FromHsl(h, chroma * 0.23, 0.118);
-            var panel = FromHsl(h, chroma * 0.24, 0.136);
-            var field = FromHsl(h, chroma * 0.25, 0.150);
-            var hover = FromHsl(h, chroma * 0.26, 0.185);
-            var textPrimary = FromHsl(h, Math.Min(chroma * 0.16, 0.14), 0.945);
+            var sidebar = FromHsl(h, surfS * 0.95, 0.055);       // surfaceContainerLowest (Tone 4)
+            var bg = FromHsl(h, surfS * 0.95, 0.082);            // surface (Tone 6)
+            var surface = FromHsl(h, surfS * 1.00, 0.125);       // surfaceContainer (Tone 12)
+            var card = FromHsl(h, surfS * 1.00, 0.128);          // surfaceContainer (Tone 12)
+            var panel = FromHsl(h, surfS * 1.05, 0.165);         // surfaceContainerHigh (Tone 17)
+            var field = FromHsl(h, surfS * 1.05, 0.192);         // surfaceContainerHighest (Tone 22)
+            var hover = FromHsl(h, surfS * 1.10, 0.215);         // state-layer lift
+            var textPrimary = FromHsl(h, surfS * 0.55, 0.912);   // onSurface (Tone 90)
             var textSecondary = EnsureContrast(
                 h,
-                Math.Min(chroma * 0.14, 0.12),
-                0.720,
+                surfS * 0.65,
+                0.760,
                 isLight: false,
                 MinSecondaryContrast,
                 bg, sidebar, surface, card, field, hover);
 
+            // Signature M3 Dark accent roles: soft pastel primary (Tone 80) + deep onPrimary (Tone 20) + rich primaryContainer (Tone 30).
+            var accent = isAchromatic ? FromHsl(0, 0, 0.86) : FromHsl(h, Math.Clamp(primaryS * 0.90, 0.42, 0.82), 0.815);
+            var onAccent = EnsureContrast(
+                h,
+                isAchromatic ? 0 : Math.Clamp(s * 0.65, 0.30, 0.62),
+                0.20,
+                isLight: true,
+                MinPrimaryButtonContrast,
+                accent);
+            var accentHover = isAchromatic ? FromHsl(0, 0, 0.92) : FromHsl(h, Math.Clamp(primaryS * 0.92, 0.44, 0.84), 0.870);
+            var accentPressed = isAchromatic ? FromHsl(0, 0, 0.74) : FromHsl(h, Math.Clamp(primaryS * 0.85, 0.40, 0.78), 0.725);
+            var accentContainer = FromHsl(h, isAchromatic ? 0 : Math.Clamp(s * 0.52, 0.24, 0.48), 0.285);
+            var accentSoft = FromHsl(h, isAchromatic ? 0 : Math.Clamp(s * 0.40, 0.18, 0.36), 0.235);
+
             return new MaterialYouTokens(
+                Accent: accent,
+                AccentHover: accentHover,
+                AccentPressed: accentPressed,
+                OnAccent: onAccent,
+                AccentContainer: accentContainer,
+                AccentSoft: accentSoft,
                 Bg: bg,
                 SidebarBg: sidebar,
                 Surface: surface,
@@ -96,12 +146,13 @@ internal static class MaterialYouPalette
                 Panel: panel,
                 Field: field,
                 Hover: hover,
-                BorderDark: FromHsl(h, chroma * 0.19, 0.215),
-                BorderStrong: FromHsl(h, chroma * 0.20, 0.285),
-                BorderCardSoft: FromHsl(h, chroma * 0.18, 0.245),
-                BorderInput: FromHsl(h, chroma * 0.19, 0.260),
-                BorderHover: FromHsl(h, chroma * 0.24, 0.360),
-                BorderSoft: FromHsl(h, chroma * 0.16, 0.175),
+                // Quiet hairline dividers (+0.032 above card) instead of high-contrast chalk lines.
+                BorderDark: FromHsl(h, outlineS, 0.160),
+                BorderStrong: FromHsl(h, outlineS * 1.1, 0.210),
+                BorderCardSoft: FromHsl(h, outlineS * 0.95, 0.168),
+                BorderInput: FromHsl(h, outlineS * 1.05, 0.218),
+                BorderHover: FromHsl(h, outlineS * 1.3, 0.310),
+                BorderSoft: FromHsl(h, outlineS * 0.85, 0.148),
                 TextPrimary: textPrimary,
                 TextSecondary: textSecondary);
         }
@@ -134,24 +185,28 @@ internal static class MaterialYouPalette
     {
         var l = startL;
         var candidate = FromHsl(h, s, l);
-        for (int i = 0; i < 24; i++)
+        for (int i = 0; i < 28; i++)
         {
             if (MeetsAll(candidate, minRatio, backgrounds))
                 return candidate;
-            l = isLight ? Math.Max(0.05, l - 0.025) : Math.Min(0.96, l + 0.025);
+            l = isLight ? Math.Max(0.04, l - 0.025) : Math.Min(0.96, l + 0.025);
             candidate = FromHsl(h, s, l);
         }
         return candidate;
     }
 
+    private static double Contrast(Color a, Color b)
+    {
+        var la = ZenithTheme.RelativeLuminance(a) + 0.05;
+        var lb = ZenithTheme.RelativeLuminance(b) + 0.05;
+        return Math.Max(la, lb) / Math.Min(la, lb);
+    }
+
     private static bool MeetsAll(Color fg, double minRatio, Color[] backgrounds)
     {
-        var fgLum = ZenithTheme.RelativeLuminance(fg) + 0.05;
         for (int i = 0; i < backgrounds.Length; i++)
         {
-            var bgLum = ZenithTheme.RelativeLuminance(backgrounds[i]) + 0.05;
-            var ratio = fgLum >= bgLum ? fgLum / bgLum : bgLum / fgLum;
-            if (ratio < minRatio)
+            if (Contrast(fg, backgrounds[i]) < minRatio)
                 return false;
         }
         return true;

@@ -42,8 +42,8 @@ Only the latest release receives security fixes.
 
 | Version | Supported |
 | --- | --- |
-| Latest (`1.5.x`) | Yes |
-| Older releases (`< 1.5.x`) | No |
+| Latest (`1.6.x`) | Yes |
+| Older releases (`< 1.6.x`) | No |
 
 ## Reporting a Security Issue
 

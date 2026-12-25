@@ -5,6 +5,28 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-25
+
+### Added
+
+- **Full-page 3D skin & cape manager**: Click **Skin** next to any account to preview your character in 3D, switch Classic or Slim arms, toggle between cape and elytra preview, manage a local skin library (import from file, URL, or player name), reset your skin, or change active capes on Microsoft accounts.
+- **In-place modpack updates**: Update an installed Modrinth or CurseForge modpack to a newer release while keeping your worlds, `options.txt`, `servers.dat`, custom icon, and manually added mods safe.
+- **Optional file picker for Modrinth packs**: Choose which optional client files (such as shaders or extra mods) to include before installing a `.mrpack`.
+- **Manual recovery for blocked CurseForge files**: When a pack contains files blocked from third-party downloads, Zenith now lists browser download links and lets you scan your Downloads folder, pick files, or drag and drop them instead of canceling the whole installation.
+- **Custom launcher data folder (`.zenith`)**: Move where profiles, worlds, skins, plugins, and settings are stored right from **Settings → Game**, with a checkbox to copy existing data or switch cleanly without touching old files. Existing files are never deleted.
+- **CurseForge API & AI Crash Doctor controls**: Add your own CurseForge API key and switch between the default proxy and direct `api.curseforge.com` in **Settings → Launcher**. AI Crash Doctor is now disabled by default and asks for explicit permission before sending sanitized crash logs.
+
+### Changed
+
+- **Modrinth & CurseForge export**: Exported `.mrpack` and CurseForge `.zip` archives now reference catalog mods, resource packs, shaders, and datapacks by download links/hashes or project/file IDs instead of bundling `.jar` files inside `overrides/`. Archives stay much smaller and follow platform publishing rules.
+- **Cleaner skin manager & settings UI**: Replaced native radio buttons and cape dropdowns with theme-aware controls, stabilized action button sizes and tab switching on catalog detail pages, and tightened the **Interface Scaling** percentage box.
+
+### Fixed
+
+- CurseForge modpack files now install into the proper folders (`mods/`, `resourcepacks/`, `shaderpacks/`, `datapacks/`, `saves/`) based on content type instead of everything landing in `mods/`.
+- Fixed 3D cape orientation (artwork faces outward on the back) and symmetric resting elytra wing alignment.
+- Fixed user CurseForge API keys being sent when using the default proxy worker, protected modpack icons during updates, improved update rollback safety, and kept unrelated `saves/*.zip` files untouched during pack installation.
+
 ## [1.5.0] - 2026-12-25
 
 ### Added

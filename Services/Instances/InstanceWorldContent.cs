@@ -57,8 +57,22 @@ internal static class InstanceWorldContent
         return DateTime.MinValue;
     }
 
-    public static string PackFolder(string root, string world) =>
-        Path.Combine(root, "saves", world, "datapacks");
+    private const long MaxRawLevelDatBytes = 64L * 1024 * 1024;
+
+    public static string PackFolder(string root, string world)
+    {
+        if (string.IsNullOrWhiteSpace(root) || WindowsPathSafety.HasAlternateDataStream(root))
+            throw new ArgumentException("Invalid instance root path.", nameof(root));
+        if (!WindowsPathSafety.IsSinglePathSegment(world))
+            throw new ArgumentException($"Invalid world folder name: '{world}'.", nameof(world));
+
+        var savesDir = Path.Combine(root, "saves");
+        var worldDir = Path.Combine(savesDir, world);
+        if (!WindowsPathSafety.IsDirectChildOf(worldDir, savesDir))
+            throw new InvalidDataException($"World folder escapes saves directory: '{world}'.");
+
+        return Path.Combine(worldDir, "datapacks");
+    }
 
     public static bool OpenPackFolder(InstanceModel instance, string world)
     {
@@ -70,7 +84,7 @@ internal static class InstanceWorldContent
 
     public static bool ReadPacks(string root, string world, Action<InstanceFileEntry> add)
     {
-        if (string.IsNullOrWhiteSpace(world)) return false;
+        if (string.IsNullOrWhiteSpace(root) || !WindowsPathSafety.IsSinglePathSegment(world)) return false;
         var dpFolder = PackFolder(root, world);
         if (!Directory.Exists(dpFolder)) return false;
         try
@@ -120,8 +134,46 @@ internal static class InstanceWorldContent
 
     public static void DeletePack(InstanceFileEntry entry)
     {
-        if (Directory.Exists(entry.FullPath)) Directory.Delete(entry.FullPath, true);
-        else if (File.Exists(entry.FullPath)) File.Delete(entry.FullPath);
+        if (entry == null || string.IsNullOrWhiteSpace(entry.FullPath))
+            throw new ArgumentException("Data pack path is required.", nameof(entry));
+        if (WindowsPathSafety.HasAlternateDataStream(entry.FullPath))
+            throw new InvalidOperationException("Refused to delete data pack path containing an alternate data stream.");
+
+        var full = WindowsPathSafety.NormalizeFullPath(entry.FullPath);
+        var leaf = Path.GetFileName(full);
+        var dpDir = Path.GetDirectoryName(full);
+        var worldDir = dpDir != null ? Path.GetDirectoryName(dpDir) : null;
+        var savesDir = worldDir != null ? Path.GetDirectoryName(worldDir) : null;
+        if (!WindowsPathSafety.IsSinglePathSegment(leaf) ||
+            dpDir == null ||
+            !WindowsPathSafety.IsDirectChildOf(full, dpDir) ||
+            !string.Equals(Path.GetFileName(dpDir), "datapacks", StringComparison.OrdinalIgnoreCase) ||
+            savesDir == null ||
+            !string.Equals(Path.GetFileName(savesDir), "saves", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"Refused to delete data pack outside a world datapacks folder: '{entry.FullPath}'.");
+        }
+
+        var resolvedDpDir = WindowsPathSafety.ResolveFinalPathWithAncestors(dpDir);
+        var resolvedWorldDir = Path.GetDirectoryName(resolvedDpDir);
+        var resolvedSavesDir = resolvedWorldDir != null ? Path.GetDirectoryName(resolvedWorldDir) : null;
+        if (!string.Equals(Path.GetFileName(resolvedDpDir), "datapacks", StringComparison.OrdinalIgnoreCase) ||
+            resolvedSavesDir == null ||
+            !string.Equals(Path.GetFileName(resolvedSavesDir), "saves", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"Refused to delete data pack through redirected folder: '{entry.FullPath}'.");
+        }
+
+        if (Directory.Exists(full))
+        {
+            if ((File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException($"Refusing to recursively delete reparse point directory: '{full}'.");
+            FileRetry.DeleteDirectory(full, recursive: true);
+        }
+        else if (File.Exists(full))
+        {
+            FileRetry.DeleteFile(full);
+        }
     }
 
     public static void OpenPack(string path) =>
@@ -132,12 +184,37 @@ internal static class InstanceWorldContent
         {
             try
             {
-                if (Directory.Exists(world.FullPath))
-                    Directory.Delete(world.FullPath, true);
+                if (world == null || string.IsNullOrWhiteSpace(world.FullPath))
+                    throw new ArgumentException("World path is required.", nameof(world));
+                if (WindowsPathSafety.HasAlternateDataStream(world.FullPath))
+                    throw new InvalidOperationException("Refused to delete world path containing an alternate data stream.");
+
+                var full = WindowsPathSafety.NormalizeFullPath(world.FullPath);
+                var leaf = Path.GetFileName(full);
+                var savesDir = Path.GetDirectoryName(full);
+                if (!WindowsPathSafety.IsSinglePathSegment(leaf) ||
+                    savesDir == null ||
+                    !WindowsPathSafety.IsDirectChildOf(full, savesDir) ||
+                    !string.Equals(Path.GetFileName(savesDir), "saves", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException($"Refused to delete world outside a saves directory: '{world.FullPath}'.");
+                }
+
+                var resolvedSavesDir = WindowsPathSafety.ResolveFinalPathWithAncestors(savesDir);
+                if (!string.Equals(Path.GetFileName(resolvedSavesDir), "saves", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Refused to delete world through redirected saves directory: '{world.FullPath}'.");
+
+                if (Directory.Exists(full))
+                {
+                    if ((File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
+                        throw new IOException($"Refusing to recursively delete reparse point world directory: '{full}'.");
+                    FileRetry.DeleteDirectory(full, recursive: true);
+                }
             }
             catch (Exception ex)
             {
-                LauncherLog.Error($"Failed to delete world '{world.Name}'", ex);
+                LauncherLog.Error($"Failed to delete world '{world?.Name}'", ex);
+                throw;
             }
         });
 
@@ -159,6 +236,12 @@ internal static class InstanceWorldContent
     public static string? QuickPlayArgument(string version, InstanceFileEntry world)
     {
         var worldFolder = !string.IsNullOrWhiteSpace(world.Name) ? world.Name : world.Title;
+        if (!WindowsPathSafety.IsSinglePathSegment(worldFolder) ||
+            worldFolder.StartsWith("-", StringComparison.Ordinal) ||
+            worldFolder.IndexOfAny(['"', '\'', '\r', '\n', '\0']) >= 0)
+        {
+            return null;
+        }
         string? quickPlayArg = null;
         if (IsModernQuickPlaySupported(version))
         {
@@ -182,6 +265,10 @@ internal static class InstanceWorldContent
         var levelDatPath = Path.Combine(worldDir, "level.dat");
         if (!File.Exists(levelDatPath))
             throw new FileNotFoundException("World level.dat was not found.", levelDatPath);
+
+        var levelDatInfo = new FileInfo(levelDatPath);
+        if (levelDatInfo.Length > MaxRawLevelDatBytes)
+            throw new InvalidDataException($"level.dat exceeds maximum allowed size of {MaxRawLevelDatBytes} bytes.");
 
         var rawBytes = File.ReadAllBytes(levelDatPath);
         var isGzip = rawBytes.Length >= 2 && rawBytes[0] == 0x1F && rawBytes[1] == 0x8B;
@@ -255,6 +342,7 @@ internal static class InstanceWorldContent
                     var elemType = U8();
                     var count = I32();
                     if (count < 0) throw new InvalidDataException("Negative NBT list length.");
+                    if (elemType == 0 && count > 0) throw new InvalidDataException("Invalid NBT list element type.");
                     for (int i = 0; i < count; i++) SkipPayload(elemType, depth + 1);
                     break;
                 case 10:

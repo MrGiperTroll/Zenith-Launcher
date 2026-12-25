@@ -181,13 +181,18 @@ public partial class InstanceService
         Volatile.Read(ref _suppressWatcherCount) > 0 ||
         Environment.TickCount64 < Volatile.Read(ref _suppressWatcherUntilTicks);
 
-    private bool IsUnderInstancesDir(string? path)
+    private bool IsUnderInstancesDir(string? path) =>
+        WindowsPathSafety.IsUnderDirectory(path, _instancesDir);
+
+    private static bool TryDirectoryEquals(string? a, string? b)
     {
-        if (string.IsNullOrWhiteSpace(path)) return false;
+        if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b))
+            return false;
+        if (WindowsPathSafety.HasAlternateDataStream(a) || WindowsPathSafety.HasAlternateDataStream(b))
+            return false;
         try
         {
-            var full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            return full.StartsWith(_instancesDirFullPrefix, StringComparison.OrdinalIgnoreCase);
+            return string.Equals(DirectoryKey(a), DirectoryKey(b), StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
@@ -243,23 +248,34 @@ public partial class InstanceService
         bool changed = false;
         lock (_lock)
         {
-            var renamed = _instances.FirstOrDefault(i =>
-                !string.IsNullOrWhiteSpace(i.Path) &&
-                string.Equals(Path.GetFullPath(i.Path), Path.GetFullPath(e.OldFullPath), StringComparison.OrdinalIgnoreCase));
+            var renamed = _instances.FirstOrDefault(i => TryDirectoryEquals(i.Path, e.OldFullPath));
 
             if (renamed != null)
             {
-                try { Catalog.ContentInstalledRegistry.MigrateLegacy(renamed.Path, e.FullPath); }
-                catch (Exception ex) { LauncherLog.Error("Failed to migrate legacy content registry", ex); }
+                if (IsBusy(renamed) || !WindowsPathSafety.IsDirectChildOf(e.FullPath, _instancesDir))
+                    return;
+
+                var oldPath = renamed.Path;
+                var oldName = renamed.Name;
                 renamed.Path = e.FullPath;
                 if (!string.IsNullOrWhiteSpace(e.Name) &&
-                    string.Equals(renamed.Name, Path.GetFileName(e.OldFullPath), StringComparison.OrdinalIgnoreCase))
+                    string.Equals(oldName, Path.GetFileName(e.OldFullPath), StringComparison.OrdinalIgnoreCase))
                 {
                     renamed.Name = e.Name;
                 }
-                try { SaveInstance(renamed); }
-                catch (Exception ex) { LauncherLog.Error("Failed to persist external profile rename", ex); }
-                changed = true;
+                try
+                {
+                    SaveInstance(renamed);
+                    try { Catalog.ContentInstalledRegistry.MigrateLegacy(oldPath, e.FullPath); }
+                    catch (Exception ex) { LauncherLog.Error("Failed to migrate legacy content registry", ex); }
+                    changed = true;
+                }
+                catch (Exception ex)
+                {
+                    renamed.Path = oldPath;
+                    renamed.Name = oldName;
+                    LauncherLog.Error("Failed to persist external profile rename", ex);
+                }
             }
         }
 
@@ -294,10 +310,9 @@ public partial class InstanceService
                 if (token.IsCancellationRequested || IsWatcherSuppressed())
                     return;
 
+                LoadInstances();
                 if (pruneDeletedUnderInstancesDir)
                     PruneDeletedInstancesDirEntries();
-
-                LoadInstances();
                 if (!_disposed)
                     InstancesChanged?.Invoke();
             }
@@ -313,7 +328,10 @@ public partial class InstanceService
     {
         lock (_lock)
         {
-            int removed = _instances.RemoveAll(i => IsUnderInstancesDir(i.Path) && !Directory.Exists(i.Path));
+            if (_indexReadFailed || !Directory.Exists(_instancesDir))
+                return;
+
+            int removed = _instances.RemoveAll(i => !IsBusy(i) && IsUnderInstancesDir(i.Path) && !Directory.Exists(i.Path));
             if (removed > 0)
             {
                 if (string.IsNullOrWhiteSpace(_selectedInstanceId) || !_instances.Any(i => i.Id == _selectedInstanceId))
@@ -350,10 +368,9 @@ public partial class InstanceService
         if (!changed)
             return false;
 
+        LoadInstances();
         if (dirsRemoved)
             PruneDeletedInstancesDirEntries();
-
-        LoadInstances();
         if (!_disposed)
             InstancesChanged?.Invoke();
 

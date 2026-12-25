@@ -21,11 +21,23 @@ public static class ShortcutIconService
     {
         try
         {
-            var src = instance?.IconPath;
-            if (string.IsNullOrWhiteSpace(src) || !File.Exists(src)) return null;
+            if (instance == null || !WindowsPathSafety.IsValidInstanceId(instance.Id))
+            {
+                if (instance != null)
+                    LauncherLog.Warn($"Refused to create shortcut icon for invalid instance ID '{instance.Id}'.");
+                return null;
+            }
+
+            var src = instance.IconPath;
+            if (string.IsNullOrWhiteSpace(src) || WindowsPathSafety.HasAlternateDataStream(src) || !File.Exists(src)) return null;
 
             Directory.CreateDirectory(ShortcutsIcoDir);
-            var dest = Path.Combine(ShortcutsIcoDir, $"{instance!.Id}.ico");
+            var dest = Path.Combine(ShortcutsIcoDir, $"{instance.Id}.ico");
+            if (!WindowsPathSafety.IsDirectChildOf(dest, ShortcutsIcoDir))
+            {
+                LauncherLog.Warn($"Refused to write shortcut icon outside shortcuts directory for instance ID '{instance.Id}'.");
+                return null;
+            }
 
             // Reuse the cached ico until the source image changes.
             if (File.Exists(dest) &&
@@ -65,7 +77,18 @@ public static class ShortcutIconService
                 w.Write(pngBytes);
             }
 
-            File.WriteAllBytes(dest, ico.ToArray());
+            var tempPath = $"{dest}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllBytes(tempPath, ico.ToArray());
+                FileRetry.MoveFile(tempPath, dest, overwrite: true);
+            }
+            catch
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); }
+                catch (Exception cleanup) { LauncherLog.Warn($"Shortcut icon temp cleanup failed: {cleanup.Message}"); }
+                throw;
+            }
             return dest;
         }
         catch (Exception ex)

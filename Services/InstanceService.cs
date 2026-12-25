@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using ZenithLauncher.Models;
 using ZenithLauncher.PluginApi;
@@ -22,7 +21,6 @@ public partial class InstanceService : IInstanceService, IDisposable
 {
     private readonly string _instancesFilePath;
     private readonly string _instancesDir;
-    private readonly string _instancesDirFullPrefix;
     private List<InstanceModel> _instances = new();
     private string? _selectedInstanceId;
     private readonly object _lock = new();
@@ -44,7 +42,6 @@ public partial class InstanceService : IInstanceService, IDisposable
     {
         var zenithDir = ZenithPaths.AppDataDir;
         _instancesDir = ZenithPaths.InstancesDir;
-        _instancesDirFullPrefix = Path.GetFullPath(_instancesDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
         _instancesFilePath = Path.Combine(zenithDir, "instances.json");
 
         Directory.CreateDirectory(zenithDir);
@@ -94,17 +91,19 @@ public partial class InstanceService : IInstanceService, IDisposable
         var zenithDir = ZenithPaths.AppDataDir;
         var dirMode = GetSelectedDirectoryMode();
 
-        var safeName = Regex.Replace(trimmedName, @"[\\/:*?""<>|]", "_").TrimEnd('.', ' ');
-        if (string.IsNullOrWhiteSpace(safeName))
-            safeName = "Profile_" + Guid.NewGuid().ToString("N")[..6];
+        var safeName = WindowsPathSafety.SanitizeSegment(trimmedName, "Profile_" + Guid.NewGuid().ToString("N")[..6]);
 
         var instanceId = Guid.NewGuid().ToString("N");
         string folderPath;
         if (dirMode == DirectoryMode.Family)
         {
             var split = version.Split('.');
-            var familyName = split.Length >= 2 ? $"{split[0]}.{split[1]}x" : $"{version}x";
-            folderPath = Path.Combine(ZenithPaths.SharedRootDir, "families", familyName);
+            var rawFamilyName = split.Length >= 2 ? $"{split[0]}.{split[1]}x" : $"{version}x";
+            var familyName = WindowsPathSafety.SanitizeSegment(rawFamilyName, "unknownx");
+            var familiesRoot = Path.Combine(ZenithPaths.SharedRootDir, "families");
+            folderPath = Path.Combine(familiesRoot, familyName);
+            if (!WindowsPathSafety.IsDirectChildOf(folderPath, familiesRoot))
+                return Task.FromResult<InstanceModel?>(null);
         }
         else if (dirMode == DirectoryMode.Shared)
         {
@@ -113,6 +112,8 @@ public partial class InstanceService : IInstanceService, IDisposable
         else
         {
             folderPath = Path.Combine(_instancesDir, safeName);
+            if (!WindowsPathSafety.IsDirectChildOf(folderPath, _instancesDir))
+                return Task.FromResult<InstanceModel?>(null);
         }
 
         var instance = new InstanceModel
@@ -136,9 +137,12 @@ public partial class InstanceService : IInstanceService, IDisposable
             var previous = _selectedInstanceId;
             var dedicated = dirMode == DirectoryMode.Separate;
             if (dedicated && (Directory.Exists(folderPath) || _instances.Any(i =>
+                !string.IsNullOrWhiteSpace(i.Path) &&
                 string.Equals(DirectoryKey(i.Path), DirectoryKey(folderPath), StringComparison.OrdinalIgnoreCase))))
             {
                 folderPath += "-" + instanceId;
+                if (!WindowsPathSafety.IsDirectChildOf(folderPath, _instancesDir))
+                    return Task.FromResult<InstanceModel?>(null);
                 instance.Path = folderPath;
             }
             bool created = false;
@@ -175,24 +179,38 @@ public partial class InstanceService : IInstanceService, IDisposable
     // Never infer ownership from the current preference (it may have changed).
     private bool OwnsDirectory(InstanceModel instance)
     {
-        if (!Directory.Exists(instance.Path)) return false;
-        var path = DirectoryKey(instance.Path);
-        if (!string.Equals(Path.GetDirectoryName(path), DirectoryKey(_instancesDir), StringComparison.OrdinalIgnoreCase) ||
-            File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
-            return false;
-
-        foreach (var other in _instances)
+        if (string.IsNullOrWhiteSpace(instance.Path) || !Directory.Exists(instance.Path)) return false;
+        try
         {
-            if (other.Id == instance.Id) continue;
-            var otherPath = DirectoryKey(other.Path);
-            if (Directory.Exists(otherPath) && File.GetAttributes(otherPath).HasFlag(FileAttributes.ReparsePoint) &&
-                Directory.ResolveLinkTarget(otherPath, true) is { } target)
-                otherPath = DirectoryKey(target.FullName);
-            if (string.Equals(otherPath, path, StringComparison.OrdinalIgnoreCase) ||
-                otherPath.StartsWith(path + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            if (WindowsPathSafety.HasAlternateDataStream(instance.Path) ||
+                File.GetAttributes(instance.Path).HasFlag(FileAttributes.ReparsePoint))
                 return false;
+
+            var rawPath = DirectoryKey(instance.Path);
+            if (!WindowsPathSafety.IsDirectChildOf(rawPath, _instancesDir))
+                return false;
+
+            var resolvedPath = WindowsPathSafety.ResolveFinalPathWithAncestors(rawPath);
+            var resolvedInstancesDir = WindowsPathSafety.ResolveFinalPathWithAncestors(_instancesDir);
+            if (!WindowsPathSafety.IsDirectChildOf(resolvedPath, resolvedInstancesDir))
+                return false;
+
+            foreach (var other in _instances)
+            {
+                if (string.Equals(other.Id, instance.Id, StringComparison.OrdinalIgnoreCase)) continue;
+                if (string.IsNullOrWhiteSpace(other.Path)) continue;
+                var otherResolved = WindowsPathSafety.ResolveFinalPathWithAncestors(other.Path);
+                if (string.Equals(otherResolved, resolvedPath, StringComparison.OrdinalIgnoreCase) ||
+                    WindowsPathSafety.IsUnderDirectory(otherResolved, resolvedPath, allowEqual: true))
+                    return false;
+            }
+            return true;
         }
-        return true;
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"Cannot verify directory ownership for '{instance.Path}': {ex.Message}");
+            return false;
+        }
     }
 
     public void DeleteInstance(string instanceId)
@@ -358,8 +376,9 @@ public partial class InstanceService : IInstanceService, IDisposable
                                 needsCleanupSave = true;
                                 continue;
                             }
-                            if (string.IsNullOrWhiteSpace(inst.Id))
+                            if (!WindowsPathSafety.IsValidInstanceId(inst.Id))
                             {
+                                LauncherLog.Warn($"Replacing invalid instance ID '{inst.Id}' for profile '{inst.Name}'.");
                                 inst.Id = Guid.NewGuid().ToString("N");
                                 needsCleanupSave = true;
                             }
@@ -389,7 +408,17 @@ public partial class InstanceService : IInstanceService, IDisposable
             if (Directory.Exists(_instancesDir))
             {
                 bool discovered = false;
-                var indexedPaths = _instances.Select(i => DirectoryKey(i.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var indexedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var inst in _instances)
+                {
+                    if (string.IsNullOrWhiteSpace(inst.Path) || WindowsPathSafety.HasAlternateDataStream(inst.Path))
+                        continue;
+                    try { indexedPaths.Add(DirectoryKey(inst.Path)); }
+                    catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+                    {
+                        LauncherLog.Warn($"Skipping malformed profile path '{inst.Path}' while indexing: {ex.Message}");
+                    }
+                }
                 foreach (var dir in Directory.EnumerateDirectories(_instancesDir))
                 {
                     var key = DirectoryKey(dir);
@@ -402,6 +431,7 @@ public partial class InstanceService : IInstanceService, IDisposable
                     var instName = Path.GetFileName(dir);
                     var instJsonPath = Path.Combine(dir, "instance.json");
                     InstanceModel? newInst = null;
+                    bool invalidDiscoveredId = false;
                     try
                     {
                         using var metadata = JsonDocument.Parse(File.ReadAllText(instJsonPath));
@@ -411,8 +441,14 @@ public partial class InstanceService : IInstanceService, IDisposable
                             p.Name.Equals(nameof(InstanceModel.Version), StringComparison.OrdinalIgnoreCase)))
                             throw new JsonException();
                         newInst = root.Deserialize(LauncherJsonContext.Default.InstanceModel);
-                        if (newInst == null || string.IsNullOrWhiteSpace(newInst.Id) || string.IsNullOrWhiteSpace(newInst.Version))
+                        if (newInst == null || string.IsNullOrWhiteSpace(newInst.Version))
                             throw new JsonException();
+                        if (!WindowsPathSafety.IsValidInstanceId(newInst.Id))
+                        {
+                            LauncherLog.Warn($"Replacing invalid discovered profile ID '{newInst.Id}' in '{dir}'.");
+                            newInst.Id = Guid.NewGuid().ToString("N");
+                            invalidDiscoveredId = true;
+                        }
                     }
                     catch (FileNotFoundException) { /* Plain folders without metadata still support discovery. */ }
                     catch (Exception ex)
@@ -448,7 +484,7 @@ public partial class InstanceService : IInstanceService, IDisposable
                             newInst.ModpackVersion = "";
                         }
                         if (string.IsNullOrWhiteSpace(newInst.Name)) newInst.Name = instName;
-                        if (copied || moved)
+                        if (copied || moved || invalidDiscoveredId)
                         {
                             try
                             {
@@ -529,7 +565,7 @@ public partial class InstanceService : IInstanceService, IDisposable
         if (string.IsNullOrWhiteSpace(trimmed))
             return (false, L10n.T("rename_empty"));
 
-        var safeName = Regex.Replace(trimmed, @"[\\/:*?""<>|]", "_").TrimEnd('.', ' ');
+        var safeName = WindowsPathSafety.SanitizeSegment(trimmed, "");
         if (string.IsNullOrWhiteSpace(safeName))
             return (false, L10n.T("rename_empty"));
 
@@ -548,6 +584,8 @@ public partial class InstanceService : IInstanceService, IDisposable
             var oldPath = current.Path;
             var dedicated = OwnsDirectory(current);
             var destination = dedicated ? Path.Combine(_instancesDir, safeName) : oldPath;
+            if (dedicated && !WindowsPathSafety.IsDirectChildOf(destination, _instancesDir))
+                return (false, L10n.T("rename_error"));
             var move = !string.Equals(DirectoryKey(destination), DirectoryKey(oldPath), StringComparison.OrdinalIgnoreCase);
             if (move && Directory.Exists(destination)) return (false, L10n.T("rename_folder_exists"));
 
@@ -561,7 +599,10 @@ public partial class InstanceService : IInstanceService, IDisposable
                     if (fullIcon.StartsWith(normalizedOldRoot, StringComparison.OrdinalIgnoreCase))
                         updatedIconPath = Path.Combine(destination, fullIcon[normalizedOldRoot.Length..]);
                 }
-                catch { }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+                {
+                    LauncherLog.Warn($"Could not remap icon path '{updatedIconPath}' during profile rename: {ex.Message}");
+                }
             }
 
             using var mutation = BeginExternalMutationScope();
@@ -628,15 +669,31 @@ public partial class InstanceService : IInstanceService, IDisposable
 
     public void SetInstanceOrder(IReadOnlyList<string> orderedIds)
     {
+        if (orderedIds == null) return;
         lock (_lock)
         {
-            var byId = _instances.ToDictionary(i => i.Id);
-            _instances.Clear();
+            var original = _instances.ToList();
+            var byId = new Dictionary<string, InstanceModel>(original.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var inst in original)
+                byId.TryAdd(inst.Id, inst);
+
+            var reordered = new List<InstanceModel>(original.Count);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var id in orderedIds)
             {
+                if (string.IsNullOrEmpty(id) || !seen.Add(id))
+                    continue;
                 if (byId.TryGetValue(id, out var inst))
-                    _instances.Add(inst);
+                    reordered.Add(inst);
             }
+
+            foreach (var inst in original)
+            {
+                if (seen.Add(inst.Id))
+                    reordered.Add(inst);
+            }
+
+            _instances = reordered;
             SaveInstances();
         }
     }

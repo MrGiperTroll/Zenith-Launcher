@@ -25,7 +25,17 @@ internal sealed class DataPackWatcher(Func<bool> isActive, Action refresh) : IDi
                 return;
             }
 
-            var folder = InstanceWorldContent.PackFolder(root, world);
+            string folder;
+            try
+            {
+                folder = InstanceWorldContent.PackFolder(root, world);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidDataException)
+            {
+                LauncherLog.Warn($"Ignoring invalid world path '{world}' in DataPackWatcher: {ex.Message}");
+                StopDataPacksWatcherLocked();
+                return;
+            }
             if (!Directory.Exists(folder))
             {
                 StopDataPacksWatcherLocked();

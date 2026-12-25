@@ -66,20 +66,7 @@ public static class ServersDatService
 
     public static bool FileExists(string serversDatPath) => File.Exists(serversDatPath);
 
-    /// <summary>Decompress stream if the file starts with a gzip magic header (0x1F 0x8B), else return as-is.
-    /// Modern Minecraft (1.20+) writes servers.dat uncompressed, so assuming gzip and catching later fails silently.</summary>
-    private static Stream OpenNbtStream(Stream fs)
-    {
-        if (fs.Length >= 2)
-        {
-            var b0 = fs.ReadByte();
-            var b1 = fs.ReadByte();
-            fs.Position = 0;
-            if (b0 == 0x1F && b1 == 0x8B)
-                return new GZipStream(fs, CompressionMode.Decompress);
-        }
-        return fs;
-    }
+    private const long MaxRawNbtFileBytes = 64L * 1024 * 1024;
 
     /// <summary>Reads a (optionally gzipped) root NBT compound, e.g. level.dat or servers.dat.</summary>
     public static Dictionary<string, object?>? ReadNbtFile(string path)
@@ -87,9 +74,17 @@ public static class ServersDatService
         if (!File.Exists(path)) return null;
         try
         {
-            using var fs = File.OpenRead(path);
-            using var stream = OpenNbtStream(fs);
-            return new NbtReader(stream).ReadCompound();
+            var info = new FileInfo(path);
+            if (info.Length > MaxRawNbtFileBytes)
+                throw new InvalidDataException($"NBT file exceeds maximum allowed size of {MaxRawNbtFileBytes} bytes.");
+
+            var rawBytes = File.ReadAllBytes(path);
+            var data = IsGzipMagic(rawBytes) ? DecompressAll(rawBytes) : rawBytes;
+            if (data.Length > MaxDecompressedBytes)
+                throw new InvalidDataException($"NBT payload exceeds maximum allowed size of {MaxDecompressedBytes} bytes.");
+
+            using var ms = new MemoryStream(data, writable: false);
+            return new NbtReader(ms).ReadCompound();
         }
         catch (Exception ex)
         {
@@ -102,10 +97,21 @@ public static class ServersDatService
     {
         // Only a missing file means an empty list. Callers must not save over a failed read.
         byte[] fileBytes;
-        try { fileBytes = File.ReadAllBytes(path); }
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists) return new();
+            if (info.Length > MaxRawNbtFileBytes)
+                throw new InvalidDataException($"servers.dat exceeds maximum allowed size of {MaxRawNbtFileBytes} bytes.");
+            fileBytes = File.ReadAllBytes(path);
+        }
         catch (FileNotFoundException) { return new(); }
         catch (DirectoryNotFoundException) { return new(); }
-        return ParseServers(IsGzipMagic(fileBytes) ? DecompressAll(fileBytes) : fileBytes);
+
+        var payload = IsGzipMagic(fileBytes) ? DecompressAll(fileBytes) : fileBytes;
+        if (payload.Length > MaxDecompressedBytes)
+            throw new InvalidDataException($"servers.dat payload exceeds maximum allowed size of {MaxDecompressedBytes} bytes.");
+        return ParseServers(payload);
     }
 
     public static void Write(string path, List<ServerEntry> servers)
@@ -384,26 +390,51 @@ public static class ServersDatService
 
     private sealed class NbtReader
     {
-        private readonly Stream _s;
+        private readonly MemoryStream _s;
         private readonly byte[] _buf = new byte[8];
 
-        public NbtReader(Stream s) => _s = s;
+        public NbtReader(MemoryStream s) => _s = s;
+
+        private long Remaining => Math.Max(0, _s.Length - _s.Position);
+
+        private int ReadRequiredByte()
+        {
+            var b = _s.ReadByte();
+            if (b < 0) throw new EndOfStreamException();
+            return b;
+        }
+
+        private static long MinPayloadBytes(int tagType) => tagType switch
+        {
+            TagByte => 1,
+            TagShort => 2,
+            TagInt or TagFloat => 4,
+            TagLong or TagDouble => 8,
+            TagByteArray or TagIntArray or TagLongArray => 4,
+            TagString => 2,
+            TagList => 5,
+            TagCompound => 1,
+            _ => throw new InvalidDataException($"Unknown NBT tag {tagType}.")
+        };
 
         public Dictionary<string, object?>? ReadCompound()
         {
-            var type = _s.ReadByte();
+            var type = ReadRequiredByte();
             if (type == TagEnd) return null;
-            _ = ReadString();
             if (type != TagCompound) return null;
-            return (Dictionary<string, object?>)ReadPayload(TagCompound)!;
+            _ = ReadString();
+            return (Dictionary<string, object?>)ReadPayload(TagCompound, 0)!;
         }
 
-        private object? ReadPayload(int type)
+        private object? ReadPayload(int type, int depth)
         {
+            if (depth > MaxNbtDepth)
+                throw new InvalidDataException("NBT nesting depth limit exceeded.");
+
             switch (type)
             {
-                case TagByte: return (byte)_s.ReadByte();
-                case TagShort: { var v = (short)ReadUInt16(); return (short)v; }
+                case TagByte: return (byte)ReadRequiredByte();
+                case TagShort: return (short)ReadUInt16();
                 case TagInt: return ReadInt32();
                 case TagLong: return ReadInt64();
                 case TagFloat: return ReadSingle();
@@ -411,7 +442,8 @@ public static class ServersDatService
                 case TagByteArray:
                 {
                     var len = ReadInt32();
-                    if (len < 0 || len > 100_000_000) return Array.Empty<byte>();
+                    if (len < 0 || len > Remaining)
+                        throw new InvalidDataException("Invalid NBT byte array length.");
                     var arr = new byte[len];
                     ReadN(arr, len);
                     return arr;
@@ -419,12 +451,22 @@ public static class ServersDatService
                 case TagString: return ReadString();
                 case TagList:
                 {
-                    var elemType = _s.ReadByte();
+                    var elemType = ReadRequiredByte();
                     var count = ReadInt32();
-                    if (count < 0 || count > 1_000_000) return new List<(string, object?)>();
-                    var list = new List<(string, object?)>();
+                    if (count < 0 || count > 1_000_000)
+                        throw new InvalidDataException("Invalid NBT list length.");
+                    if (elemType == TagEnd)
+                    {
+                        if (count > 0)
+                            throw new InvalidDataException("Invalid NBT list element type.");
+                        return new List<(string, object?)>();
+                    }
+                    var minElemBytes = MinPayloadBytes(elemType);
+                    if ((long)count * minElemBytes > Remaining)
+                        throw new InvalidDataException("NBT list length exceeds remaining payload.");
+                    var list = new List<(string, object?)>(Math.Min(count, 1024));
                     for (var i = 0; i < count; i++)
-                        list.Add(("", ReadPayload(elemType)));
+                        list.Add(("", ReadPayload(elemType, depth + 1)));
                     return list;
                 }
                 case TagCompound:
@@ -432,17 +474,18 @@ public static class ServersDatService
                     var d = new Dictionary<string, object?>();
                     while (true)
                     {
-                        var t = _s.ReadByte();
+                        var t = ReadRequiredByte();
                         if (t == TagEnd) break;
                         var name = ReadString();
-                        d[name] = ReadPayload(t);
+                        d[name] = ReadPayload(t, depth + 1);
                     }
                     return d;
                 }
                 case TagIntArray:
                 {
                     var len = ReadInt32();
-                    if (len < 0 || len > 10_000_000) return Array.Empty<int>();
+                    if (len < 0 || (long)len * 4L > Remaining)
+                        throw new InvalidDataException("Invalid NBT int array length.");
                     var arr = new int[len];
                     for (var i = 0; i < len; i++) arr[i] = ReadInt32();
                     return arr;
@@ -450,18 +493,22 @@ public static class ServersDatService
                 case TagLongArray:
                 {
                     var len = ReadInt32();
-                    if (len < 0 || len > 10_000_000) return Array.Empty<long>();
+                    if (len < 0 || (long)len * 8L > Remaining)
+                        throw new InvalidDataException("Invalid NBT long array length.");
                     var arr = new long[len];
                     for (var i = 0; i < len; i++) arr[i] = ReadInt64();
                     return arr;
                 }
-                default: return null;
+                default:
+                    throw new InvalidDataException($"Unknown NBT tag {type}.");
             }
         }
 
         private string ReadString()
         {
             var len = ReadUInt16();
+            if (len > Remaining)
+                throw new EndOfStreamException();
             var bytes = new byte[len];
             ReadN(bytes, len);
             return Encoding.UTF8.GetString(bytes);

@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Tasks;
 using ZenithLauncher.Models;
 using ZenithLauncher.Services.Logs;
@@ -39,8 +41,20 @@ internal sealed class InstanceLogSession(InstanceModel instance, IList<LogLineIt
         RebuildFilteredLogLines();
     }
 
-    internal string LogFilePath =>
-        Path.Combine(ZenithPaths.AppDataDir, "logs", $"instance_{instance.Id}.log");
+    internal string LogFilePath
+    {
+        get
+        {
+            var logsDir = Path.Combine(ZenithPaths.AppDataDir, "logs");
+            var safeId = WindowsPathSafety.IsValidInstanceId(instance.Id)
+                ? instance.Id
+                : "invalid_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(instance.Id ?? string.Empty)))[..16];
+            var candidate = Path.Combine(logsDir, $"instance_{safeId}.log");
+            if (!WindowsPathSafety.IsDirectChildOf(candidate, logsDir))
+                throw new InvalidDataException($"Instance log path escapes logs directory for ID '{instance.Id}'.");
+            return candidate;
+        }
+    }
 
     public void Stop() => _stopped = true;
 

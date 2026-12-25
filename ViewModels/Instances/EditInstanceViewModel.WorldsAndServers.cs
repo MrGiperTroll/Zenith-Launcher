@@ -218,7 +218,16 @@ public partial class EditInstanceViewModel
         PendingDeleteWorld = null;
         if (world == null) return;
 
-        await InstanceWorldContent.DeleteWorldAsync(world);
+        try
+        {
+            await InstanceWorldContent.DeleteWorldAsync(world);
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Error($"Failed to delete world '{world.Name}'", ex);
+            ReportError($"Failed to delete world '{world.Title}': {ex.Message}");
+            return;
+        }
 
         _ = WorldList.RefreshAsync();
         RefreshAvailableWorlds();

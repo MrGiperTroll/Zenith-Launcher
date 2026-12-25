@@ -139,11 +139,33 @@ public static class ModMetaReader
         return parsed;
     }
 
+    private const int MaxMetadataEntryBytes = 2 * 1024 * 1024;
+
+    private static byte[] ReadEntryBounded(ZipArchiveEntry entry, int maxBytes = MaxMetadataEntryBytes)
+    {
+        using var s = entry.Open();
+        using var ms = new MemoryStream();
+        var buf = new byte[8192];
+        int read;
+        while ((read = s.Read(buf, 0, buf.Length)) > 0)
+        {
+            if (ms.Length + read > maxBytes)
+                throw new InvalidDataException($"ZIP metadata entry '{entry.FullName}' exceeds {maxBytes} bytes.");
+            ms.Write(buf, 0, read);
+        }
+        var bytes = ms.ToArray();
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+            return bytes[3..];
+        return bytes;
+    }
+
+    private static string ReadEntryTextBounded(ZipArchiveEntry entry, int maxBytes = MaxMetadataEntryBytes) =>
+        System.Text.Encoding.UTF8.GetString(ReadEntryBounded(entry, maxBytes));
+
     private static bool TryParseFabricModJson(ZipArchive zip, ZipArchiveEntry entry, int? bytecodeJava, out ModDetailedMetadata metadata)
     {
         metadata = new ModDetailedMetadata();
-        using var s = entry.Open();
-        using var doc = JsonDocument.Parse(s);
+        using var doc = JsonDocument.Parse(ReadEntryBounded(entry));
         var r = doc.RootElement;
         if (!r.TryGetProperty("id", out var idEl) || idEl.ValueKind != JsonValueKind.String)
             return false;
@@ -237,8 +259,7 @@ public static class ModMetaReader
     private static bool TryParseQuiltModJson(ZipArchive zip, ZipArchiveEntry entry, int? bytecodeJava, out ModDetailedMetadata metadata)
     {
         metadata = new ModDetailedMetadata();
-        using var s = entry.Open();
-        using var doc = JsonDocument.Parse(s);
+        using var doc = JsonDocument.Parse(ReadEntryBounded(entry));
         if (!doc.RootElement.TryGetProperty("quilt_loader", out var ql) || ql.ValueKind != JsonValueKind.Object)
             return false;
 
@@ -329,8 +350,7 @@ public static class ModMetaReader
     private static bool TryParseModsToml(ZipArchive zip, ZipArchiveEntry entry, bool forceNeoForge, int? bytecodeJava, out ModDetailedMetadata metadata)
     {
         metadata = new ModDetailedMetadata();
-        using var reader = new StreamReader(entry.Open());
-        var text = reader.ReadToEnd();
+        var text = ReadEntryTextBounded(entry);
 
         string? modId = null, disp = null, ver = null, loaderVersion = null, modLoaderHeader = null;
         var extraModBlocks = new List<(string Id, string? Version)>();
@@ -590,8 +610,7 @@ public static class ModMetaReader
     private static bool TryParseMcmodInfo(ZipArchiveEntry entry, int? bytecodeJava, out ModDetailedMetadata metadata)
     {
         metadata = new ModDetailedMetadata();
-        using var s = entry.Open();
-        using var doc = JsonDocument.Parse(s);
+        using var doc = JsonDocument.Parse(ReadEntryBounded(entry));
         if (doc.RootElement.ValueKind != JsonValueKind.Array)
             return false;
 
@@ -626,7 +645,7 @@ public static class ModMetaReader
     private static bool TryParseBukkitPluginYml(ZipArchiveEntry entry, int? bytecodeJava, out ModDetailedMetadata metadata)
     {
         metadata = new ModDetailedMetadata();
-        using var s = new StreamReader(entry.Open());
+        using var s = new StringReader(ReadEntryTextBounded(entry));
         string modId = "", version = "";
         string? name = null;
         string? line;
@@ -877,7 +896,7 @@ public static class ModMetaReader
 
         try
         {
-            using var reader = new StreamReader(manifest.Open());
+            using var reader = new StringReader(ReadEntryTextBounded(manifest));
             var lines = new List<string>();
             string? line;
             while ((line = reader.ReadLine()) != null)
@@ -923,8 +942,7 @@ public static class ModMetaReader
 
         try
         {
-            using var s = metaEntry.Open();
-            using var doc = JsonDocument.Parse(s);
+            using var doc = JsonDocument.Parse(ReadEntryBounded(metaEntry));
             if (!doc.RootElement.TryGetProperty("jars", out var jarsEl) || jarsEl.ValueKind != JsonValueKind.Array)
                 return (paths, artifacts);
 
@@ -1081,8 +1099,7 @@ public static class ModMetaReader
         var fabric = FindEntry(nestedZip, "fabric.mod.json");
         if (fabric != null)
         {
-            using var s = fabric.Open();
-            using var doc = JsonDocument.Parse(s);
+            using var doc = JsonDocument.Parse(ReadEntryBounded(fabric));
             var r = doc.RootElement;
             var nestedId = r.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
             var nestedVer = r.TryGetProperty("version", out var vEl) && vEl.ValueKind == JsonValueKind.String ? vEl.GetString() : null;
@@ -1100,8 +1117,7 @@ public static class ModMetaReader
         var quilt = FindEntry(nestedZip, "quilt.mod.json");
         if (quilt != null)
         {
-            using var s = quilt.Open();
-            using var doc = JsonDocument.Parse(s);
+            using var doc = JsonDocument.Parse(ReadEntryBounded(quilt));
             if (doc.RootElement.TryGetProperty("quilt_loader", out var ql) && ql.ValueKind == JsonValueKind.Object)
             {
                 var nestedId = ql.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
@@ -1132,8 +1148,7 @@ public static class ModMetaReader
 
     private static void ExtractModsTomlIdentifiers(ZipArchive zip, ZipArchiveEntry tomlEntry, Action<string?, string?> addProvided)
     {
-        using var reader = new StreamReader(tomlEntry.Open());
-        var text = reader.ReadToEnd();
+        var text = ReadEntryTextBounded(tomlEntry);
         string currentSection = string.Empty;
         string? curId = null;
         string? curVer = null;

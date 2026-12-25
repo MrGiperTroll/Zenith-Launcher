@@ -75,24 +75,31 @@ public partial class InstanceService
         {
             token.ThrowIfCancellationRequested();
             var stage = DirectoryKey(profile.Path);
-            var stageParent = Path.GetDirectoryName(stage);
             var expectedDefault = DirectoryKey(ZenithPaths.AppDataDir);
             var expectedCustom = DirectoryKey(ZenithPaths.StagingParentFor(_instancesDir));
-            if ((!string.Equals(stageParent, expectedDefault, StringComparison.OrdinalIgnoreCase) &&
-                 !string.Equals(stageParent, expectedCustom, StringComparison.OrdinalIgnoreCase)) ||
+            if ((!WindowsPathSafety.IsDirectChildOf(stage, expectedDefault) &&
+                 !WindowsPathSafety.IsDirectChildOf(stage, expectedCustom)) ||
                 !Path.GetFileName(stage).StartsWith(".install-", StringComparison.Ordinal) ||
                 File.GetAttributes(stage).HasFlag(FileAttributes.ReparsePoint))
                 throw new InvalidDataException(stage);
-            if (string.IsNullOrWhiteSpace(profile.Name) || _instances.Any(i => i.Id == profile.Id ||
+            if (!WindowsPathSafety.IsValidInstanceId(profile.Id))
+                throw new InvalidDataException($"Invalid profile ID: '{profile.Id}'");
+            if (string.IsNullOrWhiteSpace(profile.Name) || _instances.Any(i =>
+                string.Equals(i.Id, profile.Id, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(i.Name, profile.Name, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(i.Id, profile.Name, StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidOperationException(string.Format(L10n.T("mp_create_failed"), profile.Name));
 
-            var name = string.Concat(profile.Name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).TrimEnd('.', ' ');
-            if (name.Length == 0) name = profile.Id;
+            var name = WindowsPathSafety.SanitizeSegment(profile.Name, profile.Id);
             var destination = Path.Combine(_instancesDir, name);
-            if (Directory.Exists(destination) || _instances.Any(i => string.Equals(i.Path, destination, StringComparison.OrdinalIgnoreCase)))
+            if (Directory.Exists(destination) || _instances.Any(i =>
+                !string.IsNullOrWhiteSpace(i.Path) &&
+                string.Equals(DirectoryKey(i.Path), DirectoryKey(destination), StringComparison.OrdinalIgnoreCase)))
+            {
                 destination += "-" + profile.Id;
+            }
+            if (!WindowsPathSafety.IsDirectChildOf(destination, _instancesDir))
+                throw new InvalidDataException($"Staged destination escapes instances directory: '{destination}'");
             var previous = _selectedInstanceId;
             using var mutation = BeginExternalMutationScope();
             if (profile.IconPath?.StartsWith(stage + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) == true)

@@ -141,10 +141,35 @@ public partial class ServerManagerViewModel : ViewModelBase, IDisposable
         });
         if (files.Count == 0) return;
 
+        var localPath = files[0].TryGetLocalPath();
+        if (string.IsNullOrWhiteSpace(localPath))
+        {
+            StatusText = string.Format(L10n.T("sm_icon_load_failed"), "File is not local.");
+            return;
+        }
+
         try
         {
-            var bytes = await File.ReadAllBytesAsync(files[0].Path.LocalPath);
-            TrySetEditorIconBytes(bytes);
+            await using var fs = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (fs.Length > ServersDatService.MaxIconRawBytes)
+            {
+                StatusText = L10n.T("sm_icon_too_large");
+                return;
+            }
+
+            using var ms = new MemoryStream((int)Math.Min(fs.Length, ServersDatService.MaxIconRawBytes));
+            var buffer = new byte[8192];
+            int read;
+            while ((read = await fs.ReadAsync(buffer)) > 0)
+            {
+                if (ms.Length + read > ServersDatService.MaxIconRawBytes)
+                {
+                    StatusText = L10n.T("sm_icon_too_large");
+                    return;
+                }
+                ms.Write(buffer, 0, read);
+            }
+            TrySetEditorIconBytes(ms.ToArray());
         }
         catch (Exception ex)
         {

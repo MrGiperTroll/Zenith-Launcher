@@ -15,10 +15,10 @@ internal static class FolderOpener
         if (instance == null)
             return null;
 
-        if (!string.IsNullOrWhiteSpace(instance.Path))
+        if (!string.IsNullOrWhiteSpace(instance.Path) && !WindowsPathSafety.HasAlternateDataStream(instance.Path))
             return instance.Path;
 
-        if (!string.IsNullOrWhiteSpace(instance.Id))
+        if (WindowsPathSafety.IsValidInstanceId(instance.Id))
             return Path.Combine(ZenithPaths.AppDataDir, "instances", instance.Id);
 
         return null;
@@ -26,7 +26,7 @@ internal static class FolderOpener
 
     public static bool EnsureAndOpen(string? path, Action<string>? openAction = null)
     {
-        if (string.IsNullOrWhiteSpace(path))
+        if (string.IsNullOrWhiteSpace(path) || WindowsPathSafety.HasAlternateDataStream(path))
             return false;
 
         string fullPath;

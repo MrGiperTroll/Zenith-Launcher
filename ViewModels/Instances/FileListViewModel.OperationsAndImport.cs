@@ -42,6 +42,11 @@ public partial class FileListViewModel
         try
         {
             string currentPath = entry.FullPath;
+            if (!IsDirectResolvedChildOfFolder(currentPath, _folder))
+            {
+                _reportError($"Refused to modify path outside '{Title}': {entry.Name}");
+                return;
+            }
             bool isCurrentlyDisabled = currentPath.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase);
 
             if (!isCurrentlyDisabled && !File.Exists(currentPath) && !Directory.Exists(currentPath))
@@ -56,6 +61,11 @@ public partial class FileListViewModel
             if (isCurrentlyDisabled)
             {
                 var target = currentPath[..^9];
+                if (!IsDirectResolvedChildOfFolder(target, _folder))
+                {
+                    _reportError($"Refused to modify path outside '{Title}': {entry.Name}");
+                    return;
+                }
                 if (!File.Exists(target) && !Directory.Exists(target))
                 {
                     if (Directory.Exists(currentPath)) Directory.Move(currentPath, target);
@@ -68,6 +78,11 @@ public partial class FileListViewModel
             else if (_supportsDisable)
             {
                 var target = currentPath + ".disabled";
+                if (!IsDirectResolvedChildOfFolder(target, _folder))
+                {
+                    _reportError($"Refused to modify path outside '{Title}': {entry.Name}");
+                    return;
+                }
                 if (!File.Exists(target) && !Directory.Exists(target))
                 {
                     if (Directory.Exists(currentPath)) Directory.Move(currentPath, target);
@@ -123,7 +138,16 @@ public partial class FileListViewModel
             {
                 try
                 {
-                    if (Directory.Exists(entry.FullPath)) Directory.Delete(entry.FullPath, true);
+                    if (!IsDirectResolvedChildOfFolder(entry.FullPath, _folder))
+                    {
+                        ReportErrorOnUi($"Refused to delete path outside '{Title}': {entry.Name}");
+                        return;
+                    }
+                    if (Directory.Exists(entry.FullPath))
+                    {
+                        var isReparse = (File.GetAttributes(entry.FullPath) & FileAttributes.ReparsePoint) != 0;
+                        Directory.Delete(entry.FullPath, recursive: !isReparse);
+                    }
                     else if (File.Exists(entry.FullPath))
                     {
                         var instance = _updateContentType == "mod" ? _updateInstance : null;
@@ -387,25 +411,112 @@ public partial class FileListViewModel
     private void BackupFile(InstanceFileEntry entry)
     {
         if (entry == null || string.IsNullOrEmpty(entry.FullPath) || !Directory.Exists(entry.FullPath)) return;
+        string? tempZip = null;
         try
         {
-            var parent = Directory.GetParent(_folder)?.FullName ?? "";
+            if (!IsDirectResolvedChildOfFolder(entry.FullPath, _folder))
+            {
+                _reportError($"Refused to back up path outside '{Title}': {entry.Name}");
+                return;
+            }
+            if ((File.GetAttributes(entry.FullPath) & FileAttributes.ReparsePoint) != 0)
+            {
+                _reportError($"Backup of {entry.Name} refused: directory is a symbolic link or junction.");
+                return;
+            }
+
+            var parent = Directory.GetParent(_folder)?.FullName;
+            if (string.IsNullOrWhiteSpace(parent))
+                throw new InvalidOperationException("Cannot determine backups directory.");
+
             var backupRoot = Path.Combine(parent, "backups");
             Directory.CreateDirectory(backupRoot);
 
-            var name = Path.GetFileName(entry.FullPath.TrimEnd(Path.DirectorySeparatorChar));
-            foreach (var c in Path.GetInvalidFileNameChars())
-                name = name.Replace(c, '_');
+            var rawName = Path.GetFileName(entry.FullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            var name = WindowsPathSafety.SanitizeSegment(rawName, "world");
 
-            var dest = Path.Combine(backupRoot, $"{name}_{DateTime.Now:yyyyMMdd_HHmmss}.zip");
-            if (File.Exists(dest)) File.Delete(dest);
+            var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            var dest = Path.Combine(backupRoot, $"{name}_{stamp}.zip");
+            int suffix = 1;
+            while (File.Exists(dest))
+            {
+                dest = Path.Combine(backupRoot, $"{name}_{stamp}_{suffix}.zip");
+                suffix++;
+            }
 
-            ZipFile.CreateFromDirectory(entry.FullPath, dest, CompressionLevel.Optimal, false);
+            tempZip = $"{dest}.{Guid.NewGuid():N}.tmp";
+            CreateZipSkippingReparsePoints(entry.FullPath, tempZip);
+            FileRetry.MoveFile(tempZip, dest, overwrite: false);
+            tempZip = null;
             _reportError($"World backup created: {dest}");
         }
         catch (Exception ex)
         {
+            if (tempZip != null)
+            {
+                try { if (File.Exists(tempZip)) File.Delete(tempZip); }
+                catch (Exception cleanup) { LauncherLog.Warn($"World backup temp cleanup failed: {cleanup.Message}"); }
+            }
             _reportError($"Backup of {entry.Name} failed: {ex.Message}");
+        }
+    }
+
+    private static bool IsDirectResolvedChildOfFolder(string? candidate, string? folder)
+    {
+        if (string.IsNullOrWhiteSpace(candidate) || string.IsNullOrWhiteSpace(folder))
+            return false;
+        if (!WindowsPathSafety.IsDirectChildOf(candidate, folder))
+            return false;
+
+        try
+        {
+            var resolvedFolder = WindowsPathSafety.ResolveFinalPathWithAncestors(folder);
+            var candidateParent = Path.GetDirectoryName(WindowsPathSafety.NormalizeFullPath(candidate));
+            if (string.IsNullOrEmpty(candidateParent))
+                return false;
+
+            var resolvedParent = WindowsPathSafety.ResolveFinalPathWithAncestors(candidateParent);
+            return string.Equals(resolvedParent, resolvedFolder, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"Failed to verify containment for '{candidate}' under '{folder}': {ex.Message}");
+            return false;
+        }
+    }
+
+    private static void CreateZipSkippingReparsePoints(string sourceDir, string zipPath)
+    {
+        var sourceAttrs = File.GetAttributes(sourceDir);
+        if ((sourceAttrs & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Cannot back up a directory that is a symbolic link or junction.");
+
+        using var fs = new FileStream(zipPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using var archive = new ZipArchive(fs, ZipArchiveMode.Create);
+
+        var rootFull = WindowsPathSafety.NormalizeFullPath(sourceDir);
+        var stack = new Stack<string>();
+        stack.Push(rootFull);
+
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            foreach (var file in Directory.EnumerateFiles(current))
+            {
+                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                    continue;
+
+                var rel = Path.GetRelativePath(rootFull, file).Replace('\\', '/');
+                archive.CreateEntryFromFile(file, rel, CompressionLevel.Optimal);
+            }
+
+            foreach (var subDir in Directory.EnumerateDirectories(current))
+            {
+                if ((File.GetAttributes(subDir) & FileAttributes.ReparsePoint) != 0)
+                    continue;
+
+                stack.Push(subDir);
+            }
         }
     }
 
@@ -433,24 +544,30 @@ public partial class FileListViewModel
                             .Equals(_folder.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase) == true)
                             continue;
 
+                        var folderLeaf = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                        if (!WindowsPathSafety.IsSinglePathSegment(folderLeaf))
+                        {
+                            invalid++;
+                            continue;
+                        }
                         if (_worldTarget)
                         {
-                            var dst = Path.Combine(_folder, Path.GetFileName(path));
-                            if (!Directory.Exists(dst))
+                            var dst = Path.Combine(_folder, folderLeaf);
+                            if (WindowsPathSafety.IsDirectChildOf(dst, _folder) && !Directory.Exists(dst))
                             {
                                 CopyDirectoryRecursive(path, dst);
                                 imported++;
                             }
                             else ignored++;
                         }
-                        else if (Path.GetFileName(path).EndsWith(".disabled", StringComparison.OrdinalIgnoreCase))
+                        else if (folderLeaf.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase))
                         {
                             ignored++;
                         }
                         else
                         {
-                            var dst = Path.Combine(_folder, Path.GetFileName(path));
-                            if (!Directory.Exists(dst))
+                            var dst = Path.Combine(_folder, folderLeaf);
+                            if (WindowsPathSafety.IsDirectChildOf(dst, _folder) && !Directory.Exists(dst))
                             {
                                 CopyDirectoryRecursive(path, dst);
                                 imported++;
@@ -469,7 +586,18 @@ public partial class FileListViewModel
                         continue;
                     }
 
-                    var target = Path.Combine(_folder, Path.GetFileName(path));
+                    var fileLeaf = Path.GetFileName(path);
+                    if (!WindowsPathSafety.IsSinglePathSegment(fileLeaf))
+                    {
+                        invalid++;
+                        continue;
+                    }
+                    var target = Path.Combine(_folder, fileLeaf);
+                    if (!WindowsPathSafety.IsDirectChildOf(target, _folder))
+                    {
+                        invalid++;
+                        continue;
+                    }
                     if (_worldTarget && ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))
                     {
                         if (ImportWorldZip(path)) imported++;
@@ -480,7 +608,14 @@ public partial class FileListViewModel
                     if (File.Exists(target)) { ignored++; continue; }
                     var instance = _updateContentType == "mod" ? _updateInstance : null;
                     var op = instance == null ? null : Services.Plugins.PluginOperations.BeginMod(instance, "", Path.GetFileName(target));
-                    if (op != null) target = Path.Combine(_folder, op.Value);
+                    if (op != null)
+                    {
+                        if (!WindowsPathSafety.IsSinglePathSegment(op.Value))
+                            throw new InvalidDataException($"Plugin returned invalid file name: '{op.Value}'.");
+                        target = Path.Combine(_folder, op.Value);
+                        if (!WindowsPathSafety.IsDirectChildOf(target, _folder))
+                            throw new InvalidDataException($"Plugin returned path escaping '{Title}': '{op.Value}'.");
+                    }
                     File.Copy(path, target);
                     instance?.Operations?.Complete(op);
                     imported++;
@@ -545,11 +680,13 @@ public partial class FileListViewModel
             if (worldDir == null || !Directory.Exists(worldDir))
                 return false;
 
-            var worldName = worldDir != temp
-                ? Path.GetFileName(worldDir)
-                : Path.GetFileNameWithoutExtension(zipPath);
+            var worldName = WindowsPathSafety.SanitizeSegment(
+                worldDir != temp ? Path.GetFileName(worldDir) : Path.GetFileNameWithoutExtension(zipPath),
+                "World");
 
             var dst = Path.Combine(_folder, worldName);
+            if (!WindowsPathSafety.IsDirectChildOf(dst, _folder))
+                return false;
             if (Directory.Exists(dst)) return false;
             CopyDirectoryRecursive(worldDir, dst);
             return true;
@@ -566,16 +703,31 @@ public partial class FileListViewModel
         }
     }
 
-    private static void CopyDirectoryRecursive(string source, string dest)
+    private static void CopyDirectoryRecursive(string source, string dest, bool isRoot = true)
     {
+        if ((File.GetAttributes(source) & FileAttributes.ReparsePoint) != 0)
+        {
+            if (isRoot)
+                throw new IOException($"Refusing to copy reparse point directory '{source}'.");
+            return;
+        }
+        if (WindowsPathSafety.IsUnderDirectory(dest, source, allowEqual: true))
+            throw new IOException($"Destination '{dest}' cannot be inside source '{source}'.");
+
         Directory.CreateDirectory(dest);
         foreach (var file in Directory.GetFiles(source))
+        {
+            if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                continue;
             File.Copy(file, Path.Combine(dest, Path.GetFileName(file)), true);
+        }
         foreach (var dir in Directory.GetDirectories(source))
         {
             if (string.Equals(Path.GetFileName(dir), "__MACOSX", StringComparison.OrdinalIgnoreCase))
                 continue;
-            CopyDirectoryRecursive(dir, Path.Combine(dest, Path.GetFileName(dir)));
+            if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+                continue;
+            CopyDirectoryRecursive(dir, Path.Combine(dest, Path.GetFileName(dir)), isRoot: false);
         }
     }
 }

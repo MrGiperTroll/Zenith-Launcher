@@ -19,6 +19,8 @@ namespace ZenithLauncher.ViewModels.Components;
 /// </summary>
 public partial class InstancesViewModel
 {
+    private readonly System.Collections.Generic.Dictionary<string, string> _inlineRenamePreviousNames = new(StringComparer.OrdinalIgnoreCase);
+
     [RelayCommand]
     public Task CreateDesktopShortcutAsync(InstanceModel instance) =>
         CreateDesktopShortcutAsync(instance, extraLaunchArgs: null, suggestedName: null);
@@ -156,6 +158,7 @@ public partial class InstancesViewModel
         Directory.CreateDirectory(destinationDir);
         foreach (var file in dir.GetFiles())
         {
+            if (file.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
             if (file.Name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase)) continue;
             file.CopyTo(Path.Combine(destinationDir, file.Name), true);
         }
@@ -175,6 +178,7 @@ public partial class InstancesViewModel
     public void StartRenameInstance(InstanceModel instance)
     {
         if (instance == null || instance.IsRunning || instance.IsLaunching || _getLaunch().IsInstanceLaunching(instance.Id)) return;
+        _inlineRenamePreviousNames[instance.Id] = instance.Name;
         instance.IsEditingName = true;
     }
 
@@ -184,16 +188,65 @@ public partial class InstancesViewModel
         if (instance == null) return;
         instance.IsEditingName = false;
 
-        var allInstances = _instanceService.GetInstances();
-        if (allInstances.Any(i => i.Id != instance.Id && i.Name.Equals(instance.Name, StringComparison.OrdinalIgnoreCase)))
+        var requestedName = instance.Name;
+        bool hasReliablePrevious = _inlineRenamePreviousNames.Remove(instance.Id, out var previousName);
+        if (!hasReliablePrevious && ReferenceEquals(SelectedInstance, instance) && _preRenameName != null)
         {
-            OnStatusChanged?.Invoke(string.Format(L10n.T("mw_status_name_exists"), instance.Name));
+            previousName = _preRenameName;
+            hasReliablePrevious = true;
+        }
+        if (!hasReliablePrevious)
+        {
+            var savedName = _instanceService.GetInstances()
+                .FirstOrDefault(i => string.Equals(i.Id, instance.Id, StringComparison.OrdinalIgnoreCase))?.Name;
+            if (savedName != null && !string.Equals(savedName, requestedName, StringComparison.Ordinal))
+                previousName = savedName;
+        }
+
+        var trimmed = requestedName?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            instance.Name = previousName ?? requestedName ?? string.Empty;
+            OnStatusChanged?.Invoke(L10n.T("rename_empty"));
             return;
         }
 
-        try { await _instanceService.SaveInstanceAsync(instance); }
-        catch (OperationCanceledException) { return; }
-        RefreshStateRequested?.Invoke();
+        if (hasReliablePrevious && string.Equals(trimmed, previousName, StringComparison.Ordinal))
+        {
+            instance.Name = previousName!;
+            return;
+        }
+
+        if (WindowsPathSafety.IsWindowsReservedName(trimmed))
+        {
+            instance.Name = previousName ?? requestedName ?? string.Empty;
+            OnStatusChanged?.Invoke(L10n.T("rename_error"));
+            return;
+        }
+
+        try
+        {
+            var (ok, error) = await _instanceService.RenameInstanceAsync(instance, trimmed);
+            if (!ok)
+            {
+                instance.Name = previousName ?? requestedName ?? string.Empty;
+                OnStatusChanged?.Invoke(error ?? L10n.T("rename_error"));
+                return;
+            }
+            if (ReferenceEquals(SelectedInstance, instance))
+                _preRenameName = instance.Name;
+            RefreshStateRequested?.Invoke();
+        }
+        catch (OperationCanceledException)
+        {
+            instance.Name = previousName ?? requestedName ?? string.Empty;
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Error($"Failed to rename profile '{requestedName}'", ex);
+            instance.Name = previousName ?? requestedName ?? string.Empty;
+            OnStatusChanged?.Invoke(L10n.T("rename_error"));
+        }
     }
 
     [RelayCommand]
@@ -217,14 +270,21 @@ public partial class InstancesViewModel
 
             if (files.Count > 0)
             {
-                var srcFile = files[0].Path.LocalPath;
-                var targetExt = Path.GetExtension(srcFile);
-                var destIcon = Path.Combine(inst.Path, $"icon{targetExt}");
-                Directory.CreateDirectory(inst.Path);
-                File.Copy(srcFile, destIcon, true);
-                inst.IconPath = destIcon;
-                try { await _instanceService.SaveInstanceAsync(inst); }
+                var srcFile = files[0].TryGetLocalPath();
+                if (string.IsNullOrWhiteSpace(srcFile)) return;
+                try
+                {
+                    var destIcon = InstanceEditorFiles.CopyIconFile(inst.Path, srcFile);
+                    inst.IconPath = destIcon;
+                    await _instanceService.SaveInstanceAsync(inst);
+                }
                 catch (OperationCanceledException) { return; }
+                catch (Exception ex)
+                {
+                    LauncherLog.Error($"Failed to change icon for profile '{inst.Name}'", ex);
+                    OnStatusChanged?.Invoke(ex.Message);
+                    return;
+                }
                 RefreshStateRequested?.Invoke();
             }
         }
@@ -325,12 +385,14 @@ public partial class InstancesViewModel
 
     public void OpenInstanceSubfolder(InstanceModel? instance, string subfolder)
     {
+        if (!WindowsPathSafety.IsSinglePathSegment(subfolder)) return;
         var inst = instance ?? SelectedInstance;
         var baseDir = FolderOpener.ResolveInstanceFolderPath(inst);
         if (string.IsNullOrWhiteSpace(baseDir)) return;
         try
         {
             var targetDir = Path.Combine(baseDir, subfolder);
+            if (!WindowsPathSafety.IsDirectChildOf(targetDir, baseDir)) return;
             FolderOpener.EnsureAndOpen(targetDir, FolderOpenHandler);
         }
         catch (Exception ex)

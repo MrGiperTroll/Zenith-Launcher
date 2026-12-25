@@ -39,17 +39,50 @@ public static class MinecraftSkinLibrary
     {
         lock (Gate)
         {
-            try
-            {
-                if (!File.Exists(IndexPath)) return new List<SavedSkinEntry>();
-                var list = JsonSerializer.Deserialize(File.ReadAllText(IndexPath), Models.LauncherJsonContext.Default.ListSavedSkinEntry);
-                return list?.Where(e => e != null && File.Exists(GetSkinFilePath(e))).ToList() ?? new List<SavedSkinEntry>();
-            }
-            catch (Exception ex)
-            {
-                LauncherLog.Warn($"[SkinLibrary] Failed loading index: {ex.Message}");
-                return new List<SavedSkinEntry>();
-            }
+            var (entries, _) = LoadAllInternal();
+            return entries.Where(e => TryGetSkinFilePath(e, out var path) && File.Exists(path)).ToList();
+        }
+    }
+
+    private static (List<SavedSkinEntry> Entries, bool ReadFailed) LoadAllInternal()
+    {
+        if (!File.Exists(IndexPath))
+            return (new List<SavedSkinEntry>(), false);
+
+        try
+        {
+            var list = JsonSerializer.Deserialize(File.ReadAllText(IndexPath), Models.LauncherJsonContext.Default.ListSavedSkinEntry);
+            if (list == null)
+                throw new JsonException("Skin library index deserialized to null.");
+
+            return (list.Where(e => e != null && TryGetSkinFilePath(e, out _)).ToList(), false);
+        }
+        catch (JsonException ex)
+        {
+            LauncherLog.Warn($"[SkinLibrary] Corrupt index.json; backing up and blocking writes: {ex.Message}");
+            TryBackupCorruptIndex();
+            return (new List<SavedSkinEntry>(), true);
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"[SkinLibrary] Failed loading index: {ex.Message}");
+            return (new List<SavedSkinEntry>(), true);
+        }
+    }
+
+    private static void TryBackupCorruptIndex()
+    {
+        try
+        {
+            if (!File.Exists(IndexPath)) return;
+            var bakPath = $"{IndexPath}.{DateTime.UtcNow:yyyyMMddHHmmssfff}.bak";
+            if (File.Exists(bakPath))
+                bakPath = $"{IndexPath}.{Guid.NewGuid():N}.bak";
+            File.Copy(IndexPath, bakPath, overwrite: false);
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"[SkinLibrary] Failed backing up corrupt index.json: {ex.Message}");
         }
     }
 
@@ -60,16 +93,40 @@ public static class MinecraftSkinLibrary
         AtomicFileWriter.WriteAllText(IndexPath, json);
     }
 
-    public static string GetSkinFilePath(SavedSkinEntry entry) => Path.Combine(SkinsDir, entry.FileName);
+    private static bool TryGetSkinFilePath(SavedSkinEntry? entry, out string path)
+    {
+        path = string.Empty;
+        if (entry == null || !WindowsPathSafety.IsSinglePathSegment(entry.FileName))
+            return false;
+
+        var candidate = Path.Combine(SkinsDir, entry.FileName);
+        if (!WindowsPathSafety.IsDirectChildOf(candidate, SkinsDir))
+            return false;
+
+        path = candidate;
+        return true;
+    }
+
+    public static string GetSkinFilePath(SavedSkinEntry entry)
+    {
+        if (!TryGetSkinFilePath(entry, out var path))
+            throw new InvalidDataException("Invalid skin file path.");
+        return path;
+    }
 
     public static byte[]? ReadBytes(SavedSkinEntry entry)
     {
+        if (!TryGetSkinFilePath(entry, out var path))
+            return null;
         try
         {
-            var path = GetSkinFilePath(entry);
             return File.Exists(path) ? File.ReadAllBytes(path) : null;
         }
-        catch { return null; }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"[SkinLibrary] Failed reading skin file '{path}': {ex.Message}");
+            return null;
+        }
     }
 
     public static SavedSkinEntry AddFromBytes(byte[] pngBytes, string name, string variant)
@@ -80,11 +137,27 @@ public static class MinecraftSkinLibrary
 
         lock (Gate)
         {
+            var (entries, readFailed) = LoadAllInternal();
+            if (readFailed)
+                throw new IOException("Skin library index could not be read; refusing to overwrite index.json.");
+
             Directory.CreateDirectory(SkinsDir);
             var id = Guid.NewGuid().ToString("N");
             var cleanName = string.IsNullOrWhiteSpace(name) ? "Skin" : name.Trim();
             var fileName = $"{id}.png";
-            File.WriteAllBytes(Path.Combine(SkinsDir, fileName), pngBytes);
+            var skinPath = Path.Combine(SkinsDir, fileName);
+            var tempSkinPath = $"{skinPath}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllBytes(tempSkinPath, pngBytes);
+                FileRetry.MoveFile(tempSkinPath, skinPath, overwrite: true);
+            }
+            catch
+            {
+                try { if (File.Exists(tempSkinPath)) File.Delete(tempSkinPath); }
+                catch (Exception cleanup) { LauncherLog.Warn($"[SkinLibrary] Temp cleanup failed: {cleanup.Message}"); }
+                throw;
+            }
 
             var entry = new SavedSkinEntry
             {
@@ -93,9 +166,17 @@ public static class MinecraftSkinLibrary
                 Variant = string.Equals(variant, "slim", StringComparison.OrdinalIgnoreCase) ? "slim" : "classic",
                 FileName = fileName
             };
-            var entries = LoadAll();
             entries.Insert(0, entry);
-            SaveAll(entries);
+            try
+            {
+                SaveAll(entries);
+            }
+            catch
+            {
+                try { if (File.Exists(skinPath)) File.Delete(skinPath); }
+                catch (Exception cleanup) { LauncherLog.Warn($"[SkinLibrary] Orphan skin cleanup failed: {cleanup.Message}"); }
+                throw;
+            }
             return entry;
         }
     }
@@ -104,17 +185,26 @@ public static class MinecraftSkinLibrary
     {
         lock (Gate)
         {
-            var entries = LoadAll();
+            var (entries, readFailed) = LoadAllInternal();
+            if (readFailed)
+            {
+                LauncherLog.Error("[SkinLibrary] Refusing to delete skin because index.json could not be read.");
+                return;
+            }
             var target = entries.FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.Ordinal));
             if (target == null) return;
             entries.Remove(target);
             SaveAll(entries);
+            if (!TryGetSkinFilePath(target, out var path))
+                return;
             try
             {
-                var path = GetSkinFilePath(target);
                 if (File.Exists(path)) File.Delete(path);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                LauncherLog.Warn($"[SkinLibrary] Failed deleting skin file '{path}': {ex.Message}");
+            }
         }
     }
 

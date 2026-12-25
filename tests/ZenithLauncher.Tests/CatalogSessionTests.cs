@@ -160,7 +160,7 @@ public sealed class CatalogSessionTests
             }
         });
 
-        var (remaining, failed) = await nextTask.WaitAsync(TimeSpan.FromSeconds(5));
+        var (remaining, failed) = await nextTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.True(sawFastBeforeSlow);
         Assert.False(failed);
         Assert.Empty(remaining);

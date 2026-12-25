@@ -55,13 +55,22 @@ class Program
 
         if (args != null && args.Length >= 2 &&
             args[0].Equals("--restart", StringComparison.OrdinalIgnoreCase) &&
-            int.TryParse(args[1], out var oldPid))
+            int.TryParse(args[1], out var oldPid) &&
+            oldPid > 0 &&
+            oldPid != Environment.ProcessId)
         {
             try
             {
+                using var currentProc = System.Diagnostics.Process.GetCurrentProcess();
                 using var oldProc = System.Diagnostics.Process.GetProcessById(oldPid);
-                if (!oldProc.HasExited)
-                    oldProc.WaitForExit(4000);
+                var expectedName = currentProc.ProcessName;
+                if (string.Equals(oldProc.ProcessName, expectedName, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(oldProc.ProcessName, "Zenith Launcher", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(oldProc.ProcessName, "ZenithLauncher", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!oldProc.HasExited)
+                        oldProc.WaitForExit(4000);
+                }
             }
             catch { }
         }
@@ -156,12 +165,42 @@ class Program
         }
     }
 
+    internal const int MaxIpcLineBytes = 8192;
+
     internal static async Task<string[]?> ReadCommandAsync(Stream input, CancellationToken token)
     {
-        using var reader = new StreamReader(input, Encoding.UTF8, false, 1024, leaveOpen: true);
-        var line = await reader.ReadLineAsync(token).ConfigureAwait(false);
+        var buffer = new byte[MaxIpcLineBytes];
+        var oneByte = new byte[1];
+        int length = 0;
+        bool sawNewline = false;
+
+        while (true)
+        {
+            var read = await input.ReadAsync(oneByte.AsMemory(0, 1), token).ConfigureAwait(false);
+            if (read == 0)
+                break;
+
+            var b = oneByte[0];
+            if (b == (byte)'\n')
+            {
+                sawNewline = true;
+                break;
+            }
+
+            if (length >= MaxIpcLineBytes)
+                return null;
+
+            buffer[length++] = b;
+        }
+
+        if (length == 0 && !sawNewline)
+            return null;
+        if (length > 0 && buffer[length - 1] == (byte)'\r')
+            length--;
+
+        var line = Encoding.UTF8.GetString(buffer, 0, length);
         if (line == "SHOW") return [];
-        if (line == null || !line.StartsWith("LAUNCH ", StringComparison.Ordinal)) return null;
+        if (!line.StartsWith("LAUNCH ", StringComparison.Ordinal)) return null;
         try
         {
             var parts = line[7..].Split(' ', StringSplitOptions.RemoveEmptyEntries);

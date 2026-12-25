@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
@@ -73,6 +74,13 @@ public static class CatalogDownloadHelper
         }
     }
 
+    private static readonly HashSet<string> WindowsReservedNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+        "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
     public static async Task CacheProjectIconAsync(
         string? iconUrl,
         string projectId,
@@ -80,19 +88,42 @@ public static class CatalogDownloadHelper
         bool includeFileNameKey,
         CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(iconUrl)) return;
+        if (!TryGetSafeExternalHttpUrl(iconUrl, out var safeIconUrl)) return;
         try
         {
-            var iconBytes = await ModrinthApiService.GetIconAsync(iconUrl);
+            var iconBytes = await ModrinthApiService.GetIconAsync(safeIconUrl);
             if (iconBytes is not { Length: > 0 }) return;
-            var cacheDir = Path.Combine(ZenithPaths.AppDataDir, "cache", "icons");
+            var cacheDir = Path.GetFullPath(Path.Combine(ZenithPaths.AppDataDir, "cache", "icons"));
             Directory.CreateDirectory(cacheDir);
-            await File.WriteAllBytesAsync(Path.Combine(cacheDir, Path.GetFileNameWithoutExtension(destPath) + ".png"), iconBytes, ct);
+
+            await WriteIconCacheEntryAsync(cacheDir, Path.GetFileNameWithoutExtension(destPath) + ".png", iconBytes, ct);
             if (includeFileNameKey)
-                await File.WriteAllBytesAsync(Path.Combine(cacheDir, Path.GetFileName(destPath) + ".png"), iconBytes, ct);
-            await File.WriteAllBytesAsync(Path.Combine(cacheDir, $"{projectId}.png"), iconBytes, ct);
+                await WriteIconCacheEntryAsync(cacheDir, Path.GetFileName(destPath) + ".png", iconBytes, ct);
+            await WriteIconCacheEntryAsync(cacheDir, $"{SanitizeCacheKey(projectId)}.png", iconBytes, ct);
         }
         catch { }
+    }
+
+    private static string SanitizeCacheKey(string? raw)
+    {
+        var clean = SanitizeFileName(raw ?? string.Empty).Replace("..", "_").Trim().TrimEnd('.', ' ');
+        if (string.IsNullOrWhiteSpace(clean))
+            return "icon";
+        return WindowsPathSafety.IsWindowsReservedName(clean) ? "_" + clean : clean;
+    }
+
+    private static async Task WriteIconCacheEntryAsync(string cacheDir, string rawFileName, byte[] bytes, CancellationToken ct)
+    {
+        var safeFileName = SanitizeCacheKey(rawFileName);
+        if (!safeFileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+            safeFileName += ".png";
+        var rootWithSep = Path.TrimEndingDirectorySeparator(cacheDir) + Path.DirectorySeparatorChar;
+        var fullPath = Path.GetFullPath(Path.Combine(cacheDir, safeFileName));
+        if (!fullPath.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
+            return;
+        if (File.Exists(fullPath) && File.GetAttributes(fullPath).HasFlag(FileAttributes.ReparsePoint))
+            return;
+        await File.WriteAllBytesAsync(fullPath, bytes, ct);
     }
 
     public static void LoadHeaderBannerInBackground(
@@ -143,14 +174,58 @@ public static class CatalogDownloadHelper
         return string.IsNullOrWhiteSpace(clean) ? fallback : clean;
     }
 
+    internal static bool IsSafeExternalHttpUrl(string? url) =>
+        TryGetSafeExternalHttpUrl(url, out _);
+
+    internal static bool TryGetSafeExternalHttpUrl(string? url, out string safeUrl)
+    {
+        safeUrl = string.Empty;
+        if (string.IsNullOrWhiteSpace(url))
+            return false;
+
+        var candidate = url.Trim();
+        for (int i = 0; i < 3; i++)
+        {
+            var decoded = WebUtility.HtmlDecode(candidate);
+            if (string.Equals(decoded, candidate, StringComparison.Ordinal))
+                break;
+            candidate = decoded.Trim();
+        }
+
+        if (candidate.Length == 0)
+            return false;
+
+        foreach (var ch in candidate)
+        {
+            if (ch < 0x20 || ch == 0x7F)
+                return false;
+        }
+
+        if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri))
+            return false;
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (uri.IsUnc || !string.IsNullOrEmpty(uri.UserInfo) || string.IsNullOrWhiteSpace(uri.Host))
+            return false;
+
+        safeUrl = uri.AbsoluteUri;
+        return true;
+    }
+
     public static void OpenUrlExternal(string? url, string logContext)
     {
-        if (string.IsNullOrWhiteSpace(url)) return;
+        if (!TryGetSafeExternalHttpUrl(url, out var safeUrl))
+        {
+            if (!string.IsNullOrWhiteSpace(url))
+                LauncherLog.Warn($"Blocked unsafe external URL ({logContext}).");
+            return;
+        }
         try
         {
             Process.Start(new ProcessStartInfo
             {
-                FileName = url,
+                FileName = safeUrl,
                 UseShellExecute = true
             });
         }

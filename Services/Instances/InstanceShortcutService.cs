@@ -1,21 +1,28 @@
 using System;
-using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
 using ZenithLauncher.Models;
 
 namespace ZenithLauncher.Services.Instances;
 
 /// <summary>
-/// Creates Windows desktop (.lnk) shortcuts launching a specific profile with its custom icon.
+/// Creates Windows desktop (.lnk) shortcuts launching a specific profile with its custom icon
+/// via IShellLinkW / IPersistFile COM interop (no PowerShell script generation).
 /// </summary>
 internal static class InstanceShortcutService
 {
+    private const int MaxDescriptionLength = 260;
+
     internal static string BuildShortcutArguments(InstanceModel inst, string? extraLaunchArgs = null)
     {
-        var baseArgs = $"--launch \"{inst.Name}\"";
-        return string.IsNullOrWhiteSpace(extraLaunchArgs)
+        var cleanName = StripControlChars(inst.Name ?? string.Empty);
+        var baseArgs = $"--launch {QuoteWindowsArg(cleanName)}";
+        var extra = StripControlChars(extraLaunchArgs ?? string.Empty).Trim();
+        return extra.Length == 0
             ? baseArgs
-            : $"{baseArgs} {extraLaunchArgs.Trim()}";
+            : $"{baseArgs} {extra}";
     }
 
     public static bool CreateWindowsShortcut(
@@ -26,46 +33,116 @@ internal static class InstanceShortcutService
         string? extraLaunchArgs = null,
         string? displayLabel = null)
     {
-        var iconLocation = $"{EscapePs(exePath)},0";
+        if (!OperatingSystem.IsWindows())
+            return false;
+
+        var fullShortcutPath = Path.GetFullPath(StripControlChars(shortcutPath));
+        var iconPath = StripControlChars(exePath);
         var customIco = ShortcutIconService.GetOrCreateInstanceIco(inst);
-        if (!string.IsNullOrEmpty(customIco))
-            iconLocation = $"{EscapePs(customIco)},0";
+        if (!string.IsNullOrEmpty(customIco) && File.Exists(customIco))
+            iconPath = StripControlChars(customIco);
 
         var arguments = BuildShortcutArguments(inst, extraLaunchArgs);
-        var label = string.IsNullOrWhiteSpace(displayLabel) ? inst.Name : displayLabel;
+        var label = StripControlChars(string.IsNullOrWhiteSpace(displayLabel) ? inst.Name : displayLabel);
+        var version = StripControlChars(inst.Version ?? string.Empty);
+        var description = $"Launch {label} (Minecraft {version}) - Zenith Launcher";
+        if (description.Length > MaxDescriptionLength)
+            description = description[..MaxDescriptionLength];
 
-        var script =
-            "$ws = New-Object -ComObject WScript.Shell\n" +
-            $"$sc = $ws.CreateShortcut('{EscapePs(shortcutPath)}')\n" +
-            $"$sc.TargetPath = '{EscapePs(exePath)}'\n" +
-            $"$sc.Arguments = '{EscapePs(arguments)}'\n" +
-            $"$sc.WorkingDirectory = '{EscapePs(workDir)}'\n" +
-            $"$sc.IconLocation = '{iconLocation}'\n" +
-            $"$sc.Description = 'Launch {EscapePs(label)} (Minecraft {inst.Version}) - Zenith Launcher'\n" +
-            "$sc.Save()\n";
+        var parentDir = Path.GetDirectoryName(fullShortcutPath);
+        if (!string.IsNullOrEmpty(parentDir))
+            Directory.CreateDirectory(parentDir);
 
-        var scriptPath = Path.Combine(Path.GetTempPath(), $"zenith_shortcut_{Guid.NewGuid():N}.ps1");
-        File.WriteAllText(scriptPath, script);
+        object? shellLinkObj = null;
         try
         {
-            var psi = new ProcessStartInfo
-            {
-                FileName = "powershell.exe",
-                Arguments = $"-NoProfile -ExecutionPolicy Bypass -NoLogo -File \"{scriptPath}\"",
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            using var p = Process.Start(psi);
-            if (p != null && !p.WaitForExit(15000))
-                p.Kill(true);
+            shellLinkObj = new ShellLink();
+            var link = (IShellLinkW)shellLinkObj;
+            link.SetPath(StripControlChars(exePath));
+            link.SetArguments(arguments);
+            link.SetWorkingDirectory(StripControlChars(workDir));
+            link.SetIconLocation(iconPath, 0);
+            link.SetDescription(description);
 
-            return File.Exists(shortcutPath);
+            var persistFile = (IPersistFile)shellLinkObj;
+            persistFile.Save(fullShortcutPath, fRemember: true);
+            return File.Exists(fullShortcutPath);
         }
         finally
         {
-            try { File.Delete(scriptPath); } catch { }
+            if (shellLinkObj != null && Marshal.IsComObject(shellLinkObj))
+                Marshal.FinalReleaseComObject(shellLinkObj);
         }
     }
 
-    private static string EscapePs(string s) => s.Replace("'", "''");
+    private static string QuoteWindowsArg(string value)
+    {
+        var sb = new StringBuilder(value.Length + 2);
+        sb.Append('"');
+        int slashes = 0;
+        foreach (var ch in value)
+        {
+            if (ch == '\\')
+            {
+                slashes++;
+            }
+            else if (ch == '"')
+            {
+                sb.Append('\\', slashes * 2 + 1).Append('"');
+                slashes = 0;
+            }
+            else
+            {
+                if (slashes > 0) sb.Append('\\', slashes);
+                slashes = 0;
+                sb.Append(ch);
+            }
+        }
+        if (slashes > 0) sb.Append('\\', slashes * 2);
+        sb.Append('"');
+        return sb.ToString();
+    }
+
+    private static string StripControlChars(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return string.Empty;
+        var sb = new StringBuilder(s.Length);
+        foreach (var ch in s)
+        {
+            if (ch >= 0x20 && ch != 0x7F)
+                sb.Append(ch);
+        }
+        return sb.ToString();
+    }
+
+    [ComImport]
+    [Guid("00021401-0000-0000-C000-000000000046")]
+    private sealed class ShellLink
+    {
+    }
+
+    [ComImport]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [Guid("000214F9-0000-0000-C000-000000000046")]
+    private interface IShellLinkW
+    {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cchMaxPath, IntPtr pfd, uint fFlags);
+        void GetIDList(out IntPtr ppidl);
+        void SetIDList(IntPtr pidl);
+        void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cchMaxName);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+        void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszDir, int cchMaxPath);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
+        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszArgs, int cchMaxPath);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
+        void GetHotkey(out ushort pwHotkey);
+        void SetHotkey(ushort wHotkey);
+        void GetShowCmd(out int piShowCmd);
+        void SetShowCmd(int iShowCmd);
+        void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cchIconPath, out int piIcon);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);
+        void Resolve(IntPtr hwnd, uint fFlags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
+    }
 }

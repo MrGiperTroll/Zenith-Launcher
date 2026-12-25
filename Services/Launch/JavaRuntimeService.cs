@@ -60,6 +60,47 @@ internal static partial class JavaRuntimeService
         return await ResolveJavaAsync(requiredMajor, zenithRoot, log, cancellationToken).ConfigureAwait(false);
     }
 
+    private static readonly HashSet<string> AllowedJavaExecutableNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "java.exe", "javaw.exe", "java", "javaw"
+    };
+
+    internal static string ValidateJavaExecutablePath(string path, string missingError)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            throw new InvalidOperationException(missingError);
+
+        var trimmed = path.Trim();
+        if (trimmed.StartsWith(@"\\", StringComparison.Ordinal) ||
+            trimmed.StartsWith("//", StringComparison.Ordinal) ||
+            (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) && uri.IsUnc))
+            throw new InvalidOperationException($"Custom Java path must not be a UNC or device path: {path}");
+
+        if (!File.Exists(trimmed))
+            throw new InvalidOperationException(missingError);
+
+        var fileName = Path.GetFileName(trimmed);
+        if (!AllowedJavaExecutableNames.Contains(fileName))
+            throw new InvalidOperationException($"Custom Java path must point to java or javaw executable: {path}");
+
+        string resolved;
+        try
+        {
+            resolved = WindowsPathSafety.ResolveFinalPathWithAncestors(trimmed);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            throw new InvalidOperationException($"Custom Java link target could not be safely resolved: {path}", ex);
+        }
+
+        if (resolved.StartsWith(@"\\", StringComparison.Ordinal) ||
+            !File.Exists(resolved) ||
+            !AllowedJavaExecutableNames.Contains(Path.GetFileName(resolved)))
+            throw new InvalidOperationException($"Custom Java link target must point to an existing java or javaw executable: {path}");
+
+        return trimmed;
+    }
+
     private static string? TryResolveExplicitOrSlotJava(
         InstanceModel instance,
         LauncherConfigData? config,
@@ -70,20 +111,22 @@ internal static partial class JavaRuntimeService
         if (!string.IsNullOrWhiteSpace(instance.CustomJavaPath) &&
             (string.IsNullOrWhiteSpace(instance.JavaMode) || string.Equals(instance.JavaMode, "Custom", StringComparison.OrdinalIgnoreCase)))
         {
-            if (!File.Exists(instance.CustomJavaPath))
-                throw new InvalidOperationException($"Custom Java path for instance '{instance.Name}' does not exist: {instance.CustomJavaPath}");
+            var validated = ValidateJavaExecutablePath(
+                instance.CustomJavaPath,
+                $"Custom Java path for instance '{instance.Name}' does not exist: {instance.CustomJavaPath}");
 
-            log?.Invoke($"Using user-specified instance Java: {instance.CustomJavaPath}");
-            return instance.CustomJavaPath;
+            log?.Invoke($"Using user-specified instance Java: {validated}");
+            return validated;
         }
 
         var effectiveJavaMode = !string.IsNullOrWhiteSpace(instance.JavaMode) ? instance.JavaMode : config?.JavaMode;
         if (string.Equals(effectiveJavaMode, "Custom", StringComparison.OrdinalIgnoreCase))
         {
-            if (config == null || !File.Exists(config.CustomJavaPath))
+            if (config == null)
                 throw new InvalidOperationException(L10n.T("mw_status_java_invalid"));
-            log?.Invoke($"Using global custom Java: {config.CustomJavaPath}");
-            return config.CustomJavaPath;
+            var validated = ValidateJavaExecutablePath(config.CustomJavaPath, L10n.T("mw_status_java_invalid"));
+            log?.Invoke($"Using global custom Java: {validated}");
+            return validated;
         }
 
         if (string.Equals(effectiveJavaMode, "System", StringComparison.OrdinalIgnoreCase)
@@ -173,31 +216,50 @@ internal static partial class JavaRuntimeService
         Action<string>? log,
         int timeoutSec = 180,
         CancellationToken cancellationToken = default)
-        => RunJavaInstallerCoreAsync(javaExe, arguments, log, timeoutSec, cancellationToken);
+        => RunJavaInstallerCoreAsync(javaExe, arguments, argumentList: null, log, timeoutSec, cancellationToken);
+
+    public static Task RunJavaInstallerAsync(
+        string javaExe,
+        IReadOnlyList<string> arguments,
+        Action<string>? log,
+        int timeoutSec = 180,
+        CancellationToken cancellationToken = default)
+        => RunJavaInstallerCoreAsync(javaExe, rawArguments: null, arguments, log, timeoutSec, cancellationToken);
 
     private static async Task RunJavaInstallerCoreAsync(
         string javaExe,
-        string arguments,
+        string? rawArguments,
+        IReadOnlyList<string>? argumentList,
         Action<string>? log,
         int timeoutSec,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        log?.Invoke($"Running: {javaExe} {arguments}");
+        var displayArgs = argumentList != null ? string.Join(' ', argumentList) : (rawArguments ?? string.Empty);
+        log?.Invoke($"Running: {javaExe} {displayArgs}");
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(TimeSpan.FromSeconds(timeoutSec));
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = javaExe,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        if (argumentList != null)
+        {
+            foreach (var arg in argumentList)
+                startInfo.ArgumentList.Add(arg);
+        }
+        else
+        {
+            startInfo.Arguments = rawArguments ?? string.Empty;
+        }
         using var proc = new Process
         {
-            StartInfo = new ProcessStartInfo
-            {
-                FileName = javaExe,
-                Arguments = arguments,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            },
+            StartInfo = startInfo,
             EnableRaisingEvents = true
         };
 

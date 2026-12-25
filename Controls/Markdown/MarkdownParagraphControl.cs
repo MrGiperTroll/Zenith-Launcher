@@ -1,11 +1,11 @@
 using System.Collections.Generic;
-using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Input;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
+using ZenithLauncher.Services.Catalog;
 
 namespace ZenithLauncher.Common.Utils;
 
@@ -58,11 +58,11 @@ public class MarkdownParagraphControl : TextBlock
                 run.FontFamily = new FontFamily("Consolas, Cascadia Code, monospace");
             }
 
-            if (!string.IsNullOrWhiteSpace(s.LinkUrl))
+            if (CatalogDownloadHelper.TryGetSafeExternalHttpUrl(s.LinkUrl, out var safeUrl))
             {
                 run[!Run.ForegroundProperty] = new DynamicResourceExtension("AccentBrush");
                 run.TextDecorations = Avalonia.Media.TextDecorations.Underline;
-                _linkRanges.Add(new LinkRange(pos, s.Text.Length, s.LinkUrl!));
+                _linkRanges.Add(new LinkRange(pos, s.Text.Length, safeUrl));
             }
             else
             {
@@ -107,14 +107,10 @@ public class MarkdownParagraphControl : TextBlock
         base.OnPointerPressed(e);
         if (_linkRanges.Count == 0 || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         var url = HitTestLink(e.GetPosition(this));
-        if (!string.IsNullOrWhiteSpace(url))
+        if (CatalogDownloadHelper.TryGetSafeExternalHttpUrl(url, out var safeUrl))
         {
-            try
-            {
-                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-                e.Handled = true;
-            }
-            catch { }
+            CatalogDownloadHelper.OpenUrlExternal(safeUrl, $"Failed to open markdown link: {safeUrl}");
+            e.Handled = true;
         }
     }
 }

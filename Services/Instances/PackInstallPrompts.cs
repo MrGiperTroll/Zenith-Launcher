@@ -226,13 +226,19 @@ public static class PackInstallPrompts
         try
         {
             var info = new FileInfo(filePath);
-            if (!info.Exists || info.Length == 0)
+            if (!info.Exists || info.Length == 0 || info.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 return false;
             if (string.IsNullOrWhiteSpace(expectedSha1))
+            {
+                LauncherLog.Warn($"[PackInstall] Skipping SHA-1 verification for '{info.Name}': manifest did not provide a hash.");
                 return true;
+            }
+            var trimmed = expectedSha1.Trim();
+            if (trimmed.Length != 40 || trimmed.Any(c => !Uri.IsHexDigit(c)))
+                return false;
             using var fs = File.OpenRead(filePath);
             var actual = Convert.ToHexString(SHA1.HashData(fs));
-            return string.Equals(actual, expectedSha1.Trim(), StringComparison.OrdinalIgnoreCase);
+            return string.Equals(actual, trimmed, StringComparison.OrdinalIgnoreCase);
         }
         catch { return false; }
     }

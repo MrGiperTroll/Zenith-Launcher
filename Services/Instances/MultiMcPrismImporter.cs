@@ -87,11 +87,12 @@ internal static class MultiMcPrismImporter
             int maxMem = 0;
             if (cfg.TryGetValue("MaxMemAlloc", out var mm) && int.TryParse(mm, out var parsed) && parsed >= 512)
                 maxMem = parsed;
-            cfg.TryGetValue("JavaPath", out var javaPath);
+            if (cfg.TryGetValue("JavaPath", out var javaPath) && !string.IsNullOrWhiteSpace(javaPath))
+                LauncherLog.Warn($"MultiMcPrismImporter: ignored untrusted JavaPath from '{dir}'.");
             cfg.TryGetValue("JvmArgs", out var jvmArgs);
 
             return new FoundInstance(name, mcVersion.Trim(), loaderType, (loaderBuild ?? "").Trim(),
-                maxMem, (javaPath ?? "").Trim(), (jvmArgs ?? "").Trim(), gameDir);
+                maxMem, "", (jvmArgs ?? "").Trim(), gameDir);
         }
         catch { return null; }
     }

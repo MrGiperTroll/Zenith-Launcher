@@ -15,13 +15,56 @@ internal static class RequiredPackFiles
     private sealed record Artifact(string Destination, string RelativePath, string[] Urls, long? Size = null, string? Sha512 = null, string? Sha1 = null, CurseForgeManualFile? ManualFallback = null);
     private sealed record ManifestEntry(long ProjectId, long FileId);
 
+    private static readonly HashSet<string> ProtectedPaths = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".zenith-installed.json",
+        ".zenith-modpack-files.json",
+        ".zenith_backups",
+        "instance.json"
+    };
+
+    private static readonly HashSet<string> ReservedWindowsNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+        "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
     internal static string Under(string root, string relative)
     {
+        if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative) || relative.Contains(':') || relative.Contains('\0'))
+            throw new InvalidDataException(L10n.T("mp_invalid_modpack"));
+
+        var segments = relative.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0 || ProtectedPaths.Contains(segments[0]))
+            throw new InvalidDataException(L10n.T("mp_invalid_modpack"));
+
+        foreach (var seg in segments)
+        {
+            if (seg is "." or ".." || seg.EndsWith('.') || seg.EndsWith(' ') || seg.Any(c => c < 0x20))
+                throw new InvalidDataException(L10n.T("mp_invalid_modpack"));
+            var dot = seg.IndexOf('.');
+            var stem = dot >= 0 ? seg[..dot] : seg;
+            if (ReservedWindowsNames.Contains(stem))
+                throw new InvalidDataException(L10n.T("mp_invalid_modpack"));
+        }
+
         var path = Path.GetFullPath(Path.Combine(root, relative));
-        if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative) || relative.Contains(':') ||
-            !path.StartsWith(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        if (!path.StartsWith(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException(L10n.T("mp_invalid_modpack"));
         return path;
+    }
+
+    private static bool IsValidHex(string? value, int expectedLength)
+    {
+        if (value == null || value.Length != expectedLength)
+            return false;
+        foreach (var ch in value)
+        {
+            if (!Uri.IsHexDigit(ch))
+                return false;
+        }
+        return true;
     }
 
     private static IEnumerable<JsonElement> Files(JsonElement root)
@@ -43,7 +86,7 @@ internal static class RequiredPackFiles
             var rel = file.TryGetProperty("path", out var p) ? p.GetString() ?? "" : "";
             var dest = Under(root, rel);
             var urls = file.TryGetProperty("downloads", out var dls) && dls.ValueKind == JsonValueKind.Array
-                ? dls.EnumerateArray().Select(u => u.GetString() ?? "").Where(url => !string.IsNullOrWhiteSpace(url)).ToArray()
+                ? dls.EnumerateArray().Select(u => u.GetString() ?? "").Where(url => InstanceImportService.IsSafeHttpsRemoteUrl(url, out _)).ToArray()
                 : Array.Empty<string>();
             if (urls.Length == 0) continue;
 
@@ -102,11 +145,19 @@ internal static class RequiredPackFiles
             }
             var path = Under(root, rel);
             var urls = file.GetProperty("downloads").EnumerateArray().Select(u => u.GetString() ?? "")
-                .Where(url => !string.IsNullOrWhiteSpace(url)).ToArray();
+                .Where(url => InstanceImportService.IsSafeHttpsRemoteUrl(url, out _)).ToArray();
             if (urls.Length == 0) throw Missing(path);
             string? Hash(string key) => file.TryGetProperty("hashes", out var hashes) && hashes.TryGetProperty(key, out var hash)
-                ? hash.GetString() : null;
-            plan.Add(new(path, rel, urls, file.TryGetProperty("fileSize", out var size) && size.ValueKind == JsonValueKind.Number ? size.GetInt64() : null, Hash("sha512"), Hash("sha1")));
+                ? hash.GetString()?.Trim() : null;
+            var sha512 = Hash("sha512");
+            var sha1 = Hash("sha1");
+            if (sha512 != null && !IsValidHex(sha512, 128))
+                throw new InvalidDataException(L10n.T("mp_invalid_modpack"));
+            if (sha1 != null && !IsValidHex(sha1, 40))
+                throw new InvalidDataException(L10n.T("mp_invalid_modpack"));
+            if (sha512 == null && sha1 == null)
+                throw new InvalidDataException(L10n.T("mp_invalid_modpack"));
+            plan.Add(new(path, rel, urls, file.TryGetProperty("fileSize", out var size) && size.ValueKind == JsonValueKind.Number ? size.GetInt64() : null, sha512, sha1));
         }
         await DownloadAsync(plan, "mp_installing_files_progress", ct, status, allowManualFallback: null);
         return plan.Select(p => p.RelativePath).ToList();
@@ -219,6 +270,8 @@ internal static class RequiredPackFiles
                 missing.Add(manualInfo);
                 continue;
             }
+            if (!InstanceImportService.IsSafeHttpsRemoteUrl(info.DownloadUrl, out _))
+                throw new InvalidDataException(L10n.T("mp_invalid_modpack"));
 
             plan.Add(new(dest, relPath, [info.DownloadUrl], info.FileLength > 0 ? info.FileLength : null, Sha1: info.Sha1, ManualFallback: manualInfo));
         }

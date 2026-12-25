@@ -310,6 +310,8 @@ public partial class LaunchService
     {
         if (!string.IsNullOrWhiteSpace(extraGameArgs))
         {
+            if (extraGameArgs.IndexOfAny(['\r', '\n', '\0']) >= 0)
+                throw new InvalidDataException("Extra game arguments contain disallowed control characters.");
             process.StartInfo.Arguments = string.IsNullOrWhiteSpace(process.StartInfo.Arguments)
                 ? extraGameArgs
                 : $"{process.StartInfo.Arguments} {extraGameArgs}";
@@ -319,18 +321,33 @@ public partial class LaunchService
         {
             foreach (var (envKey, envVal) in envVars)
             {
-                if (!string.IsNullOrWhiteSpace(envKey))
-                    process.StartInfo.Environment[envKey.Trim()] = envVal ?? string.Empty;
+                var key = envKey?.Trim();
+                if (string.IsNullOrWhiteSpace(key) || key.Contains('=') || key.Any(c => c < 0x20 || c == 0x7F))
+                    continue;
+                if (envVal != null && envVal.Contains('\0'))
+                    continue;
+                process.StartInfo.Environment[key] = envVal ?? string.Empty;
             }
         }
     }
+
+    private static readonly HashSet<string> TrustedAuthlibHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "authlib-injector.yushi.moe",
+        "bmclapi2.bangbang93.com"
+    };
 
     private static async Task PrepareElyByAuthlibAsync(string zenithRoot, List<MArgument> jvmArgs, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            var authlibPath = Path.Combine(zenithRoot, "authlib-injector.jar");
+            var authlibPath = Path.GetFullPath(Path.Combine(zenithRoot, "authlib-injector.jar"));
+            if (authlibPath.Any(c => c < 0x20 || c == 0x7F))
+                throw new InvalidDataException("authlib-injector.jar path contains disallowed control characters.");
+            if (File.Exists(authlibPath) && File.GetAttributes(authlibPath).HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidDataException("authlib-injector.jar cannot be a reparse point.");
+
             if (!File.Exists(authlibPath) || new FileInfo(authlibPath).Length <= 0)
             {
                 LauncherLog.Info("authlib-injector.jar missing or empty - downloading now...");
@@ -338,7 +355,7 @@ public partial class LaunchService
             }
 
             var authlibFile = new FileInfo(authlibPath);
-            if (!authlibFile.Exists || authlibFile.Length <= 0)
+            if (!authlibFile.Exists || authlibFile.Length <= 0 || authlibFile.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 throw new InvalidOperationException(
                     $"authlib-injector.jar is not available at {authlibPath} " +
                     $"(exists={authlibFile.Exists}, size={authlibFile.Length}). Ely.by launch aborted.");
@@ -354,6 +371,75 @@ public partial class LaunchService
         {
             LauncherLog.Error("Ely.by launch preparation failed - aborting launch (see log above).");
             throw;
+        }
+    }
+
+    internal static bool IsTrustedAuthlibDownloadUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return false;
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri))
+            return false;
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            uri.IsUnc ||
+            !string.IsNullOrEmpty(uri.UserInfo))
+            return false;
+
+        if (TrustedAuthlibHosts.Contains(uri.Host))
+            return true;
+
+        return string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase) &&
+               uri.AbsolutePath.StartsWith("/yushijinhun/authlib-injector/releases/download/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool TryParseAuthlibMetadata(string json, out string downloadUrl, out string sha256Hex)
+    {
+        downloadUrl = string.Empty;
+        sha256Hex = string.Empty;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+
+            string? dlUrl = null;
+            if (root.TryGetProperty("download_url", out var du) && du.ValueKind == JsonValueKind.String)
+                dlUrl = du.GetString();
+
+            if (!IsTrustedAuthlibDownloadUrl(dlUrl) &&
+                root.TryGetProperty("urls", out var urlsEl) && urlsEl.ValueKind == JsonValueKind.Array)
+            {
+                dlUrl = null;
+                foreach (var u in urlsEl.EnumerateArray())
+                {
+                    var s = u.GetString();
+                    if (IsTrustedAuthlibDownloadUrl(s))
+                    {
+                        dlUrl = s;
+                        break;
+                    }
+                }
+            }
+
+            if (!IsTrustedAuthlibDownloadUrl(dlUrl))
+                return false;
+
+            if (!root.TryGetProperty("checksums", out var checksums) ||
+                checksums.ValueKind != JsonValueKind.Object ||
+                !checksums.TryGetProperty("sha256", out var shaEl) ||
+                shaEl.ValueKind != JsonValueKind.String)
+                return false;
+
+            var sha = shaEl.GetString()?.Trim() ?? string.Empty;
+            if (sha.Length != 64 || sha.Any(c => !Uri.IsHexDigit(c)))
+                return false;
+
+            downloadUrl = dlUrl!.Trim();
+            sha256Hex = sha;
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
         }
     }
 
@@ -375,34 +461,13 @@ public partial class LaunchService
                 LauncherLog.Info($"Fetching authlib-injector metadata: {metaUrl}");
                 var json = await SharedHttp.GetStringAsync(metaUrl, cancellationToken).ConfigureAwait(false);
 
-                using var doc = JsonDocument.Parse(json);
-                var root = doc.RootElement;
-
-                string? dlUrl = null;
-                if (root.TryGetProperty("download_url", out var du) && du.ValueKind == JsonValueKind.String)
-                    dlUrl = du.GetString();
-
-                if (string.IsNullOrWhiteSpace(dlUrl) &&
-                    root.TryGetProperty("urls", out var urlsEl) && urlsEl.ValueKind == JsonValueKind.Array)
+                if (!TryParseAuthlibMetadata(json, out var dlUrl, out var sha256Hex))
                 {
-                    foreach (var u in urlsEl.EnumerateArray())
-                    {
-                        var s = u.GetString();
-                        if (!string.IsNullOrWhiteSpace(s))
-                        {
-                            dlUrl = s;
-                            break;
-                        }
-                    }
-                }
-
-                if (string.IsNullOrWhiteSpace(dlUrl))
-                {
-                    LauncherLog.Error("authlib-injector metadata contains no download_url.");
+                    LauncherLog.Error($"authlib-injector metadata rejected from {metaUrl} (missing trusted HTTPS URL or valid SHA-256).");
                     continue;
                 }
 
-                if (await TryDownloadAuthlibJarAsync(dlUrl!, destPath, cancellationToken).ConfigureAwait(false))
+                if (await TryDownloadAuthlibJarAsync(dlUrl, destPath, sha256Hex, cancellationToken).ConfigureAwait(false))
                     return;
             }
             catch (OperationCanceledException)
@@ -415,29 +480,19 @@ public partial class LaunchService
             }
         }
 
-        var directUrls = new[]
-        {
-            "https://github.com/yushijinhun/authlib-injector/releases/download/v1.2.8/authlib-injector-1.2.8.jar",
-            "https://github.com/yawk/authlib-injector/releases/download/v1.2.8/authlib-injector-1.2.8.jar"
-        };
-
-        foreach (var url in directUrls)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (await TryDownloadAuthlibJarAsync(url, destPath, cancellationToken).ConfigureAwait(false))
-                return;
-        }
-
         throw new InvalidOperationException(
-            "All authlib-injector download sources failed (metadata mirrors, GitHub v1.2.8).");
+            "All verified authlib-injector metadata sources failed; refusing to download an unverified jar.");
     }
 
-    private static async Task<bool> TryDownloadAuthlibJarAsync(string url, string destPath, CancellationToken cancellationToken = default)
+    private static async Task<bool> TryDownloadAuthlibJarAsync(string url, string destPath, string sha256Hex, CancellationToken cancellationToken = default)
     {
+        if (!IsTrustedAuthlibDownloadUrl(url) || sha256Hex.Length != 64 || sha256Hex.Any(c => !Uri.IsHexDigit(c)))
+            return false;
+
         try
         {
             LauncherLog.Info($"Downloading {url} ...");
-            await ResilientDownloadService.DownloadFileAsync(new[] { url }, destPath, ct: cancellationToken).ConfigureAwait(false);
+            await ResilientDownloadService.DownloadFileAsync(new[] { url }, destPath, sha256Hex: sha256Hex, ct: cancellationToken).ConfigureAwait(false);
 
             var fi = new FileInfo(destPath);
             if (!fi.Exists || fi.Length < 51200)
@@ -447,7 +502,7 @@ public partial class LaunchService
                 return false;
             }
 
-            LauncherLog.Info($"authlib-injector.jar saved ({fi.Length} bytes).");
+            LauncherLog.Info($"authlib-injector.jar saved and SHA-256 verified ({fi.Length} bytes).");
             return true;
         }
         catch (OperationCanceledException)

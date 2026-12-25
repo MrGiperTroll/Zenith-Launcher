@@ -25,9 +25,9 @@ public partial class MarkdownBlocksControl : UserControl
 
     private void OnExternalLinkTagClicked(object? sender, RoutedEventArgs e)
     {
-        if (sender is Control { Tag: string url } && !string.IsNullOrWhiteSpace(url))
+        if (sender is Control { Tag: string url } && CatalogDownloadHelper.TryGetSafeExternalHttpUrl(url, out var safeUrl))
         {
-            CatalogDownloadHelper.OpenUrlExternal(url, $"Failed to open external markdown link: {url}");
+            CatalogDownloadHelper.OpenUrlExternal(safeUrl, $"Failed to open external markdown link: {safeUrl}");
         }
     }
 }

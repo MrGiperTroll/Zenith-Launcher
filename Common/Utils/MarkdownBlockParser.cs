@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
+using ZenithLauncher.Services.Catalog;
 
 namespace ZenithLauncher.Common.Utils;
 
@@ -13,6 +14,9 @@ public static partial class MarkdownBlockParser
     private static readonly Regex SocialRowRegex = new(@"<a\s+[^>]*href=[""']([^""']+)[""'][^>]*>\s*<img\s+[^>]*src=[""']([^""']+)[""'](?:[^>]*alt=[""']([^""']*)[""'])?", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex MarkdownBadgeRegex = new(@"\[!\[(.*?)\]\((https?://[^\)]+)\)\]\((https?://[^\)]+)\)", RegexOptions.Compiled);
     private static readonly Regex BulletRegex = new(@"^[\-\*\+]\s+(.+)$", RegexOptions.Compiled);
+
+    private static string SafeHttpUrl(string? raw) =>
+        CatalogDownloadHelper.TryGetSafeExternalHttpUrl(raw, out var safe) ? safe : "";
 
     private static bool IsBadgeOrShield(string? imgUrl, string? alt, string? linkUrl)
     {
@@ -117,11 +121,13 @@ public static partial class MarkdownBlockParser
                     if (ms.Count == 1 && !IsBadgeOrShield(ms[0].Groups[2].Value, ms[0].Groups[1].Value, ms[0].Groups[3].Value)) break;
                     foreach (Match m in ms)
                     {
+                        var imgUrl = SafeHttpUrl(m.Groups[2].Value);
+                        if (string.IsNullOrEmpty(imgUrl)) continue;
                         buttons.Add(new MarkdownSocialButton
                         {
                             Alt = m.Groups[1].Value,
-                            ImageUrl = m.Groups[2].Value,
-                            LinkUrl = m.Groups[3].Value
+                            ImageUrl = imgUrl,
+                            LinkUrl = SafeHttpUrl(m.Groups[3].Value)
                         });
                     }
                     i++;
@@ -159,10 +165,12 @@ public static partial class MarkdownBlockParser
                 var buttons = new List<MarkdownSocialButton>();
                 foreach (Match m in SocialRowRegex.Matches(pChunk))
                 {
+                    var imgUrl = SafeHttpUrl(m.Groups[2].Value);
+                    if (string.IsNullOrEmpty(imgUrl)) continue;
                     buttons.Add(new MarkdownSocialButton
                     {
-                        LinkUrl = m.Groups[1].Value,
-                        ImageUrl = m.Groups[2].Value,
+                        LinkUrl = SafeHttpUrl(m.Groups[1].Value),
+                        ImageUrl = imgUrl,
                         Alt = m.Groups[3].Value
                     });
                 }
@@ -187,11 +195,13 @@ public static partial class MarkdownBlockParser
                 var buttons = new List<MarkdownSocialButton>();
                 foreach (Match m in mdBadgeMatches)
                 {
+                    var imgUrl = SafeHttpUrl(m.Groups[2].Value);
+                    if (string.IsNullOrEmpty(imgUrl)) continue;
                     buttons.Add(new MarkdownSocialButton
                     {
                         Alt = m.Groups[1].Value,
-                        ImageUrl = m.Groups[2].Value,
-                        LinkUrl = m.Groups[3].Value
+                        ImageUrl = imgUrl,
+                        LinkUrl = SafeHttpUrl(m.Groups[3].Value)
                     });
                 }
                 if (buttons.Count > 0)
@@ -212,14 +222,17 @@ public static partial class MarkdownBlockParser
             var divMatch = DividerImgRegex.Match(line);
             if (divMatch.Success)
             {
-                var url = !string.IsNullOrWhiteSpace(divMatch.Groups[1].Value) ? divMatch.Groups[1].Value : divMatch.Groups[2].Value;
-                var block = new MarkdownBlock
+                var url = SafeHttpUrl(!string.IsNullOrWhiteSpace(divMatch.Groups[1].Value) ? divMatch.Groups[1].Value : divMatch.Groups[2].Value);
+                if (!string.IsNullOrEmpty(url))
                 {
-                    Type = MarkdownBlockType.DividerImage,
-                    ImageUrl = url
-                };
-                block.LoadImages();
-                blocks.Add(block);
+                    var block = new MarkdownBlock
+                    {
+                        Type = MarkdownBlockType.DividerImage,
+                        ImageUrl = url
+                    };
+                    block.LoadImages();
+                    blocks.Add(block);
+                }
                 i++;
                 continue;
             }
@@ -239,16 +252,19 @@ public static partial class MarkdownBlockParser
             var headImgMatch = HeadlineImgRegex.Match(line);
             if (headImgMatch.Success)
             {
-                var url = !string.IsNullOrWhiteSpace(headImgMatch.Groups[1].Value) ? headImgMatch.Groups[1].Value : headImgMatch.Groups[4].Value;
+                var url = SafeHttpUrl(!string.IsNullOrWhiteSpace(headImgMatch.Groups[1].Value) ? headImgMatch.Groups[1].Value : headImgMatch.Groups[4].Value);
                 var alt = !string.IsNullOrWhiteSpace(headImgMatch.Groups[2].Value) ? headImgMatch.Groups[2].Value : headImgMatch.Groups[3].Value;
-                var block = new MarkdownBlock
+                if (!string.IsNullOrEmpty(url))
                 {
-                    Type = MarkdownBlockType.HeadlineImage,
-                    ImageUrl = url,
-                    Text = alt
-                };
-                block.LoadImages();
-                blocks.Add(block);
+                    var block = new MarkdownBlock
+                    {
+                        Type = MarkdownBlockType.HeadlineImage,
+                        ImageUrl = url,
+                        Text = alt
+                    };
+                    block.LoadImages();
+                    blocks.Add(block);
+                }
                 i++;
                 continue;
             }
@@ -259,8 +275,14 @@ public static partial class MarkdownBlockParser
             {
                 var isLinkedImg = bannerMatch.Groups[2].Success;
                 var alt = isLinkedImg ? bannerMatch.Groups[1].Value : bannerMatch.Groups[4].Value;
-                var url = isLinkedImg ? bannerMatch.Groups[2].Value : bannerMatch.Groups[5].Value;
-                var linkUrl = isLinkedImg ? bannerMatch.Groups[3].Value : "";
+                var url = SafeHttpUrl(isLinkedImg ? bannerMatch.Groups[2].Value : bannerMatch.Groups[5].Value);
+                var linkUrl = isLinkedImg ? SafeHttpUrl(bannerMatch.Groups[3].Value) : "";
+
+                if (string.IsNullOrEmpty(url))
+                {
+                    i++;
+                    continue;
+                }
 
                 if (IsBadgeOrShield(url, alt, linkUrl))
                 {
@@ -307,26 +329,31 @@ public static partial class MarkdownBlockParser
             var htmlLinkedMatch = SocialRowRegex.Match(line);
             if (htmlLinkedMatch.Success)
             {
-                var href = htmlLinkedMatch.Groups[1].Value;
-                var src = htmlLinkedMatch.Groups[2].Value;
+                var href = SafeHttpUrl(htmlLinkedMatch.Groups[1].Value);
+                var src = SafeHttpUrl(htmlLinkedMatch.Groups[2].Value);
                 var alt = htmlLinkedMatch.Groups[3].Success ? htmlLinkedMatch.Groups[3].Value : "";
                 if (IsBadgeOrShield(src, alt, href) || SocialRowRegex.Matches(line).Count > 1)
                 {
                     var buttons = new List<MarkdownSocialButton>();
                     foreach (Match m in SocialRowRegex.Matches(line))
                     {
+                        var safeSrc = SafeHttpUrl(m.Groups[2].Value);
+                        if (string.IsNullOrEmpty(safeSrc)) continue;
                         buttons.Add(new MarkdownSocialButton
                         {
-                            LinkUrl = m.Groups[1].Value,
-                            ImageUrl = m.Groups[2].Value,
+                            LinkUrl = SafeHttpUrl(m.Groups[1].Value),
+                            ImageUrl = safeSrc,
                             Alt = m.Groups[3].Success ? m.Groups[3].Value : ""
                         });
                     }
-                    var block = new MarkdownBlock { Type = MarkdownBlockType.SocialButtons, SocialButtons = buttons };
-                    block.LoadImages();
-                    blocks.Add(block);
+                    if (buttons.Count > 0)
+                    {
+                        var block = new MarkdownBlock { Type = MarkdownBlockType.SocialButtons, SocialButtons = buttons };
+                        block.LoadImages();
+                        blocks.Add(block);
+                    }
                 }
-                else
+                else if (!string.IsNullOrEmpty(src))
                 {
                     var contentBlock = new MarkdownBlock
                     {
@@ -346,7 +373,12 @@ public static partial class MarkdownBlockParser
             var htmlImgMatch = Regex.Match(line, @"<img\s+[^>]*src=[""'](https?://[^""']+)[""'][^>]*>", RegexOptions.IgnoreCase);
             if (htmlImgMatch.Success)
             {
-                var url = htmlImgMatch.Groups[1].Value;
+                var url = SafeHttpUrl(htmlImgMatch.Groups[1].Value);
+                if (string.IsNullOrEmpty(url))
+                {
+                    i++;
+                    continue;
+                }
                 if (IsBadgeOrShield(url, "", ""))
                 {
                     var block = new MarkdownBlock

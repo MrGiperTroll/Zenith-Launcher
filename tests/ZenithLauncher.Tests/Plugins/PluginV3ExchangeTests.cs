@@ -131,7 +131,7 @@ public class PluginV3ExchangeTests
         Assert.Equal("Deutsch", config.Load()!.Language);
         hooks.Before(ConfigSave, e => e.Cancel = true);
         config.SaveLauncherConfig(true);
-        var java = Path.Combine(data.Dir, "custom.exe");
+        var java = Path.Combine(data.Dir, "java.exe");
         File.WriteAllText(java, "");
         profile.JavaMode = "Custom";
         profile.CustomJavaPath = java;

@@ -18,8 +18,9 @@ public static partial class MarkdownBlockParser
         foreach (Match m in refDefRegex.Matches(processed))
         {
             var key = m.Groups[1].Value.Trim();
-            var url = m.Groups[2].Value.Trim();
-            linkDefinitions[key] = url;
+            var url = SafeHttpUrl(m.Groups[2].Value.Trim());
+            if (!string.IsNullOrEmpty(url))
+                linkDefinitions[key] = url;
         }
         processed = refDefRegex.Replace(processed, "");
 
@@ -61,17 +62,17 @@ public static partial class MarkdownBlockParser
 
             if (m.Groups[1].Success) // HTML link: <a href="url">text</a>
             {
-                var linkUrl = m.Groups[1].Value.Trim();
+                var linkUrl = SafeHttpUrl(m.Groups[1].Value.Trim());
                 var linkText = CleanText(m.Groups[2].Value);
                 if (!string.IsNullOrEmpty(linkText))
-                    spans.Add(new MarkdownSpan { Text = linkText, LinkUrl = linkUrl });
+                    spans.Add(new MarkdownSpan { Text = linkText, LinkUrl = string.IsNullOrEmpty(linkUrl) ? null : linkUrl });
             }
             else if (m.Groups[3].Success) // Markdown link: [Text](Url)
             {
                 var linkText = CleanText(m.Groups[3].Value);
-                var linkUrl = m.Groups[4].Value.Trim();
+                var linkUrl = SafeHttpUrl(m.Groups[4].Value.Trim());
                 if (!string.IsNullOrEmpty(linkText))
-                    spans.Add(new MarkdownSpan { Text = linkText, LinkUrl = linkUrl });
+                    spans.Add(new MarkdownSpan { Text = linkText, LinkUrl = string.IsNullOrEmpty(linkUrl) ? null : linkUrl });
             }
             else if (m.Groups[5].Success || m.Groups[6].Success || m.Groups[7].Success || m.Groups[8].Success)
             {

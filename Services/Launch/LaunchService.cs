@@ -161,14 +161,16 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
 
         var config = GetConfig();
         var zenithRoot = ZenithPaths.AppDataDir;
+        ValidateSafeInstanceId(instance.Id);
+        var instancesRoot = Path.GetFullPath(Path.Combine(zenithRoot, "instances"));
         string basePath = !string.IsNullOrWhiteSpace(instance.Path)
             ? instance.Path
-            : Path.Combine(ZenithPaths.AppDataDir, "instances", instance.Id);
+            : EnsureChildPath(instancesRoot, instance.Id, "Instance path escapes instances directory.");
         EnsureInstanceDirectories(basePath);
 
-        var logsDir = Path.Combine(ZenithPaths.AppDataDir, "logs");
+        var logsDir = Path.GetFullPath(Path.Combine(zenithRoot, "logs"));
         Directory.CreateDirectory(logsDir);
-        var logFilePath = Path.Combine(logsDir, $"instance_{instance.Id}.log");
+        var logFilePath = EnsureChildPath(logsDir, $"instance_{instance.Id}.log", "Instance log path escapes logs directory.");
         LaunchLogWriter.SafeWrite(logFilePath, $"--- Launching {instance.Name} ({instance.LoaderType} {instance.Version}) ---\n");
 
         var mcPath = new MinecraftPath(zenithRoot) { BasePath = basePath };
@@ -252,6 +254,21 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
                 ThrottledProgress((int)((double)e.ProgressedBytes / e.TotalBytes * 100));
         };
         return launcher;
+    }
+
+    internal static void ValidateSafeInstanceId(string? instanceId)
+    {
+        if (!WindowsPathSafety.IsValidInstanceId(instanceId))
+            throw new InvalidDataException("Invalid instance ID.");
+    }
+
+    private static string EnsureChildPath(string parentDir, string fileName, string errorMessage)
+    {
+        var parentWithSep = Path.TrimEndingDirectorySeparator(Path.GetFullPath(parentDir)) + Path.DirectorySeparatorChar;
+        var full = Path.GetFullPath(Path.Combine(parentWithSep, fileName));
+        if (!full.StartsWith(parentWithSep, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException(errorMessage);
+        return full;
     }
 
     private static void EnsureInstanceDirectories(string basePath)

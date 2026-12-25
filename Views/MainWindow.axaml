@@ -254,10 +254,10 @@
         </ItemsControl>
 
         <!-- MODAL: Console & Logs -->
-        <components:GameConsoleDrawerControl x:Name="ConsoleDrawer" Grid.Row="0" Grid.RowSpan="2" />
+        <components:GameConsoleDrawerControl x:Name="ConsoleDrawer" Grid.Row="0" Grid.RowSpan="2" ZIndex="1000" />
 
         <!-- MODALS: In-App Dialogs and Popups Host -->
-        <dialogsView:ModalsHostControl x:Name="ModalsHost" Grid.Row="0" Grid.RowSpan="2" />
+        <dialogsView:ModalsHostControl x:Name="ModalsHost" Grid.Row="0" Grid.RowSpan="2" ZIndex="1100" />
     </Grid>
     </LayoutTransformControl>
     </Panel>

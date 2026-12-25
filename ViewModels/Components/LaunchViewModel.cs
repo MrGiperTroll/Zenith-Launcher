@@ -664,12 +664,50 @@ public partial class LaunchViewModel : ViewModelBase
         string? extraArgs = null;
         if (args.Length >= 4 && args[2].Equals("--quickPlaySingleplayer", StringComparison.OrdinalIgnoreCase))
         {
-            var worldFolder = args[3].Trim('\"');
-            if (!string.IsNullOrWhiteSpace(worldFolder))
-                extraArgs = $"--quickPlaySingleplayer \"{worldFolder}\"";
+            var worldFolder = args[3];
+            if (!IsValidQuickPlayWorldFolder(match.Path, worldFolder))
+            {
+                LauncherLog.Warn($"Rejected invalid quick-play world folder argument for '{match.Name}'.");
+                return false;
+            }
+            extraArgs = $"--quickPlaySingleplayer \"{worldFolder}\"";
         }
 
         return await LaunchSpecificInstanceWithResultAsync(match, extraArgs);
+    }
+
+    private static readonly HashSet<string> ReservedWindowsNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+        "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
+    internal static bool IsValidQuickPlayWorldFolder(string? instancePath, string? worldFolder)
+    {
+        if (string.IsNullOrWhiteSpace(instancePath) || string.IsNullOrWhiteSpace(worldFolder))
+            return false;
+        if (worldFolder is "." or ".." ||
+            worldFolder.StartsWith('-') ||
+            worldFolder.EndsWith('.') ||
+            worldFolder.EndsWith(' ') ||
+            worldFolder.IndexOfAny(['"', '\\', '/', ':']) >= 0 ||
+            worldFolder.Any(c => c < 0x20 || c == 0x7F))
+            return false;
+
+        if (WindowsPathSafety.IsWindowsReservedName(worldFolder))
+            return false;
+
+        var savesDir = Path.GetFullPath(Path.Combine(instancePath, "saves"));
+        var savesWithSep = Path.TrimEndingDirectorySeparator(savesDir) + Path.DirectorySeparatorChar;
+        var candidate = Path.GetFullPath(Path.Combine(savesDir, worldFolder));
+        if (!candidate.StartsWith(savesWithSep, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (!string.Equals(Path.TrimEndingDirectorySeparator(Path.GetDirectoryName(candidate) ?? string.Empty),
+                           Path.TrimEndingDirectorySeparator(savesDir),
+                           StringComparison.OrdinalIgnoreCase))
+            return false;
+        return Directory.Exists(candidate) && !File.GetAttributes(candidate).HasFlag(FileAttributes.ReparsePoint);
     }
 
     [RelayCommand]
@@ -696,9 +734,45 @@ public partial class LaunchViewModel : ViewModelBase
         if (string.IsNullOrWhiteSpace(serverAddress))
             return null;
 
-        var cleanAddress = serverAddress.Trim().Replace("\"", string.Empty).Replace("\r", string.Empty).Replace("\n", string.Empty);
-        if (string.IsNullOrWhiteSpace(cleanAddress))
+        var cleanAddress = serverAddress.Trim();
+        if (cleanAddress.Length == 0 ||
+            cleanAddress.StartsWith('-') ||
+            cleanAddress.Any(c => char.IsWhiteSpace(c) || c == '"' || c < 0x20 || c == 0x7F))
             return null;
+
+        string host;
+        int port = 25565;
+        if (cleanAddress.StartsWith('['))
+        {
+            var closeBracket = cleanAddress.IndexOf(']');
+            if (closeBracket <= 1) return null;
+            host = cleanAddress[..(closeBracket + 1)];
+            if (closeBracket + 1 < cleanAddress.Length)
+            {
+                if (cleanAddress[closeBracket + 1] != ':') return null;
+                var portStr = cleanAddress[(closeBracket + 2)..];
+                if (!int.TryParse(portStr, out port) || port is < 1 or > 65535) return null;
+            }
+            var inner = host[1..^1];
+            if (inner.Length == 0 || !inner.All(c => Uri.IsHexDigit(c) || c is ':' or '.')) return null;
+        }
+        else
+        {
+            var colonIdx = cleanAddress.IndexOf(':');
+            if (colonIdx >= 0)
+            {
+                if (cleanAddress.IndexOf(':', colonIdx + 1) >= 0) return null;
+                host = cleanAddress[..colonIdx];
+                var portStr = cleanAddress[(colonIdx + 1)..];
+                if (!int.TryParse(portStr, out port) || port is < 1 or > 65535) return null;
+            }
+            else
+            {
+                host = cleanAddress;
+            }
+            if (host.Length == 0 || host.StartsWith('-') || !host.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_'))
+                return null;
+        }
 
         bool modernQuickPlay = true;
         if (!string.IsNullOrWhiteSpace(mcVersion))
@@ -721,9 +795,6 @@ public partial class LaunchViewModel : ViewModelBase
         if (modernQuickPlay)
             return $"--quickPlayMultiplayer \"{cleanAddress}\"";
 
-        var split = cleanAddress.Split(':');
-        var host = split[0].Trim();
-        var port = split.Length > 1 && int.TryParse(split[1].Trim(), out var parsedPort) ? parsedPort : 25565;
         return $"--server {host} --port {port}";
     }
 

@@ -3,6 +3,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using ZenithLauncher.Models;
@@ -61,6 +65,33 @@ public static class InstanceImportService
     {
         "options.txt", "optionsof.txt", "servers.dat", "servers.dat_old"
     };
+
+    private static readonly HashSet<string> ProtectedImportNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".zenith-installed.json",
+        ".zenith-modpack-files.json",
+        ".zenith_backups",
+        "instance.json"
+    };
+
+    private static readonly HashSet<string> ReservedWindowsNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+        "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
+    private static readonly Dictionary<string, string> AllowedLoaderTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Vanilla"] = "Vanilla",
+        ["Fabric"] = "Fabric",
+        ["Forge"] = "Forge",
+        ["NeoForge"] = "NeoForge",
+        ["Quilt"] = "Quilt",
+        ["OptiFine"] = "OptiFine"
+    };
+
+    private static readonly Regex SafeVersionTokenRegex = new(@"^[A-Za-z0-9._+-]{1,64}$", RegexOptions.Compiled);
 
     public static ImportSourceKind Detect(string path)
     {
@@ -178,8 +209,7 @@ public static class InstanceImportService
         IProgress<double>? progress = null,
         string? curseForgeApiKey = null)
     {
-        if (!Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        if (!IsSafeHttpsRemoteUrl(url, out var uri))
         {
             throw new InvalidOperationException(L10n.T("imp_url_invalid"));
         }
@@ -252,9 +282,16 @@ public static class InstanceImportService
                 ct.ThrowIfCancellationRequested();
                 try
                 {
-                    var mcVer = !string.IsNullOrWhiteSpace(f.McVersion) ? f.McVersion : "1.20.1";
-                    var loaderType = !string.IsNullOrWhiteSpace(f.LoaderType) ? f.LoaderType : "Vanilla";
-                    var loaderBuild = f.LoaderBuild ?? "";
+                    var mcVer = !string.IsNullOrWhiteSpace(f.McVersion) ? f.McVersion.Trim() : "1.20.1";
+                    ValidateVersionToken(mcVer, "Minecraft version");
+
+                    var rawLoaderType = !string.IsNullOrWhiteSpace(f.LoaderType) ? f.LoaderType.Trim() : "Vanilla";
+                    if (!AllowedLoaderTypes.TryGetValue(rawLoaderType, out var loaderType))
+                        throw new InvalidDataException($"Unsupported loader type: '{rawLoaderType}'.");
+
+                    var loaderBuild = (f.LoaderBuild ?? "").Trim();
+                    if (loaderBuild.Length > 0)
+                        ValidateVersionToken(loaderBuild, "loader version");
 
                     var baseName = found.Count == 1 && !string.IsNullOrWhiteSpace(customName)
                         ? customName.Trim()
@@ -263,8 +300,16 @@ public static class InstanceImportService
                     using var stage = new ProfileStage(name, mcVer, loaderType, loaderBuild);
                     var inst = stage.Profile;
                     if (f.MaxMemMb >= 512) inst.RamMb = f.MaxMemMb;
-                    if (!string.IsNullOrWhiteSpace(f.JavaPath)) inst.CustomJavaPath = f.JavaPath;
-                    if (!string.IsNullOrWhiteSpace(f.JvmArgs)) inst.JvmArgs = f.JvmArgs;
+                    if (!string.IsNullOrWhiteSpace(f.JavaPath))
+                        warnings.Add($"{f.Name}: Ignored custom Java path from imported profile.");
+                    if (!string.IsNullOrWhiteSpace(f.JvmArgs))
+                    {
+                        var (safeJvmArgs, droppedFlags) = SanitizeImportedJvmArgs(f.JvmArgs);
+                        if (!string.IsNullOrWhiteSpace(safeJvmArgs))
+                            inst.JvmArgs = safeJvmArgs;
+                        if (droppedFlags > 0)
+                            warnings.Add($"{f.Name}: Removed {droppedFlags} disallowed JVM argument(s) from imported profile.");
+                    }
                     if (!string.IsNullOrWhiteSpace(normalizedGroup)) inst.Group = normalizedGroup;
 
                     if (!Directory.Exists(f.SourceDir)) throw new DirectoryNotFoundException(f.SourceDir);
@@ -276,7 +321,7 @@ public static class InstanceImportService
                             StringComparison.OrdinalIgnoreCase);
 
                     if (isPackOverrideDir)
-                        Catalog.ModpackInstallerService.CopyDirectoryRecursive(f.SourceDir, inst.Path, ct);
+                        SafeCopyDirectoryRecursive(f.SourceDir, inst.Path, inst.Path, ct);
                     else
                         CopyUserContent(f.SourceDir, inst.Path, ct);
 
@@ -287,7 +332,7 @@ public static class InstanceImportService
                             Path.TrimEndingDirectorySeparator(Path.GetFullPath(f.SourceDir)),
                             StringComparison.OrdinalIgnoreCase))
                     {
-                        Catalog.ModpackInstallerService.CopyDirectoryRecursive(clientOverrides, inst.Path, ct);
+                        SafeCopyDirectoryRecursive(clientOverrides, inst.Path, inst.Path, ct);
                     }
 
                     var modrinthIndex = Path.Combine(packRoot, "modrinth.index.json");
@@ -371,7 +416,7 @@ public static class InstanceImportService
                 packRoot,
                 Path.GetDirectoryName(sourceDir),
                 extractRoot);
-            if (!string.IsNullOrEmpty(candidate))
+            if (!string.IsNullOrEmpty(candidate) && !File.GetAttributes(candidate).HasFlag(FileAttributes.ReparsePoint))
             {
                 var dest = Path.Combine(inst.Path, Path.GetFileName(candidate));
                 Directory.CreateDirectory(inst.Path);
@@ -406,14 +451,270 @@ public static class InstanceImportService
         {
             ct.ThrowIfCancellationRequested();
             var src = Path.Combine(gameDir, sub);
-            if (Directory.Exists(src)) Catalog.ModpackInstallerService.CopyDirectoryRecursive(src, Path.Combine(destRoot, sub), ct);
+            if (!Directory.Exists(src)) continue;
+            if (File.GetAttributes(src).HasFlag(FileAttributes.ReparsePoint))
+            {
+                LauncherLog.Warn($"Instance import: skipping reparse-point directory '{src}'.");
+                continue;
+            }
+            SafeCopyDirectoryRecursive(src, Path.Combine(destRoot, sub), destRoot, ct);
         }
         foreach (var file in CopyFiles)
         {
             ct.ThrowIfCancellationRequested();
             var src = Path.Combine(gameDir, file);
-            if (File.Exists(src)) File.Copy(src, Path.Combine(destRoot, file), true);
+            if (!File.Exists(src)) continue;
+            if (File.GetAttributes(src).HasFlag(FileAttributes.ReparsePoint))
+            {
+                LauncherLog.Warn($"Instance import: skipping reparse-point file '{src}'.");
+                continue;
+            }
+            File.Copy(src, Path.Combine(destRoot, file), true);
         }
+    }
+
+    private static void SafeCopyDirectoryRecursive(string sourceDir, string destDir, string instanceRoot, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (File.GetAttributes(sourceDir).HasFlag(FileAttributes.ReparsePoint))
+            throw new IOException($"Refusing to copy reparse-point directory: '{sourceDir}'");
+
+        var rootWithSep = Path.TrimEndingDirectorySeparator(Path.GetFullPath(instanceRoot)) + Path.DirectorySeparatorChar;
+        var destFull = Path.GetFullPath(destDir);
+        if (!string.Equals(destFull, Path.TrimEndingDirectorySeparator(Path.GetFullPath(instanceRoot)), StringComparison.OrdinalIgnoreCase) &&
+            !destFull.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Import destination escapes profile root: '{destDir}'");
+
+        Directory.CreateDirectory(destFull);
+        foreach (var file in Directory.GetFiles(sourceDir))
+        {
+            ct.ThrowIfCancellationRequested();
+            var fileName = Path.GetFileName(file);
+            if (ProtectedImportNames.Contains(fileName) || !IsSafeSegment(fileName))
+                continue;
+            if (File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint))
+            {
+                LauncherLog.Warn($"Instance import: skipping reparse-point file '{file}'.");
+                continue;
+            }
+            var target = Path.GetFullPath(Path.Combine(destFull, fileName));
+            if (!target.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Import file escapes profile root: '{fileName}'");
+            File.Copy(file, target, true);
+        }
+        foreach (var dir in Directory.GetDirectories(sourceDir))
+        {
+            ct.ThrowIfCancellationRequested();
+            var dirName = Path.GetFileName(dir);
+            if (string.Equals(dirName, "__MACOSX", StringComparison.OrdinalIgnoreCase) ||
+                ProtectedImportNames.Contains(dirName) ||
+                !IsSafeSegment(dirName))
+                continue;
+            if (File.GetAttributes(dir).HasFlag(FileAttributes.ReparsePoint))
+            {
+                LauncherLog.Warn($"Instance import: skipping reparse-point directory '{dir}'.");
+                continue;
+            }
+            SafeCopyDirectoryRecursive(dir, Path.Combine(destFull, dirName), instanceRoot, ct);
+        }
+    }
+
+    internal static (string SanitizedArgs, int DroppedCount) SanitizeImportedJvmArgs(string rawJvmArgs)
+    {
+        if (string.IsNullOrWhiteSpace(rawJvmArgs))
+            return (string.Empty, 0);
+
+        List<string> tokens;
+        try
+        {
+            tokens = JvmArgsValidator.SplitArgs(rawJvmArgs, preserveSyntax: false);
+        }
+        catch (FormatException)
+        {
+            return (string.Empty, 1);
+        }
+
+        var kept = new List<string>(tokens.Count);
+        int dropped = 0;
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            var token = tokens[i];
+            if (string.IsNullOrWhiteSpace(token))
+                continue;
+
+            if (ContainsControlChars(token))
+            {
+                dropped++;
+                continue;
+            }
+
+            if (IsDisallowedJvmArg(token, out var consumesNext))
+            {
+                dropped++;
+                if (consumesNext && i + 1 < tokens.Count)
+                    i++;
+                continue;
+            }
+
+            kept.Add(QuoteTokenIfNeeded(token));
+        }
+
+        return (string.Join(' ', kept), dropped);
+    }
+
+    private static bool IsDisallowedJvmArg(string token, out bool consumesNext)
+    {
+        consumesNext = false;
+        var lower = token.ToLowerInvariant();
+        if (lower.StartsWith('@'))
+            return true;
+
+        if (lower is "-javaagent" or "-agentlib" or "-agentpath" or "-cp" or "-classpath" or "--class-path" or "-p" or "--module-path" or "--upgrade-module-path" or "--patch-module")
+        {
+            consumesNext = true;
+            return true;
+        }
+
+        return lower.StartsWith("-javaagent:", StringComparison.Ordinal) ||
+               lower.StartsWith("-agentlib:", StringComparison.Ordinal) ||
+               lower.StartsWith("-agentpath:", StringComparison.Ordinal) ||
+               lower.StartsWith("-cp=", StringComparison.Ordinal) ||
+               lower.StartsWith("-classpath=", StringComparison.Ordinal) ||
+               lower.StartsWith("--class-path=", StringComparison.Ordinal) ||
+               lower.StartsWith("-p=", StringComparison.Ordinal) ||
+               lower.StartsWith("--module-path=", StringComparison.Ordinal) ||
+               lower.StartsWith("--upgrade-module-path=", StringComparison.Ordinal) ||
+               lower.StartsWith("--patch-module=", StringComparison.Ordinal) ||
+               lower.StartsWith("-xlog:", StringComparison.Ordinal) ||
+               lower.StartsWith("-xx:onerror=", StringComparison.Ordinal) ||
+               lower.StartsWith("-xx:onoutofmemoryerror=", StringComparison.Ordinal) ||
+               lower.StartsWith("-xx:flags=", StringComparison.Ordinal) ||
+               lower.StartsWith("-xx:compilecommandfile=", StringComparison.Ordinal) ||
+               lower.StartsWith("-xx:errorfile=", StringComparison.Ordinal) ||
+               lower.StartsWith("-xx:heapdumppath", StringComparison.Ordinal) ||
+               lower.StartsWith("-xx:+heapdumponoutofmemoryerror", StringComparison.Ordinal) ||
+               lower.StartsWith("-xx:logfile", StringComparison.Ordinal) ||
+               lower.StartsWith("-xx:archiveclassesatexit=", StringComparison.Ordinal) ||
+               lower.StartsWith("-xx:sharedarchivefile=", StringComparison.Ordinal) ||
+               lower.StartsWith("-xx:+unlockdiagnosticvmoptions", StringComparison.Ordinal) ||
+               lower.StartsWith("-xx:diagnosticcommand=", StringComparison.Ordinal) ||
+               lower.Equals("-xbootclasspath", StringComparison.Ordinal) ||
+               lower.StartsWith("-xbootclasspath:", StringComparison.Ordinal) ||
+               lower.StartsWith("-xbootclasspath/", StringComparison.Ordinal) ||
+               lower.StartsWith("-djava.library.path=", StringComparison.Ordinal) ||
+               lower.StartsWith("-dorg.lwjgl.librarypath=", StringComparison.Ordinal) ||
+               lower.StartsWith("-djava.system.class.loader=", StringComparison.Ordinal) ||
+               lower.StartsWith("-djavax.net.ssl.truststore", StringComparison.Ordinal) ||
+               lower.StartsWith("-djava.security.", StringComparison.Ordinal) ||
+               lower.StartsWith("-dfabric.addmods", StringComparison.Ordinal) ||
+               lower.StartsWith("-dfabric.modsfolder", StringComparison.Ordinal) ||
+               lower.StartsWith("-dlog4j.configurationfile", StringComparison.Ordinal) ||
+               lower.StartsWith("-dorg.apache.logging.log4j.configurationfile", StringComparison.Ordinal) ||
+               lower.StartsWith("-djava.rmi.server.codebase", StringComparison.Ordinal) ||
+               lower.StartsWith("-dcom.sun.jndi.rmi.object.trusturlcodebase", StringComparison.Ordinal);
+    }
+
+    private static string QuoteTokenIfNeeded(string token)
+    {
+        if (!token.Any(c => char.IsWhiteSpace(c) || c == '"'))
+            return token;
+        var sb = new StringBuilder(token.Length + 4);
+        sb.Append('"');
+        int slashes = 0;
+        foreach (var ch in token)
+        {
+            if (ch == '\\')
+            {
+                slashes++;
+            }
+            else if (ch == '"')
+            {
+                sb.Append('\\', slashes * 2 + 1).Append('"');
+                slashes = 0;
+            }
+            else
+            {
+                if (slashes > 0) sb.Append('\\', slashes);
+                slashes = 0;
+                sb.Append(ch);
+            }
+        }
+        if (slashes > 0) sb.Append('\\', slashes * 2);
+        sb.Append('"');
+        return sb.ToString();
+    }
+
+    internal static void ValidateVersionToken(string value, string fieldName)
+    {
+        if (string.IsNullOrWhiteSpace(value) ||
+            !SafeVersionTokenRegex.IsMatch(value) ||
+            value.Contains("..", StringComparison.Ordinal) ||
+            value.StartsWith('.') ||
+            value.EndsWith('.') ||
+            !IsSafeSegment(value))
+        {
+            throw new InvalidDataException($"Invalid {fieldName}: '{value}'.");
+        }
+    }
+
+    private static bool IsSafeSegment(string segment) =>
+        WindowsPathSafety.IsSinglePathSegment(segment);
+
+    private static bool ContainsControlChars(string s) => s.Any(c => c < 0x20 || c == 0x7F);
+
+    internal static bool IsSafeHttpsRemoteUrl(string? url, out Uri uri)
+    {
+        uri = null!;
+        if (string.IsNullOrWhiteSpace(url))
+            return false;
+        var trimmed = url.Trim();
+        if (ContainsControlChars(trimmed))
+            return false;
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var parsed))
+            return false;
+        if (!string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            parsed.IsUnc ||
+            !string.IsNullOrEmpty(parsed.UserInfo) ||
+            string.IsNullOrWhiteSpace(parsed.Host))
+            return false;
+
+        var host = parsed.DnsSafeHost.Trim().TrimEnd('.');
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (IPAddress.TryParse(host, out var ip))
+        {
+            if (ip.IsIPv4MappedToIPv6)
+                ip = ip.MapToIPv4();
+            if (IPAddress.IsLoopback(ip) || IsPrivateOrReservedIp(ip))
+                return false;
+        }
+
+        uri = parsed;
+        return true;
+    }
+
+    private static bool IsPrivateOrReservedIp(IPAddress ip)
+    {
+        var bytes = ip.GetAddressBytes();
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+        {
+            return bytes[0] == 0 ||
+                   bytes[0] == 10 ||
+                   bytes[0] == 127 ||
+                   (bytes[0] == 169 && bytes[1] == 254) ||
+                   (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+                   (bytes[0] == 192 && bytes[1] == 168);
+        }
+        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            return ip.Equals(IPAddress.IPv6None) ||
+                   ip.IsIPv6LinkLocal ||
+                   ip.IsIPv6SiteLocal ||
+                   (bytes[0] & 0xFE) == 0xFC;
+        }
+        return true;
     }
 
     private static string UniqueName(IInstanceService svc, string baseName)

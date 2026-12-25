@@ -67,16 +67,12 @@ public static class InstanceExportService
         Func<IReadOnlyList<uint>, string?, CancellationToken, Task<Dictionary<uint, (long ProjectId, long FileId, string FileName)>>>? curseForgeFingerprintLookup = null)
     {
         var target = Path.GetFullPath(targetZipPath);
-        var temp = Path.Combine(Path.GetDirectoryName(target)!, $".export-{Guid.NewGuid():N}.tmp");
-        foreach (var folder in RelevantFolders)
-        {
-            var source = Path.GetFullPath(Path.Combine(instance.Path, folder)) + Path.DirectorySeparatorChar;
-            if (target.StartsWith(source, StringComparison.OrdinalIgnoreCase))
-                throw new IOException(L10n.T("inst_export_inside"));
-        }
-        foreach (var file in RelevantFiles)
-            if (string.Equals(target, Path.GetFullPath(Path.Combine(instance.Path, file)), StringComparison.OrdinalIgnoreCase))
-                throw new IOException(L10n.T("inst_export_inside"));
+        var targetDir = Path.GetDirectoryName(target) ?? throw new IOException(L10n.T("inst_export_inside"));
+        var temp = Path.Combine(targetDir, $".export-{Guid.NewGuid():N}.tmp");
+        var instRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(instance.Path));
+        if (string.Equals(target, instRoot, StringComparison.OrdinalIgnoreCase) ||
+            target.StartsWith(instRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new IOException(L10n.T("inst_export_inside"));
 
         try
         {
@@ -127,6 +123,35 @@ public static class InstanceExportService
         }
     }
 
+    private static IEnumerable<FileInfo> EnumerateFilesNoReparsePoints(string rootDir)
+    {
+        var stack = new Stack<DirectoryInfo>();
+        var root = new DirectoryInfo(rootDir);
+        if (!root.Exists || root.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            yield break;
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            FileInfo[] files;
+            try { files = current.GetFiles(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+            foreach (var file in files)
+            {
+                if (!file.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    yield return file;
+            }
+            DirectoryInfo[] subDirs;
+            try { subDirs = current.GetDirectories(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+            foreach (var sub in subDirs)
+            {
+                if (!sub.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    stack.Push(sub);
+            }
+        }
+    }
+
     private static List<(string FullPath, string RelPath, long FileSize)> EnumerateCatalogFiles(string instancePath)
     {
         var files = new List<(string, string, long)>();
@@ -134,16 +159,15 @@ public static class InstanceExportService
         {
             var dir = Path.Combine(instancePath, folder);
             if (!Directory.Exists(dir)) continue;
-            foreach (var full in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+            foreach (var info in EnumerateFilesNoReparsePoints(dir))
             {
-                var name = Path.GetFileName(full);
+                var name = info.Name;
                 if (name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) ||
                     name.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase))
                     continue;
-                var info = new FileInfo(full);
                 if (!info.Exists || info.Length == 0) continue;
-                var rel = Path.GetRelativePath(instancePath, full).Replace('\\', '/');
-                files.Add((full, rel, info.Length));
+                var rel = Path.GetRelativePath(instancePath, info.FullName).Replace('\\', '/');
+                files.Add((info.FullName, rel, info.Length));
             }
         }
         return files;
@@ -258,7 +282,7 @@ public static class InstanceExportService
                 }
                 if (!found) continue;
                 var url = chosen.TryGetProperty("url", out var urlEl) && urlEl.ValueKind == JsonValueKind.String ? urlEl.GetString() ?? "" : "";
-                if (string.IsNullOrWhiteSpace(url)) continue;
+                if (string.IsNullOrWhiteSpace(url) || !CatalogDownloadHelper.IsSafeExternalHttpUrl(url) || !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) continue;
                 var size = chosen.TryGetProperty("size", out var sizeEl) && sizeEl.ValueKind == JsonValueKind.Number ? sizeEl.GetInt64() : 0;
                 var sha1 = chosen.TryGetProperty("hashes", out var hashes) && hashes.TryGetProperty("sha1", out var s1) && s1.ValueKind == JsonValueKind.String
                     ? s1.GetString() ?? "" : "";
@@ -464,6 +488,9 @@ public static class InstanceExportService
         CopyFoldersToZip(archive, instance.Path, "overrides", excludedPaths);
     }
 
+    private static string SanitizeIniValue(string? value) =>
+        (value ?? string.Empty).Replace("\r", string.Empty).Replace("\n", string.Empty);
+
     private static void ExportPrism(ZipArchive archive, InstanceModel instance)
     {
         var cfgEntry = archive.CreateEntry("instance.cfg");
@@ -471,16 +498,14 @@ public static class InstanceExportService
         {
             sw.WriteLine("[General]");
             sw.WriteLine("ConfigVersion=1.2");
-            sw.WriteLine($"name={instance.Name}");
+            sw.WriteLine($"name={SanitizeIniValue(instance.Name)}");
             sw.WriteLine("iconKey=default");
             sw.WriteLine("InstanceType=OneSix");
-            sw.WriteLine($"IntendedVersion={instance.Version}");
+            sw.WriteLine($"IntendedVersion={SanitizeIniValue(instance.Version)}");
             if (instance.RamMb >= 512)
                 sw.WriteLine($"MaxMemAlloc={instance.RamMb}");
-            if (!string.IsNullOrWhiteSpace(instance.CustomJavaPath))
-                sw.WriteLine($"JavaPath={instance.CustomJavaPath}");
             if (!string.IsNullOrWhiteSpace(instance.JvmArgs))
-                sw.WriteLine($"JvmArgs={instance.JvmArgs}");
+                sw.WriteLine($"JvmArgs={SanitizeIniValue(instance.JvmArgs)}");
         }
 
         var comps = new JsonArray
@@ -557,15 +582,15 @@ public static class InstanceExportService
             var entry = string.IsNullOrEmpty(prefix) ? name : $"{prefix}/{name}";
             if (Array.Exists(RelevantFolders, folder => folder.Equals(name, StringComparison.OrdinalIgnoreCase)))
                 AddDirectoryToZip(archive, path, entry, excludedPaths);
-            else if (Array.Exists(RelevantFiles, file => file.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            else if (Array.Exists(RelevantFiles, file => file.Equals(name, StringComparison.OrdinalIgnoreCase)) &&
+                     !File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
                 archive.CreateEntryFromFile(path, entry);
         }
     }
 
     private static void AddDirectoryToZip(ZipArchive archive, string sourceDir, string entryPrefix, HashSet<string>? excludedPaths)
     {
-        var dirInfo = new DirectoryInfo(sourceDir);
-        foreach (var file in dirInfo.GetFiles("*", SearchOption.AllDirectories))
+        foreach (var file in EnumerateFilesNoReparsePoints(sourceDir))
         {
             if (file.Name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase)) continue;
             if (excludedPaths != null && excludedPaths.Contains(Path.GetFullPath(file.FullName))) continue;

@@ -43,11 +43,12 @@ public class BundledPluginsTests
         Assert.Empty(manager.Plugins);
 
         int seeded = manager.SeedBundledPlugins(bundledDir);
-        Assert.Equal(1, seeded);
+        Assert.Equal(2, seeded);
         manager.ReloadPlugins();
 
-        Assert.Single(manager.Plugins);
+        Assert.Equal(2, manager.Plugins.Count);
         Assert.Contains(manager.Plugins, p => p.Id == "crash-doctor" && p.RuntimeKind == PluginRuntimeKind.Js);
+        Assert.Contains(manager.Plugins, p => p.Id == "background-particles" && p.RuntimeKind == PluginRuntimeKind.ManagedDll);
 
         foreach (var plugin in manager.Plugins)
         {
@@ -71,8 +72,8 @@ public class BundledPluginsTests
         Assert.Equal(0, secondSeedCount);
         manager2.ReloadPlugins();
 
-        Assert.Empty(manager2.Plugins);
         Assert.DoesNotContain(manager2.Plugins, p => p.Id == "crash-doctor");
+        Assert.Contains(manager2.Plugins, p => p.Id == "background-particles");
     }
 
     [AvaloniaFact]
@@ -781,7 +782,7 @@ public class BundledPluginsTests
                     return req.Completion.Task;
                 };
                 mgr2.Initialize(CreateTestHost(instances, accounts), seedBundledPlugins: false);
-                Assert.Equal(1, mgr2.SeedBundledPlugins(bundledDir));
+                Assert.Equal(2, mgr2.SeedBundledPlugins(bundledDir));
                 mgr2.ReloadPlugins();
                 await mgr2.PromptUpgradedBundledPluginsAsync();
 
@@ -789,7 +790,7 @@ public class BundledPluginsTests
                 Assert.Equal(bundledHash, syncedHash);
                 Assert.True(PluginManager.IsAuthenticBundledCrashDoctorHash("crash-doctor", PluginRuntimeKind.Js, syncedHash));
 
-                var cdEntry = Assert.Single(mgr2.Plugins);
+                var cdEntry = Assert.Single(mgr2.Plugins, p => p.Id == "crash-doctor");
                 Assert.Equal(PluginLoadStatus.Loaded, cdEntry.Status);
                 Assert.True(cdEntry.IsEnabled);
             }

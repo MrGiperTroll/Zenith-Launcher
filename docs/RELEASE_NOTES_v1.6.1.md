@@ -14,7 +14,7 @@ Verify your download with [SHA256SUMS.txt](https://github.com/MrGiperTroll/Zenit
 
 - **Safer imports, shortcuts & links**: Imported MultiMC/Prism profiles no longer run custom Java executables or unsafe launch flags, desktop shortcuts are created directly without temporary PowerShell scripts, and links in catalog descriptions only open `http://` and `https://` pages.
 - **Verified downloads & updates**: Launcher updates block downgrades, confirm the release tag and file hash again before running, and check the Windows PowerShell path. Mod, modpack, Java, `authlib-injector`, Forge, and NeoForge downloads verify file hashes where available and block unsafe redirects.
-- **Plugin & Crash Doctor hardening**: Permission prompts stay on top and temporarily revert plugin theme overrides (including when two prompts overlap), approved plugins are checked against the exact reviewed file, launch flag and file limits are tighter, and Crash Doctor strips more personal paths and tokens before optional AI analysis while keeping fixes inside the active profile.
+- **Plugin & Crash Doctor hardening**: Crash Doctor is now turned off by default on fresh installs (you can enable it anytime in **Settings → Plugins**; existing setups keep their setting). Permission prompts stay on top and temporarily revert plugin theme overrides (including when two prompts overlap), approved plugins are checked against the exact reviewed file, launch flag and file limits are tighter, and Crash Doctor strips more personal paths and tokens before optional AI analysis while keeping fixes inside the active profile.
 
 ### Themes & Interface
 

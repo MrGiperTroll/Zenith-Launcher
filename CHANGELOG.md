@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.6.1] - 2026-12-26
 
+### Changed
+
+- **Crash Doctor disabled by default**: On fresh installs, the bundled Crash Doctor plugin is now installed turned off and can be enabled anytime in **Settings → Plugins** (existing user choices are preserved).
+
 ### Fixed
 
 - **Theme switching on sidebar tabs & cards**: Sidebar icons and labels in **Settings** and **Edit Instance**, theme card borders and labels, the active **Apply** button border, and author profile cards now update immediately when switching between Dark, Light, Material You, and custom themes.

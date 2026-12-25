@@ -635,15 +635,30 @@ public class AuditImprovementsTests
         Assert.True(((frontCenter >> 16) & 0xFF) > 100 && ((frontCenter >> 8) & 0xFF) > 100 && (frontCenter & 0xFF) > 100,
             $"Expected gray torso on front center, got 0x{frontCenter:X8}");
 
-        // Elytra back view (yaw = 180, pitch = 0): outer YELLOW covers upper center back (not CYAN, no gap)
+        // Elytra back view (yaw = 180, pitch = 0): outer YELLOW covers back symmetrically without one wing crossing the other
+        var symCapePng = BuildPng(64, 32, px =>
+        {
+            FillRect(px, 64, 1, 1, 10, 16, Argb(255, 0, 0));
+            // Elytra outer (24,2,10,20): outer edge (24..28) YELLOW, inner spine edge (29..33) MAGENTA
+            FillRect(px, 64, 24, 2, 5, 20, Argb(255, 255, 0));
+            FillRect(px, 64, 29, 2, 5, 20, Argb(255, 0, 255));
+            // Elytra inner (36,2,10,20): CYAN (should stay hidden)
+            FillRect(px, 64, 36, 2, 10, 20, Argb(0, 255, 255));
+        });
+        ctrl.CapeBytes = symCapePng;
         ctrl.ShowElytra = true;
         ctrl.SetCameraAngles(180, 0);
         var backElytra = ctrl.RenderPixelsForTest(200, 200);
-        int elytraCenter = backElytra[90 * 200 + 100];
-        int elytraLeft = backElytra[100 * 200 + 86];
-        int elytraRight = backElytra[100 * 200 + 114];
-        foreach (var px in new[] { elytraCenter, elytraLeft, elytraRight })
+        // Symmetry check across center column x = 100: both wings must show MAGENTA near spine, YELLOW at outer edges
+        int spineLeft = backElytra[105 * 200 + 95];
+        int spineRight = backElytra[105 * 200 + 105];
+        int outerLeft = backElytra[105 * 200 + 82];
+        int outerRight = backElytra[105 * 200 + 118];
+        foreach (var px in new[] { spineLeft, spineRight })
+            Assert.True(((px >> 16) & 0xFF) > 150 && (px & 0xFF) > 150 && ((px >> 8) & 0xFF) < 40,
+                $"Expected MAGENTA inner elytra near spine, got 0x{px:X8}");
+        foreach (var px in new[] { outerLeft, outerRight })
             Assert.True(((px >> 16) & 0xFF) > 150 && ((px >> 8) & 0xFF) > 150 && (px & 0xFF) < 40,
-                $"Expected YELLOW outer elytra on back, got 0x{px:X8}");
+                $"Expected YELLOW outer elytra at edges, got 0x{px:X8}");
     }
 }

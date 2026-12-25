@@ -283,20 +283,21 @@ public sealed class MinecraftSkin3DControl : Control
         float d = hasNativeElytra ? 2f : 1f;
         float halfD = d * 0.5f;
 
-        // Match vanilla ElytraModel: 10x20x2 wings pivoted at the upper shoulders (+/-5, 6, -2.3),
-        // rotated 180 deg around Y so the outer wing face (24,2) faces backward (-Z), resting at +/-15 deg.
+        // Match vanilla ElytraModel: 10x20x2 wings pivoted at the upper shoulders (+/-5, 6, -2.4),
+        // angled outward symmetrically with a subtle +/-Y cant so left/right wings meet cleanly along
+        // the center spine (x = 0) instead of one wing chopping across the other.
         var leftMat = Matrix4x4.CreateTranslation(w * 0.5f, -h * 0.5f, halfD)
-                    * Matrix4x4.CreateRotationY(MathF.PI)
+                    * Matrix4x4.CreateRotationY(MathF.PI + 0.10f)
                     * Matrix4x4.CreateRotationZ(0.2617994f)
                     * Matrix4x4.CreateRotationX(0.2617994f)
-                    * Matrix4x4.CreateTranslation(5f, 6f, -2.38f)
+                    * Matrix4x4.CreateTranslation(5f, 6f, -2.40f)
                     * viewRot;
 
         var rightMat = Matrix4x4.CreateTranslation(-w * 0.5f, -h * 0.5f, halfD)
-                     * Matrix4x4.CreateRotationY(MathF.PI)
+                     * Matrix4x4.CreateRotationY(MathF.PI - 0.10f)
                      * Matrix4x4.CreateRotationZ(-0.2617994f)
                      * Matrix4x4.CreateRotationX(0.2617994f)
-                     * Matrix4x4.CreateTranslation(-5f, 6f, -2.26f)
+                     * Matrix4x4.CreateTranslation(-5f, 6f, -2.40f)
                      * viewRot;
 
         DrawBoxTransformed(tex, w, h, d, uBase, vBase, 0f, false, leftMat, scale, cx, cy, isOverlay: false);

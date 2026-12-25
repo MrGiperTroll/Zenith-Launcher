@@ -48,14 +48,19 @@ public sealed partial class SavedSkinItemViewModel : ObservableObject, IDisposab
     public string Name => Entry.Name;
     public string Variant => Entry.Variant;
     public bool IsSlim => string.Equals(Entry.Variant, "slim", StringComparison.OrdinalIgnoreCase);
+    public bool IsCurrentAccountSkin { get; }
+    public bool CanDelete => !IsCurrentAccountSkin;
+    public byte[]? InlineBytes { get; }
     [ObservableProperty] private Bitmap? _thumbnail;
     [ObservableProperty] private bool _isSelected;
     public bool HasThumbnail => Thumbnail != null;
 
-    public SavedSkinItemViewModel(SavedSkinEntry entry, Bitmap? thumbnail)
+    public SavedSkinItemViewModel(SavedSkinEntry entry, Bitmap? thumbnail, bool isCurrentAccountSkin = false, byte[]? inlineBytes = null)
     {
         Entry = entry;
         _thumbnail = thumbnail;
+        IsCurrentAccountSkin = isCurrentAccountSkin;
+        InlineBytes = inlineBytes;
     }
 
     partial void OnThumbnailChanged(Bitmap? value) => OnPropertyChanged(nameof(HasThumbnail));
@@ -93,6 +98,8 @@ public partial class AccountsViewModel
     private bool _skinChangedForUpload;
     private string? _initialCapeId;
     private bool _capeTouched;
+    private byte[]? _currentAccountSkinBytes;
+    private bool _currentAccountSkinSlim;
 
     public string SkinTargetName => SkinTargetAccount?.Username ?? string.Empty;
     public bool IsSkinTargetMicrosoft => SkinTargetAccount?.Type == AccountType.Microsoft;
@@ -138,6 +145,8 @@ public partial class AccountsViewModel
         _skinChangedForUpload = false;
         _capeTouched = false;
         _initialCapeId = null;
+        _currentAccountSkinBytes = null;
+        _currentAccountSkinSlim = false;
         IsPreviewElytra = false;
         IsSkinUrlModalOpen = false;
         IsSkinUsernameModalOpen = false;
@@ -171,14 +180,60 @@ public partial class AccountsViewModel
 
     private void ReloadSavedSkinsLibrary()
     {
+        var previousSelectedId = SelectedSavedSkin?.Id;
         foreach (var s in SavedSkins) s.Dispose();
         SavedSkins.Clear();
-        foreach (var entry in MinecraftSkinLibrary.LoadAll())
+
+        var entries = MinecraftSkinLibrary.LoadAll();
+        string? currentHash = _currentAccountSkinBytes is { Length: > 0 }
+            ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(_currentAccountSkinBytes))
+            : null;
+        bool currentMatchesSaved = false;
+
+        foreach (var entry in entries)
         {
             var bytes = MinecraftSkinLibrary.ReadBytes(entry);
+            if (currentHash != null && bytes is { Length: > 0 } &&
+                string.Equals(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)), currentHash, StringComparison.Ordinal))
+            {
+                currentMatchesSaved = true;
+            }
             var thumb = MinecraftSkin3DControl.RenderSkinThumbnail(bytes, string.Equals(entry.Variant, "slim", StringComparison.OrdinalIgnoreCase));
-            SavedSkins.Add(new SavedSkinItemViewModel(entry, thumb));
+            var item = new SavedSkinItemViewModel(entry, thumb);
+            if (previousSelectedId != null && string.Equals(item.Id, previousSelectedId, StringComparison.Ordinal))
+                item.IsSelected = true;
+            SavedSkins.Add(item);
         }
+
+        if (_currentAccountSkinBytes is { Length: > 0 } && !currentMatchesSaved)
+        {
+            var curEntry = new SavedSkinEntry
+            {
+                Id = "__current__",
+                Name = SkinTargetAccount?.Username ?? "Current",
+                Variant = _currentAccountSkinSlim ? "slim" : "classic"
+            };
+            var curThumb = MinecraftSkin3DControl.RenderSkinThumbnail(_currentAccountSkinBytes, _currentAccountSkinSlim);
+            var curItem = new SavedSkinItemViewModel(curEntry, curThumb, isCurrentAccountSkin: true, inlineBytes: _currentAccountSkinBytes)
+            {
+                IsSelected = !_skinChangedForUpload
+            };
+            SavedSkins.Insert(0, curItem);
+        }
+        else if (!_skinChangedForUpload && currentHash != null)
+        {
+            foreach (var item in SavedSkins)
+            {
+                var bytes = MinecraftSkinLibrary.ReadBytes(item.Entry);
+                if (bytes is { Length: > 0 } &&
+                    string.Equals(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)), currentHash, StringComparison.Ordinal))
+                {
+                    item.IsSelected = true;
+                    break;
+                }
+            }
+        }
+
         OnPropertyChanged(nameof(HasNoSavedSkins));
     }
 
@@ -203,7 +258,10 @@ public partial class AccountsViewModel
                         var skinBytes = await MinecraftSkinLibrary.ReadBoundedBytesAsync(
                             SkinAssetHttp, skinUri, MinecraftSkinLibrary.MaxAssetDownloadBytes, default);
                         if (_disposed || SkinTargetAccount?.Id != acc.Id) return;
+                        _currentAccountSkinBytes = skinBytes;
+                        _currentAccountSkinSlim = IsPreviewSlim;
                         PreviewSkinBytes = skinBytes;
+                        ReloadSavedSkinsLibrary();
                     }
                     catch (Exception ex) { LauncherLog.Warn($"[Skins] Failed loading active skin image: {ex.Message}"); }
                 }
@@ -233,8 +291,11 @@ public partial class AccountsViewModel
                 {
                     var (bytes, variant) = await MinecraftSkinLibrary.FetchByUsernameAsync(acc.Username);
                     if (_disposed || SkinTargetAccount?.Id != acc.Id) return;
+                    _currentAccountSkinBytes = bytes;
+                    _currentAccountSkinSlim = string.Equals(variant, "slim", StringComparison.OrdinalIgnoreCase);
                     PreviewSkinBytes = bytes;
-                    IsPreviewSlim = string.Equals(variant, "slim", StringComparison.OrdinalIgnoreCase);
+                    IsPreviewSlim = _currentAccountSkinSlim;
+                    ReloadSavedSkinsLibrary();
                 }
                 catch { }
             }
@@ -294,19 +355,19 @@ public partial class AccountsViewModel
         if (item == null) return;
         foreach (var s in SavedSkins) s.IsSelected = ReferenceEquals(s, item);
         SelectedSavedSkin = item;
-        var bytes = MinecraftSkinLibrary.ReadBytes(item.Entry);
+        var bytes = item.IsCurrentAccountSkin ? item.InlineBytes : MinecraftSkinLibrary.ReadBytes(item.Entry);
         if (bytes != null)
         {
             PreviewSkinBytes = bytes;
             IsPreviewSlim = item.IsSlim;
-            _skinChangedForUpload = true;
+            _skinChangedForUpload = !item.IsCurrentAccountSkin;
         }
     }
 
     [RelayCommand]
     private void DeleteSavedSkin(SavedSkinItemViewModel? item)
     {
-        if (item == null) return;
+        if (item == null || item.IsCurrentAccountSkin) return;
         MinecraftSkinLibrary.Delete(item.Id);
         SavedSkins.Remove(item);
         item.Dispose();

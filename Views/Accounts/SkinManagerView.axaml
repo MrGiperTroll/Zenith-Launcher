@@ -58,25 +58,20 @@
                                                              CapeBytes="{Binding PreviewCapeBytes}"
                                                              IsSlim="{Binding IsPreviewSlim}"
                                                              ShowElytra="{Binding IsPreviewElytra}"
-                                                             CheckerBrushA="{DynamicResource FieldBrush}"
-                                                             CheckerBrushB="{DynamicResource CardBrush}"
+                                                             CheckerBrushA="{DynamicResource CardBrush}"
                                                              HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
                         </Border>
 
                         <!-- Model selector (Classic / Slim) -->
                         <Border Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderCardSoftBrush}"
                                 BorderThickness="1" CornerRadius="8" Padding="12,10">
-                            <StackPanel Spacing="8">
-                                <TextBlock Text="{l10n:Tr Key=acc_skin_model}" FontSize="12" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                <StackPanel Orientation="Horizontal" Spacing="18">
-                                    <RadioButton Content="{l10n:Tr Key=acc_skin_classic}"
-                                                 IsChecked="{Binding IsPreviewClassic, Mode=TwoWay}"
-                                                 Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12"/>
-                                    <RadioButton Content="{l10n:Tr Key=acc_skin_slim}"
-                                                 IsChecked="{Binding IsPreviewSlim, Mode=TwoWay}"
-                                                 Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12"/>
-                                </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="20" HorizontalAlignment="Center">
+                                <RadioButton Content="{l10n:Tr Key=acc_skin_classic}"
+                                             IsChecked="{Binding IsPreviewClassic, Mode=TwoWay}"
+                                             FontSize="12"/>
+                                <RadioButton Content="{l10n:Tr Key=acc_skin_slim}"
+                                             IsChecked="{Binding IsPreviewSlim, Mode=TwoWay}"
+                                             FontSize="12"/>
                             </StackPanel>
                         </Border>
 
@@ -85,88 +80,90 @@
                                 BorderThickness="1" CornerRadius="8" Padding="12,10"
                                 IsVisible="{Binding IsSkinTargetMicrosoft}">
                             <StackPanel Spacing="10">
-                                <TextBlock Text="{l10n:Tr Key=acc_cape_section}" FontSize="12" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                <!-- Cape selector dropdown + Elytra preview toggle -->
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
+                                    <Button Grid.Column="0" Classes="filterDropdownBtn" HorizontalAlignment="Stretch">
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                            <Image Grid.Column="0" Source="{Binding SelectedCapePreview}"
+                                                   Width="14" Height="22" Stretch="Uniform"
+                                                   RenderOptions.BitmapInterpolationMode="None"
+                                                   IsVisible="{Binding HasSelectedCapePreview}" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding SelectedCapeLabel}"
+                                                       FontFamily="{DynamicResource AppFontFamily}"
+                                                       FontSize="12" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                            <PathIcon Grid.Column="2" Data="M7 10l5 5 5-5z" Width="10" Height="10"
+                                                      Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                        </Grid>
+                                        <Button.Flyout>
+                                            <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard"
+                                                    IsOpen="{Binding IsCapeDropdownOpen, Mode=TwoWay}">
+                                                <Flyout.FlyoutPresenterTheme>
+                                                    <ControlTheme TargetType="FlyoutPresenter">
+                                                        <Setter Property="Padding" Value="0"/>
+                                                        <Setter Property="Background" Value="{x:Null}"/>
+                                                        <Setter Property="BorderBrush" Value="{x:Null}"/>
+                                                        <Setter Property="BorderThickness" Value="0"/>
+                                                        <Setter Property="Template">
+                                                            <ControlTemplate>
+                                                                <ContentPresenter Name="PART_ContentPresenter"
+                                                                                  Content="{TemplateBinding Content}"
+                                                                                  ContentTemplate="{TemplateBinding ContentTemplate}"/>
+                                                            </ControlTemplate>
+                                                        </Setter>
+                                                    </ControlTheme>
+                                                </Flyout.FlyoutPresenterTheme>
+                                                <Border MinWidth="248" MaxHeight="260"
+                                                        Background="{DynamicResource CardBrush}"
+                                                        BorderBrush="{DynamicResource BorderCardSoftBrush}"
+                                                        BorderThickness="1" CornerRadius="8"
+                                                        BoxShadow="{DynamicResource PopupBoxShadow}" Padding="2">
+                                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                                        <ItemsControl ItemsSource="{Binding AvailableCapes}">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate x:DataType="pages:CapeOption">
+                                                                    <Button Classes="flyoutOptionBtn"
+                                                                            Command="{Binding $parent[UserControl].((pages:AccountsViewModel)DataContext).SelectCapeCommand}"
+                                                                            CommandParameter="{Binding}">
+                                                                        <Classes.selected>
+                                                                            <MultiBinding Converter="{x:Static converters:EditInstanceWindowConverters.AreStringsEqual}">
+                                                                                <Binding Path="Id"/>
+                                                                                <Binding Path="$parent[UserControl].((pages:AccountsViewModel)DataContext).SelectedCape.Id"/>
+                                                                            </MultiBinding>
+                                                                        </Classes.selected>
+                                                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                                            <Image Source="{Binding PreviewBitmap}" Width="12" Height="20"
+                                                                                   RenderOptions.BitmapInterpolationMode="None"
+                                                                                   IsVisible="{Binding HasPreview}" VerticalAlignment="Center"/>
+                                                                            <TextBlock Text="{Binding Alias}" FontFamily="{DynamicResource AppFontFamily}"
+                                                                                       FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                                                                       VerticalAlignment="Center"/>
+                                                                        </StackPanel>
+                                                                    </Button>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </ScrollViewer>
+                                                </Border>
+                                            </Flyout>
+                                        </Button.Flyout>
+                                    </Button>
 
-                                <CheckBox Content="{l10n:Tr Key=acc_cape_elytra_preview}"
-                                          IsChecked="{Binding IsPreviewElytra}"
-                                          Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12"/>
+                                    <ToggleSwitch Grid.Column="1"
+                                                  IsChecked="{Binding IsPreviewElytra}"
+                                                  OnContent="{x:Null}" OffContent="{x:Null}"
+                                                  MinWidth="0" Padding="0"
+                                                  ToolTip.Tip="{l10n:Tr Key=acc_cape_elytra_preview}"
+                                                  AutomationProperties.Name="{l10n:Tr Key=acc_cape_elytra_preview}"
+                                                  VerticalAlignment="Center"/>
+                                </Grid>
 
-                                <!-- Custom Flyout dropdown (Zenith standard) -->
-                                <Button Classes="filterDropdownBtn" HorizontalAlignment="Stretch">
-                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                                        <Image Grid.Column="0" Source="{Binding SelectedCapePreview}"
-                                               Width="14" Height="22" Stretch="Uniform"
-                                               RenderOptions.BitmapInterpolationMode="None"
-                                               IsVisible="{Binding HasSelectedCapePreview}" VerticalAlignment="Center"/>
-                                        <TextBlock Grid.Column="1" Text="{Binding SelectedCapeLabel}"
-                                                   FontFamily="{DynamicResource AppFontFamily}"
-                                                   FontSize="12" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                        <PathIcon Grid.Column="2" Data="M7 10l5 5 5-5z" Width="10" Height="10"
-                                                  Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
-                                    </Grid>
-                                    <Button.Flyout>
-                                        <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard"
-                                                IsOpen="{Binding IsCapeDropdownOpen, Mode=TwoWay}">
-                                            <Flyout.FlyoutPresenterTheme>
-                                                <ControlTheme TargetType="FlyoutPresenter">
-                                                    <Setter Property="Padding" Value="0"/>
-                                                    <Setter Property="Background" Value="{x:Null}"/>
-                                                    <Setter Property="BorderBrush" Value="{x:Null}"/>
-                                                    <Setter Property="BorderThickness" Value="0"/>
-                                                    <Setter Property="Template">
-                                                        <ControlTemplate>
-                                                            <ContentPresenter Name="PART_ContentPresenter"
-                                                                              Content="{TemplateBinding Content}"
-                                                                              ContentTemplate="{TemplateBinding ContentTemplate}"/>
-                                                        </ControlTemplate>
-                                                    </Setter>
-                                                </ControlTheme>
-                                            </Flyout.FlyoutPresenterTheme>
-                                            <Border MinWidth="248" MaxHeight="260"
-                                                    Background="{DynamicResource CardBrush}"
-                                                    BorderBrush="{DynamicResource BorderCardSoftBrush}"
-                                                    BorderThickness="1" CornerRadius="8"
-                                                    BoxShadow="{DynamicResource PopupBoxShadow}" Padding="2">
-                                                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                                                    <ItemsControl ItemsSource="{Binding AvailableCapes}">
-                                                        <ItemsControl.ItemTemplate>
-                                                            <DataTemplate x:DataType="pages:CapeOption">
-                                                                <Button Classes="flyoutOptionBtn"
-                                                                        Command="{Binding $parent[UserControl].((pages:AccountsViewModel)DataContext).SelectCapeCommand}"
-                                                                        CommandParameter="{Binding}">
-                                                                    <Classes.selected>
-                                                                        <MultiBinding Converter="{x:Static converters:EditInstanceWindowConverters.AreStringsEqual}">
-                                                                            <Binding Path="Id"/>
-                                                                            <Binding Path="$parent[UserControl].((pages:AccountsViewModel)DataContext).SelectedCape.Id"/>
-                                                                        </MultiBinding>
-                                                                    </Classes.selected>
-                                                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                                        <Image Source="{Binding PreviewBitmap}" Width="12" Height="20"
-                                                                               RenderOptions.BitmapInterpolationMode="None"
-                                                                               IsVisible="{Binding HasPreview}" VerticalAlignment="Center"/>
-                                                                        <TextBlock Text="{Binding Alias}" FontFamily="{DynamicResource AppFontFamily}"
-                                                                                   FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
-                                                                                   VerticalAlignment="Center"/>
-                                                                    </StackPanel>
-                                                                </Button>
-                                                            </DataTemplate>
-                                                        </ItemsControl.ItemTemplate>
-                                                    </ItemsControl>
-                                                </ScrollViewer>
-                                            </Border>
-                                        </Flyout>
-                                    </Button.Flyout>
-                                </Button>
-
-                                <!-- Large crisp cape preview -->
-                                <Border Background="{DynamicResource FieldBrush}" CornerRadius="8" Padding="10"
-                                        HorizontalAlignment="Center" IsVisible="{Binding HasSelectedCapePreview}">
-                                    <Image Source="{Binding SelectedCapePreview}" Width="100" Height="160"
-                                           Stretch="Uniform" RenderOptions.BitmapInterpolationMode="None"/>
-                                </Border>
+                                <!-- Large crisp cape preview on clean card surface -->
+                                <Image Source="{Binding SelectedCapePreview}" Width="100" Height="160"
+                                       Stretch="Uniform" RenderOptions.BitmapInterpolationMode="None"
+                                       HorizontalAlignment="Center" Margin="0,4,0,2"
+                                       IsVisible="{Binding HasSelectedCapePreview}"/>
                             </StackPanel>
                         </Border>
 

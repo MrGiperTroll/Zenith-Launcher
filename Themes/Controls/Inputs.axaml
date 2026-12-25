@@ -263,6 +263,76 @@
             <Setter Property="Transitions" Value="{DynamicResource MotionBorderBgBorderTransitions}"/>
         </Style>
 
+        <!-- Theme-aware RadioButton (replaces Fluent default blue indicator) -->
+        <Style Selector="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Padding" Value="8,0,0,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="RenderTransform" Value="none"/>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Grid ColumnDefinitions="Auto,*" Background="{TemplateBinding Background}" VerticalAlignment="Center">
+                        <Border x:Name="PART_OuterRing" Grid.Column="0"
+                                Width="16" Height="16" CornerRadius="8"
+                                Background="{DynamicResource FieldBrush}"
+                                BorderBrush="{DynamicResource BorderStrongBrush}"
+                                BorderThickness="1.5"
+                                VerticalAlignment="Center"
+                                Transitions="{DynamicResource MotionBorderBgBorderTransitions}">
+                            <Border x:Name="PART_InnerDot"
+                                    Width="8" Height="8" CornerRadius="4"
+                                    Background="{DynamicResource AccentBrush}"
+                                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    Opacity="0" IsHitTestVisible="False"/>
+                        </Border>
+                        <ContentPresenter x:Name="PART_ContentPresenter" Grid.Column="1"
+                                          Margin="{TemplateBinding Padding}"
+                                          Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          RecognizesAccessKey="True"/>
+                    </Grid>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="RadioButton:pointerover">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        </Style>
+        <Style Selector="RadioButton:pointerover /template/ Border#PART_OuterRing">
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}"/>
+        </Style>
+        <Style Selector="RadioButton:checked">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        </Style>
+        <Style Selector="RadioButton:checked /template/ Border#PART_OuterRing">
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource AccentDimBrush}"/>
+        </Style>
+        <Style Selector="RadioButton:checked /template/ Border#PART_InnerDot">
+            <Setter Property="Opacity" Value="1"/>
+        </Style>
+        <Style Selector="RadioButton:checked:pointerover /template/ Border#PART_OuterRing">
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrushHover}"/>
+        </Style>
+        <Style Selector="RadioButton:checked:pointerover /template/ Border#PART_InnerDot">
+            <Setter Property="Background" Value="{DynamicResource AccentBrushHover}"/>
+        </Style>
+        <Style Selector="RadioButton:pressed">
+            <Setter Property="RenderTransform" Value="none"/>
+            <Setter Property="Opacity" Value="0.88"/>
+        </Style>
+        <Style Selector="RadioButton:disabled">
+            <Setter Property="Opacity" Value="0.45"/>
+        </Style>
+        <Style Selector="RadioButton:focus-visible /template/ Border#PART_OuterRing">
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+        </Style>
+
         <!-- Modern ToggleSwitch: colors via theme resources (ToggleSwitchFill*,
              ToggleSwitchStroke*, ToggleSwitchKnobFill*), harmonized in ZenithTheme.Apply -->
         <Style Selector="ToggleSwitch">

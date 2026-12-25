@@ -563,4 +563,87 @@ public class AuditImprovementsTests
             selectedOptionalPaths: new HashSet<string>(StringComparer.OrdinalIgnoreCase));
         Assert.Empty(installed);
     }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public void MinecraftSkin3DControl_RendersOuterCapeAndElytraFacingBackWithoutFlipping()
+    {
+        byte[] BuildPng(int width, int height, Action<int[]> paint)
+        {
+            var pixels = new int[width * height];
+            paint(pixels);
+            var wb = new Avalonia.Media.Imaging.WriteableBitmap(
+                new Avalonia.PixelSize(width, height),
+                new Avalonia.Vector(96, 96),
+                Avalonia.Platform.PixelFormat.Bgra8888,
+                Avalonia.Platform.AlphaFormat.Unpremul);
+            using (var fb = wb.Lock())
+            {
+                for (int y = 0; y < height; y++)
+                    System.Runtime.InteropServices.Marshal.Copy(pixels, y * width, IntPtr.Add(fb.Address, y * fb.RowBytes), width);
+            }
+            using var ms = new MemoryStream();
+            wb.Save(ms, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+            return ms.ToArray();
+        }
+
+        static int Argb(byte r, byte g, byte b) => unchecked((int)((0xFFu << 24) | ((uint)r << 16) | ((uint)g << 8) | b));
+        static void FillRect(int[] buf, int w, int x0, int y0, int rw, int rh, int col)
+        {
+            for (int y = y0; y < y0 + rh; y++)
+                for (int x = x0; x < x0 + rw; x++)
+                    buf[y * w + x] = col;
+        }
+
+        var skinPng = BuildPng(64, 64, px =>
+        {
+            FillRect(px, 64, 0, 0, 32, 32, Argb(180, 180, 180));
+            FillRect(px, 64, 32, 48, 16, 16, Argb(180, 180, 180));
+            FillRect(px, 64, 16, 48, 16, 16, Argb(180, 180, 180));
+        });
+
+        var capePng = BuildPng(64, 32, px =>
+        {
+            // Cape outer (1,1,10,16): left half RED, right half GREEN
+            FillRect(px, 64, 1, 1, 5, 16, Argb(255, 0, 0));
+            FillRect(px, 64, 6, 1, 5, 16, Argb(0, 255, 0));
+            // Cape inner (12,1,10,16): BLUE
+            FillRect(px, 64, 12, 1, 10, 16, Argb(0, 0, 255));
+            // Elytra outer (24,2,10,20): YELLOW; inner (36,2,10,20): CYAN
+            FillRect(px, 64, 24, 2, 10, 20, Argb(255, 255, 0));
+            FillRect(px, 64, 36, 2, 10, 20, Argb(0, 255, 255));
+        });
+
+        var ctrl = new ZenithLauncher.Controls.MinecraftSkin3DControl
+        {
+            SkinBytes = skinPng,
+            CapeBytes = capePng,
+            ShowElytra = false
+        };
+
+        // Back view (yaw = 180, pitch = 0): viewer left = RED, viewer right = GREEN (not inner BLUE)
+        ctrl.SetCameraAngles(180, 0);
+        var backCape = ctrl.RenderPixelsForTest(200, 200);
+        int leftSample = backCape[115 * 200 + 90];
+        int rightSample = backCape[115 * 200 + 110];
+        Assert.True(((leftSample >> 16) & 0xFF) > 150 && (leftSample & 0xFF) < 40, $"Expected RED on left of cape back, got 0x{leftSample:X8}");
+        Assert.True(((rightSample >> 8) & 0xFF) > 150 && (rightSample & 0xFF) < 40, $"Expected GREEN on right of cape back, got 0x{rightSample:X8}");
+
+        // Front view (yaw = 0, pitch = 0): torso hides cape center
+        ctrl.SetCameraAngles(0, 0);
+        var frontCape = ctrl.RenderPixelsForTest(200, 200);
+        int frontCenter = frontCape[105 * 200 + 100];
+        Assert.True(((frontCenter >> 16) & 0xFF) > 100 && ((frontCenter >> 8) & 0xFF) > 100 && (frontCenter & 0xFF) > 100,
+            $"Expected gray torso on front center, got 0x{frontCenter:X8}");
+
+        // Elytra back view (yaw = 180, pitch = 0): outer YELLOW covers upper center back (not CYAN, no gap)
+        ctrl.ShowElytra = true;
+        ctrl.SetCameraAngles(180, 0);
+        var backElytra = ctrl.RenderPixelsForTest(200, 200);
+        int elytraCenter = backElytra[90 * 200 + 100];
+        int elytraLeft = backElytra[100 * 200 + 86];
+        int elytraRight = backElytra[100 * 200 + 114];
+        foreach (var px in new[] { elytraCenter, elytraLeft, elytraRight })
+            Assert.True(((px >> 16) & 0xFF) > 150 && ((px >> 8) & 0xFF) > 150 && (px & 0xFF) < 40,
+                $"Expected YELLOW outer elytra on back, got 0x{px:X8}");
+    }
 }

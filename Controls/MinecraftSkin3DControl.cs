@@ -70,6 +70,22 @@ public sealed class MinecraftSkin3DControl : Control
         Cursor = new Cursor(StandardCursorType.Hand);
     }
 
+    internal void SetCameraAngles(double yawDeg, double pitchDeg)
+    {
+        _yawDeg = yawDeg;
+        _pitchDeg = pitchDeg;
+        InvalidateVisual();
+    }
+
+    internal int[] RenderPixelsForTest(int width, int height)
+    {
+        EnsureFrame(width, height);
+        Array.Clear(_colorBuf);
+        Array.Fill(_zBuf, float.MaxValue);
+        RasterizeScene(width, height);
+        return (int[])_colorBuf.Clone();
+    }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
@@ -180,6 +196,19 @@ public sealed class MinecraftSkin3DControl : Control
         Array.Clear(_colorBuf);
         Array.Fill(_zBuf, float.MaxValue);
 
+        RasterizeScene(rw, rh);
+
+        using (var fb = _frame!.Lock())
+        {
+            for (int row = 0; row < rh; row++)
+                Marshal.Copy(_colorBuf, row * rw, IntPtr.Add(fb.Address, row * fb.RowBytes), rw);
+        }
+
+        context.DrawImage(_frame, new Rect(0, 0, w, h));
+    }
+
+    private void RasterizeScene(int rw, int rh)
+    {
         float yaw = (float)(_yawDeg * Math.PI / 180.0);
         float pitch = (float)(_pitchDeg * Math.PI / 180.0);
         var rot = Matrix4x4.CreateRotationY(yaw) * Matrix4x4.CreateRotationX(pitch);
@@ -187,7 +216,7 @@ public sealed class MinecraftSkin3DControl : Control
         float cx = rw * 0.5f;
         float cy = rh * 0.52f;
 
-        bool legacy = _skinTex.Height < 64;
+        bool legacy = _skinTex!.Height < 64;
         float armW = IsSlim ? 3f : 4f;
         float armX = 4f + armW * 0.5f;
 
@@ -218,14 +247,6 @@ public sealed class MinecraftSkin3DControl : Control
             else
                 DrawCape(_capeTex, rot, scale, cx, cy);
         }
-
-        using (var fb = _frame!.Lock())
-        {
-            for (int row = 0; row < rh; row++)
-                Marshal.Copy(_colorBuf, row * rw, IntPtr.Add(fb.Address, row * fb.RowBytes), rw);
-        }
-
-        context.DrawImage(_frame, new Rect(0, 0, w, h));
     }
 
     private void EnsureFrame(int w, int h)
@@ -241,31 +262,45 @@ public sealed class MinecraftSkin3DControl : Control
 
     private void DrawCape(RgbaTexture tex, Matrix4x4 viewRot, float scale, float cx, float cy)
     {
-        var pivot = new Vector3(0, 6f, -2.5f);
-        var tilt = Matrix4x4.CreateRotationX(0.22f);
-        var localOffset = new Vector3(0, -8f, -0.5f);
-        var boxMat = Matrix4x4.CreateTranslation(localOffset) * tilt * Matrix4x4.CreateTranslation(pivot) * viewRot;
+        // Cape front artwork sits at (1,1,10,16) (+Z) and inner lining at (12,1,10,16) (-Z).
+        // Rotate 180 deg around Y so the artwork faces outward on the player's back (-Z), un-mirrored.
+        var localOffset = new Vector3(0f, -8f, 0.5f);
+        var boxMat = Matrix4x4.CreateTranslation(localOffset)
+                   * Matrix4x4.CreateRotationY(MathF.PI)
+                   * Matrix4x4.CreateRotationX(0.11f)
+                   * Matrix4x4.CreateTranslation(0f, 6f, -2.26f)
+                   * viewRot;
         DrawBoxTransformed(tex, 10, 16, 1, 0, 0, 0f, false, boxMat, scale, cx, cy, isOverlay: false);
     }
 
     private void DrawElytra(RgbaTexture tex, Matrix4x4 viewRot, float scale, float cx, float cy)
     {
-        bool hasNativeElytra = RegionHasOpaquePixels(tex, 24, 2, 10, 20);
+        bool hasNativeElytra = tex.Width >= 46 && tex.Height >= 22 && RegionHasOpaquePixels(tex, 24, 2, 10, 20);
         int uBase = hasNativeElytra ? 22 : 0;
         int vBase = 0;
-        float w = 10f, h = hasNativeElytra ? 20f : 16f, d = 1f;
+        float w = 10f;
+        float h = hasNativeElytra ? 20f : 16f;
+        float d = hasNativeElytra ? 2f : 1f;
+        float halfD = d * 0.5f;
 
-        var leftMat = Matrix4x4.CreateTranslation(-w * 0.45f, -h * 0.5f, 0) *
-                      Matrix4x4.CreateRotationZ(-0.26f) *
-                      Matrix4x4.CreateRotationX(0.28f) *
-                      Matrix4x4.CreateTranslation(-1.2f, 5.5f, -2.7f) * viewRot;
-        var rightMat = Matrix4x4.CreateTranslation(w * 0.45f, -h * 0.5f, 0) *
-                       Matrix4x4.CreateRotationZ(0.26f) *
-                       Matrix4x4.CreateRotationX(0.28f) *
-                       Matrix4x4.CreateTranslation(1.2f, 5.5f, -2.7f) * viewRot;
+        // Match vanilla ElytraModel: 10x20x2 wings pivoted at the upper shoulders (+/-5, 6, -2.3),
+        // rotated 180 deg around Y so the outer wing face (24,2) faces backward (-Z), resting at +/-15 deg.
+        var leftMat = Matrix4x4.CreateTranslation(w * 0.5f, -h * 0.5f, halfD)
+                    * Matrix4x4.CreateRotationY(MathF.PI)
+                    * Matrix4x4.CreateRotationZ(0.2617994f)
+                    * Matrix4x4.CreateRotationX(0.2617994f)
+                    * Matrix4x4.CreateTranslation(5f, 6f, -2.38f)
+                    * viewRot;
 
-        DrawBoxTransformed(tex, w, h, d, uBase, vBase, 0f, false, leftMat, scale, cx, cy, isOverlay: true);
-        DrawBoxTransformed(tex, w, h, d, uBase, vBase, 0f, true, rightMat, scale, cx, cy, isOverlay: true);
+        var rightMat = Matrix4x4.CreateTranslation(-w * 0.5f, -h * 0.5f, halfD)
+                     * Matrix4x4.CreateRotationY(MathF.PI)
+                     * Matrix4x4.CreateRotationZ(-0.2617994f)
+                     * Matrix4x4.CreateRotationX(0.2617994f)
+                     * Matrix4x4.CreateTranslation(-5f, 6f, -2.26f)
+                     * viewRot;
+
+        DrawBoxTransformed(tex, w, h, d, uBase, vBase, 0f, false, leftMat, scale, cx, cy, isOverlay: false);
+        DrawBoxTransformed(tex, w, h, d, uBase, vBase, 0f, true, rightMat, scale, cx, cy, isOverlay: false);
     }
 
     private void DrawBox(RgbaTexture tex, float w, float h, float d, Vector3 center,

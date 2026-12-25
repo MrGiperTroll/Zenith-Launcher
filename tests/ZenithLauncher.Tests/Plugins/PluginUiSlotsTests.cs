@@ -199,13 +199,31 @@ public class PluginUiSlotsTests
             getMainWindow: () => mainWindow);
         manager.Initialize(hostBridge);
 
-        // Also verify copy-mod-list.js example adds ModsToolbar action in real MainWindowViewModel
+        // Also verify copy-mod-list JS plugin fixture adds ModsToolbar action in real MainWindowViewModel
         mainVm.PluginsManager.TrustConfirmationHandler = req =>
         {
             req.Completion.TrySetResult(true);
             return req.Completion.Task;
         };
-        var copyModsSrc = Path.Combine(FindZenithLauncherProjectDir(), "PluginExamples", "copy-mod-list.js");
+        var copyModsSrc = Path.Combine(scope.Dir, "copy-mod-list.js");
+        await File.WriteAllTextAsync(copyModsSrc, """
+            export const manifest = {
+                id: "copy-mod-list",
+                name: "Copy Mod List",
+                version: "1.1.0",
+                author: "Zenith Community",
+                description: "Adds a Mods toolbar button to copy the profile's mod list.",
+                permissions: ["fs.instances"]
+            };
+            export function register(api) {
+                api.ui.addInstanceAction({
+                    id: "copy-mod-list-mods-btn",
+                    title: "Copy Mod List",
+                    placement: "modsToolbar",
+                    run: (instance) => { api.ui.copyText(instance.name); }
+                });
+            }
+            """, TestContext.Current.CancellationToken);
         Assert.True(await mainVm.PluginsManager.InstallFromFileAsync(copyModsSrc));
 
         var createdInst = await instances.CreateInstanceAsync("UiSlotsProfile", "1.21.4", "Fabric", "0.16.0");

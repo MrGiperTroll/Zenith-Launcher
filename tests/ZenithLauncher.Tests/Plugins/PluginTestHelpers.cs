@@ -55,7 +55,7 @@ internal static class PluginTestHelpers
     public static string EnsureSampleDotNetPluginBuilt()
     {
         var projDir = FindZenithLauncherProjectDir();
-        var sampleDir = Path.Combine(projDir, "PluginExamples", "DotNetSamplePlugin");
+        var sampleDir = Path.Combine(projDir, "tests", "ZenithLauncher.Tests", "Fixtures", "DotNetSamplePlugin");
         var sampleCsproj = Path.Combine(sampleDir, "DotNetSamplePlugin.csproj");
         var dllPath = Path.Combine(sampleDir, "bin", "Release", "net10.0", "DotNetSamplePlugin.dll");
         if (File.Exists(dllPath))

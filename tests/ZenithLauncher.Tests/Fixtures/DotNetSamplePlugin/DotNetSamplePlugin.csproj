@@ -10,7 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\PluginApi\ZenithLauncher.PluginApi.csproj">
+    <ProjectReference Include="..\..\..\..\PluginApi\ZenithLauncher.PluginApi.csproj">
       <Private>false</Private>
       <ExcludeAssets>runtime</ExcludeAssets>
     </ProjectReference>

@@ -235,12 +235,53 @@ public class PluginJsApiTests
         Assert.Equal(7m, reloaded.Settings[2].NumberValue);
         Assert.Equal("thorough", reloaded.Settings[3].SelectedOption);
 
-        // Verify both shipped example plugins from repo PluginExamples/
-        var examplesDir = Path.Combine(FindZenithLauncherProjectDir(), "PluginExamples");
-        var backupExample = Path.Combine(examplesDir, "auto-world-backup.js");
-        var copyModsExample = Path.Combine(examplesDir, "copy-mod-list.js");
-        Assert.True(File.Exists(backupExample));
-        Assert.True(File.Exists(copyModsExample));
+        // Verify JS backup and copy-mod-list plugin fixtures
+        var fixturesDir = Path.Combine(scope.Dir, "js-fixtures");
+        Directory.CreateDirectory(fixturesDir);
+        var backupExample = Path.Combine(fixturesDir, "auto-world-backup.js");
+        var copyModsExample = Path.Combine(fixturesDir, "copy-mod-list.js");
+        await File.WriteAllTextAsync(backupExample, """
+            export const manifest = {
+                id: "auto-world-backup",
+                name: "Auto World Backup",
+                version: "1.0.0",
+                author: "Zenith Community",
+                description: "Creates a snapshot of profile worlds (saves/) before launch.",
+                permissions: ["fs.instances"]
+            };
+            export function register(api) {
+                api.onBeforeGameLaunch((ctx) => {
+                    const inst = ctx.instance;
+                    if (!inst || !inst.path) return;
+                    const savesDir = api.fs.join(inst.path, "saves");
+                    if (!api.fs.dirExists(savesDir)) return;
+                    const targetBase = api.fs.join(api.fs.dataDir(), "world-backups", String(inst.id || "profile"));
+                    api.fs.createDir(targetBase);
+                    api.fs.zipDir(savesDir, api.fs.join(targetBase, "saves-test.zip"));
+                });
+            }
+            """, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(copyModsExample, """
+            export const manifest = {
+                id: "copy-mod-list",
+                name: "Copy Mod List",
+                version: "1.1.0",
+                author: "Zenith Community",
+                description: "Adds a profile context menu action to copy the profile's mod list.",
+                permissions: ["fs.instances"]
+            };
+            export function register(api) {
+                api.registerProfileAction({
+                    id: "copy-mod-list-action",
+                    title: "Copy Mod List",
+                    run: (instance) => {
+                        const modsDir = api.fs.join(instance.path, "mods");
+                        const files = api.fs.listDir(modsDir).filter((name) => String(name).toLowerCase().endsWith(".jar"));
+                        api.ui.copyText(files.join("\n"));
+                    }
+                });
+            }
+            """, TestContext.Current.CancellationToken);
 
         Assert.True(await manager.InstallFromFileAsync(backupExample));
         Assert.True(await manager.InstallFromFileAsync(copyModsExample));

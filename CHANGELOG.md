@@ -5,6 +5,12 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.2] - 2026-12-26
+
+### Added
+
+- **Dark / Light theme switch**: Added a compact **Dark / Light** toggle to **Settings → Appearance** so you can switch between dark and light palettes live without editing config files. The chosen mode is saved automatically and works with all accent colors and **Material You**.
+
 ## [1.6.1] - 2026-12-26
 
 ### Changed

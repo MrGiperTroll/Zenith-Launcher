@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.5.9",
+  version: "2.6.0",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network", "jvm.advanced"]
@@ -178,6 +178,10 @@ const I18N = {
     ai_confidence_medium: "Medium confidence",
     ai_confidence_low: "Low confidence",
     ai_no_actions: "No automatic fixes suggested. Review offline rules or log details.",
+    ai_consent_title: "Enable optional AI crash analysis?",
+    ai_consent_desc: "Sends a sanitized log tail (max 8 KB), mod list, and version metadata to cf-curseforge-proxy.elijahsydorenko.workers.dev. Paths, tokens, emails, and IPs are stripped first.",
+    ai_consent_enable: "Enable AI",
+    ai_consent_decline: "Stay offline",
     fix_update_loader: "Update {0} to latest",
     fix_use_java: "Use Java {0}",
     toast_updated_loader: "Updated {0} loader to {1} (latest).",
@@ -323,6 +327,10 @@ const I18N = {
     ai_confidence_medium: "Средняя точность",
     ai_confidence_low: "Низкая точность",
     ai_no_actions: "Автоматические исправления не предложены. Проверьте офлайн-правила или детали лога.",
+    ai_consent_title: "Включить AI-диагностику сбоев?",
+    ai_consent_desc: "Отправляет очищенный хвост лога (до 8 КБ), список модов и версии игры на cf-curseforge-proxy.elijahsydorenko.workers.dev. Пути, токены, почты и IP вырезаются заранее.",
+    ai_consent_enable: "Включить AI",
+    ai_consent_decline: "Остаться офлайн",
     fix_update_loader: "Обновить {0} до актуальной",
     fix_use_java: "Выбрать Java {0}",
     toast_updated_loader: "Загрузчик {0} обновлён на актуальный ({1}).",
@@ -468,6 +476,10 @@ const I18N = {
     ai_confidence_medium: "Середня точність",
     ai_confidence_low: "Низька точність",
     ai_no_actions: "Автоматичні виправлення не запропоновані. Перевірте офлайн-правила або журнал.",
+    ai_consent_title: "Увімкнути AI-діагностику збоїв?",
+    ai_consent_desc: "Надсилає очищений фрагмент логу (до 8 КБ), список модів і версії гри на cf-curseforge-proxy.elijahsydorenko.workers.dev. Шляхи, токени, пошти та IP видаляються заздалегідь.",
+    ai_consent_enable: "Увімкнути AI",
+    ai_consent_decline: "Залишитися офлайн",
     fix_update_loader: "Оновити {0} до актуальної",
     fix_use_java: "Вибрати Java {0}",
     toast_updated_loader: "Завантажувач {0} оновлено на актуальний ({1}).",
@@ -613,6 +625,10 @@ const I18N = {
     ai_confidence_medium: "Mittlere Sicherheit",
     ai_confidence_low: "Geringe Sicherheit",
     ai_no_actions: "Keine automatischen Korrekturen vorgeschlagen. Offline-Regeln oder Log-Details prüfen.",
+    ai_consent_title: "Optionale KI-Absturzanalyse aktivieren?",
+    ai_consent_desc: "Sendet einen bereinigten Log-Ausschnitt (max. 8 KB), Modliste und Versionsdaten an cf-curseforge-proxy.elijahsydorenko.workers.dev. Pfade, Tokens, E-Mails und IPs werden vorher entfernt.",
+    ai_consent_enable: "KI aktivieren",
+    ai_consent_decline: "Offline bleiben",
     fix_update_loader: "{0} auf neueste aktualisieren",
     fix_use_java: "Java {0} verwenden",
     toast_updated_loader: "Loader für {0} auf {1} aktualisiert.",
@@ -758,6 +774,10 @@ const I18N = {
     ai_confidence_medium: "Confiance moyenne",
     ai_confidence_low: "Faible confiance",
     ai_no_actions: "Aucune correction automatique suggérée. Consultez le mode hors ligne ou le journal.",
+    ai_consent_title: "Activer l'analyse IA optionnelle ?",
+    ai_consent_desc: "Envoie un extrait nettoyé du journal (max. 8 Ko), la liste des mods et les versions à cf-curseforge-proxy.elijahsydorenko.workers.dev. Chemins, jetons, e-mails et IP sont retirés avant envoi.",
+    ai_consent_enable: "Activer l'IA",
+    ai_consent_decline: "Rester hors ligne",
     fix_update_loader: "Mettre à jour {0}",
     fix_use_java: "Utiliser Java {0}",
     toast_updated_loader: "Chargeur de {0} mis à jour vers {1}.",
@@ -903,6 +923,10 @@ const I18N = {
     ai_confidence_medium: "Orta güven",
     ai_confidence_low: "Düşük güven",
     ai_no_actions: "Otomatik düzeltme önerilmedi. Çevrimdışı kuralları veya günlüğü inceleyin.",
+    ai_consent_title: "İsteğe bağlı yapay zeka analizi açılsın mı?",
+    ai_consent_desc: "Temizlenmiş günlük sonunu (maks. 8 KB), mod listesini ve sürüm bilgilerini cf-curseforge-proxy.elijahsydorenko.workers.dev adresine gönderir. Yollar, belirteçler, e-postalar ve IP'ler önceden silinir.",
+    ai_consent_enable: "AI'yi aç",
+    ai_consent_decline: "Çevrimdışı kal",
     fix_update_loader: "{0} yükleyicisini güncelle",
     fix_use_java: "Java {0} kullan",
     toast_updated_loader: "{0} yükleyicisi {1} sürümüne güncellendi.",
@@ -3712,6 +3736,59 @@ export function register(api) {
       });
     }
 
+    if (report.aiNeedsConsent && !report.aiAvailable) {
+      leftColumn.unshift({
+        type: "card",
+        compact: true,
+        title: t("ai_consent_title"),
+        children: [
+          { type: "text", text: t("ai_consent_desc"), muted: true },
+          {
+            type: "row",
+            spacing: 6,
+            children: [
+              {
+                type: "button",
+                text: t("ai_consent_enable"),
+                compact: true,
+                style: "primary",
+                disabled: Boolean(report.busy),
+                onClick: () => {
+                  report.aiNeedsConsent = false;
+                  if (api.ai && typeof api.ai.setConsent === "function") {
+                    try { api.ai.setConsent(true); } catch (_) {}
+                  }
+                  probeAiAvailabilityAsync(report).then(avail => {
+                    const live = reportsByInstance[report.instanceId] || report;
+                    if (avail) {
+                      live.aiAvailable = true;
+                      live.aiMode = true;
+                      runAiDiagnosisAsync(live);
+                    }
+                    syncAllViews(live);
+                  });
+                }
+              },
+              {
+                type: "button",
+                text: t("ai_consent_decline"),
+                compact: true,
+                style: "sub",
+                disabled: Boolean(report.busy),
+                onClick: () => {
+                  report.aiNeedsConsent = false;
+                  if (api.ai && typeof api.ai.setConsent === "function") {
+                    try { api.ai.setConsent(false); } catch (_) {}
+                  }
+                  syncAllViews(report);
+                }
+              }
+            ]
+          }
+        ]
+      });
+    }
+
     const kvEntries = [
       { key: t("kv_profile"), value: report.instanceName || "-", tone: "neutral" },
       { key: t("kv_version"), value: [report.instanceVersion, report.loaderType].filter(Boolean).join(" ") || "-", tone: "accent" }
@@ -3915,6 +3992,19 @@ export function register(api) {
       report.aiLoading = false;
       showCrashModalInternal(report);
       return Promise.resolve();
+    }
+
+    if (typeof api.ai.getConsent === "function") {
+      const consent = api.ai.getConsent();
+      if (consent && !consent.enabled) {
+        report.aiAvailable = false;
+        report.aiMode = false;
+        report.aiLoading = false;
+        report.aiNeedsConsent = !consent.asked;
+        showCrashModalInternal(report);
+        return Promise.resolve();
+      }
+      report.aiNeedsConsent = false;
     }
 
     const cached = typeof api.ai.getCachedAvailable === "function" ? api.ai.getCachedAvailable() : null;

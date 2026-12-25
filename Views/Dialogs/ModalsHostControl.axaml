@@ -59,6 +59,17 @@
                 <DataTemplate x:DataType="vm:MainWindowViewModel"><dialogsViews:AddToInstanceModalControl/></DataTemplate>
             </controls:DeferredView.ViewTemplate>
         </controls:DeferredView>
+        <controls:DeferredView ZIndex="1200">
+            <controls:DeferredView.Requested>
+                <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                    <Binding Path="PackPrompts.IsOptionalModalOpen"/>
+                    <Binding Path="PackPrompts.IsManualModalOpen"/>
+                </MultiBinding>
+            </controls:DeferredView.Requested>
+            <controls:DeferredView.ViewTemplate>
+                <DataTemplate x:DataType="vm:MainWindowViewModel"><dialogsViews:PackInstallModalsControl/></DataTemplate>
+            </controls:DeferredView.ViewTemplate>
+        </controls:DeferredView>
 
         <!-- Update In-App Modal -->
         <Border ui:PluginSurface.Target="modal/update" x:Name="UpdateOverlay" Background="{DynamicResource OverlayBrush}" IsVisible="False" anim:ZenithMotion.ModalOpen="{Binding IsUpdateOpen}" ZIndex="2000"

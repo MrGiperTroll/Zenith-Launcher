@@ -21,6 +21,7 @@ namespace ZenithLauncher.ViewModels;
 public partial class MainWindowViewModel : ViewModelBase, IDisposable
 {
     public ConsoleViewModel Console { get; } = new();
+    public ViewModels.Dialogs.PackInstallPromptCoordinator PackPrompts { get; } = new();
     public LaunchViewModel Launch { get; }
     public NavigationViewModel Navigation { get; }
     public InstancesViewModel InstancesManager { get; }
@@ -531,6 +532,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         AccountsVm.Dispose();
         PluginsManager.Dispose();
         PluginThemeService.Dispose();
+        if (Services.Instances.PackInstallPrompts.SelectOptionalFilesAsync == PackPrompts.PromptOptionalFilesAsync)
+            Services.Instances.PackInstallPrompts.SelectOptionalFilesAsync = null;
+        if (Services.Instances.PackInstallPrompts.ResolveManualDownloadsAsync == PackPrompts.PromptManualDownloadsAsync)
+            Services.Instances.PackInstallPrompts.ResolveManualDownloadsAsync = null;
         VisualPatchService.ClearMountedScreens();
         ModpacksBrowser?.Dispose();
         if (_ownsInstanceService && PluginServiceRegistry.Original(_instanceService) is IDisposable disposable)

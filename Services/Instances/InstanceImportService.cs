@@ -295,12 +295,12 @@ public static class InstanceImportService
                     {
 
                         using var index = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(modrinthIndex, ct));
-                        await RequiredPackFiles.ModrinthAsync(index.RootElement, inst.Path, ct);
+                        await RequiredPackFiles.ModrinthAsync(index.RootElement, inst.Path, ct, packName: name);
                     }
                     else if (File.Exists(Path.Combine(packRoot, "manifest.json")))
                     {
                         using var index = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(packRoot, "manifest.json"), ct));
-                        await RequiredPackFiles.CurseForgeAsync(index.RootElement, inst.Path, curseForgeApiKey, ct);
+                        await RequiredPackFiles.CurseForgeAsync(index.RootElement, inst.Path, curseForgeApiKey, ct, packName: name);
                     }
 
                     ApplyInstanceIcon(inst, f.SourceDir, packRoot, tempExtractDir, customIconPath);

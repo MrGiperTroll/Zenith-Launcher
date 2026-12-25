@@ -43,7 +43,7 @@ public partial class InstanceService : IInstanceService, IDisposable
     public InstanceService()
     {
         var zenithDir = ZenithPaths.AppDataDir;
-        _instancesDir = Path.Combine(zenithDir, "instances");
+        _instancesDir = ZenithPaths.InstancesDir;
         _instancesDirFullPrefix = Path.GetFullPath(_instancesDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
         _instancesFilePath = Path.Combine(zenithDir, "instances.json");
 
@@ -104,11 +104,11 @@ public partial class InstanceService : IInstanceService, IDisposable
         {
             var split = version.Split('.');
             var familyName = split.Length >= 2 ? $"{split[0]}.{split[1]}x" : $"{version}x";
-            folderPath = Path.Combine(zenithDir, "families", familyName);
+            folderPath = Path.Combine(ZenithPaths.SharedRootDir, "families", familyName);
         }
         else if (dirMode == DirectoryMode.Shared)
         {
-            folderPath = Path.Combine(zenithDir, "shared_game");
+            folderPath = Path.Combine(ZenithPaths.SharedRootDir, "shared_game");
         }
         else
         {
@@ -213,7 +213,7 @@ public partial class InstanceService : IInstanceService, IDisposable
             string? staged = null;
             if (OwnsDirectory(inst))
             {
-                staged = Path.Combine(Path.GetDirectoryName(_instancesFilePath)!, $".deleting-{Guid.NewGuid():N}");
+                staged = Path.Combine(ZenithPaths.StagingParentFor(inst.Path), $".deleting-{Guid.NewGuid():N}");
                 FileRetry.MoveDirectory(DirectoryKey(inst.Path), staged);
             }
 
@@ -393,7 +393,11 @@ public partial class InstanceService : IInstanceService, IDisposable
                 foreach (var dir in Directory.EnumerateDirectories(_instancesDir))
                 {
                     var key = DirectoryKey(dir);
-                    if (indexedPaths.Contains(key) ||
+                    var dirLeaf = Path.GetFileName(dir);
+                    if (dirLeaf.StartsWith(".zenith_", StringComparison.OrdinalIgnoreCase) ||
+                        dirLeaf.StartsWith(".install-", StringComparison.OrdinalIgnoreCase) ||
+                        dirLeaf.StartsWith(".deleting-", StringComparison.OrdinalIgnoreCase) ||
+                        indexedPaths.Contains(key) ||
                         new DirectoryInfo(dir).Attributes.HasFlag(FileAttributes.ReparsePoint))
                         continue;
 

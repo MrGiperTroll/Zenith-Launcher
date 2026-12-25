@@ -50,6 +50,7 @@ public sealed class AccountsStore
 [JsonSerializable(typeof(ZenithLauncher.Models.Catalog.ModrinthVersionFilesUpdateRequest))]
 [JsonSerializable(typeof(ZenithLauncher.Models.Catalog.ModrinthVersionUpdateDto))]
 [JsonSerializable(typeof(Dictionary<string, ZenithLauncher.Models.Catalog.ModrinthVersionUpdateDto>))]
+[JsonSerializable(typeof(ZenithLauncher.Services.Catalog.ModpackTrackedFiles))]
 internal partial class LauncherJsonContext : JsonSerializerContext
 {
     private static readonly LauncherJsonContext CompactContext = new(new JsonSerializerOptions

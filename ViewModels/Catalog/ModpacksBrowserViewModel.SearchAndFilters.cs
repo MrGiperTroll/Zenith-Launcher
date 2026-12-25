@@ -511,7 +511,7 @@ public partial class ModpacksBrowserViewModel
             if (gen != _searchGeneration || token.IsCancellationRequested) return;
             if (hits.Count > 0)
                 AppendPage(hits, gen);
-            SearchFailure = failed ? "" : null;
+            SearchFailure = failed ? (pages.FailureDetail ?? "") : null;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)

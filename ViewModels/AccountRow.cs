@@ -16,6 +16,18 @@ namespace ZenithLauncher.ViewModels;
 public partial class AccountRow : ObservableObject, IDisposable
 {
     public static void ClearMemoryCache() => MemoryCache.Clear();
+
+    public static void InvalidateCache(string username)
+    {
+        if (string.IsNullOrWhiteSpace(username)) return;
+        MemoryCache.Remove(username);
+        try
+        {
+            var path = DiskPath(username);
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch { }
+    }
     private static readonly HttpClient Http = new()
     {
         Timeout = TimeSpan.FromSeconds(10)

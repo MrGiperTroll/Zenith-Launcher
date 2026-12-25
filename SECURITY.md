@@ -30,8 +30,10 @@ If you'd rather not run prebuilt binaries, you can build Zenith Launcher yoursel
 ## Privacy & Local Data
 
 - **Accounts:** Microsoft and Ely.by tokens are encrypted on your PC using Windows DPAPI (`ProtectedData`, tied to your Windows user) and saved in `%AppData%\.zenith\accounts.json`.
-- **Logs:** Access tokens and credentials are stripped from `launcher.log` and crash output.
-- **No telemetry:** There is no analytics or tracking. The launcher only connects to Mojang/Microsoft, Ely.by, Modrinth, CurseForge, Adoptium, and GitHub Releases over HTTPS.
+- **Logs:** Access tokens, UUIDs, emails, IP addresses, and local user paths are stripped from crash reports before optional AI analysis, and access tokens/credentials are omitted from `launcher.log`.
+- **Network services & proxy worker:** The launcher connects directly to Mojang/Microsoft, Ely.by, Modrinth, Adoptium, and GitHub Releases over HTTPS. For CurseForge catalog requests, the launcher defaults to a Cloudflare Worker proxy (`cf-curseforge-proxy.elijahsydorenko.workers.dev`) so you do not need to register an API key; you can switch to direct `api.curseforge.com` with your own API key at any time in **Settings -> Launcher -> Integrations**.
+- **Optional AI Crash Doctor:** Cloud AI crash analysis is **disabled by default**. On a crash, nothing is sent until you explicitly enable it in **Settings -> Launcher -> Integrations** or via the one-time prompt inside the Crash Doctor window. When enabled, only a sanitized log tail (capped at 8 KB), mod list (ID/name/version/enabled state), and Minecraft/loader/Java/RAM metadata are sent to `cf-curseforge-proxy.elijahsydorenko.workers.dev/ai/diagnose`.
+- **No analytics/tracking:** Zenith Launcher does not collect telemetry, usage metrics, or advertising identifiers.
 - **Plugins:** JavaScript (`.js`) and `.NET` (`.dll`) plugins are checked before they can run, and you have to review and approve their requested permissions first.
 
 ## Supported Versions
@@ -40,8 +42,8 @@ Only the latest release receives security fixes.
 
 | Version | Supported |
 | --- | --- |
-| Latest (`1.3.x`) | Yes |
-| Older releases (`< 1.3.x`) | No |
+| Latest (`1.5.x`) | Yes |
+| Older releases (`< 1.5.x`) | No |
 
 ## Reporting a Security Issue
 

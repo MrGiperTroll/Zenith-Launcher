@@ -6,10 +6,55 @@ namespace ZenithLauncher.Services;
 public static class ZenithPaths
 {
     internal static string? AppDataDirOverride { get; set; }
+    public static string CustomInstancesDirOverride { get; set; } = string.Empty;
 
     private static bool IsOverridden =>
         !string.IsNullOrWhiteSpace(AppDataDirOverride) ||
         !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ZENITH_APPDATA_DIR"));
+
+    public static string DefaultInstancesDir => Path.Combine(AppDataDir, "instances");
+
+    public static string InstancesDir
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(CustomInstancesDirOverride) &&
+                Path.IsPathRooted(CustomInstancesDirOverride))
+            {
+                return Path.GetFullPath(CustomInstancesDirOverride.Trim());
+            }
+            return DefaultInstancesDir;
+        }
+    }
+
+    public static string SharedRootDir =>
+        !string.IsNullOrWhiteSpace(CustomInstancesDirOverride) && Path.IsPathRooted(CustomInstancesDirOverride)
+            ? Path.GetFullPath(CustomInstancesDirOverride.Trim())
+            : AppDataDir;
+
+    /// <summary>
+    /// Returns a staging parent directory guaranteed to sit on the same volume as <paramref name="targetDir"/>
+    /// (falling back to <see cref="AppDataDir"/> when on the default volume) so atomic moves never fail cross-drive.
+    /// </summary>
+    internal static string StagingParentFor(string? targetDir = null)
+    {
+        var candidate = !string.IsNullOrWhiteSpace(targetDir) ? targetDir : InstancesDir;
+        try
+        {
+            var fullTarget = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate));
+            var defaultRoot = Path.GetPathRoot(Path.GetFullPath(AppDataDir));
+            var targetRoot = Path.GetPathRoot(fullTarget);
+            if (string.Equals(defaultRoot, targetRoot, StringComparison.OrdinalIgnoreCase))
+                return AppDataDir;
+            var staging = Path.Combine(SharedRootDir, ".zenith_staging");
+            Directory.CreateDirectory(staging);
+            return staging;
+        }
+        catch
+        {
+            return AppDataDir;
+        }
+    }
 
     public static string AppDataDir
     {

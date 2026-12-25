@@ -42,6 +42,10 @@ public class LauncherConfigData
     // UI language display name ("" = auto-detect from OS on first run).
     public string Language { get; set; } = "";
     public string CurseForgeApiKey { get; set; } = string.Empty;
+    public bool UseDirectCurseForgeApi { get; set; } = false;
+    public bool AiCrashDoctorEnabled { get; set; } = false;
+    public bool AiCrashDoctorConsentAsked { get; set; } = false;
+    public string CustomInstancesDir { get; set; } = string.Empty;
 
     public bool MinimizeToTrayOnClose { get; set; } = false;
     public bool HardwareAcceleration { get; set; } = true;

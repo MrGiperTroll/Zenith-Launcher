@@ -78,6 +78,58 @@
             </StackPanel>
         </Border>
 
+        <!-- CurseForge API & Integrations -->
+        <Border Classes="settingsCard" IsVisible="{Binding IsSearchIntegrationsVisible}"
+                controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="settings_card_integrations">
+            <StackPanel Spacing="14">
+                <StackPanel Spacing="3">
+                    <TextBlock Classes="sectionHeaderTitle" Text="{l10n:Tr set_cf_and_privacy}"/>
+                    <TextBlock Classes="sectionHeaderDesc" Text="{l10n:Tr set_cf_and_privacy_hint}"/>
+                </StackPanel>
+                <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                    <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                        <TextBlock Classes="itemTitle" Text="{l10n:Tr set_cf_direct}"/>
+                        <TextBlock Classes="itemDesc" Text="{l10n:Tr set_cf_direct_hint}"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="1" IsChecked="{Binding UseDirectCurseForgeApi}"
+                                  OnContent="{x:Null}" OffContent="{x:Null}"
+                                  HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+
+                <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                    <StackPanel Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,12,0">
+                        <TextBlock Classes="itemTitle" Text="{l10n:Tr set_ai_crash_doctor}"/>
+                        <TextBlock Classes="itemDesc" Text="{l10n:Tr set_ai_crash_doctor_hint}" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="1" IsChecked="{Binding AiCrashDoctorEnabled}"
+                                  OnContent="{x:Null}" OffContent="{x:Null}"
+                                  HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+
+                <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                <StackPanel Spacing="6">
+                    <TextBlock Classes="itemTitle" Text="{l10n:Tr set_cf_api_key}"/>
+                    <TextBlock Classes="itemDesc" Text="{l10n:Tr set_cf_api_key_hint}"/>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBox Grid.Column="0" Classes="darkInput"
+                                 Text="{Binding CurseForgeApiKey, Mode=TwoWay}"
+                                 PasswordChar="{Binding CurseForgeKeyPasswordChar}"
+                                 PlaceholderText="{l10n:Tr set_cf_api_key_ph}"
+                                 Height="34" FontSize="12"/>
+                        <Button Grid.Column="1" Classes="subBtn"
+                                Command="{Binding ToggleCurseForgeKeyVisibilityCommand}"
+                                Content="{Binding CurseForgeKeyToggleText}"
+                                Height="34" Padding="14,0" VerticalAlignment="Center"/>
+                    </Grid>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
         <!-- Cache & Storage Management -->
         <Border Classes="settingsCard" controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="settings_card_cache">
             <StackPanel Spacing="14">

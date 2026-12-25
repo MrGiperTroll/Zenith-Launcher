@@ -104,6 +104,29 @@ public sealed partial class AiCrashDoctorService : IDisposable
     private bool? _cachedAvailable;
     private DateTimeOffset _cachedAtUtc;
     private bool _disposed;
+    private bool? _pendingConsentEnabled;
+
+    internal Func<bool>? IsConsentAsked { get; set; }
+    internal Func<bool>? IsConsentEnabled { get; set; }
+    internal Action<bool>? SaveConsentDecision { get; set; }
+
+    public (bool Asked, bool Enabled) GetConsentState()
+    {
+        if (IsConsentAsked == null && IsConsentEnabled == null)
+            return (true, true);
+        if (_pendingConsentEnabled.HasValue)
+            return (true, _pendingConsentEnabled.Value);
+        return (IsConsentAsked?.Invoke() ?? false, IsConsentEnabled?.Invoke() ?? false);
+    }
+
+    public void SetConsent(bool enabled)
+    {
+        _pendingConsentEnabled = enabled;
+        SaveConsentDecision?.Invoke(enabled);
+        InvalidateStatusCache();
+    }
+
+    internal void ClearPendingConsent() => _pendingConsentEnabled = null;
 
     public AiCrashDoctorService()
         : this(handler: null, baseUrl: null)
@@ -170,6 +193,8 @@ public sealed partial class AiCrashDoctorService : IDisposable
             return false;
         if (_usesDefaultProductionNetwork && DisableDefaultNetworkForTests)
             return false;
+        if (!GetConsentState().Enabled)
+            return false;
 
         if (!forceRefresh)
         {
@@ -230,6 +255,8 @@ public sealed partial class AiCrashDoctorService : IDisposable
 
         if (_usesDefaultProductionNetwork && DisableDefaultNetworkForTests)
             return new AiCrashDiagnosisResult(false, false, null, "disabled_in_tests");
+        if (!GetConsentState().Enabled)
+            return new AiCrashDiagnosisResult(false, false, null, "consent_required");
 
         var cached = GetCachedAvailable();
         if (cached == false)

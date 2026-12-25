@@ -123,7 +123,7 @@ public sealed class InstanceVersionMigrationService
         var target = request.SourceInstance;
         cancellationToken.ThrowIfCancellationRequested();
         using var usage = _instanceService.BeginProfileUse(target, editing: true);
-        using var stage = new ProfileStage(target.Name, newVersion, newLoader, newLoaderVersion);
+        using var stage = new ProfileStage(target.Name, newVersion, newLoader, newLoaderVersion, target.Path);
         var mods = Path.Combine(target.Path, "mods");
         var stagedMods = Path.Combine(stage.Profile.Path, "mods");
         if ((request.MigrateMods || request.DisableIncompatibleMods) && Directory.Exists(mods))

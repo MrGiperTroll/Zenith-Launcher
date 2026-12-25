@@ -33,12 +33,42 @@ public static class CurseForgeApiService
     // CurseForge Worlds / Custom Maps classId
     public const int CustomMapsClassId = 17;
 
+    public const string DefaultProxyBaseUrl = "https://cf-curseforge-proxy.elijahsydorenko.workers.dev/v1";
+    public const string DirectApiBaseUrl = "https://api.curseforge.com/v1";
+
+    private static string? _apiBaseUrlOverride;
+
+    /// <summary>
+    /// When true, sends requests directly to api.curseforge.com instead of the default proxy worker.
+    /// </summary>
+    public static bool UseDirectApi { get; set; }
+
     /// <summary>
     /// Base API URL. Can point directly to CurseForge ("https://api.curseforge.com/v1")
-    /// or to a reverse proxy / Cloudflare Worker (e.g. "https://cf-curseforge-proxy.elijahsydorenko.workers.dev/v1")
+    /// or to a reverse proxy / Cloudflare Worker ("https://cf-curseforge-proxy.elijahsydorenko.workers.dev/v1")
     /// which automatically attaches the secret API key server-side.
     /// </summary>
-    public static string ApiBaseUrl { get; set; } = "https://cf-curseforge-proxy.elijahsydorenko.workers.dev/v1";
+    public static string ApiBaseUrl
+    {
+        get => !string.IsNullOrWhiteSpace(_apiBaseUrlOverride)
+            ? _apiBaseUrlOverride!
+            : (UseDirectApi ? DirectApiBaseUrl : DefaultProxyBaseUrl);
+        set => _apiBaseUrlOverride = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
+    private static string? _lastErrorMessage;
+    internal static string? LastErrorMessage => System.Threading.Volatile.Read(ref _lastErrorMessage);
+    internal static void ClearLastError() => SetLastError(null);
+
+    private static void SetLastError(string? message) => System.Threading.Volatile.Write(ref _lastErrorMessage, message);
+
+    private static string FormatEndpointFailure(System.Net.HttpStatusCode? statusCode = null)
+    {
+        bool direct = IsDirectCurseForgeApi();
+        if (statusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
+            return L10n.T(direct ? "cf_error_invalid_key" : "cf_error_proxy_failed");
+        return L10n.T(direct ? "cf_error_direct_failed" : "cf_error_proxy_failed");
+    }
 
     /// <summary>
     /// Default embedded API key for CurseForge if caller doesn't provide one.
@@ -97,10 +127,12 @@ public static class CurseForgeApiService
         string? apiKey = null,
         CancellationToken token = default)
     {
+        SetLastError(null);
         var effectiveKey = !string.IsNullOrWhiteSpace(apiKey) ? apiKey.Trim() : DefaultApiKey?.Trim();
         if (string.IsNullOrWhiteSpace(effectiveKey) && IsDirectCurseForgeApi())
         {
-            return new CurseForgeSearchResult(new List<CatalogHit>(), 0, offset, pageSize);
+            SetLastError(L10n.T("cf_error_key_required"));
+            return null;
         }
 
         var classId = ResolveSearchClassId(projectType);
@@ -139,13 +171,25 @@ public static class CurseForgeApiService
         }
 
         using var request = CreateRequest(HttpMethod.Get, path, apiKey);
-        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-        if (response.StatusCode == System.Net.HttpStatusCode.Forbidden || response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        HttpResponseMessage response;
+        try
         {
-            return new CurseForgeSearchResult(new List<CatalogHit>(), 0, offset, pageSize);
+            response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
         }
-
-        response.EnsureSuccessStatusCode();
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            SetLastError(FormatEndpointFailure());
+            LauncherLog.Warn($"CurseForge search failed ({ApiBaseUrl}): {ex.Message}");
+            return null;
+        }
+        using var _ = response;
+        if (!response.IsSuccessStatusCode)
+        {
+            SetLastError(FormatEndpointFailure(response.StatusCode));
+            LauncherLog.Warn($"CurseForge search returned HTTP {(int)response.StatusCode} ({ApiBaseUrl}).");
+            return null;
+        }
 
         await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
@@ -441,16 +485,40 @@ public static class CurseForgeApiService
                     foreach (var f in data.EnumerateArray())
                     {
                         var fileId = f.TryGetProperty("id", out var fid) ? fid.GetInt64() : 0;
+                        var modId = f.TryGetProperty("modId", out var mid) ? mid.GetInt64() : 0;
                         var fileName = f.TryGetProperty("fileName", out var fn) ? fn.GetString() ?? "" : "";
-                        var dlUrl = f.TryGetProperty("downloadUrl", out var du) ? du.GetString() ?? "" : "";
+                        var dlUrl = f.TryGetProperty("downloadUrl", out var du) && du.ValueKind == JsonValueKind.String
+                            ? du.GetString() ?? ""
+                            : "";
                         if (string.IsNullOrWhiteSpace(dlUrl) && fileId > 0 && !string.IsNullOrWhiteSpace(fileName))
                         {
                             dlUrl = $"https://edge.forgecdn.net/files/{fileId / 1000}/{fileId % 1000}/{Uri.EscapeDataString(fileName)}";
                         }
-                        var displayName = f.TryGetProperty("displayName", out var dn) ? dn.GetString() ?? "" : "";
-                        if (fileId > 0 && !string.IsNullOrWhiteSpace(fileName) && !string.IsNullOrWhiteSpace(dlUrl))
+                        var fileLength = f.TryGetProperty("fileLength", out var fl) && fl.ValueKind == JsonValueKind.Number
+                            ? fl.GetInt64()
+                            : 0;
+                        string? sha1 = null;
+                        if (f.TryGetProperty("hashes", out var hashes) && hashes.ValueKind == JsonValueKind.Array)
                         {
-                            result.Add(new CurseForgeFileInfo(fileId, fileName, dlUrl, !string.IsNullOrWhiteSpace(displayName) ? displayName : fileName));
+                            foreach (var h in hashes.EnumerateArray())
+                            {
+                                if (h.TryGetProperty("algo", out var algo) && algo.ValueKind == JsonValueKind.Number &&
+                                    algo.GetInt32() == 1 && h.TryGetProperty("value", out var hv) && hv.ValueKind == JsonValueKind.String)
+                                {
+                                    sha1 = hv.GetString();
+                                    break;
+                                }
+                            }
+                        }
+                        var displayName = f.TryGetProperty("displayName", out var dn) ? dn.GetString() ?? "" : "";
+                        if (fileId > 0 && !string.IsNullOrWhiteSpace(fileName))
+                        {
+                            result.Add(new CurseForgeFileInfo(fileId, fileName, dlUrl, !string.IsNullOrWhiteSpace(displayName) ? displayName : fileName)
+                            {
+                                ModId = modId,
+                                FileLength = fileLength,
+                                Sha1 = sha1
+                            });
                         }
                     }
                 }
@@ -459,6 +527,151 @@ public static class CurseForgeApiService
             catch (Exception ex)
             {
                 LauncherLog.Warn($"Failed to fetch CurseForge files batch: {ex.Message}");
+            }
+        }
+
+        return result;
+    }
+
+    public static async Task<Dictionary<long, CurseForgeModSummary>> GetModsBatchAsync(
+        IEnumerable<long> modIds,
+        string? apiKey = null,
+        CancellationToken token = default)
+    {
+        var result = new Dictionary<long, CurseForgeModSummary>();
+        var idsList = modIds.Distinct().Where(id => id > 0).ToList();
+        if (idsList.Count == 0) return result;
+
+        foreach (var chunk in idsList.Chunk(50))
+        {
+            try
+            {
+                using var request = CreateRequest(HttpMethod.Post, "mods", apiKey);
+                var payload = JsonSerializer.Serialize(new { modIds = chunk });
+                request.Content = new StringContent(payload, Encoding.UTF8, MediaTypeHeaderValue.Parse("application/json"));
+
+                using var response = await Http.SendAsync(request, token).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode) continue;
+
+                await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+                using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
+
+                if (doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var m in data.EnumerateArray())
+                    {
+                        var id = m.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.Number ? idEl.GetInt64() : 0;
+                        if (id <= 0) continue;
+                        var name = m.TryGetProperty("name", out var nameEl) && nameEl.ValueKind == JsonValueKind.String ? nameEl.GetString() ?? "" : "";
+                        var slug = m.TryGetProperty("slug", out var slugEl) && slugEl.ValueKind == JsonValueKind.String ? slugEl.GetString() ?? "" : "";
+                        var classId = m.TryGetProperty("classId", out var classEl) && classEl.ValueKind == JsonValueKind.Number ? classEl.GetInt32() : 6;
+                        result[id] = new CurseForgeModSummary(id, name, slug, classId);
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                LauncherLog.Warn($"Failed to fetch CurseForge mods batch: {ex.Message}");
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Computes the CurseForge MurmurHash2 fingerprint (whitespace bytes 9, 10, 13, 32 stripped).
+    /// </summary>
+    public static uint ComputeMurmur2Fingerprint(string filePath)
+    {
+        var raw = File.ReadAllBytes(filePath);
+        int normLen = 0;
+        for (int i = 0; i < raw.Length; i++)
+        {
+            byte b = raw[i];
+            if (b is 9 or 10 or 13 or 32) continue;
+            normLen++;
+        }
+
+        const uint m = 0x5bd1e995;
+        const int r = 24;
+        uint h = 1u ^ (uint)normLen;
+
+        uint k = 0;
+        int shift = 0;
+        for (int i = 0; i < raw.Length; i++)
+        {
+            byte b = raw[i];
+            if (b is 9 or 10 or 13 or 32) continue;
+            k |= (uint)b << shift;
+            shift += 8;
+            if (shift == 32)
+            {
+                k *= m;
+                k ^= k >> r;
+                k *= m;
+                h *= m;
+                h ^= k;
+                k = 0;
+                shift = 0;
+            }
+        }
+
+        if (shift > 0)
+        {
+            h ^= k;
+            h *= m;
+        }
+
+        h ^= h >> 13;
+        h *= m;
+        h ^= h >> 15;
+        return h;
+    }
+
+    public static async Task<Dictionary<uint, (long ProjectId, long FileId, string FileName)>> MatchFingerprintsAsync(
+        IEnumerable<uint> fingerprints,
+        string? apiKey = null,
+        CancellationToken token = default)
+    {
+        var result = new Dictionary<uint, (long, long, string)>();
+        var list = fingerprints.Distinct().ToList();
+        if (list.Count == 0) return result;
+
+        foreach (var chunk in list.Chunk(100))
+        {
+            try
+            {
+                using var request = CreateRequest(HttpMethod.Post, $"fingerprints/{MinecraftGameId}", apiKey);
+                var payload = JsonSerializer.Serialize(new { fingerprints = chunk });
+                request.Content = new StringContent(payload, Encoding.UTF8, MediaTypeHeaderValue.Parse("application/json"));
+
+                using var response = await Http.SendAsync(request, token).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode) continue;
+
+                await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+                using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
+
+                if (doc.RootElement.TryGetProperty("data", out var data) &&
+                    data.TryGetProperty("exactMatches", out var matches) &&
+                    matches.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var match in matches.EnumerateArray())
+                    {
+                        var modId = match.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.Number ? idEl.GetInt64() : 0;
+                        if (!match.TryGetProperty("file", out var file) || file.ValueKind != JsonValueKind.Object) continue;
+                        var fileId = file.TryGetProperty("id", out var fid) && fid.ValueKind == JsonValueKind.Number ? fid.GetInt64() : 0;
+                        var fileName = file.TryGetProperty("fileName", out var fn) && fn.ValueKind == JsonValueKind.String ? fn.GetString() ?? "" : "";
+                        var fp = file.TryGetProperty("fileFingerprint", out var fpe) && fpe.ValueKind == JsonValueKind.Number ? (uint)fpe.GetUInt64() : 0u;
+                        if (modId > 0 && fileId > 0 && fp != 0)
+                            result[fp] = (modId, fileId, fileName);
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                LauncherLog.Warn($"CurseForge fingerprint lookup failed: {ex.Message}");
             }
         }
 
@@ -681,8 +894,13 @@ public record CurseForgeSearchResult(
     int Consumed = 0
 );
 
+public record CurseForgeModSummary(long ModId, string Name, string Slug, int ClassId);
+
 public record CurseForgeFileInfo(long FileId, string FileName, string DownloadUrl, string DisplayName = "")
 {
+    public long ModId { get; init; }
+    public long FileLength { get; init; }
+    public string? Sha1 { get; init; }
     public List<ModrinthDependency> Dependencies { get; init; } = new();
 }
 

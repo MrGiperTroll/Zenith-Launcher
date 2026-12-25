@@ -172,6 +172,18 @@ public partial class MainWindowViewModel
         PluginServices.Register<IPluginHost>(pluginHost);
 
         pluginHost.AttachV2Services(PluginServices, PluginModals, PluginThemeService, VisualPatchService);
+        Services.Instances.PackInstallPrompts.SelectOptionalFilesAsync = PackPrompts.PromptOptionalFilesAsync;
+        Services.Instances.PackInstallPrompts.ResolveManualDownloadsAsync = PackPrompts.PromptManualDownloadsAsync;
+        pluginHost.AiCrashDoctor.IsConsentAsked = () => LauncherSettingsVm?.AiCrashDoctorConsentAsked ?? false;
+        pluginHost.AiCrashDoctor.IsConsentEnabled = () => LauncherSettingsVm?.AiCrashDoctorEnabled ?? false;
+        pluginHost.AiCrashDoctor.SaveConsentDecision = enabled => Dispatcher.UIThread.Post(() =>
+        {
+            if (LauncherSettingsVm != null)
+            {
+                LauncherSettingsVm.ApplyAiCrashDoctorConsent(enabled);
+            }
+            pluginHost.AiCrashDoctor.ClearPendingConsent();
+        });
         PluginsManager.Initialize(pluginHost, seedBundledPlugins);
     }
 

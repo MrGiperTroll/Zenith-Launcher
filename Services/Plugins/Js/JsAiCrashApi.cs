@@ -16,6 +16,23 @@ internal static class JsAiCrashApi
         var engine = ctx.Engine;
         var obj = new JsObject(engine);
 
+        obj.Set("getConsent", ctx.HostFn("getConsent", (_, _) =>
+        {
+            var (asked, enabled) = aiService.GetConsentState();
+            var res = new JsObject(engine);
+            res.Set("asked", JsPluginInstance.ToJsBool(asked));
+            res.Set("enabled", JsPluginInstance.ToJsBool(enabled));
+            return res;
+        }));
+
+        obj.Set("setConsent", ctx.HostFn("setConsent", (_, args) =>
+        {
+            var arg0 = JsPluginInstance.ArgAt(args, 0);
+            bool enabled = !JsPluginInstance.IsNullOrUndef(arg0) && arg0.AsBoolean();
+            aiService.SetConsent(enabled);
+            return JsValue.Undefined;
+        }));
+
         obj.Set("getCachedAvailable", ctx.HostFn("getCachedAvailable", (_, _) =>
         {
             var cached = aiService.GetCachedAvailable();

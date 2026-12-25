@@ -194,7 +194,9 @@ public static class ModpackInstallerService
         if (Directory.Exists(clientOverridesDir))
             CopyDirectoryRecursive(clientOverridesDir, inst.Path, token);
 
-        await RequiredPackFiles.ModrinthAsync(root, inst.Path, token, setStatus);
+        var downloadedMr = await RequiredPackFiles.ModrinthAsync(root, inst.Path, token, setStatus, packName: packName);
+        var trackedMr = ModpackUpdateService.EnumerateRelativeFiles(inst.Path).Concat(downloadedMr);
+        ModpackUpdateService.SaveTrackedFiles(inst.Path, inst.ModpackVersion, trackedMr);
         stage.Publish(instanceService, token);
         return inst;
     }
@@ -332,7 +334,9 @@ public static class ModpackInstallerService
         if (Directory.Exists(overridesDir))
             CopyDirectoryRecursive(overridesDir, inst.Path, token);
 
-        await RequiredPackFiles.CurseForgeAsync(manifest, inst.Path, getCurseForgeApiKey?.Invoke(), token, setStatus);
+        var downloadedCf = await RequiredPackFiles.CurseForgeAsync(manifest, inst.Path, getCurseForgeApiKey?.Invoke(), token, setStatus, packName: packName);
+        var trackedCf = ModpackUpdateService.EnumerateRelativeFiles(inst.Path).Concat(downloadedCf);
+        ModpackUpdateService.SaveTrackedFiles(inst.Path, inst.ModpackVersion, trackedCf);
         stage.Publish(instanceService, token);
         return inst;
     }

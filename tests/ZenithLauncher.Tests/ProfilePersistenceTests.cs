@@ -82,10 +82,10 @@ public class ProfilePersistenceTests
         var target = Path.Combine(scope.Dir, "pack.zip");
         File.WriteAllText(target, "previous");
         using (File.Create(Path.Combine(profile.Path, name)))
-            await Assert.ThrowsAnyAsync<IOException>(() => InstanceExportService.ExportAsync(profile, "generic", target));
+            await Assert.ThrowsAnyAsync<IOException>(() => InstanceExportService.ExportAsync(profile, "generic", target, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Equal("previous", File.ReadAllText(target));
         Assert.Empty(Directory.GetFiles(scope.Dir, "*.tmp"));
-        await InstanceExportService.ExportAsync(profile, "generic", target);
+        await InstanceExportService.ExportAsync(profile, "generic", target, cancellationToken: TestContext.Current.CancellationToken);
         using var zip = ZipFile.OpenRead(target);
         Assert.NotNull(zip.GetEntry(name));
     }

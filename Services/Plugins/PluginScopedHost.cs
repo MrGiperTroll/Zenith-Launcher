@@ -455,7 +455,7 @@ internal sealed class PluginScopedHost : IPluginHost
 
     private bool IsWithinAnyInstanceDirectory(string fullPath)
     {
-        var defaultInstancesDir = NormalizePath(Path.Combine(ZenithPaths.AppDataDir, "instances"));
+        var defaultInstancesDir = NormalizePath(ZenithPaths.InstancesDir);
         if (IsPathWithinOrResolvedRoot(fullPath, defaultInstancesDir))
             return true;
 

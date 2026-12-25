@@ -120,6 +120,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
     [ObservableProperty] private bool _isSearchJvmArgsVisible = true;
     [ObservableProperty] private bool _isSearchLanguageVisible = true;
     [ObservableProperty] private bool _isSearchDiscordVisible = true;
+    [ObservableProperty] private bool _isSearchIntegrationsVisible = true;
     [ObservableProperty] private bool _isSearchAppearanceVisible = true;
     [ObservableProperty] private bool _isSearchPluginsVisible = true;
 
@@ -130,7 +131,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         {
             IsSearchMemoryVisible = IsSearchResolutionVisible = IsSearchFullscreenVisible = IsSearchJavaVisible = true;
             IsSearchDirectoryVisible = IsSearchVersionFiltersVisible = IsSearchJvmArgsVisible = true;
-            IsSearchLanguageVisible = IsSearchDiscordVisible = IsSearchAppearanceVisible = IsSearchPluginsVisible = true;
+            IsSearchLanguageVisible = IsSearchDiscordVisible = IsSearchIntegrationsVisible = IsSearchAppearanceVisible = IsSearchPluginsVisible = true;
             return;
         }
 
@@ -143,6 +144,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         IsSearchJvmArgsVisible = "jvm arguments flags аргументы jvm".Contains(q);
         IsSearchLanguageVisible = "language localization english russian язык".Contains(q);
         IsSearchDiscordVisible = "discord rich presence rpc дискорд статус".Contains(q);
+        IsSearchIntegrationsVisible = "curseforge api key proxy direct ключ прокси интеграции".Contains(q);
         IsSearchAppearanceVisible = "appearance theme color accent name branding внешний вид тема цвет акцент оформление launcher лаунчер настройки scale масштаб интерфейс animations animation motion плавность анимации анимация анімації переходы particles snow leaves sakura image custom скролл прокрутка частицы снег листья сакура weather dynamic погода динамическая physics accumulation сугробы физика сніг material you materialu tonal материал".Contains(q);
         IsSearchPluginsVisible = "plugins plugin beta script js dll dotnet .net extension плагины плагин скрипт скрипты расширения плагіни".Contains(q);
     }
@@ -249,6 +251,11 @@ public partial class LauncherSettingsViewModel : ViewModelBase
                 SelectedLanguage = cfg.Language;
             if (!string.IsNullOrWhiteSpace(cfg.CurseForgeApiKey))
                 CurseForgeApiKey = cfg.CurseForgeApiKey;
+            UseDirectCurseForgeApi = cfg.UseDirectCurseForgeApi;
+            CurseForgeApiService.UseDirectApi = cfg.UseDirectCurseForgeApi;
+            AiCrashDoctorEnabled = cfg.AiCrashDoctorEnabled;
+            AiCrashDoctorConsentAsked = cfg.AiCrashDoctorConsentAsked;
+            CustomInstancesDir = cfg.CustomInstancesDir ?? string.Empty;
 
             SelectedThemeMode = "Dark";
             MaterialYouEnabled = cfg.MaterialYouEnabled;
@@ -361,6 +368,10 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         cfg.SmoothScrollEnabled = SmoothScrollEnabled;
         cfg.HardwareAcceleration = HardwareAcceleration;
         cfg.CurseForgeApiKey = CurseForgeApiKey;
+        cfg.UseDirectCurseForgeApi = UseDirectCurseForgeApi;
+        cfg.AiCrashDoctorEnabled = AiCrashDoctorEnabled;
+        cfg.AiCrashDoctorConsentAsked = AiCrashDoctorConsentAsked;
+        cfg.CustomInstancesDir = CustomInstancesDir;
         cfg.LauncherScale = LauncherScale;
 
         cfg.Java25Path = Java25Location;

@@ -13,7 +13,7 @@ namespace ZenithLauncher.Services;
 /// <summary>A profile under construction, outside the directory watched for new instances.</summary>
 internal sealed class ProfileStage : IDisposable
 {
-    private readonly string _root = Path.Combine(ZenithPaths.AppDataDir, $".install-{Guid.NewGuid():N}");
+    private readonly string _root;
     internal InstanceModel Profile { get; }
     private PluginOperation? _pack;
 
@@ -26,8 +26,9 @@ internal sealed class ProfileStage : IDisposable
         Profile.Name = _pack.Value.Trim();
     }
 
-    internal ProfileStage(string name, string version, string loader, string build)
+    internal ProfileStage(string name, string version, string loader, string build, string? targetVolumeHint = null)
     {
+        _root = Path.Combine(ZenithPaths.StagingParentFor(targetVolumeHint), $".install-{Guid.NewGuid():N}");
         Profile = new InstanceModel
         {
             Name = name.Trim(), Version = version, LoaderType = loader, LoaderVersion = build, Path = _root
@@ -74,7 +75,11 @@ public partial class InstanceService
         {
             token.ThrowIfCancellationRequested();
             var stage = DirectoryKey(profile.Path);
-            if (!string.Equals(Path.GetDirectoryName(stage), DirectoryKey(ZenithPaths.AppDataDir), StringComparison.OrdinalIgnoreCase) ||
+            var stageParent = Path.GetDirectoryName(stage);
+            var expectedDefault = DirectoryKey(ZenithPaths.AppDataDir);
+            var expectedCustom = DirectoryKey(ZenithPaths.StagingParentFor(_instancesDir));
+            if ((!string.Equals(stageParent, expectedDefault, StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(stageParent, expectedCustom, StringComparison.OrdinalIgnoreCase)) ||
                 !Path.GetFileName(stage).StartsWith(".install-", StringComparison.Ordinal) ||
                 File.GetAttributes(stage).HasFlag(FileAttributes.ReparsePoint))
                 throw new InvalidDataException(stage);

@@ -94,6 +94,7 @@ public partial class LauncherSettingsViewModel
             JavaModes = new ObservableCollection<string>(new[] { "Recommended", "System", "Custom" });
             DirectoryModes = new ObservableCollection<string>(new[] { "Separate directory for each instance", "Family", "Do not use separate directories" });
             OnPropertyChanged(nameof(FontStyleOptions));
+            OnPropertyChanged(nameof(CurseForgeKeyToggleText));
             UpdateJavaDisplay();
             var customCard = ThemeCards.FirstOrDefault(c => c.IsCustom);
             if (customCard != null)
@@ -108,6 +109,88 @@ public partial class LauncherSettingsViewModel
     [ObservableProperty] private double _pendingLauncherScale = 1.0;
     [ObservableProperty] private string _scalePercentText = "100";
     [ObservableProperty] private string _curseForgeApiKey = string.Empty;
+    [ObservableProperty] private bool _useDirectCurseForgeApi;
+    [ObservableProperty] private bool _aiCrashDoctorEnabled;
+    [ObservableProperty] private bool _aiCrashDoctorConsentAsked;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(EffectiveInstancesDirDisplay))]
+    [NotifyPropertyChangedFor(nameof(HasCustomInstancesDir))]
+    private string _customInstancesDir = string.Empty;
+
+    public bool HasCustomInstancesDir => !string.IsNullOrWhiteSpace(CustomInstancesDir);
+    public string EffectiveInstancesDirDisplay =>
+        !string.IsNullOrWhiteSpace(CustomInstancesDir)
+            ? CustomInstancesDir
+            : ZenithPaths.DefaultInstancesDir;
+
+    partial void OnCustomInstancesDirChanged(string value)
+    {
+        if (!_isLoadingConfig)
+            SaveConfigRequested?.Invoke();
+    }
+
+    [RelayCommand]
+    private async Task BrowseInstancesDirAsync()
+    {
+        var topLevel = Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop
+            ? desktop.MainWindow
+            : null;
+        if (topLevel?.StorageProvider == null) return;
+
+        var folders = await topLevel.StorageProvider.OpenFolderPickerAsync(new Avalonia.Platform.Storage.FolderPickerOpenOptions
+        {
+            Title = L10n.T("set_instances_dir"),
+            AllowMultiple = false
+        });
+        if (folders.Count == 0) return;
+        var chosen = folders[0].Path.LocalPath;
+        if (!string.IsNullOrWhiteSpace(chosen) && System.IO.Path.IsPathRooted(chosen))
+            CustomInstancesDir = System.IO.Path.GetFullPath(chosen);
+    }
+
+    [RelayCommand]
+    private void ResetInstancesDir() => CustomInstancesDir = string.Empty;
+
+    [RelayCommand]
+    private void OpenInstancesDir()
+    {
+        var target = EffectiveInstancesDirDisplay;
+        try { FolderOpener.EnsureAndOpen(target); }
+        catch (Exception ex) { LauncherLog.Warn($"Cannot open instances folder '{target}': {ex.Message}"); }
+    }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CurseForgeKeyPasswordChar))]
+    [NotifyPropertyChangedFor(nameof(CurseForgeKeyToggleText))]
+    private bool _isCurseForgeKeyVisible;
+
+    public char CurseForgeKeyPasswordChar => IsCurseForgeKeyVisible ? '\0' : '•';
+    public string CurseForgeKeyToggleText => L10n.T(IsCurseForgeKeyVisible ? "set_hide" : "set_show");
+
+    [RelayCommand]
+    public void ToggleCurseForgeKeyVisibility() => IsCurseForgeKeyVisible = !IsCurseForgeKeyVisible;
+
+    partial void OnUseDirectCurseForgeApiChanged(bool value)
+    {
+        CurseForgeApiService.UseDirectApi = value;
+        if (!_isLoadingConfig)
+            SaveConfigRequested?.Invoke();
+    }
+
+    partial void OnAiCrashDoctorEnabledChanged(bool value)
+    {
+        if (!_isLoadingConfig)
+        {
+            AiCrashDoctorConsentAsked = true;
+            SaveConfigRequested?.Invoke();
+        }
+    }
+
+    public void ApplyAiCrashDoctorConsent(bool enabled)
+    {
+        AiCrashDoctorConsentAsked = true;
+        AiCrashDoctorEnabled = enabled;
+        SaveConfigRequested?.Invoke();
+    }
 
     partial void OnPendingLauncherScaleChanged(double value)
     {

@@ -1,0 +1,314 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Xunit;
+using ZenithLauncher.Models;
+using ZenithLauncher.Services;
+using ZenithLauncher.Services.Catalog;
+using ZenithLauncher.Services.Instances;
+using ZenithLauncher.Services.Plugins;
+
+namespace ZenithLauncher.Tests;
+
+public class AuditImprovementsTests
+{
+    [Fact]
+    public async Task CurseForgePack_RoutesByClassId_AndRecoversBlockedDownloadsManually()
+    {
+        using var scope = new TempAppDataScope();
+        var root = Directory.CreateDirectory(Path.Combine(scope.Dir, "pack-root")).FullName;
+        var dropDir = Directory.CreateDirectory(Path.Combine(scope.Dir, "downloads")).FullName;
+        var modLocal = Path.Combine(dropDir, "blocked-mod.jar");
+        var rpLocal = Path.Combine(dropDir, "pack.zip");
+        var spLocal = Path.Combine(dropDir, "shader.zip");
+        var dpLocal = Path.Combine(dropDir, "data.zip");
+        await File.WriteAllTextAsync(modLocal, "mod-bytes", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(rpLocal, "rp-bytes", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(spLocal, "sp-bytes", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(dpLocal, "dp-bytes", TestContext.Current.CancellationToken);
+
+        using var manifestDoc = JsonDocument.Parse("""
+        {
+          "name": "Mixed Pack",
+          "files": [
+            { "projectID": 1, "fileID": 101, "required": true },
+            { "projectID": 2, "fileID": 102, "required": true },
+            { "projectID": 3, "fileID": 103, "required": true },
+            { "projectID": 4, "fileID": 104, "required": true }
+          ]
+        }
+        """);
+
+        var installed = await RequiredPackFiles.CurseForgeAsync(
+            manifestDoc.RootElement,
+            root,
+            apiKey: null,
+            TestContext.Current.CancellationToken,
+            resolve: (_, _, _) => Task.FromResult(new List<CurseForgeFileInfo>
+            {
+                new(101, "blocked-mod.jar", "") { ModId = 1 },
+                new(102, "pack.zip", "") { ModId = 2 },
+                new(103, "shader.zip", "") { ModId = 3 },
+                new(104, "data.zip", "") { ModId = 4 }
+            }),
+            resolveMods: (_, _, _) => Task.FromResult(new Dictionary<long, CurseForgeModSummary>
+            {
+                [1] = new(1, "Blocked Mod", "blocked-mod", 6),
+                [2] = new(2, "Fancy Pack", "fancy-pack", 12),
+                [3] = new(3, "Nice Shader", "nice-shader", 6552),
+                [4] = new(4, "Cool Data", "cool-data", 6945)
+            }),
+            manualResolve: (_, missing, _) =>
+            {
+                var matched = PackInstallPrompts.TryMatchFilesInDirectory(missing, dropDir);
+                return Task.FromResult(new ManualDownloadResolution(ManualDownloadAction.RetryMatched, matched));
+            });
+
+        Assert.True(File.Exists(Path.Combine(root, "mods", "blocked-mod.jar")));
+        Assert.True(File.Exists(Path.Combine(root, "resourcepacks", "pack.zip")));
+        Assert.True(File.Exists(Path.Combine(root, "shaderpacks", "shader.zip")));
+        Assert.True(File.Exists(Path.Combine(root, "datapacks", "data.zip")));
+        Assert.Equal(4, installed.Count);
+    }
+
+    [Fact]
+    public async Task ModrinthOptionalFiles_PromptAndCancelWork()
+    {
+        using var scope = new TempAppDataScope();
+        using var doc = JsonDocument.Parse("""
+        {
+          "name": "OptPack",
+          "files": [
+            {
+              "path": "shaderpacks/optional.zip",
+              "env": { "client": "optional", "server": "unsupported" },
+              "downloads": ["https://example.test/optional.zip"],
+              "fileSize": 1024
+            }
+          ]
+        }
+        """);
+
+        var optionals = RequiredPackFiles.ParseModrinthOptionalFiles(doc.RootElement, scope.Dir);
+        Assert.Single(optionals);
+        Assert.Equal("optional.zip", optionals[0].FileName);
+        Assert.Equal("shaderpacks", optionals[0].FolderLabel);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            RequiredPackFiles.ModrinthAsync(
+                doc.RootElement,
+                scope.Dir,
+                TestContext.Current.CancellationToken,
+                optionalPrompt: (_, _, _) => Task.FromResult<IReadOnlySet<string>?>(null)));
+    }
+
+    [Fact]
+    public async Task ExportModrinthAndCurseForge_PopulateFilesAndExcludeFromOverrides()
+    {
+        using var scope = new TempAppDataScope();
+        var instDir = Directory.CreateDirectory(Path.Combine(scope.Dir, "inst")).FullName;
+        var modsDir = Directory.CreateDirectory(Path.Combine(instDir, "mods")).FullName;
+        var configDir = Directory.CreateDirectory(Path.Combine(instDir, "config")).FullName;
+
+        var catalogMod = Path.Combine(modsDir, "sodium.jar");
+        var localMod = Path.Combine(modsDir, "private.jar");
+        var configFile = Path.Combine(configDir, "settings.toml");
+        await File.WriteAllTextAsync(catalogMod, "catalog-jar-content", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(localMod, "local-jar-content", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(configFile, "enabled = true", TestContext.Current.CancellationToken);
+
+        var inst = new InstanceModel { Name = "Pack", Version = "1.21.1", LoaderType = "Fabric", LoaderVersion = "0.16.10", Path = instDir };
+        var sha512 = Convert.ToHexString(SHA512.HashData(await File.ReadAllBytesAsync(catalogMod, TestContext.Current.CancellationToken))).ToLowerInvariant();
+        var sha1 = Convert.ToHexString(SHA1.HashData(await File.ReadAllBytesAsync(catalogMod, TestContext.Current.CancellationToken))).ToLowerInvariant();
+
+        var mrpackPath = Path.Combine(scope.Dir, "pack.mrpack");
+        await InstanceExportService.ExportCoreAsync(
+            inst, "modrinth", mrpackPath, null, TestContext.Current.CancellationToken,
+            modrinthHashLookup: (_, _) => Task.FromResult(new Dictionary<string, InstanceExportService.ModrinthExportMatch>(StringComparer.OrdinalIgnoreCase)
+            {
+                [sha512] = new(sha1, sha512, "https://cdn.modrinth.com/data/test/sodium.jar", 19)
+            }));
+
+        using (var mrZip = ZipFile.OpenRead(mrpackPath))
+        {
+            var idxJson = new StreamReader(mrZip.GetEntry("modrinth.index.json")!.Open()).ReadToEnd();
+            using var idxDoc = JsonDocument.Parse(idxJson);
+            var files = idxDoc.RootElement.GetProperty("files");
+            Assert.Equal(1, files.GetArrayLength());
+            Assert.Equal("mods/sodium.jar", files[0].GetProperty("path").GetString());
+            Assert.Null(mrZip.GetEntry("overrides/mods/sodium.jar"));
+            Assert.NotNull(mrZip.GetEntry("overrides/mods/private.jar"));
+            Assert.NotNull(mrZip.GetEntry("overrides/config/settings.toml"));
+        }
+
+        var fp = CurseForgeApiService.ComputeMurmur2Fingerprint(catalogMod);
+        var cfZipPath = Path.Combine(scope.Dir, "pack-cf.zip");
+        await InstanceExportService.ExportCoreAsync(
+            inst, "curseforge", cfZipPath, null, TestContext.Current.CancellationToken,
+            curseForgeFingerprintLookup: (_, _, _) => Task.FromResult(new Dictionary<uint, (long, long, string)>
+            {
+                [fp] = (394468, 555555, "sodium.jar")
+            }));
+
+        using (var cfZip = ZipFile.OpenRead(cfZipPath))
+        {
+            var manJson = new StreamReader(cfZip.GetEntry("manifest.json")!.Open()).ReadToEnd();
+            using var manDoc = JsonDocument.Parse(manJson);
+            var files = manDoc.RootElement.GetProperty("files");
+            Assert.Equal(1, files.GetArrayLength());
+            Assert.Equal(394468, files[0].GetProperty("projectID").GetInt64());
+            Assert.Equal(555555, files[0].GetProperty("fileID").GetInt64());
+            Assert.Null(cfZip.GetEntry("overrides/mods/sodium.jar"));
+            Assert.NotNull(cfZip.GetEntry("overrides/mods/private.jar"));
+            Assert.NotNull(cfZip.GetEntry("overrides/config/settings.toml"));
+        }
+    }
+
+    [Fact]
+    public async Task CurseForgeDirectMode_WithoutKey_SetsClearLocalizedError()
+    {
+        var prevDirect = CurseForgeApiService.UseDirectApi;
+        var prevUrl = CurseForgeApiService.ApiBaseUrl;
+        try
+        {
+            CurseForgeApiService.ApiBaseUrl = string.Empty;
+            CurseForgeApiService.UseDirectApi = true;
+            var res = await CurseForgeApiService.SearchProjectsAsync("sodium", "mod", "1.21.1", "Fabric", 0, 10, apiKey: "", token: TestContext.Current.CancellationToken);
+            Assert.Null(res);
+            Assert.Equal(L10n.T("cf_error_key_required"), CurseForgeApiService.LastErrorMessage);
+        }
+        finally
+        {
+            CurseForgeApiService.ClearLastError();
+            CurseForgeApiService.UseDirectApi = prevDirect;
+            CurseForgeApiService.ApiBaseUrl = prevUrl == CurseForgeApiService.DefaultProxyBaseUrl ? string.Empty : prevUrl;
+        }
+    }
+
+    [Fact]
+    public async Task AiCrashDoctorService_BlocksNetworkCallsUntilConsentGranted()
+    {
+        int calls = 0;
+        using var handler = new ContentIntegrityTests.Handler(_ =>
+        {
+            Interlocked.Increment(ref calls);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"available":true}""", Encoding.UTF8, "application/json")
+            };
+        });
+        using var service = new AiCrashDoctorService(handler, "https://worker.test")
+        {
+            IsConsentAsked = () => false,
+            IsConsentEnabled = () => false
+        };
+
+        Assert.False(await service.CheckStatusAsync(forceRefresh: true, TestContext.Current.CancellationToken));
+        var diag = await service.DiagnoseAsync(new AiCrashDiagnosisRequest("en", "1.21.1", "Fabric", null, 21, 4096, 1, null, "boom", "log", null), TestContext.Current.CancellationToken);
+        Assert.Equal("consent_required", diag.Error);
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task ModpackUpdateService_PreservesWorldsOptionsAndUserMods()
+    {
+        using var scope = new TempAppDataScope();
+        using var instances = new InstanceService();
+        var inst = (await instances.CreateInstanceAsync("MyPack", "1.20.1", "Fabric", "0.15.0"))!;
+        inst.ModpackId = "proj123";
+        inst.ModpackSource = ContentSource.CurseForge;
+        inst.ModpackVersion = "1.0.0";
+        instances.SaveInstance(inst);
+
+        Directory.CreateDirectory(Path.Combine(inst.Path, "saves", "World1"));
+        await File.WriteAllTextAsync(Path.Combine(inst.Path, "saves", "World1", "level.dat"), "world-data", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(inst.Path, "options.txt"), "fov:90", TestContext.Current.CancellationToken);
+        Directory.CreateDirectory(Path.Combine(inst.Path, "mods"));
+        await File.WriteAllTextAsync(Path.Combine(inst.Path, "mods", "old-pack-mod.jar"), "old", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(inst.Path, "mods", "user-extra-mod.jar"), "keep-me", TestContext.Current.CancellationToken);
+        ModpackUpdateService.SaveTrackedFiles(inst.Path, "1.0.0", ["mods/old-pack-mod.jar"]);
+
+        var extractDir = Directory.CreateDirectory(Path.Combine(scope.Dir, "extract")).FullName;
+        var stagedDir = Directory.CreateDirectory(Path.Combine(scope.Dir, "staged")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(extractDir, "manifest.json"), """
+        {
+          "minecraft": { "version": "1.21.1", "modLoaders": [ { "id": "fabric-0.16.10", "primary": true } ] },
+          "files": [],
+          "overrides": "overrides"
+        }
+        """, TestContext.Current.CancellationToken);
+        Directory.CreateDirectory(Path.Combine(extractDir, "overrides", "mods"));
+        await File.WriteAllTextAsync(Path.Combine(extractDir, "overrides", "mods", "new-pack-mod.jar"), "new", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(extractDir, "overrides", "options.txt"), "fov:70", TestContext.Current.CancellationToken);
+
+        var result = await ModpackUpdateService.ApplyExtractedArchiveAsync(
+            instances, inst, extractDir, stagedDir, "2.0.0", ct: TestContext.Current.CancellationToken);
+
+        Assert.True(result.Success);
+        Assert.Equal("2.0.0", inst.ModpackVersion);
+        Assert.Equal("1.21.1", inst.Version);
+        Assert.Equal("0.16.10", inst.LoaderVersion);
+        Assert.False(File.Exists(Path.Combine(inst.Path, "mods", "old-pack-mod.jar")));
+        Assert.True(File.Exists(Path.Combine(inst.Path, "mods", "new-pack-mod.jar")));
+        Assert.True(File.Exists(Path.Combine(inst.Path, "mods", "user-extra-mod.jar")));
+        Assert.Equal("fov:90", await File.ReadAllTextAsync(Path.Combine(inst.Path, "options.txt"), TestContext.Current.CancellationToken));
+        Assert.Equal("world-data", await File.ReadAllTextAsync(Path.Combine(inst.Path, "saves", "World1", "level.dat"), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void ZenithPaths_CustomInstancesDir_OverridesInstancesAndSharedRoot()
+    {
+        var prev = ZenithPaths.CustomInstancesDirOverride;
+        using var scope = new TempAppDataScope();
+        try
+        {
+            var custom = Path.Combine(scope.Dir, "custom-profiles");
+            ZenithPaths.CustomInstancesDirOverride = custom;
+            Assert.Equal(Path.GetFullPath(custom), ZenithPaths.InstancesDir);
+            Assert.Equal(Path.GetFullPath(custom), ZenithPaths.SharedRootDir);
+        }
+        finally
+        {
+            ZenithPaths.CustomInstancesDirOverride = prev;
+        }
+    }
+
+    [Fact]
+    public void MinecraftSkinService_ValidatesPngAndParsesProfile()
+    {
+        var valid = new byte[32];
+        byte[] sig = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        Array.Copy(sig, valid, sig.Length);
+        BinaryPrimitives.WriteUInt32BigEndian(valid.AsSpan(16, 4), 64);
+        BinaryPrimitives.WriteUInt32BigEndian(valid.AsSpan(20, 4), 64);
+        Assert.True(MinecraftSkinService.ValidateSkinPng(valid).Valid);
+
+        BinaryPrimitives.WriteUInt32BigEndian(valid.AsSpan(16, 4), 128);
+        Assert.False(MinecraftSkinService.ValidateSkinPng(valid).Valid);
+        Assert.False(MinecraftSkinService.ValidateSkinPng([1, 2, 3]).Valid);
+
+        var profile = MinecraftSkinService.ParseProfileJson("""
+        {
+          "skins": [{ "state": "ACTIVE", "variant": "SLIM", "url": "https://textures.minecraft.net/skin.png" }],
+          "capes": [
+            { "id": "c1", "alias": "Migrator", "url": "https://textures.minecraft.net/c1.png", "state": "ACTIVE" },
+            { "id": "c2", "alias": "Cherry Blossom", "url": "https://textures.minecraft.net/c2.png", "state": "INACTIVE" }
+          ]
+        }
+        """);
+        Assert.Equal("slim", profile.ActiveVariant);
+        Assert.Equal(2, profile.Capes.Count);
+        Assert.True(profile.Capes[0].IsActive);
+        Assert.Equal("Cherry Blossom", profile.Capes[1].Alias);
+    }
+}

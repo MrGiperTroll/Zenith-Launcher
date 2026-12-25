@@ -129,6 +129,24 @@
                         </ComboBox.ItemTemplate>
                     </ComboBox>
                 </Grid>
+
+                <Border Height="1" Background="{DynamicResource BorderDarkBrush}"/>
+
+                <StackPanel Spacing="6">
+                    <TextBlock Classes="itemTitle" Text="{l10n:Tr set_instances_dir}"/>
+                    <TextBlock Classes="itemDesc" Text="{l10n:Tr set_instances_dir_hint}" TextWrapping="Wrap"/>
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+                        <TextBox Grid.Column="0" Classes="darkInput"
+                                 Text="{Binding EffectiveInstancesDirDisplay, Mode=OneWay}"
+                                 IsReadOnly="True" Height="32" FontSize="12"/>
+                        <Button Grid.Column="1" Classes="subBtn" Command="{Binding BrowseInstancesDirCommand}"
+                                Content="{l10n:Tr btn_browse}" Height="32" Padding="12,0"/>
+                        <Button Grid.Column="2" Classes="subBtn" Command="{Binding OpenInstancesDirCommand}"
+                                Content="{l10n:Tr btn_open_folder}" Height="32" Padding="12,0"/>
+                        <Button Grid.Column="3" Classes="subBtn" Command="{Binding ResetInstancesDirCommand}"
+                                Content="{l10n:Tr set_reset}" IsEnabled="{Binding HasCustomInstancesDir}" Height="32" Padding="12,0"/>
+                    </Grid>
+                </StackPanel>
             </StackPanel>
         </Border>
 

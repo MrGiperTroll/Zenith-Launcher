@@ -62,6 +62,7 @@ internal sealed class CatalogSearchSession(CatalogQuery query, Func<string>? api
             query.Source == ContentSource.Plugin && p.Id == query.ProviderId))
         .ToDictionary(p => p.Id, _ => new CatalogCursor(0, true));
     internal bool HasMore => _mrCursor.HasMore || _cfCursor.HasMore || _custom.Values.Any(c => c.HasMore);
+    internal string? FailureDetail { get; private set; }
 
     internal IReadOnlyList<CatalogHit>? RestoreFirstPage()
     {
@@ -80,10 +81,15 @@ internal sealed class CatalogSearchSession(CatalogQuery query, Func<string>? api
         var requestToken = timeoutCts.Token;
         try
         {
+            if (source == ContentSource.CurseForge)
+                CurseForgeApiService.ClearLastError();
             var task = pageReader != null && id == null
                 ? pageReader(source, cursor.Offset, requestToken)
                 : _search.SearchAsync(query with { Source = source, ProviderId = id }, cursor.Offset, 20, requestToken);
-            return await task.WaitAsync(requestToken);
+            var page = await task.WaitAsync(requestToken);
+            if (page == null && source == ContentSource.CurseForge && !string.IsNullOrWhiteSpace(CurseForgeApiService.LastErrorMessage))
+                FailureDetail = CurseForgeApiService.LastErrorMessage;
+            return page;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

@@ -383,7 +383,7 @@ public partial class InstancesViewModel
                 try
                 {
                     OnStatusChanged?.Invoke(string.Format(L10n.T("inst_exporting"), instance.Name, format));
-                    await InstanceExportService.ExportAsync(instance, format, targetPath);
+                    await InstanceExportService.ExportAsync(instance, format, targetPath, GetCurseForgeApiKey?.Invoke());
                     OnStatusChanged?.Invoke(string.Format(L10n.T("inst_exported"), Path.GetFileName(targetPath)));
                 }
                 catch (Exception ex)

@@ -93,6 +93,10 @@ public partial class InstanceModel : ObservableObject, IJsonOnDeserialized
     private string _modpackVersion = "";
     public string ModpackVersion { get => _modpackVersion; set => SetProperty(ref _modpackVersion, value); }
 
+    [JsonIgnore]
+    public bool HasModpackIdentity =>
+        !string.IsNullOrWhiteSpace(ModpackId) && ModpackSource is ContentSource.Modrinth or ContentSource.CurseForge;
+
     // Per-instance overrides (null = use global launcher settings)
     private int? _gameWidth;
     public int? GameWidth { get => _gameWidth; set => SetProperty(ref _gameWidth, value); }

@@ -385,7 +385,10 @@ public partial class InstanceService
             {
                 dirs = Directory.GetDirectories(_instancesDir)
                     .Select(Path.GetFileName)
-                    .Where(n => !string.IsNullOrEmpty(n))
+                    .Where(n => !string.IsNullOrEmpty(n) &&
+                                !n.StartsWith(".zenith_", StringComparison.OrdinalIgnoreCase) &&
+                                !n.StartsWith(".install-", StringComparison.OrdinalIgnoreCase) &&
+                                !n.StartsWith(".deleting-", StringComparison.OrdinalIgnoreCase))
                     .Select(n => n!)
                     .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
                     .ToArray();

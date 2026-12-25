@@ -35,14 +35,23 @@ public class InstallStagingTests
     [Fact]
     public async Task MissingCurseForgeDescriptionIsNotCountedAsSuccess()
     {
-        using var scope = new TempAppDataScope();
-        using var doc = JsonDocument.Parse("""{"files":[{"fileID":10},{"fileID":11,"required":true},{"fileID":12,"required":false}]}""");
-        await Assert.ThrowsAsync<InvalidDataException>(() => RequiredPackFiles.CurseForgeAsync(doc.RootElement, scope.Dir, null,
-            TestContext.Current.CancellationToken, resolve: (ids, _, _) =>
-            {
-                Assert.Equal(new long[] { 10, 11 }, ids);
-                return Task.FromResult<System.Collections.Generic.List<CurseForgeFileInfo>>([new(10, "a.jar", "https://example.test/file")]);
-            }));
+        var prevManual = PackInstallPrompts.ResolveManualDownloadsAsync;
+        PackInstallPrompts.ResolveManualDownloadsAsync = null;
+        try
+        {
+            using var scope = new TempAppDataScope();
+            using var doc = JsonDocument.Parse("""{"files":[{"fileID":10},{"fileID":11,"required":true},{"fileID":12,"required":false}]}""");
+            await Assert.ThrowsAsync<InvalidDataException>(() => RequiredPackFiles.CurseForgeAsync(doc.RootElement, scope.Dir, null,
+                TestContext.Current.CancellationToken, resolve: (ids, _, _) =>
+                {
+                    Assert.Equal(new long[] { 10, 11 }, ids);
+                    return Task.FromResult<System.Collections.Generic.List<CurseForgeFileInfo>>([new(10, "a.jar", "https://example.test/file")]);
+                }));
+        }
+        finally
+        {
+            PackInstallPrompts.ResolveManualDownloadsAsync = prevManual;
+        }
     }
 
     [Fact]

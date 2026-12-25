@@ -550,6 +550,8 @@ public partial class MainWindowViewModel
     [RelayCommand]
     private void CloseDialogs()
     {
+        if (PackPrompts.TryCloseOnEscape())
+            return;
         if (PluginModals.RequestEscapeClose())
             return;
 

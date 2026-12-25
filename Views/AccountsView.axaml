@@ -430,6 +430,64 @@
 
                         </Border>
 
+                        <!-- Skin & Cape Manager -->
+                        <Border Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderCardSoftBrush}"
+                                BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,8,0,0">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="{l10n:Tr Key=acc_skin_section}" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+
+                                <!-- Microsoft skin & cape controls -->
+                                <StackPanel Spacing="8" IsVisible="{Binding IsActiveMicrosoft}">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" VerticalAlignment="Center">
+                                        <TextBlock Grid.Column="0" Text="{l10n:Tr Key=acc_skin_model}" FontSize="11"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                                        <ComboBox Grid.Column="1" Classes="darkCombo" ItemsSource="{Binding SkinVariants}"
+                                                  SelectedItem="{Binding SelectedSkinVariant}" Height="30" FontSize="11.5"
+                                                  HorizontalAlignment="Stretch"/>
+                                    </Grid>
+
+                                    <Button Classes="subBtn" Height="32" HorizontalAlignment="Stretch"
+                                            Command="{Binding UploadSkinCommand}" IsEnabled="{Binding !IsSkinBusy}"
+                                            Content="{l10n:Tr Key=acc_skin_upload}" FontSize="11.5"/>
+
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" IsVisible="{Binding HasCapesLoaded}">
+                                        <ComboBox Grid.Column="0" Classes="darkCombo" ItemsSource="{Binding AvailableCapes}"
+                                                  SelectedItem="{Binding SelectedCape}" Height="30" FontSize="11.5"
+                                                  HorizontalAlignment="Stretch"/>
+                                        <Button Grid.Column="1" Classes="subBtn" Height="30" Padding="10,0"
+                                                Command="{Binding ApplyCapeCommand}" IsEnabled="{Binding !IsSkinBusy}"
+                                                Content="{l10n:Tr Key=acc_cape_apply}" FontSize="11"/>
+                                    </Grid>
+
+                                    <Button Classes="subBtn" Height="28" HorizontalAlignment="Stretch"
+                                            Command="{Binding LoadCapesCommand}" IsEnabled="{Binding !IsSkinBusy}"
+                                            Content="{l10n:Tr Key=acc_cape_refresh}" FontSize="11"/>
+
+                                    <TextBlock Text="{Binding SkinStatusText}" FontSize="11"
+                                               Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap"
+                                               IsVisible="{Binding SkinStatusText, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"/>
+                                    <TextBlock Text="{Binding SkinErrorText}" FontSize="11"
+                                               Foreground="{DynamicResource DangerLightBrush}" TextWrapping="Wrap"
+                                               IsVisible="{Binding SkinErrorText, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"/>
+                                </StackPanel>
+
+                                <!-- Ely.by quick link -->
+                                <StackPanel Spacing="6" IsVisible="{Binding IsActiveElyBy}">
+                                    <TextBlock Text="{l10n:Tr Key=acc_ely_skins_hint}" FontSize="11"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                                    <Button Classes="subBtn" Height="32" HorizontalAlignment="Stretch"
+                                            Command="{Binding OpenElySkinsPageCommand}"
+                                            Content="{l10n:Tr Key=acc_ely_skins_btn}" FontSize="11.5"/>
+                                </StackPanel>
+
+                                <!-- Offline hint -->
+                                <TextBlock Text="{l10n:Tr Key=acc_offline_skins_hint}" FontSize="11"
+                                           Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"
+                                           IsVisible="{Binding IsActiveOffline}"/>
+                            </StackPanel>
+                        </Border>
+
                     </StackPanel>
 
 

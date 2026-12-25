@@ -8,6 +8,12 @@
              x:Class="ZenithLauncher.Views.Dialogs.PackInstallModalsControl"
              x:DataType="vm:MainWindowViewModel"
              UseLayoutRounding="True">
+    <UserControl.Styles>
+        <Style Selector="Border.manualCard.dragOver">
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="BorderThickness" Value="2"/>
+        </Style>
+    </UserControl.Styles>
     <Panel>
         <!-- MODAL: Optional Modrinth (.mrpack) files selector -->
         <Border IsVisible="False"
@@ -89,7 +95,9 @@
                 anim:ZenithMotion.ModalOpen="{Binding PackPrompts.IsManualModalOpen}"
                 Background="{DynamicResource OverlayBrush}"
                 HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ZIndex="1210">
-            <Border Background="{DynamicResource CardAltBrush}"
+            <Border Classes="manualCard"
+                    Classes.dragOver="{Binding PackPrompts.IsManualDragOver}"
+                    Background="{DynamicResource CardAltBrush}"
                     BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1"
                     CornerRadius="12" Width="620" MaxHeight="600" Padding="20"
                     HorizontalAlignment="Center" VerticalAlignment="Center">

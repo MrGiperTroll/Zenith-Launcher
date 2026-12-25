@@ -3758,6 +3758,7 @@ export function register(api) {
                   if (api.ai && typeof api.ai.setConsent === "function") {
                     try { api.ai.setConsent(true); } catch (_) {}
                   }
+                  syncAllViews(report);
                   probeAiAvailabilityAsync(report).then(avail => {
                     const live = reportsByInstance[report.instanceId] || report;
                     if (avail) {

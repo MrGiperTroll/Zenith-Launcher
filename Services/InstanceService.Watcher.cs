@@ -385,10 +385,7 @@ public partial class InstanceService
             {
                 dirs = Directory.GetDirectories(_instancesDir)
                     .Select(Path.GetFileName)
-                    .Where(n => !string.IsNullOrEmpty(n) &&
-                                !n.StartsWith(".zenith_", StringComparison.OrdinalIgnoreCase) &&
-                                !n.StartsWith(".install-", StringComparison.OrdinalIgnoreCase) &&
-                                !n.StartsWith(".deleting-", StringComparison.OrdinalIgnoreCase))
+                    .Where(n => !string.IsNullOrEmpty(n) && !IsLauncherReservedSubdir(n))
                     .Select(n => n!)
                     .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
                     .ToArray();
@@ -401,6 +398,15 @@ public partial class InstanceService
 
         return (writeUtc, length, dirs);
     }
+
+    private bool IsLauncherReservedSubdir(string dirName) =>
+        dirName.StartsWith(".zenith_", StringComparison.OrdinalIgnoreCase) ||
+        dirName.StartsWith(".install-", StringComparison.OrdinalIgnoreCase) ||
+        dirName.StartsWith(".deleting-", StringComparison.OrdinalIgnoreCase) ||
+        (!string.IsNullOrWhiteSpace(ZenithPaths.CustomInstancesDirOverride) &&
+         string.Equals(DirectoryKey(_instancesDir), DirectoryKey(ZenithPaths.SharedRootDir), StringComparison.OrdinalIgnoreCase) &&
+         (dirName.Equals("families", StringComparison.OrdinalIgnoreCase) ||
+          dirName.Equals("shared_game", StringComparison.OrdinalIgnoreCase)));
 
     private void CaptureDiskSnapshotLocked()
     {

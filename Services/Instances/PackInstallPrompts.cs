@@ -131,14 +131,18 @@ public static class PackInstallPrompts
                 byName.TryAdd(name, path);
         }
 
+        var usedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var unmatched = new List<CurseForgeManualFile>();
         foreach (var item in missing)
         {
-            if (!string.IsNullOrWhiteSpace(item.FileName) && byName.TryGetValue(item.FileName, out var exactPath))
+            if (!string.IsNullOrWhiteSpace(item.FileName) &&
+                byName.TryGetValue(item.FileName, out var exactPath) &&
+                !usedPaths.Contains(exactPath))
             {
                 if (VerifyOptionalSha1(exactPath, item.Sha1))
                 {
                     matched[item.FileId] = exactPath;
+                    usedPaths.Add(exactPath);
                     continue;
                 }
             }
@@ -149,6 +153,7 @@ public static class PackInstallPrompts
                 var ext = Path.GetExtension(item.FileName);
                 var alt = files.FirstOrDefault(p =>
                 {
+                    if (usedPaths.Contains(p)) return false;
                     var fn = Path.GetFileNameWithoutExtension(p);
                     return string.Equals(Path.GetExtension(p), ext, StringComparison.OrdinalIgnoreCase) &&
                            fn.StartsWith(stem + " (", StringComparison.OrdinalIgnoreCase) &&
@@ -157,6 +162,7 @@ public static class PackInstallPrompts
                 if (alt != null && VerifyOptionalSha1(alt, item.Sha1))
                 {
                     matched[item.FileId] = alt;
+                    usedPaths.Add(alt);
                     continue;
                 }
             }
@@ -165,15 +171,32 @@ public static class PackInstallPrompts
 
         if (unmatched.Any(m => !string.IsNullOrWhiteSpace(m.Sha1)))
         {
-            var used = new HashSet<string>(matched.Values, StringComparer.OrdinalIgnoreCase);
-            var remainingFiles = files.Where(f => !used.Contains(f)).ToList();
+            var remainingFiles = files.Where(f => !usedPaths.Contains(f)).ToList();
             var hashCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var sizeCache = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var item in unmatched)
             {
                 if (string.IsNullOrWhiteSpace(item.Sha1)) continue;
+                var expectedExt = Path.GetExtension(item.FileName);
                 foreach (var candidate in remainingFiles)
                 {
+                    if (!string.IsNullOrEmpty(expectedExt) &&
+                        !string.Equals(Path.GetExtension(candidate), expectedExt, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (item.FileLength > 0)
+                    {
+                        if (!sizeCache.TryGetValue(candidate, out var len))
+                        {
+                            try { len = new FileInfo(candidate).Length; }
+                            catch { continue; }
+                            sizeCache[candidate] = len;
+                        }
+                        if (len != item.FileLength)
+                            continue;
+                    }
+
                     if (!hashCache.TryGetValue(candidate, out var sha1))
                     {
                         try

@@ -194,6 +194,10 @@ public static class InstanceExportService
             if (!resolved.TryGetValue(item.Sha512, out var match) || string.IsNullOrWhiteSpace(match.Url))
                 continue;
 
+            bool isClientOnlyAsset =
+                item.RelPath.StartsWith("shaderpacks/", StringComparison.OrdinalIgnoreCase) ||
+                item.RelPath.StartsWith("resourcepacks/", StringComparison.OrdinalIgnoreCase);
+
             filesArray.Add(new JsonObject
             {
                 ["path"] = item.RelPath,
@@ -205,7 +209,7 @@ public static class InstanceExportService
                 ["env"] = new JsonObject
                 {
                     ["client"] = "required",
-                    ["server"] = "required"
+                    ["server"] = isClientOnlyAsset ? "unsupported" : "required"
                 },
                 ["downloads"] = new JsonArray { match.Url },
                 ["fileSize"] = match.FileSize > 0 ? match.FileSize : item.FileSize
@@ -226,7 +230,11 @@ public static class InstanceExportService
             var payload = JsonSerializer.Serialize(new { hashes = chunk, algorithm = "sha512" });
             using var content = new StringContent(payload, Encoding.UTF8, "application/json");
             using var resp = await ExportHttp.PostAsync("https://api.modrinth.com/v2/version_files", content, ct).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode) continue;
+            if (!resp.IsSuccessStatusCode)
+            {
+                LauncherLog.Warn($"[Export] Modrinth hash lookup returned HTTP {(int)resp.StatusCode}.");
+                continue;
+            }
 
             await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
@@ -315,8 +323,8 @@ public static class InstanceExportService
                         ["fileID"] = match.FileId,
                         ["required"] = true
                     });
+                    excluded.Add(Path.GetFullPath(item.FullPath));
                 }
-                excluded.Add(Path.GetFullPath(item.FullPath));
             }
             else
             {
@@ -329,40 +337,53 @@ public static class InstanceExportService
         {
             Dictionary<string, string> registry;
             try { registry = ContentInstalledRegistry.LoadMap(instance.Path); }
-            catch { registry = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); }
+            catch (Exception ex)
+            {
+                LauncherLog.Warn($"[Export] Failed reading content registry: {ex.Message}");
+                registry = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            }
 
+            var unmatchedNameCounts = unmatched
+                .GroupBy(u => u.FileName, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
             var fileToCfProject = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            var ambiguousNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (key, savedFile) in registry)
             {
                 var raw = key.StartsWith("cf-", StringComparison.OrdinalIgnoreCase) ? key[3..] : key;
                 if (raw.Length > 0 && raw.All(char.IsDigit) && long.TryParse(raw, out var pid) && !string.IsNullOrWhiteSpace(savedFile))
-                    fileToCfProject.TryAdd(savedFile, pid);
+                {
+                    if (!fileToCfProject.TryAdd(savedFile, pid) && fileToCfProject[savedFile] != pid)
+                        ambiguousNames.Add(savedFile);
+                }
             }
 
             foreach (var (full, fileName) in unmatched)
             {
                 ct.ThrowIfCancellationRequested();
+                if (ambiguousNames.Contains(fileName) || unmatchedNameCounts.GetValueOrDefault(fileName) > 1)
+                    continue;
                 if (!fileToCfProject.TryGetValue(fileName, out var pid)) continue;
                 try
                 {
                     var projectFiles = await CurseForgeApiService.GetProjectFilesAsync(pid.ToString(), apiKey, ct).ConfigureAwait(false);
                     var hit = projectFiles.FirstOrDefault(f => string.Equals(f.FileName, fileName, StringComparison.OrdinalIgnoreCase));
-                    if (hit != null && hit.FileId > 0)
+                    if (hit != null && hit.FileId > 0 && seenFileIds.Add(hit.FileId))
                     {
-                        if (seenFileIds.Add(hit.FileId))
+                        filesArray.Add(new JsonObject
                         {
-                            filesArray.Add(new JsonObject
-                            {
-                                ["projectID"] = pid,
-                                ["fileID"] = hit.FileId,
-                                ["required"] = true
-                            });
-                        }
+                            ["projectID"] = pid,
+                            ["fileID"] = hit.FileId,
+                            ["required"] = true
+                        });
                         excluded.Add(Path.GetFullPath(full));
                     }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch { }
+                catch (Exception ex)
+                {
+                    LauncherLog.Warn($"[Export] CurseForge fallback lookup failed for project {pid} ({fileName}): {ex.Message}");
+                }
             }
         }
 

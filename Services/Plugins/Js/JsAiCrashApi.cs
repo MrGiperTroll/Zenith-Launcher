@@ -28,7 +28,7 @@ internal static class JsAiCrashApi
         obj.Set("setConsent", ctx.HostFn("setConsent", (_, args) =>
         {
             var arg0 = JsPluginInstance.ArgAt(args, 0);
-            bool enabled = !JsPluginInstance.IsNullOrUndef(arg0) && arg0.AsBoolean();
+            bool enabled = !JsPluginInstance.IsNullOrUndef(arg0) && Jint.Runtime.TypeConverter.ToBoolean(arg0);
             aiService.SetConsent(enabled);
             return JsValue.Undefined;
         }));
@@ -42,7 +42,7 @@ internal static class JsAiCrashApi
         obj.Set("checkStatus", ctx.HostFn("checkStatus", (_, args) =>
         {
             var arg0 = JsPluginInstance.ArgAt(args, 0);
-            bool forceRefresh = !JsPluginInstance.IsNullOrUndef(arg0) && arg0.AsBoolean();
+            bool forceRefresh = !JsPluginInstance.IsNullOrUndef(arg0) && Jint.Runtime.TypeConverter.ToBoolean(arg0);
             return ctx.RunJsPromise(
                 () => aiService.CheckStatusAsync(forceRefresh, ctx.Host.LifetimeToken),
                 available => JsPluginInstance.ToJsBool(available));

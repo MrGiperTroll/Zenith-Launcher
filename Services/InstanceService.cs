@@ -248,7 +248,7 @@ public partial class InstanceService : IInstanceService, IDisposable
                 {
                     if (operation?.Value == "backup")
                     {
-                        var backup = Directory.CreateDirectory(Path.Combine(ZenithPaths.AppDataDir, ".zenith_backups", "profiles"));
+                        var backup = Directory.CreateDirectory(Path.Combine(ZenithPaths.StagingParentFor(staged), ".zenith_backups", "profiles"));
                         FileRetry.MoveDirectory(staged, Path.Combine(backup.FullName, Guid.NewGuid().ToString("N")));
                     }
                     else FileRetry.DeleteDirectory(staged, recursive: true);
@@ -394,9 +394,7 @@ public partial class InstanceService : IInstanceService, IDisposable
                 {
                     var key = DirectoryKey(dir);
                     var dirLeaf = Path.GetFileName(dir);
-                    if (dirLeaf.StartsWith(".zenith_", StringComparison.OrdinalIgnoreCase) ||
-                        dirLeaf.StartsWith(".install-", StringComparison.OrdinalIgnoreCase) ||
-                        dirLeaf.StartsWith(".deleting-", StringComparison.OrdinalIgnoreCase) ||
+                    if (IsLauncherReservedSubdir(dirLeaf) ||
                         indexedPaths.Contains(key) ||
                         new DirectoryInfo(dir).Attributes.HasFlag(FileAttributes.ReparsePoint))
                         continue;

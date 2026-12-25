@@ -68,10 +68,13 @@ public sealed partial class ManualDownloadFileRow : ObservableObject
     [RelayCommand]
     private void OpenInBrowser()
     {
-        if (string.IsNullOrWhiteSpace(BrowserUrl)) return;
+        if (string.IsNullOrWhiteSpace(BrowserUrl) ||
+            !Uri.TryCreate(BrowserUrl, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            return;
         try
         {
-            Process.Start(new ProcessStartInfo { FileName = BrowserUrl, UseShellExecute = true });
+            Process.Start(new ProcessStartInfo { FileName = uri.AbsoluteUri, UseShellExecute = true });
         }
         catch (Exception ex)
         {
@@ -105,21 +108,28 @@ public sealed partial class PackInstallPromptCoordinator : ObservableObject
         CancellationToken ct)
     {
         var tcs = new TaskCompletionSource<IReadOnlySet<string>?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        ct.Register(() =>
+        CancellationTokenRegistration reg = default;
+        if (ct.CanBeCanceled)
         {
-            Dispatcher.UIThread.Post(() =>
+            reg = ct.Register(() =>
             {
-                if (ReferenceEquals(_optionalTcs, tcs))
+                Dispatcher.UIThread.Post(() =>
                 {
-                    _optionalTcs = null;
-                    IsOptionalModalOpen = false;
-                }
-                tcs.TrySetResult(null);
+                    if (ReferenceEquals(_optionalTcs, tcs))
+                    {
+                        _optionalTcs = null;
+                        IsOptionalModalOpen = false;
+                    }
+                    tcs.TrySetResult(null);
+                });
             });
-        });
+            _ = tcs.Task.ContinueWith(_ => reg.Dispose(), TaskScheduler.Default);
+        }
 
         Dispatcher.UIThread.Post(() =>
         {
+            if (ct.IsCancellationRequested || tcs.Task.IsCompleted)
+                return;
             _optionalTcs?.TrySetResult(null);
             _optionalTcs = tcs;
             OptionalPackName = packName;
@@ -138,21 +148,28 @@ public sealed partial class PackInstallPromptCoordinator : ObservableObject
         CancellationToken ct)
     {
         var tcs = new TaskCompletionSource<ManualDownloadResolution>(TaskCreationOptions.RunContinuationsAsynchronously);
-        ct.Register(() =>
+        CancellationTokenRegistration reg = default;
+        if (ct.CanBeCanceled)
         {
-            Dispatcher.UIThread.Post(() =>
+            reg = ct.Register(() =>
             {
-                if (ReferenceEquals(_manualTcs, tcs))
+                Dispatcher.UIThread.Post(() =>
                 {
-                    _manualTcs = null;
-                    IsManualModalOpen = false;
-                }
-                tcs.TrySetResult(new ManualDownloadResolution(ManualDownloadAction.Cancel, new Dictionary<long, string>()));
+                    if (ReferenceEquals(_manualTcs, tcs))
+                    {
+                        _manualTcs = null;
+                        IsManualModalOpen = false;
+                    }
+                    tcs.TrySetResult(new ManualDownloadResolution(ManualDownloadAction.Cancel, new Dictionary<long, string>()));
+                });
             });
-        });
+            _ = tcs.Task.ContinueWith(_ => reg.Dispose(), TaskScheduler.Default);
+        }
 
         Dispatcher.UIThread.Post(() =>
         {
+            if (ct.IsCancellationRequested || tcs.Task.IsCompleted)
+                return;
             _manualTcs?.TrySetResult(new ManualDownloadResolution(ManualDownloadAction.Cancel, new Dictionary<long, string>()));
             _manualTcs = tcs;
             ManualPackName = packName;
@@ -160,9 +177,9 @@ public sealed partial class PackInstallPromptCoordinator : ObservableObject
             ManualFiles.Clear();
             foreach (var f in files)
                 ManualFiles.Add(new ManualDownloadFileRow(f));
-            ScanDownloadsInternal(silentIfNone: true);
             NotifyManualSummary();
             IsManualModalOpen = true;
+            _ = ScanDownloadsCoreAsync(silentIfNone: true, expectedTcs: tcs);
         });
 
         return tcs.Task;
@@ -210,45 +227,58 @@ public sealed partial class PackInstallPromptCoordinator : ObservableObject
     }
 
     [RelayCommand]
-    public void ScanDownloads() => ScanDownloadsInternal(silentIfNone: false);
+    public Task ScanDownloadsAsync() => ScanDownloadsCoreAsync(silentIfNone: false, expectedTcs: _manualTcs);
 
-    private void ScanDownloadsInternal(bool silentIfNone)
+    private async Task ScanDownloadsCoreAsync(bool silentIfNone, TaskCompletionSource<ManualDownloadResolution>? expectedTcs)
     {
         var unmatched = ManualFiles.Where(f => !f.IsMatched).Select(f => f.Source).ToList();
         if (unmatched.Count == 0) return;
 
-        var matched = PackInstallPrompts.TryMatchFilesInDirectory(unmatched);
-        foreach (var row in ManualFiles)
+        var matched = await Task.Run(() => PackInstallPrompts.TryMatchFilesInDirectory(unmatched)).ConfigureAwait(false);
+        Dispatcher.UIThread.Post(() =>
         {
-            if (matched.TryGetValue(row.FileId, out var path))
-                row.MatchedPath = path;
-        }
-        NotifyManualSummary();
+            if (expectedTcs != null && !ReferenceEquals(_manualTcs, expectedTcs))
+                return;
+            foreach (var row in ManualFiles)
+            {
+                if (!row.IsMatched && matched.TryGetValue(row.FileId, out var path))
+                    row.MatchedPath = path;
+            }
+            NotifyManualSummary();
 
-        if (!silentIfNone)
-        {
-            ManualStatusText = matched.Count > 0
-                ? string.Format(L10n.T("pack_manual_matched_toast"), matched.Count)
-                : L10n.T("pack_manual_none_found");
-        }
+            if (!silentIfNone)
+            {
+                ManualStatusText = matched.Count > 0
+                    ? string.Format(L10n.T("pack_manual_matched_toast"), matched.Count)
+                    : L10n.T("pack_manual_none_found");
+            }
+        });
     }
 
-    public void ApplyDroppedFiles(IEnumerable<string> paths)
+    public void ApplyDroppedFiles(IEnumerable<string> paths) => _ = ApplyDroppedFilesAsync(paths);
+
+    private async Task ApplyDroppedFilesAsync(IEnumerable<string> paths)
     {
         var fileList = paths.Where(p => !string.IsNullOrWhiteSpace(p) && File.Exists(p)).ToList();
         if (fileList.Count == 0) return;
 
+        var expectedTcs = _manualTcs;
         var unmatched = ManualFiles.Where(f => !f.IsMatched).Select(f => f.Source).ToList();
-        var matched = PackInstallPrompts.TryMatchLocalFiles(unmatched, fileList);
-        foreach (var row in ManualFiles)
+        var matched = await Task.Run(() => PackInstallPrompts.TryMatchLocalFiles(unmatched, fileList)).ConfigureAwait(false);
+        Dispatcher.UIThread.Post(() =>
         {
-            if (matched.TryGetValue(row.FileId, out var path))
-                row.MatchedPath = path;
-        }
-        NotifyManualSummary();
-        ManualStatusText = matched.Count > 0
-            ? string.Format(L10n.T("pack_manual_matched_toast"), matched.Count)
-            : L10n.T("pack_manual_none_found");
+            if (expectedTcs != null && !ReferenceEquals(_manualTcs, expectedTcs))
+                return;
+            foreach (var row in ManualFiles)
+            {
+                if (!row.IsMatched && matched.TryGetValue(row.FileId, out var path))
+                    row.MatchedPath = path;
+            }
+            NotifyManualSummary();
+            ManualStatusText = matched.Count > 0
+                ? string.Format(L10n.T("pack_manual_matched_toast"), matched.Count)
+                : L10n.T("pack_manual_none_found");
+        });
     }
 
     [RelayCommand]

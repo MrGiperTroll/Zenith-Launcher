@@ -174,16 +174,22 @@ public partial class MainWindowViewModel
         pluginHost.AttachV2Services(PluginServices, PluginModals, PluginThemeService, VisualPatchService);
         Services.Instances.PackInstallPrompts.SelectOptionalFilesAsync = PackPrompts.PromptOptionalFilesAsync;
         Services.Instances.PackInstallPrompts.ResolveManualDownloadsAsync = PackPrompts.PromptManualDownloadsAsync;
+        if (LauncherSettingsVm != null)
+            LauncherSettingsVm.AiCrashDoctorChanged = _ => pluginHost.AiCrashDoctor.NotifySettingsConsentChanged();
         pluginHost.AiCrashDoctor.IsConsentAsked = () => LauncherSettingsVm?.AiCrashDoctorConsentAsked ?? false;
         pluginHost.AiCrashDoctor.IsConsentEnabled = () => LauncherSettingsVm?.AiCrashDoctorEnabled ?? false;
-        pluginHost.AiCrashDoctor.SaveConsentDecision = enabled => Dispatcher.UIThread.Post(() =>
+        pluginHost.AiCrashDoctor.SaveConsentDecision = enabled =>
         {
-            if (LauncherSettingsVm != null)
+            var seq = pluginHost.AiCrashDoctor.ConsentVersion;
+            Dispatcher.UIThread.Post(() =>
             {
-                LauncherSettingsVm.ApplyAiCrashDoctorConsent(enabled);
-            }
-            pluginHost.AiCrashDoctor.ClearPendingConsent();
-        });
+                if (pluginHost.AiCrashDoctor.ConsentVersion != seq)
+                    return;
+                if (LauncherSettingsVm != null)
+                    LauncherSettingsVm.ApplyAiCrashDoctorConsent(enabled);
+                pluginHost.AiCrashDoctor.ClearPendingConsent(seq);
+            });
+        };
         PluginsManager.Initialize(pluginHost, seedBundledPlugins);
     }
 

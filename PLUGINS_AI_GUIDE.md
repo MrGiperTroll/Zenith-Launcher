@@ -479,6 +479,8 @@ export function register(api) {
 
 ### 3.19. Встроенный AI-прокси диагностики (`api.ai`, только для встроенного `crash-doctor`)
 Для сторонних `.js`-плагинов свойство `api.ai` равно `undefined`. Объект `api.ai` (сервис `AiCrashDoctorService` / `JsAiCrashApi`) предоставляется **только** управляемым `FullTrust`-плагинам и оригинальному встроенному `crash-doctor.js`, чей `id` и SHA-256 совпадают с эталонной копией в дистрибутиве:
+- `api.ai.getConsent()` -> `{ asked: boolean, enabled: boolean }` — возвращает текущее состояние пользовательского согласия на отправку очищенных логов в AI-диагностику.
+- `api.ai.setConsent(enabled)` -> `void` — сохраняет решение пользователя (включает или отключает облачный AI-анализ) и сбрасывает кэш `/ai/status`.
 - `api.ai.getCachedAvailable()` -> `boolean | null` — мгновенное чтение 5-минутного кэша `/ai/status`.
 - `api.ai.checkStatus(forceRefresh?)` -> `Promise<boolean>` — запрос `GET /ai/status` с кэшем на 5 минут.
 - `api.ai.diagnose({ locale, minecraftVersion, loader, loaderVersion, javaMajor, ramMb, exitCode, signalName, crashSummary, logTail, mods })` -> `Promise<{ available, success, error?, diagnosis: { summary, confidence, actions } | null }>` — перед отправкой на клиенте удаляются PII-пути, токены, JWT, email, IPv4 и брендинг лаунчера (`AiCrashDoctorService.SanitizeLogText`), хвост лога ограничивается `<= 8 КБ` UTF-8, список модов `<= 400`, а возвращённые AI действия проходят строгий белый список (`install_mod`, `update_mod`, `disable_mod`, `update_loader`, `change_java`, `change_ram`). При `available: false` или `503` UI плагина тихо откатывается на офлайн-анализ.

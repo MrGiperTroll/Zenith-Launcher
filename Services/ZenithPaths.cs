@@ -43,10 +43,24 @@ public static class ZenithPaths
         {
             var fullTarget = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate));
             var defaultRoot = Path.GetPathRoot(Path.GetFullPath(AppDataDir));
+            var sharedRoot = Path.GetPathRoot(Path.GetFullPath(SharedRootDir));
             var targetRoot = Path.GetPathRoot(fullTarget);
             if (string.Equals(defaultRoot, targetRoot, StringComparison.OrdinalIgnoreCase))
                 return AppDataDir;
-            var staging = Path.Combine(SharedRootDir, ".zenith_staging");
+
+            string staging;
+            if (string.Equals(sharedRoot, targetRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                staging = Path.Combine(SharedRootDir, ".zenith_staging");
+            }
+            else
+            {
+                var parent = Path.GetDirectoryName(fullTarget);
+                var anchor = !string.IsNullOrWhiteSpace(parent) && !string.Equals(parent, targetRoot, StringComparison.OrdinalIgnoreCase)
+                    ? parent
+                    : (targetRoot ?? fullTarget);
+                staging = Path.Combine(anchor, ".zenith_staging");
+            }
             Directory.CreateDirectory(staging);
             return staging;
         }

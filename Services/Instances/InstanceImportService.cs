@@ -293,14 +293,21 @@ public static class InstanceImportService
                     var modrinthIndex = Path.Combine(packRoot, "modrinth.index.json");
                     if (File.Exists(modrinthIndex))
                     {
-
                         using var index = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(modrinthIndex, ct));
-                        await RequiredPackFiles.ModrinthAsync(index.RootElement, inst.Path, ct, packName: name);
+                        var downloaded = await RequiredPackFiles.ModrinthAsync(index.RootElement, inst.Path, ct, packName: name);
+                        var packVersion = index.RootElement.TryGetProperty("versionId", out var vid) && vid.ValueKind == System.Text.Json.JsonValueKind.String
+                            ? vid.GetString() ?? "" : "";
+                        var tracked = Catalog.ModpackUpdateService.EnumerateRelativeFiles(inst.Path).Concat(downloaded);
+                        Catalog.ModpackUpdateService.SaveTrackedFiles(inst.Path, packVersion, tracked);
                     }
                     else if (File.Exists(Path.Combine(packRoot, "manifest.json")))
                     {
                         using var index = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(packRoot, "manifest.json"), ct));
-                        await RequiredPackFiles.CurseForgeAsync(index.RootElement, inst.Path, curseForgeApiKey, ct, packName: name);
+                        var downloaded = await RequiredPackFiles.CurseForgeAsync(index.RootElement, inst.Path, curseForgeApiKey, ct, packName: name);
+                        var packVersion = index.RootElement.TryGetProperty("version", out var ver) && ver.ValueKind == System.Text.Json.JsonValueKind.String
+                            ? ver.GetString() ?? "" : "";
+                        var tracked = Catalog.ModpackUpdateService.EnumerateRelativeFiles(inst.Path).Concat(downloaded);
+                        Catalog.ModpackUpdateService.SaveTrackedFiles(inst.Path, packVersion, tracked);
                     }
 
                     ApplyInstanceIcon(inst, f.SourceDir, packRoot, tempExtractDir, customIconPath);

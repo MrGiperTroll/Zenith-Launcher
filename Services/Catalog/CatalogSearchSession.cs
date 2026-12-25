@@ -22,26 +22,30 @@ public interface ICatalogSearchService
 internal sealed class CatalogSearchService(ContentProviders? providers, Func<string>? apiKey) : ICatalogSearchService
 {
     public async Task<CatalogPage?> SearchAsync(CatalogQuery query, int offset, int limit, CancellationToken token)
+        => (await SearchWithErrorAsync(query, offset, limit, token)).Page;
+
+    internal async Task<(CatalogPage? Page, string? Error)> SearchWithErrorAsync(CatalogQuery query, int offset, int limit, CancellationToken token)
     {
         if (query.Source == ContentSource.Plugin)
         {
-            if (providers == null || query.ProviderId == null) return null;
-            return await providers.SearchAsync(query.ProviderId, new(query.Text, query.ProjectType, query.Sort,
+            if (providers == null || query.ProviderId == null) return (null, null);
+            var p = await providers.SearchAsync(query.ProviderId, new(query.Text, query.ProjectType, query.Sort,
                 query.Version, query.Versions.ToArray(), query.Loaders.ToArray(), query.Category, offset, limit), token);
+            return (p, null);
         }
         if (query.Source == ContentSource.CurseForge)
         {
-            var cf = await CurseForgeApiService.SearchProjectsAsync(query.Text, query.ProjectType,
+            var (cf, err) = await CurseForgeApiService.SearchProjectsWithErrorAsync(query.Text, query.ProjectType,
                 query.Version, query.CurseForgeLoader, offset, limit, query.Sort,
                 apiKey?.Invoke() ?? "", token);
-            return cf == null ? null : new(cf.Hits, cf.Consumed, cf.TotalHits);
+            return (cf == null ? null : new(cf.Hits, cf.Consumed, cf.TotalHits), err);
         }
         var category = query.Category == "exploration" ? "adventure" : query.Category;
         var mr = await ModrinthApiService.SearchAsync(query.Text, query.Version, query.Loaders,
             query.ProjectType, CatalogMergeHelper.MapSortToModrinth(query.Sort),
             string.IsNullOrWhiteSpace(category) ? Array.Empty<string>() : new[] { category },
             offset, limit, token, query.Versions);
-        return mr == null ? null : new(mr.Hits, mr.Consumed, mr.TotalHits);
+        return (mr == null ? null : new(mr.Hits, mr.Consumed, mr.TotalHits), null);
     }
 }
 
@@ -62,7 +66,8 @@ internal sealed class CatalogSearchSession(CatalogQuery query, Func<string>? api
             query.Source == ContentSource.Plugin && p.Id == query.ProviderId))
         .ToDictionary(p => p.Id, _ => new CatalogCursor(0, true));
     internal bool HasMore => _mrCursor.HasMore || _cfCursor.HasMore || _custom.Values.Any(c => c.HasMore);
-    internal string? FailureDetail { get; private set; }
+    private string? _failureDetail;
+    internal string? FailureDetail => Volatile.Read(ref _failureDetail);
 
     internal IReadOnlyList<CatalogHit>? RestoreFirstPage()
     {
@@ -81,14 +86,24 @@ internal sealed class CatalogSearchSession(CatalogQuery query, Func<string>? api
         var requestToken = timeoutCts.Token;
         try
         {
-            if (source == ContentSource.CurseForge)
-                CurseForgeApiService.ClearLastError();
-            var task = pageReader != null && id == null
-                ? pageReader(source, cursor.Offset, requestToken)
-                : _search.SearchAsync(query with { Source = source, ProviderId = id }, cursor.Offset, 20, requestToken);
-            var page = await task.WaitAsync(requestToken);
-            if (page == null && source == ContentSource.CurseForge && !string.IsNullOrWhiteSpace(CurseForgeApiService.LastErrorMessage))
-                FailureDetail = CurseForgeApiService.LastErrorMessage;
+            CatalogPage? page;
+            string? error = null;
+            if (pageReader != null && id == null)
+            {
+                page = await pageReader(source, cursor.Offset, requestToken).WaitAsync(requestToken);
+            }
+            else if (_search is CatalogSearchService concreteSearch)
+            {
+                (page, error) = await concreteSearch.SearchWithErrorAsync(
+                    query with { Source = source, ProviderId = id }, cursor.Offset, 20, requestToken).WaitAsync(requestToken);
+            }
+            else
+            {
+                page = await _search.SearchAsync(
+                    query with { Source = source, ProviderId = id }, cursor.Offset, 20, requestToken).WaitAsync(requestToken);
+            }
+            if (page == null && !string.IsNullOrWhiteSpace(error))
+                Volatile.Write(ref _failureDetail, error);
             return page;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)

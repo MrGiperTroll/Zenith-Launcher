@@ -104,29 +104,45 @@ public sealed partial class AiCrashDoctorService : IDisposable
     private bool? _cachedAvailable;
     private DateTimeOffset _cachedAtUtc;
     private bool _disposed;
-    private bool? _pendingConsentEnabled;
+    private int _pendingConsentState; // 0 = none, 1 = disabled, 2 = enabled
+    private long _consentVersion;
 
     internal Func<bool>? IsConsentAsked { get; set; }
     internal Func<bool>? IsConsentEnabled { get; set; }
     internal Action<bool>? SaveConsentDecision { get; set; }
 
+    internal long ConsentVersion => Interlocked.Read(ref _consentVersion);
+
     public (bool Asked, bool Enabled) GetConsentState()
     {
         if (IsConsentAsked == null && IsConsentEnabled == null)
-            return (true, true);
-        if (_pendingConsentEnabled.HasValue)
-            return (true, _pendingConsentEnabled.Value);
+            return (false, false);
+        int pending = Volatile.Read(ref _pendingConsentState);
+        if (pending != 0)
+            return (true, pending == 2);
         return (IsConsentAsked?.Invoke() ?? false, IsConsentEnabled?.Invoke() ?? false);
     }
 
     public void SetConsent(bool enabled)
     {
-        _pendingConsentEnabled = enabled;
+        Interlocked.Increment(ref _consentVersion);
+        Volatile.Write(ref _pendingConsentState, enabled ? 2 : 1);
         SaveConsentDecision?.Invoke(enabled);
         InvalidateStatusCache();
     }
 
-    internal void ClearPendingConsent() => _pendingConsentEnabled = null;
+    internal void ClearPendingConsent(long expectedVersion)
+    {
+        if (Interlocked.Read(ref _consentVersion) == expectedVersion)
+            Volatile.Write(ref _pendingConsentState, 0);
+    }
+
+    internal void NotifySettingsConsentChanged()
+    {
+        Interlocked.Increment(ref _consentVersion);
+        Volatile.Write(ref _pendingConsentState, 0);
+        InvalidateStatusCache();
+    }
 
     public AiCrashDoctorService()
         : this(handler: null, baseUrl: null)

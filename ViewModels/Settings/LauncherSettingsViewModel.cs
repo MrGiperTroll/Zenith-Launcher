@@ -24,6 +24,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
     public Action? VersionFiltersChanged { get; set; }
     public Action<string>? LanguageChanged { get; set; }
     public Action<bool>? DiscordRpcChanged { get; set; }
+    public Action<bool>? AiCrashDoctorChanged { get; set; }
     public Action<double>? ScaleChanged { get; set; }
     public Action<bool>? HardwareAccelRestartRequested { get; set; }
     public Action? OpenJavaInstallerRequested { get; set; }

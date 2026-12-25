@@ -2,6 +2,7 @@ using System;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading.Tasks;
+using Avalonia.Platform.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Services;
@@ -143,9 +144,18 @@ public partial class LauncherSettingsViewModel
             AllowMultiple = false
         });
         if (folders.Count == 0) return;
-        var chosen = folders[0].Path.LocalPath;
-        if (!string.IsNullOrWhiteSpace(chosen) && System.IO.Path.IsPathRooted(chosen))
-            CustomInstancesDir = System.IO.Path.GetFullPath(chosen);
+        var chosen = folders[0].TryGetLocalPath();
+        if (string.IsNullOrWhiteSpace(chosen) || !System.IO.Path.IsPathRooted(chosen)) return;
+        var normalized = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(chosen));
+        var root = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetPathRoot(normalized) ?? string.Empty);
+        var appData = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(ZenithPaths.AppDataDir));
+        if (string.Equals(normalized, root, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(normalized, appData, StringComparison.OrdinalIgnoreCase))
+        {
+            LauncherLog.Warn($"Rejected invalid custom instances directory: '{normalized}'");
+            return;
+        }
+        CustomInstancesDir = normalized;
     }
 
     [RelayCommand]
@@ -176,19 +186,30 @@ public partial class LauncherSettingsViewModel
             SaveConfigRequested?.Invoke();
     }
 
+    private bool _isApplyingAiConsent;
+
     partial void OnAiCrashDoctorEnabledChanged(bool value)
     {
-        if (!_isLoadingConfig)
+        if (!_isLoadingConfig && !_isApplyingAiConsent)
         {
             AiCrashDoctorConsentAsked = true;
+            AiCrashDoctorChanged?.Invoke(value);
             SaveConfigRequested?.Invoke();
         }
     }
 
     public void ApplyAiCrashDoctorConsent(bool enabled)
     {
-        AiCrashDoctorConsentAsked = true;
-        AiCrashDoctorEnabled = enabled;
+        _isApplyingAiConsent = true;
+        try
+        {
+            AiCrashDoctorConsentAsked = true;
+            AiCrashDoctorEnabled = enabled;
+        }
+        finally
+        {
+            _isApplyingAiConsent = false;
+        }
         SaveConfigRequested?.Invoke();
     }
 

@@ -289,6 +289,10 @@ public class AuditImprovementsTests
         var valid = new byte[32];
         byte[] sig = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
         Array.Copy(sig, valid, sig.Length);
+        valid[12] = (byte)'I';
+        valid[13] = (byte)'H';
+        valid[14] = (byte)'D';
+        valid[15] = (byte)'R';
         BinaryPrimitives.WriteUInt32BigEndian(valid.AsSpan(16, 4), 64);
         BinaryPrimitives.WriteUInt32BigEndian(valid.AsSpan(20, 4), 64);
         Assert.True(MinecraftSkinService.ValidateSkinPng(valid).Valid);
@@ -310,5 +314,253 @@ public class AuditImprovementsTests
         Assert.Equal(2, profile.Capes.Count);
         Assert.True(profile.Capes[0].IsActive);
         Assert.Equal("Cherry Blossom", profile.Capes[1].Alias);
+
+        // Corrupt IHDR chunk type must fail validation
+        valid[12] = (byte)'X';
+        valid[13] = (byte)'X';
+        valid[14] = (byte)'X';
+        valid[15] = (byte)'X';
+        BinaryPrimitives.WriteUInt32BigEndian(valid.AsSpan(16, 4), 64);
+        Assert.False(MinecraftSkinService.ValidateSkinPng(valid).Valid);
+    }
+
+    [Fact]
+    public async Task MinecraftSkinService_RejectsEmptyAccessToken()
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            MinecraftSkinService.GetProfileAsync("", TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            MinecraftSkinService.ResetSkinAsync("   ", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void CurseForgeApiService_DoesNotSendApiKeyToDefaultProxy()
+    {
+        var prevDirect = CurseForgeApiService.UseDirectApi;
+        var prevUrl = CurseForgeApiService.ApiBaseUrl;
+        try
+        {
+            CurseForgeApiService.ApiBaseUrl = string.Empty;
+            CurseForgeApiService.UseDirectApi = false;
+            using (var proxyReq = CurseForgeApiService.CreateRequest(HttpMethod.Get, "mods/search", "secret-user-key"))
+                Assert.False(proxyReq.Headers.Contains("x-api-key"));
+
+            CurseForgeApiService.UseDirectApi = true;
+            using (var directReq = CurseForgeApiService.CreateRequest(HttpMethod.Get, "mods/search", "secret-user-key"))
+                Assert.Equal("secret-user-key", directReq.Headers.GetValues("x-api-key").Single());
+
+            CurseForgeApiService.ApiBaseUrl = "https://my-proxy.example.com/v1";
+            using (var customReq = CurseForgeApiService.CreateRequest(HttpMethod.Get, "mods/search", "secret-user-key"))
+                Assert.Equal("secret-user-key", customReq.Headers.GetValues("x-api-key").Single());
+        }
+        finally
+        {
+            CurseForgeApiService.UseDirectApi = prevDirect;
+            CurseForgeApiService.ApiBaseUrl = prevUrl == CurseForgeApiService.DefaultProxyBaseUrl ? string.Empty : prevUrl;
+        }
+    }
+
+    [Fact]
+    public async Task AiCrashDoctorService_DefaultsFailClosedWithoutConsentDelegates()
+    {
+        int calls = 0;
+        using var handler = new ContentIntegrityTests.Handler(_ =>
+        {
+            Interlocked.Increment(ref calls);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"available":true}""", Encoding.UTF8, "application/json")
+            };
+        });
+        using var service = new AiCrashDoctorService(handler, "https://worker.test");
+
+        Assert.Equal((false, false), service.GetConsentState());
+        Assert.False(await service.CheckStatusAsync(forceRefresh: true, TestContext.Current.CancellationToken));
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task ModpackUpdateService_ProtectsIconAndRollsBackTrackingFileOnFailure()
+    {
+        using var scope = new TempAppDataScope();
+        using var instances = new InstanceService();
+        var inst = (await instances.CreateInstanceAsync("IconPack", "1.20.1", "Fabric", "0.15.0"))!;
+        inst.ModpackId = "projIcon";
+        inst.ModpackSource = ContentSource.Modrinth;
+        inst.ModpackVersion = "1.0.0";
+        instances.SaveInstance(inst);
+
+        var iconPath = Path.Combine(inst.Path, "icon.png");
+        await File.WriteAllTextAsync(iconPath, "custom-icon", TestContext.Current.CancellationToken);
+        ModpackUpdateService.SaveTrackedFiles(inst.Path, "1.0.0", ["icon.png", "mods/old.jar"]);
+        Directory.CreateDirectory(Path.Combine(inst.Path, "mods"));
+        await File.WriteAllTextAsync(Path.Combine(inst.Path, "mods", "old.jar"), "old", TestContext.Current.CancellationToken);
+
+        var extractDir = Directory.CreateDirectory(Path.Combine(scope.Dir, "extract-icon")).FullName;
+        var stagedDir = Directory.CreateDirectory(Path.Combine(scope.Dir, "staged-icon")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(extractDir, "modrinth.index.json"), """
+        {
+          "dependencies": { "minecraft": "1.21.1" },
+          "files": []
+        }
+        """, TestContext.Current.CancellationToken);
+
+        // First test rollback when instance.json is locked
+        var instJson = Path.Combine(inst.Path, "instance.json");
+        using (var lockStream = new FileStream(instJson, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var failed = await ModpackUpdateService.ApplyExtractedArchiveAsync(
+                instances, inst, extractDir, stagedDir, "2.0.0", ct: TestContext.Current.CancellationToken);
+            Assert.False(failed.Success);
+            Assert.Equal("1.0.0", ModpackUpdateService.LoadTrackedFiles(inst.Path)?.Version);
+            Assert.True(File.Exists(Path.Combine(inst.Path, "mods", "old.jar")));
+            Assert.Equal("custom-icon", await File.ReadAllTextAsync(iconPath, TestContext.Current.CancellationToken));
+        }
+
+        // Now succeed -> icon preserved and loader reset to Vanilla when manifest omits loader
+        var ok = await ModpackUpdateService.ApplyExtractedArchiveAsync(
+            instances, inst, extractDir, stagedDir, "2.0.0", ct: TestContext.Current.CancellationToken);
+        Assert.True(ok.Success);
+        Assert.Equal("Vanilla", inst.LoaderType);
+        Assert.Equal(string.Empty, inst.LoaderVersion);
+        Assert.Equal("custom-icon", await File.ReadAllTextAsync(iconPath, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void InstanceService_CustomInstancesDir_ExcludesFamiliesAndSharedGame()
+    {
+        var prev = ZenithPaths.CustomInstancesDirOverride;
+        using var scope = new TempAppDataScope();
+        try
+        {
+            var custom = Directory.CreateDirectory(Path.Combine(scope.Dir, "custom-root")).FullName;
+            Directory.CreateDirectory(Path.Combine(custom, "families"));
+            Directory.CreateDirectory(Path.Combine(custom, "shared_game"));
+            Directory.CreateDirectory(Path.Combine(custom, "RealProfile"));
+            ZenithPaths.CustomInstancesDirOverride = custom;
+
+            using var svc = new InstanceService();
+            var names = svc.GetInstances().Select(i => i.Name).ToArray();
+            Assert.Contains("RealProfile", names);
+            Assert.DoesNotContain("families", names);
+            Assert.DoesNotContain("shared_game", names);
+        }
+        finally
+        {
+            ZenithPaths.CustomInstancesDirOverride = prev;
+        }
+    }
+
+    [Fact]
+    public async Task ExportModrinth_SetsServerUnsupportedForClientAssets_AndCurseForgeKeepsDuplicateFile()
+    {
+        using var scope = new TempAppDataScope();
+        var instDir = Directory.CreateDirectory(Path.Combine(scope.Dir, "exp-inst")).FullName;
+        var spDir = Directory.CreateDirectory(Path.Combine(instDir, "shaderpacks")).FullName;
+        var rpDir = Directory.CreateDirectory(Path.Combine(instDir, "resourcepacks")).FullName;
+        var modsDir = Directory.CreateDirectory(Path.Combine(instDir, "mods")).FullName;
+        var shader = Path.Combine(spDir, "bsl.zip");
+        var res = Path.Combine(rpDir, "faith.zip");
+        var modA = Path.Combine(modsDir, "a.jar");
+        var modB = Path.Combine(modsDir, "b.jar");
+        await File.WriteAllTextAsync(shader, "shader-bytes", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(res, "res-bytes", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(modA, "same-mod-bytes", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(modB, "same-mod-bytes", TestContext.Current.CancellationToken);
+
+        var inst = new InstanceModel { Name = "Exp", Version = "1.21.1", LoaderType = "Fabric", LoaderVersion = "0.16.10", Path = instDir };
+        string H512(string p) => Convert.ToHexString(SHA512.HashData(File.ReadAllBytes(p))).ToLowerInvariant();
+        string H1(string p) => Convert.ToHexString(SHA1.HashData(File.ReadAllBytes(p))).ToLowerInvariant();
+
+        var mrOut = Path.Combine(scope.Dir, "out.mrpack");
+        await InstanceExportService.ExportCoreAsync(
+            inst, "modrinth", mrOut, null, TestContext.Current.CancellationToken,
+            modrinthHashLookup: (_, _) => Task.FromResult(new Dictionary<string, InstanceExportService.ModrinthExportMatch>(StringComparer.OrdinalIgnoreCase)
+            {
+                [H512(shader)] = new(H1(shader), H512(shader), "https://cdn.modrinth.com/bsl.zip", 12),
+                [H512(res)] = new(H1(res), H512(res), "https://cdn.modrinth.com/faith.zip", 9),
+                [H512(modA)] = new(H1(modA), H512(modA), "https://cdn.modrinth.com/mod.jar", 14)
+            }));
+
+        using (var zip = ZipFile.OpenRead(mrOut))
+        using (var doc = JsonDocument.Parse(new StreamReader(zip.GetEntry("modrinth.index.json")!.Open()).ReadToEnd()))
+        {
+            var files = doc.RootElement.GetProperty("files").EnumerateArray().ToList();
+            Assert.Equal("unsupported", files.First(f => f.GetProperty("path").GetString() == "shaderpacks/bsl.zip").GetProperty("env").GetProperty("server").GetString());
+            Assert.Equal("unsupported", files.First(f => f.GetProperty("path").GetString() == "resourcepacks/faith.zip").GetProperty("env").GetProperty("server").GetString());
+            Assert.Equal("required", files.First(f => f.GetProperty("path").GetString() == "mods/a.jar").GetProperty("env").GetProperty("server").GetString());
+        }
+
+        var fp = CurseForgeApiService.ComputeMurmur2Fingerprint(modA);
+        var cfOut = Path.Combine(scope.Dir, "out-cf.zip");
+        await InstanceExportService.ExportCoreAsync(
+            inst, "curseforge", cfOut, null, TestContext.Current.CancellationToken,
+            curseForgeFingerprintLookup: (_, _, _) => Task.FromResult(new Dictionary<uint, (long, long, string)>
+            {
+                [fp] = (100, 200, "a.jar")
+            }));
+
+        using (var zip = ZipFile.OpenRead(cfOut))
+        {
+            var inOverrides = new[] { "overrides/mods/a.jar", "overrides/mods/b.jar" }.Count(e => zip.GetEntry(e) != null);
+            Assert.Equal(1, inOverrides);
+        }
+    }
+
+    [Fact]
+    public void PackInstallPrompts_DoesNotReuseBrowserDuplicateForTwoMissingItems()
+    {
+        using var scope = new TempAppDataScope();
+        var dup = Path.Combine(scope.Dir, "mod (1).jar");
+        File.WriteAllText(dup, "bytes");
+        var m1 = new CurseForgeManualFile(1, 10, "mod.jar", "Mod 1", "mods", "https://curseforge.com", 5, null);
+        var m2 = new CurseForgeManualFile(2, 20, "mod.jar", "Mod 2", "mods", "https://curseforge.com", 5, null);
+        var matched = PackInstallPrompts.TryMatchLocalFiles([m1, m2], [dup]);
+        Assert.Single(matched);
+    }
+
+    [Fact]
+    public async Task RequiredPackFiles_HandlesNullFileSizeDuplicateFileIdAndLeavesOverrideSaveZips()
+    {
+        using var scope = new TempAppDataScope();
+        var root = Directory.CreateDirectory(Path.Combine(scope.Dir, "rf-root")).FullName;
+        var overrideZip = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "saves")).FullName, "user-backup.zip");
+        await File.WriteAllTextAsync(overrideZip, "not-a-manifest-world", TestContext.Current.CancellationToken);
+
+        using var cfDoc = JsonDocument.Parse("""
+        { "files": [ { "projectID": 1, "fileID": 77, "required": true } ] }
+        """);
+        await RequiredPackFiles.CurseForgeAsync(
+            cfDoc.RootElement, root, null, TestContext.Current.CancellationToken,
+            resolve: (_, _, _) => Task.FromResult(new List<CurseForgeFileInfo>
+            {
+                new(77, "a.jar", "") { ModId = 1 },
+                new(77, "a-dup.jar", "") { ModId = 1 }
+            }),
+            resolveMods: (_, _, _) => Task.FromResult(new Dictionary<long, CurseForgeModSummary>
+            {
+                [1] = new(1, "A", "a", 6)
+            }),
+            manualResolve: (_, _, _) => Task.FromResult(new ManualDownloadResolution(ManualDownloadAction.SkipRemaining, new Dictionary<long, string>())));
+
+        Assert.True(File.Exists(overrideZip));
+
+        using var mrDoc = JsonDocument.Parse("""
+        {
+          "name": "NullSizePack",
+          "files": [
+            {
+              "path": "mods/foo.jar",
+              "env": { "client": "optional" },
+              "downloads": ["https://example.test/foo.jar"],
+              "fileSize": null
+            }
+          ]
+        }
+        """);
+        var installed = await RequiredPackFiles.ModrinthAsync(
+            mrDoc.RootElement, root, TestContext.Current.CancellationToken,
+            selectedOptionalPaths: new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        Assert.Empty(installed);
     }
 }

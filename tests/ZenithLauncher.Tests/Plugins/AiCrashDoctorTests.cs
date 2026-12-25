@@ -46,7 +46,11 @@ public class AiCrashDoctorTests
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         });
 
-        using var service = new AiCrashDoctorService(mockHandler, "https://worker.test");
+        using var service = new AiCrashDoctorService(mockHandler, "https://worker.test")
+        {
+            IsConsentAsked = () => true,
+            IsConsentEnabled = () => true
+        };
 
         string hugeLogPrefix = string.Concat(Enumerable.Repeat("Кириллица_", 1000)) + "\n";
         string piiTail =
@@ -159,7 +163,11 @@ public class AiCrashDoctorTests
             "https://worker.test",
             TimeSpan.FromMinutes(5),
             TimeSpan.FromSeconds(5),
-            () => now);
+            () => now)
+        {
+            IsConsentAsked = () => true,
+            IsConsentEnabled = () => true
+        };
 
         Assert.True(await service.CheckStatusAsync(false, TestContext.Current.CancellationToken));
         Assert.Equal(1, statusCalls);
@@ -200,7 +208,11 @@ public class AiCrashDoctorTests
                 statusProbes++;
             return Task.FromResult(JsonResponse(HttpStatusCode.OK, new { available = true }));
         });
-        using var aiService = new AiCrashDoctorService(mockHandler, "https://worker.test");
+        using var aiService = new AiCrashDoctorService(mockHandler, "https://worker.test")
+        {
+            IsConsentAsked = () => true,
+            IsConsentEnabled = () => true
+        };
 
         var thirdPartyPath = Path.Combine(ZenithPaths.PluginsDir, "third-party-probe.js");
         Directory.CreateDirectory(ZenithPaths.PluginsDir);
@@ -278,7 +290,11 @@ public class AiCrashDoctorTests
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
             });
 
-            using var aiService = new AiCrashDoctorService(handler, "https://worker.test");
+            using var aiService = new AiCrashDoctorService(handler, "https://worker.test")
+            {
+                IsConsentAsked = () => true,
+                IsConsentEnabled = () => true
+            };
             Assert.True(await aiService.CheckStatusAsync(false, TestContext.Current.CancellationToken));
 
             var mainVm = new MainWindowViewModel(new FakeLaunchService(), instances, accounts, initializeDiscordRpc: false);
@@ -404,7 +420,11 @@ public class AiCrashDoctorTests
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
             });
 
-            using var aiService = new AiCrashDoctorService(handler, "https://worker.test");
+            using var aiService = new AiCrashDoctorService(handler, "https://worker.test")
+            {
+                IsConsentAsked = () => true,
+                IsConsentEnabled = () => true
+            };
             Assert.True(await aiService.CheckStatusAsync(false, TestContext.Current.CancellationToken));
 
             var mainVm = new MainWindowViewModel(new FakeLaunchService(), instances, accounts, initializeDiscordRpc: false);
@@ -540,7 +560,11 @@ public class AiCrashDoctorTests
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
             });
 
-            using var aiService = new AiCrashDoctorService(handler, "https://worker.test");
+            using var aiService = new AiCrashDoctorService(handler, "https://worker.test")
+            {
+                IsConsentAsked = () => true,
+                IsConsentEnabled = () => true
+            };
             Assert.True(await aiService.CheckStatusAsync(false, TestContext.Current.CancellationToken));
 
             var mainVm = new MainWindowViewModel(new FakeLaunchService(), instances, accounts, initializeDiscordRpc: false);
@@ -721,7 +745,11 @@ public class AiCrashDoctorTests
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
             });
 
-            using var aiService = new AiCrashDoctorService(handler, "https://worker.test");
+            using var aiService = new AiCrashDoctorService(handler, "https://worker.test")
+            {
+                IsConsentAsked = () => true,
+                IsConsentEnabled = () => true
+            };
             Assert.Null(aiService.GetCachedAvailable());
 
             var bundledFile = Path.Combine(ResolveBundledPluginsDir(), "crash-doctor.js");
@@ -822,7 +850,11 @@ public class AiCrashDoctorTests
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
             });
 
-            using var aiService = new AiCrashDoctorService(handler, "https://worker.test");
+            using var aiService = new AiCrashDoctorService(handler, "https://worker.test")
+            {
+                IsConsentAsked = () => true,
+                IsConsentEnabled = () => true
+            };
             Assert.True(await aiService.CheckStatusAsync(false, TestContext.Current.CancellationToken));
 
             var mainVm = new MainWindowViewModel(new FakeLaunchService(), instances, accounts, initializeDiscordRpc: false);
@@ -939,7 +971,11 @@ public class AiCrashDoctorTests
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
             });
 
-            using var conflictAi = new AiCrashDoctorService(conflictHandler, "https://worker.test");
+            using var conflictAi = new AiCrashDoctorService(conflictHandler, "https://worker.test")
+            {
+                IsConsentAsked = () => true,
+                IsConsentEnabled = () => true
+            };
             Assert.True(await conflictAi.CheckStatusAsync(false, TestContext.Current.CancellationToken));
 
             var mainVm = new MainWindowViewModel(new FakeLaunchService(), instances, accounts, initializeDiscordRpc: false);

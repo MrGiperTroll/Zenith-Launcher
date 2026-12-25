@@ -106,7 +106,7 @@ internal static class RequiredPackFiles
             if (urls.Length == 0) throw Missing(path);
             string? Hash(string key) => file.TryGetProperty("hashes", out var hashes) && hashes.TryGetProperty(key, out var hash)
                 ? hash.GetString() : null;
-            plan.Add(new(path, rel, urls, file.TryGetProperty("fileSize", out var size) ? size.GetInt64() : null, Hash("sha512"), Hash("sha1")));
+            plan.Add(new(path, rel, urls, file.TryGetProperty("fileSize", out var size) && size.ValueKind == JsonValueKind.Number ? size.GetInt64() : null, Hash("sha512"), Hash("sha1")));
         }
         await DownloadAsync(plan, "mp_installing_files_progress", ct, status, allowManualFallback: null);
         return plan.Select(p => p.RelativePath).ToList();
@@ -121,7 +121,8 @@ internal static class RequiredPackFiles
         Func<IEnumerable<long>, string?, CancellationToken, Task<List<CurseForgeFileInfo>>>? resolve = null,
         Func<IEnumerable<long>, string?, CancellationToken, Task<Dictionary<long, CurseForgeModSummary>>>? resolveMods = null,
         Func<string, IReadOnlyList<CurseForgeManualFile>, CancellationToken, Task<ManualDownloadResolution>>? manualResolve = null,
-        string? packName = null)
+        string? packName = null,
+        bool skipWorlds = false)
     {
         var entries = Files(manifest)
             .Where(f => !f.TryGetProperty("required", out var r) || r.ValueKind != JsonValueKind.False)
@@ -139,7 +140,10 @@ internal static class RequiredPackFiles
         status?.Invoke(string.Format(L10n.T("mp_fetching_pack_files"), ids.Length));
         resolve ??= CurseForgeApiService.GetModFilesBatchAsync;
         var resolvedList = await resolve(ids, apiKey, ct);
-        var resolved = resolvedList.ToDictionary(x => x.FileId);
+        var resolved = resolvedList
+            .Where(x => x.FileId > 0)
+            .GroupBy(x => x.FileId)
+            .ToDictionary(g => g.Key, g => g.First());
         ct.ThrowIfCancellationRequested();
 
         var projectIds = entries
@@ -164,6 +168,7 @@ internal static class RequiredPackFiles
         var plan = new List<Artifact>();
         var missing = new List<CurseForgeManualFile>();
         var installedRelativePaths = new List<string>();
+        var downloadedWorldDestinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var entry in entries)
         {
@@ -174,6 +179,8 @@ internal static class RequiredPackFiles
 
             modSummaries.TryGetValue(projectId, out var summary);
             var classId = summary?.ClassId ?? 6;
+            if (skipWorlds && classId == 17)
+                continue;
             var folder = PackInstallPrompts.ResolveCurseForgeFolder(classId);
 
             if (info == null || string.IsNullOrWhiteSpace(info.FileName) || Path.GetFileName(info.FileName) != info.FileName)
@@ -181,14 +188,20 @@ internal static class RequiredPackFiles
                 if (resolver == null)
                     throw Missing(entry.FileId.ToString());
                 var browserUrl = PackInstallPrompts.GetCurseForgeBrowserUrl(projectId, entry.FileId, summary?.Slug, classId);
+                var safeName = info != null && !string.IsNullOrWhiteSpace(info.FileName) && Path.GetFileName(info.FileName) == info.FileName
+                    ? info.FileName
+                    : $"file-{entry.FileId}{(classId == 6 ? ".jar" : ".zip")}";
                 missing.Add(new CurseForgeManualFile(
-                    projectId, entry.FileId, info?.FileName ?? $"file-{entry.FileId}.jar",
+                    projectId, entry.FileId, safeName,
                     summary?.Name ?? info?.DisplayName ?? $"#{entry.FileId}", folder, browserUrl, info?.FileLength ?? 0, info?.Sha1));
                 continue;
             }
 
             var relPath = $"{folder}/{info.FileName}";
             var dest = Under(Path.Combine(root, folder), info.FileName);
+            if (classId == 17 && info.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                downloadedWorldDestinations.Add(dest);
+
             var manualInfo = new CurseForgeManualFile(
                 projectId,
                 entry.FileId,
@@ -213,8 +226,28 @@ internal static class RequiredPackFiles
         var failedManual = await DownloadAsync(plan, "mp_downloading_mods_progress", ct, status, allowManualFallback: resolver != null ? missing : null);
         foreach (var artifact in plan)
         {
-            if (failedManual == null || !failedManual.Contains(artifact.Destination))
+            if (failedManual != null && failedManual.Contains(artifact.Destination))
+                continue;
+            if (downloadedWorldDestinations.Contains(artifact.Destination) && File.Exists(artifact.Destination))
+            {
+                var savesDir = Path.Combine(root, "saves");
+                try
+                {
+                    var worldName = Path.GetFileNameWithoutExtension(artifact.Destination);
+                    var destDir = Under(savesDir, worldName);
+                    ZipHelper.SafeExtractZip(artifact.Destination, destDir, overwriteFiles: true);
+                    File.Delete(artifact.Destination);
+                    installedRelativePaths.Add($"saves/{worldName}");
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    LauncherLog.Warn($"[PackInstall] Failed extracting world archive '{artifact.Destination}': {ex.Message}");
+                }
+            }
+            else
+            {
                 installedRelativePaths.Add(artifact.RelativePath);
+            }
         }
 
         if (missing.Count > 0)
@@ -253,9 +286,10 @@ internal static class RequiredPackFiles
                     if (string.Equals(item.TargetFolder, "saves", StringComparison.OrdinalIgnoreCase) &&
                         localPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                     {
-                        var worldDir = Path.Combine(targetDir, Path.GetFileNameWithoutExtension(item.FileName));
+                        var worldName = Path.GetFileNameWithoutExtension(item.FileName);
+                        var worldDir = Under(targetDir, worldName);
                         ZipHelper.SafeExtractZip(localPath, worldDir, overwriteFiles: true);
-                        installedRelativePaths.Add($"{item.TargetFolder}/{Path.GetFileNameWithoutExtension(item.FileName)}");
+                        installedRelativePaths.Add($"{item.TargetFolder}/{worldName}");
                     }
                     else
                     {
@@ -265,27 +299,6 @@ internal static class RequiredPackFiles
                     }
                 }
                 missing = remaining;
-            }
-        }
-
-        // Safely extract downloaded world zips inside saves/ if CurseForge manifest included a world (classId 17).
-        var savesDir = Path.Combine(root, "saves");
-        if (Directory.Exists(savesDir))
-        {
-            foreach (var zip in Directory.GetFiles(savesDir, "*.zip"))
-            {
-                ct.ThrowIfCancellationRequested();
-                try
-                {
-                    var worldName = Path.GetFileNameWithoutExtension(zip);
-                    var destDir = Path.Combine(savesDir, worldName);
-                    ZipHelper.SafeExtractZip(zip, destDir, overwriteFiles: true);
-                    File.Delete(zip);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    LauncherLog.Warn($"[PackInstall] Failed extracting world archive '{zip}': {ex.Message}");
-                }
             }
         }
 

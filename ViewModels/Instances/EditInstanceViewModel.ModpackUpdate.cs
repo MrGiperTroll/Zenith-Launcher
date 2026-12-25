@@ -35,7 +35,13 @@ public partial class EditInstanceViewModel
                 Instance,
                 available,
                 apiKey,
-                msg => _host.StatusText = msg);
+                msg =>
+                {
+                    if (Avalonia.Application.Current == null || Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+                        _host.StatusText = msg;
+                    else
+                        Avalonia.Threading.Dispatcher.UIThread.Post(() => _host.StatusText = msg);
+                });
 
             if (result.Success)
             {

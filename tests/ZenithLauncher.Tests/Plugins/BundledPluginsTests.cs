@@ -50,12 +50,15 @@ public class BundledPluginsTests
         Assert.Contains(manager.Plugins, p => p.Id == "crash-doctor" && p.RuntimeKind == PluginRuntimeKind.Js);
         Assert.Contains(manager.Plugins, p => p.Id == "background-particles" && p.RuntimeKind == PluginRuntimeKind.ManagedDll);
 
-        foreach (var plugin in manager.Plugins)
-        {
-            Assert.True(plugin.IsEnabled);
-            Assert.False(plugin.NeedsTrust);
-            Assert.Equal(PluginLoadStatus.Loaded, plugin.Status);
-        }
+        var crashDoctor = Assert.Single(manager.Plugins, p => p.Id == "crash-doctor");
+        Assert.False(crashDoctor.IsEnabled);
+        Assert.False(crashDoctor.NeedsTrust);
+        Assert.Equal(PluginLoadStatus.Disabled, crashDoctor.Status);
+
+        var particles = Assert.Single(manager.Plugins, p => p.Id == "background-particles");
+        Assert.True(particles.IsEnabled);
+        Assert.False(particles.NeedsTrust);
+        Assert.Equal(PluginLoadStatus.Loaded, particles.Status);
 
         Assert.True(File.Exists(Path.Combine(ZenithPaths.PluginsDir, "crash-doctor.js")));
         Assert.False(File.Exists(Path.Combine(ZenithPaths.PluginsDir, "launch-guard.js")));

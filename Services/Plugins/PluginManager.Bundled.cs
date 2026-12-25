@@ -65,16 +65,28 @@ public sealed partial class PluginManager
             lock (_stateLock)
             {
                 _stateStore = LoadStateStore();
+                if (_stateStoreLoadFailed)
+                {
+                    LauncherLog.Warn("[PluginManager] Skipping bundled plugin seeding because plugins_state.json could not be loaded safely.");
+                    return 0;
+                }
+
                 _pendingBundledUpgradeIds.Clear();
                 var seededSet = new HashSet<string>(_stateStore.SeededBundledPluginIds, StringComparer.OrdinalIgnoreCase);
                 bool stateDirty = false;
 
                 foreach (var (sourceFile, runtime) in discovered)
                 {
+                    var srcDir = Path.GetDirectoryName(Path.GetFullPath(sourceFile))!
+                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    bool inSubfolder = !string.Equals(srcDir, fullSourceRoot, StringComparison.OrdinalIgnoreCase);
+
                     PluginMetadataProbeResult probe;
                     try
                     {
-                        probe = runtime.ProbeMetadata(sourceFile);
+                        probe = runtime is DotNetPluginRuntime dotNet
+                            ? dotNet.ProbeMetadata(sourceFile, inSubfolder)
+                            : runtime.ProbeMetadata(sourceFile);
                     }
                     catch (Exception ex)
                     {
@@ -103,7 +115,7 @@ public sealed partial class PluginManager
                         if (cmp == 0)
                         {
                             var existingHash = File.Exists(installedInfo.FilePath)
-                                ? JsPluginRuntime.ComputeFileSha256(installedInfo.FilePath)
+                                ? ComputeInstalledPluginHash(runtime, installedInfo.FilePath)
                                 : string.Empty;
                             if (string.IsNullOrWhiteSpace(manifest.FileHash) ||
                                 string.Equals(existingHash, manifest.FileHash, StringComparison.OrdinalIgnoreCase))
@@ -119,7 +131,7 @@ public sealed partial class PluginManager
                     if (isUpgrade)
                         _startupScripts?.Remove(destFile);
                     var installedHash = File.Exists(destFile)
-                        ? JsPluginRuntime.ComputeFileSha256(destFile)
+                        ? ComputeInstalledPluginHash(runtime, destFile)
                         : manifest.FileHash;
                     var requestedPerms = PluginPermissions.Normalize(manifest.Permissions);
 
@@ -249,29 +261,66 @@ public sealed partial class PluginManager
         var fullSource = Path.GetFullPath(sourceFile);
         var srcDir = Path.GetDirectoryName(fullSource)!
             .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var pluginsRoot = Path.GetFullPath(ZenithPaths.PluginsDir)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         bool inSubfolder = !string.Equals(srcDir, fullSourceRoot, StringComparison.OrdinalIgnoreCase);
 
         if (inSubfolder)
         {
+            if ((new DirectoryInfo(srcDir).Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new UnauthorizedAccessException($"Bundled plugin directory must not be a reparse point: '{srcDir}'.");
+
             var relFolder = Path.GetRelativePath(fullSourceRoot, srcDir);
-            var destSubDir = Path.Combine(ZenithPaths.PluginsDir, relFolder);
+            var destSubDir = Path.GetFullPath(Path.Combine(pluginsRoot, relFolder));
+            if (!destSubDir.StartsWith(pluginsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                throw new UnauthorizedAccessException($"Bundled plugin destination escapes plugins directory: '{destSubDir}'.");
+
             Directory.CreateDirectory(destSubDir);
             foreach (var entryFile in Directory.EnumerateFiles(srcDir, "*", SearchOption.TopDirectoryOnly))
             {
-                var targetEntry = Path.Combine(destSubDir, Path.GetFileName(entryFile));
+                if ((File.GetAttributes(entryFile) & FileAttributes.ReparsePoint) != 0)
+                    continue;
+                var targetEntry = Path.GetFullPath(Path.Combine(destSubDir, Path.GetFileName(entryFile)));
+                if (!targetEntry.StartsWith(destSubDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    continue;
                 if (overwrite || !File.Exists(targetEntry))
-                    File.Copy(entryFile, targetEntry, overwrite);
+                    CopyFileAtomically(entryFile, targetEntry);
             }
             return Path.Combine(destSubDir, Path.GetFileName(fullSource));
         }
 
-        var destFile = Path.Combine(ZenithPaths.PluginsDir, Path.GetFileName(fullSource));
+        var destFile = Path.Combine(pluginsRoot, Path.GetFileName(fullSource));
         if (overwrite || !File.Exists(destFile))
         {
-            File.Copy(fullSource, destFile, overwrite);
+            CopyFileAtomically(fullSource, destFile);
             CopySidecarFilesIfManaged(fullSource, destFile, kind);
         }
         return destFile;
+    }
+
+    private static void CopyFileAtomically(string sourcePath, string destPath)
+    {
+        var tempPath = $"{destPath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(sourcePath, tempPath, overwrite: true);
+            FileRetry.MoveFile(tempPath, destPath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                try { File.Delete(tempPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+    }
+
+    private static string ComputeInstalledPluginHash(IPluginRuntime runtime, string filePath)
+    {
+        var fullPath = Path.GetFullPath(filePath);
+        return runtime is DotNetPluginRuntime
+            ? DotNetPluginRuntime.ComputeManagedPluginBundleHash(fullPath, DotNetPluginRuntime.IsDedicatedSubfolderPath(fullPath))
+            : JsPluginRuntime.ComputeFileSha256(fullPath);
     }
 
     internal static int ComparePluginVersions(string? left, string? right)

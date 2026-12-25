@@ -49,7 +49,7 @@ internal sealed partial class CatalogProviderHttpQueries
     {
         try
         {
-            var (status, body) = await _http.SendAsync(HttpMethod.Get, url, null, BuildCurseForgeHeaders(), ct).ConfigureAwait(false);
+            var (status, body) = await _http.SendAsync(HttpMethod.Get, url, null, BuildCurseForgeHeaders(url), ct).ConfigureAwait(false);
             if (status < 200 || status >= 300 || string.IsNullOrWhiteSpace(body))
                 return;
 
@@ -135,7 +135,7 @@ internal sealed partial class CatalogProviderHttpQueries
         string? versionRange,
         CancellationToken ct)
     {
-        var (status, body) = await _http.SendAsync(HttpMethod.Get, url, null, BuildCurseForgeHeaders(), ct).ConfigureAwait(false);
+        var (status, body) = await _http.SendAsync(HttpMethod.Get, url, null, BuildCurseForgeHeaders(url), ct).ConfigureAwait(false);
         if (status < 200 || status >= 300 || string.IsNullOrWhiteSpace(body))
             return null;
 
@@ -201,13 +201,28 @@ internal sealed partial class CatalogProviderHttpQueries
         return string.IsNullOrWhiteSpace(versionRange) ? fallback : null;
     }
 
-    private IReadOnlyDictionary<string, string>? BuildCurseForgeHeaders()
+    private IReadOnlyDictionary<string, string>? BuildCurseForgeHeaders(string url)
     {
+        if (IsDefaultProxyUrl(url))
+            return null;
+
         var key = !string.IsNullOrWhiteSpace(_curseForgeApiKey)
             ? _curseForgeApiKey.Trim()
             : (!string.IsNullOrWhiteSpace(CurseForgeApiService.DefaultApiKey) ? CurseForgeApiService.DefaultApiKey.Trim() : null);
         return string.IsNullOrWhiteSpace(key)
             ? null
             : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["x-api-key"] = key };
+    }
+
+    private static bool IsDefaultProxyUrl(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var target))
+            return false;
+        if (!Uri.TryCreate(CurseForgeApiService.DefaultProxyBaseUrl, UriKind.Absolute, out var proxy))
+            return false;
+
+        return string.Equals(target.Scheme, proxy.Scheme, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(target.Host, proxy.Host, StringComparison.OrdinalIgnoreCase) &&
+               target.Port == proxy.Port;
     }
 }

@@ -14,6 +14,8 @@ namespace ZenithLauncher.Services.Plugins;
 public sealed partial class PluginManager
 {
     private Dictionary<string, PluginMetadataProbeResult>? _startupScripts;
+    private bool _stateStoreLoadFailed;
+    private bool _corruptStateBackedUp;
 
     // Only called on the new desktop manager before it is handed to the UI thread.
     internal void PrepareStartup()
@@ -54,6 +56,8 @@ public sealed partial class PluginManager
             var candidates = DiscoverPluginFiles(ZenithPaths.PluginsDir);
             UpdateTrackedPluginSubdirs(candidates);
             var entries = new List<PluginEntryViewModel>();
+            var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seenFolders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var (filePath, runtime) in candidates)
             {
@@ -61,23 +65,18 @@ public sealed partial class PluginManager
                 var probe = runtime is JsPluginRuntime && scripts != null && scripts.TryGetValue(filePath, out var cached)
                     && cached.Manifest.FileHash == JsPluginRuntime.ComputeFileSha256(filePath)
                     ? cached : runtime.ProbeMetadata(filePath);
-                var entry = LoadSinglePluginLocked(filePath, runtime, probe, out var activeInstance, out var activeScope);
+                var entry = LoadSinglePluginLocked(filePath, runtime, probe, seenIds, seenFolders, out var activeInstance, out var activeScope);
                 entries.Add(entry);
                 if (activeInstance != null)
                 {
-                    if (_loadedInstances.TryGetValue(entry.Id, out var duplicate))
-                    {
-                        LauncherLog.Warn($"[PluginManager] Duplicate plugin ID '{entry.Id}'; replacing previous instance.");
-                        RollbackScopeLocked(entry.Id);
-                        try { duplicate.Dispose(); } catch { /* ignore */ }
-                    }
                     _loadedInstances[entry.Id] = activeInstance;
                     if (activeScope != null)
                         _scopes[entry.Id] = activeScope;
                 }
             }
 
-            SaveStateStore(_stateStore, previousJson);
+            if (!_stateStoreLoadFailed)
+                SaveStateStore(_stateStore, previousJson);
 
             var menuItems = BuildProfileMenuItemsLocked();
             PluginUiDispatch.Run(() =>
@@ -97,6 +96,8 @@ public sealed partial class PluginManager
         string filePath,
         IPluginRuntime runtime,
         PluginMetadataProbeResult probe,
+        HashSet<string> seenIds,
+        Dictionary<string, string> seenFolders,
         out IPluginInstance? activeInstance,
         out PluginLifecycleScope? activeScope)
     {
@@ -115,6 +116,31 @@ public sealed partial class PluginManager
 
         var auditSnapshot = GetAuditLog(manifest.Id);
         vm.SyncAuditEntries(auditSnapshot);
+
+        if (!seenIds.Add(manifest.Id))
+        {
+            var err = $"Duplicate plugin ID '{manifest.Id}' in '{manifest.FileName}' was ignored.";
+            LauncherLog.Warn($"[PluginManager] {err}");
+            RecordAudit(manifest.Id, "plugin.load", err, PluginAuditOutcome.Error);
+            vm.SetEnabledSilent(false);
+            vm.Status = PluginLoadStatus.Error;
+            vm.LastError = err;
+            return vm;
+        }
+
+        var folderKey = PluginHostFsOperations.SanitizePluginFolderName(manifest.Id);
+        if (seenFolders.TryGetValue(folderKey, out var existingOwner) &&
+            !string.Equals(existingOwner, manifest.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            var err = $"Plugin ID '{manifest.Id}' collides with folder name of '{existingOwner}'.";
+            LauncherLog.Warn($"[PluginManager] {err}");
+            RecordAudit(manifest.Id, "plugin.load", err, PluginAuditOutcome.Error);
+            vm.SetEnabledSilent(false);
+            vm.Status = PluginLoadStatus.Error;
+            vm.LastError = err;
+            return vm;
+        }
+        seenFolders[folderKey] = manifest.Id;
 
         if (!string.IsNullOrEmpty(probe.ParseError))
         {
@@ -191,6 +217,11 @@ public sealed partial class PluginManager
             var instance = runtime.Load(filePath, currentHash, scopedHost, RecordPluginRuntimeError);
             activeInstance = instance;
             activeScope = scope;
+            if (!string.Equals(instance.Manifest.Id, manifest.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"Plugin runtime manifest ID '{instance.Manifest.Id}' does not match verified ID '{manifest.Id}'.");
+            }
             vm.ApplyManifest(instance.Manifest);
             vm.Status = PluginLoadStatus.Loaded;
             vm.LastError = null;
@@ -316,6 +347,12 @@ public sealed partial class PluginManager
         foreach (var file in Directory.EnumerateFiles(directory, "*.*", SearchOption.TopDirectoryOnly)
                      .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
         {
+            if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+            {
+                LauncherLog.Warn($"[PluginManager] Skipping reparse point plugin file '{file}'.");
+                continue;
+            }
+
             var runtime = _runtimes.FirstOrDefault(r => r.CanHandle(file));
             if (runtime == null)
                 continue;
@@ -327,10 +364,19 @@ public sealed partial class PluginManager
         }
 
         // Also discover multi-file .NET plugin bundles placed inside direct subfolders (e.g. plugins/<id>/MyPlugin.dll),
-        // skipping helper dependency DLLs and non-plugin files stored inside plugin data directories.
+        // skipping hidden staging dirs, reparse points, helper dependency DLLs, and plugin data files.
         foreach (var subDir in Directory.EnumerateDirectories(directory)
                      .OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
         {
+            var subName = Path.GetFileName(subDir);
+            if (string.IsNullOrEmpty(subName) || subName.StartsWith(".", StringComparison.Ordinal))
+                continue;
+            if ((new DirectoryInfo(subDir).Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                LauncherLog.Warn($"[PluginManager] Skipping reparse point plugin directory '{subDir}'.");
+                continue;
+            }
+
             var sidecarNames = Directory.EnumerateFiles(subDir, "*.plugin.json", SearchOption.TopDirectoryOnly)
                 .Select(p => Path.GetFileName(p)[..^".plugin.json".Length])
                 .Where(n => !string.IsNullOrEmpty(n))
@@ -339,6 +385,12 @@ public sealed partial class PluginManager
             foreach (var file in Directory.EnumerateFiles(subDir, "*.dll", SearchOption.TopDirectoryOnly)
                          .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
             {
+                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                {
+                    LauncherLog.Warn($"[PluginManager] Skipping reparse point plugin file '{file}'.");
+                    continue;
+                }
+
                 var runtime = _runtimes.FirstOrDefault(r => r.CanHandle(file));
                 if (runtime == null)
                     continue;
@@ -361,41 +413,86 @@ public sealed partial class PluginManager
         return result;
     }
 
-    private static PluginsStateStore LoadStateStore() => LoadStateStore(out _);
+    private PluginsStateStore LoadStateStore() => LoadStateStore(out _);
 
-    private static PluginsStateStore LoadStateStore(out string? previousJson)
+    private PluginsStateStore LoadStateStore(out string? previousJson)
     {
         previousJson = null;
         var path = ZenithPaths.PluginsStateFilePath;
         if (!File.Exists(path))
+        {
+            _stateStoreLoadFailed = false;
             return new PluginsStateStore();
+        }
 
         try
         {
             var json = File.ReadAllText(path, Encoding.UTF8);
             if (string.IsNullOrWhiteSpace(json))
+            {
+                HandleCorruptStateStore(path, "file is empty");
                 return new PluginsStateStore();
+            }
 
             var parsed = JsonSerializer.Deserialize(json, LauncherJsonContext.Default.PluginsStateStore);
             if (parsed == null)
+            {
+                HandleCorruptStateStore(path, "deserialized to null");
                 return new PluginsStateStore();
+            }
 
             parsed.Plugins = new Dictionary<string, PluginStateEntry>(
                 parsed.Plugins ?? new Dictionary<string, PluginStateEntry>(),
                 StringComparer.OrdinalIgnoreCase);
             parsed.SeededBundledPluginIds ??= new List<string>();
+            _stateStoreLoadFailed = false;
             previousJson = json;
             return parsed;
         }
-        catch (Exception ex)
+        catch (JsonException ex)
         {
-            LauncherLog.Warn($"[PluginManager] Failed to parse plugins_state.json ({ex.Message}); resetting state store.");
+            HandleCorruptStateStore(path, ex.Message);
+            return new PluginsStateStore();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _stateStoreLoadFailed = true;
+            LauncherLog.Error($"[PluginManager] Failed to read plugins_state.json ({ex.Message}); refusing to overwrite state store.");
             return new PluginsStateStore();
         }
     }
 
-    private static void SaveStateStore(PluginsStateStore store, string? previousJson = null)
+    private void HandleCorruptStateStore(string path, string reason)
     {
+        _stateStoreLoadFailed = true;
+        if (!_corruptStateBackedUp)
+        {
+            _corruptStateBackedUp = true;
+            try
+            {
+                var backupPath = $"{path}.{Guid.NewGuid():N}.bak";
+                File.Copy(path, backupPath, overwrite: false);
+                LauncherLog.Error($"[PluginManager] Corrupt plugins_state.json ({reason}); backed up to '{backupPath}' and refusing to overwrite.");
+            }
+            catch (Exception backupEx)
+            {
+                LauncherLog.Error($"[PluginManager] Corrupt plugins_state.json ({reason}); backup failed ({backupEx.Message}); refusing to overwrite.");
+            }
+        }
+        else
+        {
+            LauncherLog.Error($"[PluginManager] Corrupt plugins_state.json ({reason}); refusing to overwrite.");
+        }
+    }
+
+    private void SaveStateStore(PluginsStateStore store, string? previousJson = null)
+    {
+        if (_stateStoreLoadFailed)
+        {
+            LauncherLog.Warn("[PluginManager] Skipping plugins_state.json write because previous load failed.");
+            return;
+        }
+
         var json = JsonSerializer.Serialize(store, LauncherJsonContext.Default.PluginsStateStore);
         if (json == previousJson) return;
         AtomicFileWriter.WriteAllText(ZenithPaths.PluginsStateFilePath, json);

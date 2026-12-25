@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using ZenithLauncher.Models;
@@ -13,7 +14,8 @@ internal sealed class PluginOperations
     private sealed record Hook(PluginLifecycleScope Owner, PluginOperationKind Kind, int Order,
         Action<BeforeOperationContext>? Before, Action<PluginOperation>? After);
     private readonly List<Hook> _hooks = [];
-    [ThreadStatic] private static HashSet<PluginOperationKind>? _dispatching;
+    private static readonly TimeSpan MaxDispatchDuration = TimeSpan.FromSeconds(2);
+    private const int MaxCancelReasonLength = 256;
 
     internal sealed class Scoped(PluginOperations owner, PluginLifecycleScope scope) : IPluginOperationHooks
     {
@@ -42,6 +44,8 @@ internal sealed class PluginOperations
         if (operation != null) Dispatch(operation, false);
     }
 
+    [ThreadStatic] private static HashSet<PluginOperationKind>? _dispatching;
+
     private PluginOperation Dispatch(PluginOperation operation, bool before)
     {
         Hook[] snapshot;
@@ -54,8 +58,14 @@ internal sealed class PluginOperations
             throw new InvalidOperationException($"Recursive {operation.Kind}");
         try
         {
+            var elapsed = Stopwatch.StartNew();
             foreach (var hook in snapshot)
             {
+                if (elapsed.Elapsed >= MaxDispatchDuration)
+                {
+                    LauncherLog.Warn($"[Plugins] {operation.Kind} hook budget ({MaxDispatchDuration.TotalSeconds:0.#}s) exceeded; skipping remaining hooks.");
+                    break;
+                }
                 lock (_hooks) if (hook.Owner.IsRolledBack || !_hooks.Any(h => ReferenceEquals(h, hook))) continue;
                 var context = new BeforeOperationContext(operation);
                 try
@@ -69,13 +79,24 @@ internal sealed class PluginOperations
                     continue;
                 }
                 if (hook.Owner.IsRolledBack || !before) continue;
-                if (context.Cancel) throw new OperationCanceledException(context.CancelReason);
+                if (context.Cancel) throw new OperationCanceledException(SanitizeCancelReason(context.CancelReason));
                 if (context.Value != operation.Value && Valid(operation, context.Value))
                     operation = operation with { Value = context.Value };
             }
             return operation;
         }
         finally { _dispatching.Remove(operation.Kind); }
+    }
+
+    private static string? SanitizeCancelReason(string? reason)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+            return null;
+
+        var cleaned = new string(reason.Where(c => !char.IsControl(c)).ToArray()).Trim();
+        if (cleaned.Length == 0)
+            return null;
+        return cleaned.Length <= MaxCancelReasonLength ? cleaned : cleaned[..MaxCancelReasonLength];
     }
 
     private static bool Valid(PluginOperation op, string? value)

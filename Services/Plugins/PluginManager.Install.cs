@@ -62,62 +62,141 @@ public sealed partial class PluginManager
             for (int i = 0; i < validCandidates.Count; i++)
             {
                 var (fullSource, runtime) = validCandidates[i];
-
-                // Probe statically without executing untrusted JS or loading untrusted .NET assemblies!
-                var probe = runtime.ProbeMetadata(fullSource);
-                var manifest = probe.Manifest;
-                var requestedPerms = PluginPermissions.Normalize(manifest.Permissions);
-
-                var accepted = await RequestTrustAsync(
-                    manifest.Id,
-                    manifest.Name,
-                    manifest.FileName,
-                    fullSource,
-                    manifest.FileHash,
-                    manifest.RuntimeKind,
-                    isFileInstall: true,
-                    isHashChanged: false,
-                    hasNewPermissions: requestedPerms.Count > 0,
-                    requestedPermissions: requestedPerms,
-                    batchIndex: i + 1,
-                    batchTotal: validCandidates.Count);
-
-                if (!accepted)
-                    continue;
-
-                if (!watcherSuppressed)
+                var sourceFileName = Path.GetFileName(fullSource);
+                if (string.IsNullOrWhiteSpace(sourceFileName) ||
+                    sourceFileName.Contains("..", StringComparison.Ordinal) ||
+                    sourceFileName.Contains(':', StringComparison.Ordinal))
                 {
-                    BeginSuppressWatcher();
-                    watcherSuppressed = true;
+                    LauncherLog.Warn($"[PluginManager] Rejected unsafe plugin filename '{fullSource}'.");
+                    continue;
                 }
 
                 Directory.CreateDirectory(ZenithPaths.PluginsDir);
-                var destPath = Path.Combine(ZenithPaths.PluginsDir, manifest.FileName);
-                if (!string.Equals(fullSource, Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase))
+                var stagingDir = Path.Combine(ZenithPaths.PluginsDir, $".staging-{Guid.NewGuid():N}");
+                try
                 {
-                    File.Copy(fullSource, destPath, overwrite: true);
-                    CopySidecarFilesIfManaged(fullSource, destPath, manifest.RuntimeKind);
-                }
+                    Directory.CreateDirectory(stagingDir);
+                    var stagedPath = Path.Combine(stagingDir, sourceFileName);
+                    File.Copy(fullSource, stagedPath, overwrite: true);
+                    CopySidecarFilesIfManaged(fullSource, stagedPath, runtime.Kind);
 
-                var installedHash = JsPluginRuntime.ComputeFileSha256(destPath);
-                lock (_stateLock)
-                {
-                    _stateStore = LoadStateStore();
-                    _stateStore.Plugins[manifest.Id] = new PluginStateEntry
+                    // Probe statically on the private staged snapshot so source mutations cannot race trust/hash verification.
+                    var probe = runtime is DotNetPluginRuntime dotNet
+                        ? dotNet.ProbeMetadata(stagedPath, includeAllSubfolderArtifacts: false)
+                        : runtime.ProbeMetadata(stagedPath);
+                    var manifest = probe.Manifest;
+                    var requestedPerms = PluginPermissions.Normalize(manifest.Permissions);
+
+                    if (HasInstallCollision(manifest.Id, manifest.FileName, runtime, out var collisionReason))
                     {
-                        Id = manifest.Id,
-                        FileName = manifest.FileName,
-                        Enabled = true,
-                        TrustAccepted = true,
-                        AcceptedHash = installedHash,
-                        GrantedPermissions = new List<string>(requestedPerms),
-                        RequestedPermissions = new List<string>(requestedPerms)
-                    };
-                    SaveStateStore(_stateStore);
-                }
+                        LauncherLog.Warn($"[PluginManager] Refused plugin install '{manifest.FileName}': {collisionReason}");
+                        continue;
+                    }
 
-                installedCount++;
-                lastInstalledName = manifest.Name;
+                    var accepted = await RequestTrustAsync(
+                        manifest.Id,
+                        manifest.Name,
+                        manifest.FileName,
+                        fullSource,
+                        manifest.FileHash,
+                        manifest.RuntimeKind,
+                        isFileInstall: true,
+                        isHashChanged: false,
+                        hasNewPermissions: requestedPerms.Count > 0,
+                        requestedPermissions: requestedPerms,
+                        batchIndex: i + 1,
+                        batchTotal: validCandidates.Count);
+
+                    if (!accepted)
+                        continue;
+
+                    var stagedHash = ComputeInstalledPluginHash(runtime, stagedPath);
+                    if (!string.Equals(stagedHash, manifest.FileHash, StringComparison.OrdinalIgnoreCase))
+                    {
+                        LauncherLog.Warn($"[PluginManager] Aborted install of '{manifest.FileName}': staged file hash changed.");
+                        continue;
+                    }
+
+                    if (!watcherSuppressed)
+                    {
+                        BeginSuppressWatcher();
+                        watcherSuppressed = true;
+                    }
+
+                    var destPath = Path.Combine(ZenithPaths.PluginsDir, manifest.FileName);
+                    var copiedPaths = new List<string>();
+                    bool isSameDest = string.Equals(fullSource, Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase);
+
+                    lock (_stateLock)
+                    {
+                        _stateStore = LoadStateStore();
+                        if (_stateStoreLoadFailed)
+                        {
+                            LauncherLog.Warn($"[PluginManager] Aborted install of '{manifest.FileName}': plugins_state.json could not be loaded safely.");
+                            continue;
+                        }
+
+                        if (HasInstallCollisionLocked(manifest.Id, manifest.FileName, runtime, out var postAcceptCollision))
+                        {
+                            LauncherLog.Warn($"[PluginManager] Refused plugin install '{manifest.FileName}': {postAcceptCollision}");
+                            continue;
+                        }
+
+                        var backups = new List<(string Original, string Backup)>();
+                        if (!isSameDest)
+                        {
+                            BackupIfExists(destPath, backups);
+                            CopyFileAtomically(stagedPath, destPath);
+                            copiedPaths.Add(destPath);
+                            foreach (var (_, dstSidecar) in GetSidecarCandidates(stagedPath, destPath, manifest.RuntimeKind))
+                                BackupIfExists(dstSidecar, backups);
+                            CopySidecarFilesAtomically(stagedPath, destPath, manifest.RuntimeKind, copiedPaths);
+                        }
+
+                        var installedHash = ComputeInstalledPluginHash(runtime, destPath);
+                        if (!string.Equals(installedHash, manifest.FileHash, StringComparison.OrdinalIgnoreCase))
+                        {
+                            foreach (var copied in copiedPaths)
+                            {
+                                try { if (File.Exists(copied)) File.Delete(copied); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                            }
+                            foreach (var (orig, bak) in backups)
+                            {
+                                try { if (File.Exists(bak)) FileRetry.MoveFile(bak, orig, overwrite: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                            }
+                            LauncherLog.Error($"[PluginManager] Aborted install of '{manifest.FileName}': installed hash mismatch.");
+                            continue;
+                        }
+                        foreach (var (_, bak) in backups)
+                        {
+                            try { if (File.Exists(bak)) File.Delete(bak); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                        }
+
+                        _stateStore.Plugins[manifest.Id] = new PluginStateEntry
+                        {
+                            Id = manifest.Id,
+                            FileName = manifest.FileName,
+                            Enabled = true,
+                            TrustAccepted = true,
+                            AcceptedHash = installedHash,
+                            GrantedPermissions = new List<string>(requestedPerms),
+                            RequestedPermissions = new List<string>(requestedPerms)
+                        };
+                        SaveStateStore(_stateStore);
+                    }
+
+                    installedCount++;
+                    lastInstalledName = manifest.Name;
+                }
+                finally
+                {
+                    if (Directory.Exists(stagingDir))
+                    {
+                        try { Directory.Delete(stagingDir, recursive: true); }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                    }
+                }
             }
 
             if (installedCount > 0)
@@ -189,7 +268,13 @@ public sealed partial class PluginManager
 
         var runtime = _runtimes.FirstOrDefault(r => r.CanHandle(vm.SourcePath));
         var probe = runtime?.ProbeMetadata(vm.SourcePath);
-        var currentHash = probe?.Manifest.FileHash ?? JsPluginRuntime.ComputeFileSha256(vm.SourcePath);
+        if (probe != null && !string.Equals(probe.Manifest.Id, vm.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            LauncherLog.Warn($"[PluginManager] Refusing to enable '{vm.Id}': file now reports ID '{probe.Manifest.Id}'.");
+            ReloadPlugins();
+            return false;
+        }
+        var currentHash = probe?.Manifest.FileHash ?? (runtime != null ? ComputeInstalledPluginHash(runtime, vm.SourcePath) : JsPluginRuntime.ComputeFileSha256(vm.SourcePath));
         var requestedPerms = PluginPermissions.Normalize(probe?.Manifest.Permissions);
 
         bool needsTrustPrompt;
@@ -199,6 +284,11 @@ public sealed partial class PluginManager
         lock (_stateLock)
         {
             _stateStore = LoadStateStore();
+            if (_stateStoreLoadFailed)
+            {
+                LauncherLog.Warn($"[PluginManager] Refusing to enable '{vm.Id}': plugins_state.json could not be loaded safely.");
+                return false;
+            }
             if (_stateStore.Plugins.TryGetValue(vm.Id, out var existing))
             {
                 var sameHash = existing.TrustAccepted &&
@@ -247,6 +337,11 @@ public sealed partial class PluginManager
         lock (_stateLock)
         {
             _stateStore = LoadStateStore();
+            if (_stateStoreLoadFailed)
+            {
+                LauncherLog.Warn($"[PluginManager] Refusing to persist enable state for '{vm.Id}': plugins_state.json could not be loaded safely.");
+                return false;
+            }
             _stateStore.Plugins.TryGetValue(vm.Id, out var prev);
 
             List<string> finalGranted = !needsTrustPrompt && prev != null
@@ -280,6 +375,8 @@ public sealed partial class PluginManager
         lock (_stateLock)
         {
             _stateStore = LoadStateStore();
+            if (_stateStoreLoadFailed)
+                return Task.CompletedTask;
             if (!_stateStore.Plugins.TryGetValue(pluginId, out var state))
                 return Task.CompletedTask;
 
@@ -351,7 +448,7 @@ public sealed partial class PluginManager
                     var parentDir = Path.GetDirectoryName(fullSource);
 
                     File.Delete(fullSource);
-                    foreach (var ext in new[] { ".plugin.json", ".deps.json", ".pdb" })
+                    foreach (var ext in ManagedSidecarExtensions)
                     {
                         var sidecar = Path.ChangeExtension(fullSource, ext);
                         if (File.Exists(sidecar))
@@ -421,19 +518,112 @@ public sealed partial class PluginManager
         return await handler(request);
     }
 
+    private static readonly string[] ManagedSidecarExtensions =
+    [
+        ".plugin.json",
+        ".deps.json",
+        ".runtimeconfig.json",
+        ".pdb"
+    ];
+
+    private bool HasInstallCollision(string pluginId, string fileName, IPluginRuntime runtime, out string reason)
+    {
+        lock (_stateLock)
+        {
+            return HasInstallCollisionLocked(pluginId, fileName, runtime, out reason);
+        }
+    }
+
+    private bool HasInstallCollisionLocked(string pluginId, string fileName, IPluginRuntime runtime, out string reason)
+    {
+        var sanitizedFolder = PluginHostFsOperations.SanitizePluginFolderName(pluginId);
+        foreach (var entry in _stateStore.Plugins.Values)
+        {
+            if (string.Equals(entry.Id, pluginId, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (string.Equals(entry.FileName, fileName, StringComparison.OrdinalIgnoreCase))
+            {
+                reason = $"file name '{fileName}' is already registered to plugin '{entry.Id}'.";
+                return true;
+            }
+
+            if (string.Equals(PluginHostFsOperations.SanitizePluginFolderName(entry.Id), sanitizedFolder, StringComparison.OrdinalIgnoreCase))
+            {
+                reason = $"sanitized data folder '{sanitizedFolder}' collides with plugin '{entry.Id}'.";
+                return true;
+            }
+        }
+
+        var existingDest = Path.Combine(ZenithPaths.PluginsDir, fileName);
+        if (File.Exists(existingDest))
+        {
+            try
+            {
+                var existingProbe = runtime.ProbeMetadata(existingDest);
+                if (!string.IsNullOrWhiteSpace(existingProbe.Manifest.Id) &&
+                    !string.Equals(existingProbe.Manifest.Id, pluginId, StringComparison.OrdinalIgnoreCase))
+                {
+                    reason = $"existing file '{fileName}' belongs to plugin '{existingProbe.Manifest.Id}'.";
+                    return true;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                reason = $"could not inspect existing file '{fileName}': {ex.Message}";
+                return true;
+            }
+        }
+
+        reason = string.Empty;
+        return false;
+    }
+
     private static void CopySidecarFilesIfManaged(string sourceDll, string destDll, PluginRuntimeKind kind)
     {
         if (kind != PluginRuntimeKind.ManagedDll)
             return;
 
-        foreach (var ext in new[] { ".plugin.json", ".deps.json", ".pdb" })
+        foreach (var ext in ManagedSidecarExtensions)
         {
             var srcSidecar = Path.ChangeExtension(sourceDll, ext);
-            if (File.Exists(srcSidecar))
+            if (File.Exists(srcSidecar) && (File.GetAttributes(srcSidecar) & FileAttributes.ReparsePoint) == 0)
             {
                 var dstSidecar = Path.ChangeExtension(destDll, ext);
                 File.Copy(srcSidecar, dstSidecar, overwrite: true);
             }
+        }
+    }
+
+    private static IEnumerable<(string Src, string Dst)> GetSidecarCandidates(string sourceDll, string destDll, PluginRuntimeKind kind)
+    {
+        if (kind != PluginRuntimeKind.ManagedDll)
+            yield break;
+
+        foreach (var ext in ManagedSidecarExtensions)
+        {
+            var srcSidecar = Path.ChangeExtension(sourceDll, ext);
+            if (File.Exists(srcSidecar) && (File.GetAttributes(srcSidecar) & FileAttributes.ReparsePoint) == 0)
+                yield return (srcSidecar, Path.ChangeExtension(destDll, ext));
+        }
+    }
+
+    private static void BackupIfExists(string path, List<(string Original, string Backup)> backups)
+    {
+        if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            return;
+
+        var backup = $"{path}.{Guid.NewGuid():N}.upgrade.bak";
+        File.Copy(path, backup, overwrite: false);
+        backups.Add((path, backup));
+    }
+
+    private static void CopySidecarFilesAtomically(string sourceDll, string destDll, PluginRuntimeKind kind, List<string> copiedPaths)
+    {
+        foreach (var (srcSidecar, dstSidecar) in GetSidecarCandidates(sourceDll, destDll, kind))
+        {
+            CopyFileAtomically(srcSidecar, dstSidecar);
+            copiedPaths.Add(dstSidecar);
         }
     }
 }

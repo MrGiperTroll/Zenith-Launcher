@@ -38,6 +38,75 @@ public sealed class PluginThemeAndStyleService : IDisposable
     private readonly List<(string PluginId, IStyle Style)> _injectedStyles = new();
     private readonly List<(string PluginId, IResourceProvider Dictionary)> _injectedDictionaries = new();
     private bool _disposed;
+    private int _suspendDepth;
+
+    /// <summary>
+    /// Temporarily restores host baseline brushes and removes injected styles/dictionaries while
+    /// security-sensitive UI (such as the plugin trust modal) is open, refcounted across overlapping modals.
+    /// </summary>
+    public void SetSuspended(bool suspended)
+    {
+        List<string> affectedKeys;
+        List<IStyle> stylesSnapshot;
+        List<IResourceProvider> dictsSnapshot;
+        bool shouldSuspend;
+        bool shouldResume;
+
+        lock (_lock)
+        {
+            if (_disposed)
+                return;
+
+            var prev = _suspendDepth;
+            if (suspended)
+                _suspendDepth++;
+            else if (_suspendDepth > 0)
+                _suspendDepth--;
+
+            shouldSuspend = prev == 0 && _suspendDepth == 1;
+            shouldResume = prev == 1 && _suspendDepth == 0;
+            if (!shouldSuspend && !shouldResume)
+                return;
+
+            affectedKeys = _brushOverrides
+                .Select(e => e.Key)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            stylesSnapshot = _injectedStyles.Select(x => x.Style).ToList();
+            dictsSnapshot = _injectedDictionaries.Select(x => x.Dictionary).ToList();
+        }
+
+        if (stylesSnapshot.Count > 0 || dictsSnapshot.Count > 0)
+        {
+            PluginUiDispatch.Run(() =>
+            {
+                var app = Application.Current;
+                if (app == null)
+                    return;
+
+                if (shouldSuspend)
+                {
+                    foreach (var s in stylesSnapshot) app.Styles.Remove(s);
+                    foreach (var d in dictsSnapshot) app.Resources.MergedDictionaries.Remove(d);
+                }
+                else
+                {
+                    lock (_lock)
+                    {
+                        if (_disposed || _suspendDepth > 0)
+                            return;
+                        foreach (var (_, s) in _injectedStyles)
+                            if (!app.Styles.Contains(s)) app.Styles.Add(s);
+                        foreach (var (_, d) in _injectedDictionaries)
+                            if (!app.Resources.MergedDictionaries.Contains(d)) app.Resources.MergedDictionaries.Add(d);
+                    }
+                }
+            });
+        }
+
+        foreach (var key in affectedKeys)
+            ApplyEffectiveKey(key);
+    }
 
     public PluginThemeAndStyleService()
     {
@@ -232,7 +301,11 @@ public sealed class PluginThemeAndStyleService : IDisposable
 
         PluginUiDispatch.Run(() =>
         {
-            lock (_lock) if (!_injectedStyles.Contains((pluginId, style))) return;
+            lock (_lock)
+            {
+                if (_suspendDepth > 0 || !_injectedStyles.Contains((pluginId, style)))
+                    return;
+            }
             var app = Application.Current;
             if (app != null && !app.Styles.Contains(style))
                 app.Styles.Add(style);
@@ -257,7 +330,11 @@ public sealed class PluginThemeAndStyleService : IDisposable
 
         PluginUiDispatch.Run(() =>
         {
-            lock (_lock) if (!_injectedDictionaries.Contains((pluginId, dictionary))) return;
+            lock (_lock)
+            {
+                if (_suspendDepth > 0 || !_injectedDictionaries.Contains((pluginId, dictionary)))
+                    return;
+            }
             var app = Application.Current;
             if (app != null && !app.Resources.MergedDictionaries.Contains(dictionary))
                 app.Resources.MergedDictionaries.Add(dictionary);
@@ -340,7 +417,7 @@ public sealed class PluginThemeAndStyleService : IDisposable
         List<BrushOverrideEntry> activeTops;
         lock (_lock)
         {
-            if (_disposed || _brushOverrides.Count == 0)
+            if (_disposed || _suspendDepth > 0 || _brushOverrides.Count == 0)
                 return;
 
             activeTops = _brushOverrides
@@ -378,7 +455,7 @@ public sealed class PluginThemeAndStyleService : IDisposable
     {
         BrushOverrideEntry? top;
         lock (_lock)
-            top = FindTopOverrideLocked(key);
+            top = _suspendDepth > 0 ? null : FindTopOverrideLocked(key);
 
         if (Application.Current == null)
         {
@@ -400,7 +477,7 @@ public sealed class PluginThemeAndStyleService : IDisposable
 
             lock (_lock)
             {
-                top = FindTopOverrideLocked(key);
+                top = _suspendDepth > 0 ? null : FindTopOverrideLocked(key);
 
                 if (top != null)
                 {

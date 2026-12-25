@@ -19,7 +19,46 @@ public sealed partial class PluginManager
         "-agentpath",
         "-xx:onerror",
         "-xx:onoutofmemoryerror",
-        "-xbootclasspath"
+        "-xbootclasspath",
+        "-xlog:",
+        "-classpath",
+        "--class-path",
+        "--module-path",
+        "--upgrade-module-path",
+        "--patch-module",
+        "-xx:flags=",
+        "-xx:compilecommandfile=",
+        "-xx:errorfile=",
+        "-xx:+heapdumponoutofmemoryerror",
+        "-xx:heapdumppath",
+        "-xx:logfile",
+        "-xx:archiveclassesatexit=",
+        "-xx:sharedarchivefile=",
+        "-xx:+unlockdiagnosticvmoptions",
+        "-xx:diagnosticcommand=",
+        "-djava.library.path",
+        "-dorg.lwjgl.librarypath",
+        "-djava.system.class.loader",
+        "-djavax.net.ssl.truststore",
+        "-djava.security.",
+        "-dfabric.addmods",
+        "-dfabric.modsfolder",
+        "-dlog4j.configurationfile",
+        "-dorg.apache.logging.log4j.configurationfile",
+        "-djava.rmi.server.codebase",
+        "-dcom.sun.jndi.rmi.object.trusturlcodebase"
+    ];
+
+    private static readonly string[] RestrictedGameFlags =
+    [
+        "--gamedir",
+        "--assetsdir",
+        "--accesstoken",
+        "--userproperties",
+        "--tweakclass",
+        "--clientid",
+        "--xuid",
+        "--uuid"
     ];
 
     private static readonly string[] SensitiveEnvVars =
@@ -28,12 +67,41 @@ public sealed partial class PluginManager
         "_JAVA_OPTIONS",
         "JDK_JAVA_OPTIONS",
         "LD_PRELOAD",
-        "DYLD_INSERT_LIBRARIES"
+        "DYLD_INSERT_LIBRARIES",
+        "LD_LIBRARY_PATH",
+        "PATH",
+        "PATHEXT",
+        "COMSPEC",
+        "WINDIR",
+        "SYSTEMROOT",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "USERPROFILE",
+        "HOME",
+        "JAVA_HOME",
+        "JRE_HOME",
+        "JDK_HOME",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "COR_ENABLE_PROFILING",
+        "COR_PROFILER",
+        "CORECLR_ENABLE_PROFILING",
+        "CORECLR_PROFILER",
+        "DOTNET_STARTUP_HOOKS",
+        "CLASSPATH",
+        "LD_AUDIT",
+        "DYLD_LIBRARY_PATH",
+        "OPENJ9_JAVA_OPTIONS",
+        "IBM_JAVA_OPTIONS",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY"
     ];
 
     public async Task<BeforeLaunchResult> InvokeBeforeGameLaunchAsync(InstanceModel instance, CancellationToken ct = default)
     {
-        var active = SnapshotActiveInstances();
+        var active = SnapshotActiveEntries();
         if (active.Count == 0)
             return BeforeLaunchResult.AllowedEmpty;
 
@@ -44,7 +112,7 @@ public sealed partial class PluginManager
         string? cancelReason = null;
         var instanceInfo = PluginInstanceMapper.FromModel(instance);
 
-        foreach (var plugin in active)
+        foreach (var (pinnedId, plugin) in active)
         {
             ct.ThrowIfCancellationRequested();
             var perPluginCtx = new BeforeLaunchContext { Instance = instanceInfo };
@@ -59,12 +127,12 @@ public sealed partial class PluginManager
             }
             catch (Exception ex)
             {
-                RecordPluginRuntimeError(plugin.Manifest.Id, ex);
+                RecordPluginRuntimeError(pinnedId, ex);
                 continue;
             }
 
             var hasJvmAdvanced = plugin.Manifest.RuntimeKind == PluginRuntimeKind.ManagedDll ||
-                                 IsPermissionGranted(plugin.Manifest.Id, PluginPermissions.JvmAdvanced);
+                                 IsPermissionGranted(pinnedId, PluginPermissions.JvmAdvanced);
 
             foreach (var rawArg in perPluginCtx.ExtraJvmArgs)
             {
@@ -77,12 +145,12 @@ public sealed partial class PluginManager
                     if (hasJvmAdvanced)
                     {
                         combinedArgs.Add(trimmed);
-                        RecordAudit(plugin.Manifest.Id, "jvm.advanced", $"Added '{trimmed}'", PluginAuditOutcome.Allowed);
+                        RecordAudit(pinnedId, "jvm.advanced", $"Added '{trimmed}'", PluginAuditOutcome.Allowed);
                     }
                     else
                     {
                         RecordAudit(
-                            plugin.Manifest.Id,
+                            pinnedId,
                             "jvm.filter",
                             $"Filtered '{trimmed}' (missing {PluginPermissions.JvmAdvanced})",
                             PluginAuditOutcome.Filtered);
@@ -105,12 +173,12 @@ public sealed partial class PluginManager
                     if (hasJvmAdvanced)
                     {
                         combinedEnv[trimmedKey] = rawVal ?? string.Empty;
-                        RecordAudit(plugin.Manifest.Id, "env.advanced", $"Set '{trimmedKey}'", PluginAuditOutcome.Allowed);
+                        RecordAudit(pinnedId, "env.advanced", $"Set '{trimmedKey}'", PluginAuditOutcome.Allowed);
                     }
                     else
                     {
                         RecordAudit(
-                            plugin.Manifest.Id,
+                            pinnedId,
                             "env.filter",
                             $"Filtered '{trimmedKey}' (missing {PluginPermissions.JvmAdvanced})",
                             PluginAuditOutcome.Filtered);
@@ -122,10 +190,48 @@ public sealed partial class PluginManager
                 }
             }
 
+            bool skipNextGameArg = false;
             foreach (var rawGameArg in perPluginCtx.GameArgs)
             {
-                if (!string.IsNullOrWhiteSpace(rawGameArg))
-                    combinedGameArgs.Add(rawGameArg.Trim());
+                if (string.IsNullOrWhiteSpace(rawGameArg))
+                    continue;
+
+                var trimmed = rawGameArg.Trim();
+                if (skipNextGameArg)
+                {
+                    skipNextGameArg = false;
+                    if (!StripOuterQuotes(trimmed).StartsWith('-'))
+                    {
+                        RecordAudit(
+                            pinnedId,
+                            "gamearg.filter",
+                            $"Filtered value '{trimmed}' (missing {PluginPermissions.JvmAdvanced})",
+                            PluginAuditOutcome.Filtered);
+                        continue;
+                    }
+                }
+
+                if (IsRestrictedGameArg(trimmed, out var consumesNext))
+                {
+                    if (hasJvmAdvanced)
+                    {
+                        combinedGameArgs.Add(trimmed);
+                        RecordAudit(pinnedId, "gamearg.advanced", $"Added '{trimmed}'", PluginAuditOutcome.Allowed);
+                    }
+                    else
+                    {
+                        skipNextGameArg = consumesNext;
+                        RecordAudit(
+                            pinnedId,
+                            "gamearg.filter",
+                            $"Filtered '{trimmed}' (missing {PluginPermissions.JvmAdvanced})",
+                            PluginAuditOutcome.Filtered);
+                    }
+                }
+                else
+                {
+                    combinedGameArgs.Add(trimmed);
+                }
             }
 
             if (perPluginCtx.Cancel)
@@ -133,7 +239,7 @@ public sealed partial class PluginManager
                 cancelled = true;
                 cancelReason = perPluginCtx.CancelReason;
                 RecordAudit(
-                    plugin.Manifest.Id,
+                    pinnedId,
                     "launch.cancel",
                     string.IsNullOrWhiteSpace(cancelReason) ? "Cancelled launch" : cancelReason!,
                     PluginAuditOutcome.Filtered);
@@ -154,22 +260,64 @@ public sealed partial class PluginManager
         if (string.IsNullOrWhiteSpace(arg))
             return false;
 
-        var lower = arg.Trim().ToLowerInvariant();
-        if (MatchesAdvancedPrefix(lower))
+        var normalized = StripOuterQuotes(arg).ToLowerInvariant();
+        if (MatchesAdvancedPrefix(normalized))
             return true;
 
-        var parts = lower.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var parts = normalized.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         foreach (var part in parts)
         {
-            if (MatchesAdvancedPrefix(part))
+            if (MatchesAdvancedPrefix(StripOuterQuotes(part)))
                 return true;
         }
 
         return false;
     }
 
+    internal static bool IsRestrictedGameArg(string arg, out bool consumesNextValue)
+    {
+        consumesNextValue = false;
+        if (string.IsNullOrWhiteSpace(arg))
+            return false;
+
+        var normalized = StripOuterQuotes(arg).ToLowerInvariant();
+        foreach (var flag in RestrictedGameFlags)
+        {
+            if (string.Equals(normalized, flag, StringComparison.Ordinal))
+            {
+                consumesNextValue = true;
+                return true;
+            }
+
+            if (normalized.StartsWith(flag, StringComparison.Ordinal) &&
+                normalized.Length > flag.Length &&
+                (normalized[flag.Length] == '=' || char.IsWhiteSpace(normalized[flag.Length])))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string StripOuterQuotes(string value)
+    {
+        var s = value.Trim();
+        while (s.Length >= 2 && ((s[0] == '"' && s[^1] == '"') || (s[0] == '\'' && s[^1] == '\'')))
+            s = s[1..^1].Trim();
+        return s.TrimStart('"', '\'');
+    }
+
     private static bool MatchesAdvancedPrefix(string tokenLower)
     {
+        if (tokenLower.StartsWith('@'))
+            return true;
+
+        if (tokenLower is "-cp" or "-p" ||
+            tokenLower.StartsWith("-cp=", StringComparison.Ordinal) ||
+            tokenLower.StartsWith("-p=", StringComparison.Ordinal))
+            return true;
+
         foreach (var prefix in AdvancedJvmPrefixes)
         {
             if (tokenLower.StartsWith(prefix, StringComparison.Ordinal))
@@ -199,7 +347,7 @@ public sealed partial class PluginManager
         var effectiveStartUtc = hadLaunchTimestamp ? sessionStartUtc : DateTime.UtcNow.AddMinutes(-5);
         var scanSessionArtifacts = exitCode != 0 || hadLaunchTimestamp;
 
-        if (SnapshotActiveInstances().Count == 0)
+        if (SnapshotActiveEntries().Count == 0)
             return Task.CompletedTask;
 
         var info = PluginInstanceMapper.FromModel(instance, sessionId);
@@ -223,15 +371,18 @@ public sealed partial class PluginManager
 
     private void DeliverLog(PluginLogEntry entry)
     {
-        List<IPluginInstance> active;
+        List<(string PinnedId, IPluginInstance Instance)> active;
         lock (_stateLock)
         {
             if (_loadedInstances.Count == 0)
                 return;
-            active = _loadedInstances.Values.Where(p => p.SubscribesToLogReceived).ToList();
+            active = _loadedInstances
+                .Where(kv => kv.Value.SubscribesToLogReceived)
+                .Select(kv => (kv.Key, kv.Value))
+                .ToList();
         }
 
-        foreach (var plugin in active)
+        foreach (var (pinnedId, plugin) in active)
         {
             try
             {
@@ -239,7 +390,7 @@ public sealed partial class PluginManager
             }
             catch (Exception ex)
             {
-                RecordPluginRuntimeError(plugin.Manifest.Id, ex);
+                RecordPluginRuntimeError(pinnedId, ex);
             }
         }
     }
@@ -265,21 +416,21 @@ public sealed partial class PluginManager
     public Task InvokeLanguageChangedAsync(string languageCode) =>
         DispatchToActiveAsync(plugin => plugin.InvokeLanguageChangedAsync(languageCode));
 
-    private List<IPluginInstance> SnapshotActiveInstances()
+    private List<(string PinnedId, IPluginInstance Instance)> SnapshotActiveEntries()
     {
         lock (_stateLock)
         {
-            return _loadedInstances.Values.ToList();
+            return _loadedInstances.Select(kv => (kv.Key, kv.Value)).ToList();
         }
     }
 
     private async Task DispatchToActiveAsync(Func<IPluginInstance, Task> invoke)
     {
-        var active = SnapshotActiveInstances();
+        var active = SnapshotActiveEntries();
         if (active.Count == 0)
             return;
 
-        foreach (var plugin in active)
+        foreach (var (pinnedId, plugin) in active)
         {
             try
             {
@@ -287,7 +438,7 @@ public sealed partial class PluginManager
             }
             catch (Exception ex)
             {
-                RecordPluginRuntimeError(plugin.Manifest.Id, ex);
+                RecordPluginRuntimeError(pinnedId, ex);
             }
         }
     }

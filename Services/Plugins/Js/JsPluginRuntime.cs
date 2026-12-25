@@ -65,9 +65,27 @@ public sealed class JsPluginRuntime : IPluginRuntime
         Action<string, Exception> onRuntimeError)
     {
         var fullPath = Path.GetFullPath(filePath);
-        var source = File.ReadAllText(fullPath, Encoding.UTF8);
+        if ((File.GetAttributes(fullPath) & FileAttributes.ReparsePoint) != 0)
+            throw new UnauthorizedAccessException($"Refusing to load reparse point plugin '{fullPath}'.");
+
+        var bytes = File.ReadAllBytes(fullPath);
+        var actualHash = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        if (!string.IsNullOrEmpty(fileHash) &&
+            !string.Equals(actualHash, fileHash, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException($"Plugin file hash mismatch for '{Path.GetFileName(fullPath)}'.");
+        }
+
+        var source = Encoding.UTF8.GetString(bytes);
+        if (source.Length > 0 && source[0] == '\uFEFF')
+            source = source[1..];
+
+        var fileName = Path.GetFileName(fullPath);
         var fallbackId = SanitizeFallbackId(Path.GetFileNameWithoutExtension(fullPath));
         var fallbackName = Path.GetFileNameWithoutExtension(fullPath);
+        var astProbe = JsAstMetadataExtractor.Extract(source, fullPath, fileName, fallbackId, fallbackName, actualHash);
+        if (!string.IsNullOrEmpty(astProbe.ParseError))
+            throw new InvalidOperationException($"Plugin syntax error in '{fileName}': {astProbe.ParseError}");
 
         var engine = new Engine(options =>
         {
@@ -90,7 +108,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
             engine.Constraints.Reset();
             if (JsAstMetadataExtractor.ExportKeywordRegex.IsMatch(source))
             {
-                var specifier = $"plugin://{Guid.NewGuid():N}/{Path.GetFileName(fullPath)}";
+                var specifier = $"plugin://{Guid.NewGuid():N}/{fileName}";
                 engine.Modules.Add(specifier, source);
                 var ns = engine.Modules.Import(specifier);
                 manifestExport = ns.Get("manifest");
@@ -113,7 +131,13 @@ public sealed class JsPluginRuntime : IPluginRuntime
                 registerExport = engine.GetValue("register");
             }
 
-            var manifest = ParseManifestFromJs(manifestExport, fullPath, fallbackId, fallbackName, fileHash);
+            var manifest = ParseManifestFromJs(manifestExport, fullPath, fallbackId, fallbackName, actualHash);
+            if (!string.Equals(manifest.Id, astProbe.Manifest.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"Plugin runtime manifest ID '{manifest.Id}' does not match verified AST ID '{astProbe.Manifest.Id}'.");
+            }
+
             var settingsSchema = ParseSettingsFromJs(settingsExport);
             var configData = host.LoadPluginConfig(manifest.Id);
             ApplySchemaDefaults(settingsSchema, configData, host, manifest.Id);

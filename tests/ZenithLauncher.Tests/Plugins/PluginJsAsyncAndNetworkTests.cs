@@ -245,8 +245,12 @@ public class PluginJsAsyncAndNetworkTests
 
         try
         {
-            Directory.CreateDirectory(ZenithPaths.PluginsDir);
-            var jsPath = Path.Combine(ZenithPaths.PluginsDir, "http-modern.js");
+            var prevLoopback = PluginHostHttpOperations.AllowLoopbackForTests;
+            PluginHostHttpOperations.AllowLoopbackForTests = true;
+            try
+            {
+                Directory.CreateDirectory(ZenithPaths.PluginsDir);
+                var jsPath = Path.Combine(ZenithPaths.PluginsDir, "http-modern.js");
             await File.WriteAllTextAsync(jsPath, $$"""
                 export const manifest = {
                     id: "http-modern",
@@ -314,7 +318,12 @@ public class PluginJsAsyncAndNetworkTests
             Assert.Equal(404, notFoundRes.GetProperty("status").GetInt32());
             Assert.Equal("{\"err\":\"not-found\"}", notFoundRes.GetProperty("body").GetString());
 
-            Assert.Equal("ZENITH-ASSET-BYTES", finalCfg["downloadedContent"].GetString());
+                Assert.Equal("ZENITH-ASSET-BYTES", finalCfg["downloadedContent"].GetString());
+            }
+            finally
+            {
+                PluginHostHttpOperations.AllowLoopbackForTests = prevLoopback;
+            }
         }
         finally
         {
@@ -387,8 +396,12 @@ public class PluginJsAsyncAndNetworkTests
 
         try
         {
-            Directory.CreateDirectory(ZenithPaths.PluginsDir);
-            var jsPath = Path.Combine(ZenithPaths.PluginsDir, "http-lock-cancel.js");
+            var prevLoopback = PluginHostHttpOperations.AllowLoopbackForTests;
+            PluginHostHttpOperations.AllowLoopbackForTests = true;
+            try
+            {
+                Directory.CreateDirectory(ZenithPaths.PluginsDir);
+                var jsPath = Path.Combine(ZenithPaths.PluginsDir, "http-lock-cancel.js");
             await File.WriteAllTextAsync(jsPath, $$"""
                 export const manifest = {
                     id: "http-lock-cancel",
@@ -448,7 +461,12 @@ public class PluginJsAsyncAndNetworkTests
 
             // Unloading the plugin must cancel the in-flight async HTTP request via LifetimeToken
             Assert.True(await manager.SetPluginEnabledAsync(entry.Id, false));
-            await asyncClientDisconnected.Task.WaitAsync(TimeSpan.FromSeconds(4), TestContext.Current.CancellationToken);
+                await asyncClientDisconnected.Task.WaitAsync(TimeSpan.FromSeconds(4), TestContext.Current.CancellationToken);
+            }
+            finally
+            {
+                PluginHostHttpOperations.AllowLoopbackForTests = prevLoopback;
+            }
         }
         finally
         {

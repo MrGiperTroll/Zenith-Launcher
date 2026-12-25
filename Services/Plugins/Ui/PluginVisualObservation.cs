@@ -162,10 +162,16 @@ public sealed partial class PluginVisualPatchService
 
     private bool Excluded(Control node)
     {
-        for (Visual? c = node; c != null; c = c.GetVisualParent())
+        Visual? c = node;
+        for (int depth = 0; c != null && depth < 256; ++depth)
         {
-            if (c is Control control && _insertions.TryGetValue(control, out _)) return true;
+            if (c is Control control)
+            {
+                if (string.Equals(control.Name, "PluginTrustModalRoot", StringComparison.Ordinal)) return true;
+                if (_insertions.TryGetValue(control, out _)) return true;
+            }
             if (c is Border { IsVisible: false } host && PluginSurface.GetTarget(host) != null) return true;
+            c = c.GetVisualParent() ?? (c as StyledElement)?.Parent as Visual;
         }
         return false;
     }

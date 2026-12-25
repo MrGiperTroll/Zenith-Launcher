@@ -29,8 +29,14 @@ public interface ICatalogHttpClient
 
 internal sealed class DefaultCatalogHttpClient : ICatalogHttpClient
 {
+    private const int MaxRedirects = 5;
+    private const int MaxJsonResponseBytes = 16 * 1024 * 1024;
+    private const long MaxDownloadBytes = 256L * 1024 * 1024;
+
     private static readonly SocketsHttpHandler Handler = new()
     {
+        AllowAutoRedirect = false,
+        UseCookies = false,
         PooledConnectionLifetime = TimeSpan.FromMinutes(2),
         PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30),
         MaxConnectionsPerServer = 6,
@@ -47,6 +53,14 @@ internal sealed class DefaultCatalogHttpClient : ICatalogHttpClient
         }
     };
 
+    private static readonly HashSet<string> SensitiveRedirectHeaders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "x-api-key",
+        "Authorization",
+        "Cookie",
+        "Proxy-Authorization"
+    };
+
     public async Task<(int StatusCode, string Body)> SendAsync(
         HttpMethod method,
         string url,
@@ -54,18 +68,26 @@ internal sealed class DefaultCatalogHttpClient : ICatalogHttpClient
         IReadOnlyDictionary<string, string>? headers = null,
         CancellationToken ct = default)
     {
-        using var req = new HttpRequestMessage(method, url);
-        if (jsonBody != null)
-            req.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
-        if (headers != null)
+        var bodyBytes = jsonBody != null ? Encoding.UTF8.GetBytes(jsonBody) : null;
+        using var resp = await SendWithSafeRedirectsAsync(method, url, bodyBytes, headers, ct).ConfigureAwait(false);
+        var contentLength = resp.Content.Headers.ContentLength;
+        if (contentLength.HasValue && contentLength.Value > MaxJsonResponseBytes)
+            throw new InvalidOperationException("Catalog HTTP response exceeded size limit.");
+
+        await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var ms = new MemoryStream();
+        var buffer = new byte[8192];
+        int total = 0;
+        int read;
+        while ((read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false)) > 0)
         {
-            foreach (var (k, v) in headers)
-                req.Headers.TryAddWithoutValidation(k, v);
+            total += read;
+            if (total > MaxJsonResponseBytes)
+                throw new InvalidOperationException("Catalog HTTP response exceeded size limit.");
+            ms.Write(buffer, 0, read);
         }
 
-        using var resp = await Client.SendAsync(req, ct).ConfigureAwait(false);
-        var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        return ((int)resp.StatusCode, body);
+        return ((int)resp.StatusCode, Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length));
     }
 
     public async Task DownloadToStreamAsync(
@@ -74,22 +96,104 @@ internal sealed class DefaultCatalogHttpClient : ICatalogHttpClient
         IProgress<double>? progress = null,
         CancellationToken ct = default)
     {
-        using var resp = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        using var resp = await SendWithSafeRedirectsAsync(HttpMethod.Get, url, null, null, ct).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
 
         var totalBytes = resp.Content.Headers.ContentLength;
+        if (totalBytes.HasValue && totalBytes.Value > MaxDownloadBytes)
+            throw new InvalidOperationException("Catalog mod download exceeded size limit.");
+
         await using var source = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         var buffer = new byte[65536];
         long readTotal = 0;
         int bytesRead;
         while ((bytesRead = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false)) > 0)
         {
-            await destination.WriteAsync(buffer.AsMemory(0, bytesRead), ct).ConfigureAwait(false);
             readTotal += bytesRead;
+            if (readTotal > MaxDownloadBytes)
+                throw new InvalidOperationException("Catalog mod download exceeded size limit.");
+            await destination.WriteAsync(buffer.AsMemory(0, bytesRead), ct).ConfigureAwait(false);
             if (totalBytes.HasValue && totalBytes.Value > 0)
                 progress?.Report(Math.Clamp((double)readTotal / totalBytes.Value, 0d, 1d));
         }
         progress?.Report(1d);
+    }
+
+    private static async Task<HttpResponseMessage> SendWithSafeRedirectsAsync(
+        HttpMethod method,
+        string url,
+        byte[]? bodyBytes,
+        IReadOnlyDictionary<string, string>? headers,
+        CancellationToken ct)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var initialUri) ||
+            (initialUri.Scheme != Uri.UriSchemeHttp && initialUri.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new ArgumentException("Only http:// and https:// URLs are supported.", nameof(url));
+        }
+
+        var currentUri = initialUri;
+        var currentMethod = method;
+        var currentBody = bodyBytes;
+        bool crossOrigin = false;
+
+        for (int hop = 0; hop <= MaxRedirects; hop++)
+        {
+            using var req = new HttpRequestMessage(currentMethod, currentUri);
+            if (currentBody != null && currentMethod != HttpMethod.Get && currentMethod != HttpMethod.Head)
+            {
+                var content = new ByteArrayContent(currentBody);
+                content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json")
+                {
+                    CharSet = Encoding.UTF8.WebName
+                };
+                req.Content = content;
+            }
+            if (headers != null)
+            {
+                foreach (var (k, v) in headers)
+                {
+                    if (crossOrigin && SensitiveRedirectHeaders.Contains(k))
+                        continue;
+                    req.Headers.TryAddWithoutValidation(k, v);
+                }
+            }
+
+            var resp = await Client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!PluginHostHttpOperations.IsRedirectStatus(resp.StatusCode) || resp.Headers.Location == null)
+                return resp;
+
+            var location = resp.Headers.Location;
+            var status = resp.StatusCode;
+            resp.Dispose();
+
+            if (hop == MaxRedirects)
+                throw new HttpRequestException($"Exceeded maximum redirect count ({MaxRedirects}).");
+
+            var nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+            if (nextUri.Scheme != Uri.UriSchemeHttp && nextUri.Scheme != Uri.UriSchemeHttps)
+                throw new HttpRequestException("Redirect to a non-HTTP(S) scheme is forbidden.");
+            if (string.Equals(currentUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(nextUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new HttpRequestException("HTTPS to HTTP redirect downgrade is forbidden.");
+            }
+
+            if (!PluginHostHttpOperations.IsSameOrigin(initialUri, nextUri))
+                crossOrigin = true;
+
+            if (status == System.Net.HttpStatusCode.SeeOther ||
+                ((status == System.Net.HttpStatusCode.MovedPermanently || status == System.Net.HttpStatusCode.Found) &&
+                 currentMethod != HttpMethod.Get && currentMethod != HttpMethod.Head))
+            {
+                currentMethod = HttpMethod.Get;
+                currentBody = null;
+            }
+
+            currentUri = nextUri;
+        }
+
+        throw new HttpRequestException($"Exceeded maximum redirect count ({MaxRedirects}).");
     }
 }
 

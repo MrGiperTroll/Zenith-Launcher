@@ -137,7 +137,15 @@ internal static class PluginHostFsOperations
         var tempZip = $"{fullZip}.{Guid.NewGuid():N}.tmp";
         try
         {
-            ZipFile.CreateFromDirectory(fullSource, tempZip, CompressionLevel.Optimal, includeBaseDirectory: false);
+            if ((new DirectoryInfo(fullSource).Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new UnauthorizedAccessException($"Refusing to zip reparse point directory '{fullSource}'.");
+
+            var sourceRoot = fullSource.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            using (var fs = new FileStream(tempZip, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var archive = new ZipArchive(fs, ZipArchiveMode.Create))
+            {
+                AddDirectoryEntriesToZip(archive, sourceRoot, sourceRoot);
+            }
             FileRetry.MoveFile(tempZip, fullZip, overwrite: true);
         }
         catch
@@ -275,22 +283,78 @@ internal static class PluginHostFsOperations
         }
 
         var result = sb.ToString().Trim('.', ' ');
-        return string.IsNullOrWhiteSpace(result) ? "plugin" : result;
+        if (string.IsNullOrWhiteSpace(result))
+            return "plugin";
+        return WindowsPathSafety.IsWindowsReservedName(result) ? "_" + result : result;
     }
 
     private static void CopyDirectoryRecursive(string sourceDir, string targetDir, bool overwrite)
     {
-        Directory.CreateDirectory(targetDir);
-        foreach (var file in Directory.GetFiles(sourceDir))
+        if ((new DirectoryInfo(sourceDir).Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new UnauthorizedAccessException($"Refusing to copy reparse point directory '{sourceDir}'.");
+
+        var fullSource = Path.GetFullPath(sourceDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var fullTarget = Path.GetFullPath(targetDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        Directory.CreateDirectory(fullTarget);
+
+        foreach (var file in Directory.GetFiles(fullSource))
         {
-            var dest = Path.Combine(targetDir, Path.GetFileName(file));
+            var info = new FileInfo(file);
+            if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new UnauthorizedAccessException($"Refusing to copy reparse point file '{file}'.");
+
+            var dest = Path.GetFullPath(Path.Combine(fullTarget, info.Name));
+            if (!dest.StartsWith(fullTarget + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                throw new UnauthorizedAccessException($"Destination path escapes target directory: '{dest}'.");
+
             File.Copy(file, dest, overwrite);
         }
 
-        foreach (var subDir in Directory.GetDirectories(sourceDir))
+        foreach (var subDir in Directory.GetDirectories(fullSource))
         {
-            var destSub = Path.Combine(targetDir, Path.GetFileName(subDir));
+            var dirInfo = new DirectoryInfo(subDir);
+            if ((dirInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new UnauthorizedAccessException($"Refusing to copy reparse point directory '{subDir}'.");
+
+            var destSub = Path.GetFullPath(Path.Combine(fullTarget, dirInfo.Name));
+            if (!destSub.StartsWith(fullTarget + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                throw new UnauthorizedAccessException($"Destination path escapes target directory: '{destSub}'.");
+
             CopyDirectoryRecursive(subDir, destSub, overwrite);
+        }
+    }
+
+    private static void AddDirectoryEntriesToZip(ZipArchive archive, string rootDir, string currentDir)
+    {
+        var dirInfo = new DirectoryInfo(currentDir);
+        if ((dirInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new UnauthorizedAccessException($"Refusing to zip reparse point directory '{currentDir}'.");
+
+        var entries = Directory.GetFileSystemEntries(currentDir);
+        if (entries.Length == 0 && !string.Equals(currentDir, rootDir, StringComparison.OrdinalIgnoreCase))
+        {
+            var relDir = Path.GetRelativePath(rootDir, currentDir).Replace('\\', '/').TrimEnd('/') + "/";
+            archive.CreateEntry(relDir);
+            return;
+        }
+
+        foreach (var entryPath in entries)
+        {
+            var attrs = File.GetAttributes(entryPath);
+            if ((attrs & FileAttributes.ReparsePoint) != 0)
+                throw new UnauthorizedAccessException($"Refusing to zip reparse point '{entryPath}'.");
+
+            if ((attrs & FileAttributes.Directory) != 0)
+            {
+                AddDirectoryEntriesToZip(archive, rootDir, entryPath);
+                continue;
+            }
+
+            var relPath = Path.GetRelativePath(rootDir, entryPath).Replace('\\', '/');
+            var zipEntry = archive.CreateEntry(relPath, CompressionLevel.Optimal);
+            using var src = new FileStream(entryPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var dst = zipEntry.Open();
+            src.CopyTo(dst);
         }
     }
 }

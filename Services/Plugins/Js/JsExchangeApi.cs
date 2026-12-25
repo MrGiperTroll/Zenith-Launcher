@@ -3,6 +3,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Input;
 using Jint;
 using Jint.Native;
 using Jint.Native.Function;
@@ -44,7 +45,17 @@ internal static class JsExchangeApi
             return Handle(bus.Subscribe(Id(args), (message, ct) => handler(message, ct)));
         }));
         events.Set("export", ctx.HostFn("export", (_, args) => Handle(bus.Export(Id(args), Handler(args)))));
-        registry.Set("register", ctx.HostFn("register", (_, args) => Handle(commands.Register(Id(args), Handler(args), ReadJsString(ArgAt(args, 2))))));
+        registry.Set("register", ctx.HostFn("register", (_, args) =>
+        {
+            var hotkey = ReadJsString(ArgAt(args, 2));
+            if (hotkey != null && !host.IsFullTrust)
+            {
+                var gesture = KeyGesture.Parse(hotkey);
+                if (PluginExchange.IsReservedNonFullTrustShortcut(gesture))
+                    throw new ArgumentException("Expected a non-reserved Ctrl, Alt or Meta shortcut.");
+            }
+            return Handle(commands.Register(Id(args), Handler(args), hotkey));
+        }));
         registry.Set("list", ctx.HostFn("list", (_, _) => ctx.JsonElementToJsValue(JsonSerializer.SerializeToElement(
             commands.List().Select(c => new { id = c.Id, owner = c.Owner, hotkey = c.Hotkey })))));
         foreach (var method in new[] { "publish", "request", "execute" })
@@ -91,16 +102,19 @@ internal static class JsExchangeApi
                             if (result is ObjectInstance obj && obj.Get("then") is Function)
                                 throw new InvalidOperationException("Operation hooks must be synchronous.");
                             if (edit == null) return;
-                            edit.Cancel = arg.Get("cancel") is JsBoolean b && b.AsBoolean();
-                            edit.CancelReason = ReadJsString(arg.Get("cancelReason"));
-                            var permission = kind switch
+                            var canMutate = kind switch
                             {
-                                PluginOperationKind.JavaSelect => PluginPermissions.JvmAdvanced,
-                                PluginOperationKind.AccountSwitch => PluginPermissions.AccountsManage,
-                                PluginOperationKind.ConfigSave => null,
-                                _ => PluginPermissions.FsInstances
+                                PluginOperationKind.JavaSelect => host.HasPermission(PluginPermissions.JvmAdvanced),
+                                PluginOperationKind.AccountSwitch => host.HasPermission(PluginPermissions.AccountsManage),
+                                PluginOperationKind.ConfigSave => host.IsFullTrust,
+                                _ => host.HasPermission(PluginPermissions.FsInstances)
                             };
-                            if (permission == null || host.HasPermission(permission)) edit.Value = ReadJsString(arg.Get("value")) ?? operation.Value;
+                            if (canMutate)
+                            {
+                                edit.Cancel = arg.Get("cancel") is JsBoolean b && b.AsBoolean();
+                                edit.CancelReason = ReadJsString(arg.Get("cancelReason"));
+                                edit.Value = ReadJsString(arg.Get("value")) ?? operation.Value;
+                            }
                         });
                     }
                 }

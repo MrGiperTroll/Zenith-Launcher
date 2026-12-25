@@ -110,15 +110,27 @@ public sealed partial class CatalogModResolverService
         return output;
     }
 
-    public async Task<PluginCatalogInstallResult> InstallResolvedModAsync(
+    public Task<PluginCatalogInstallResult> InstallResolvedModAsync(
         InstanceModel instance,
         PluginCatalogInstallRequest request,
         IProgress<double>? progress = null,
         Action<string>? onInstanceMutated = null,
         CancellationToken ct = default)
+        => InstallResolvedModAsync(instance, request, progress, onInstanceMutated, requireHash: false, ct);
+
+    internal async Task<PluginCatalogInstallResult> InstallResolvedModAsync(
+        InstanceModel instance,
+        PluginCatalogInstallRequest request,
+        IProgress<double>? progress,
+        Action<string>? onInstanceMutated,
+        bool requireHash,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(instance);
         ArgumentNullException.ThrowIfNull(request);
+
+        if (instance.IsRunning || instance.IsLaunching)
+            return FailInstall(instance.Id, "Cannot install or replace mods while the profile is running or launching.");
 
         var downloadUrl = !string.IsNullOrWhiteSpace(request.DownloadUrl)
             ? request.DownloadUrl.Trim()
@@ -144,7 +156,16 @@ public sealed partial class CatalogModResolverService
             return FailInstall(instance.Id, "Invalid mod download URL.");
         }
 
-        var fileName = SanitizeJarFileName(rawFileName);
+        var hasSha512 = !string.IsNullOrWhiteSpace(expectedSha512);
+        var hasSha1 = !string.IsNullOrWhiteSpace(expectedSha1);
+        if (hasSha512 && !IsValidHex(expectedSha512!, 128))
+            return FailInstall(instance.Id, "Invalid expected SHA-512 hash format.");
+        if (hasSha1 && !IsValidHex(expectedSha1!, 40))
+            return FailInstall(instance.Id, "Invalid expected SHA-1 hash format.");
+        if (requireHash && !hasSha512 && !hasSha1)
+            return FailInstall(instance.Id, "Refusing to install unverified mod archive without SHA-512 or SHA-1 hash.");
+
+        var fileName = SanitizeJarFileName(rawFileName, allowDisabled: false);
         if (fileName == null)
             return FailInstall(instance.Id, "Invalid target mod file name.");
         var operation = PluginOperations.BeginMod(instance, projectId ?? "", fileName, !string.IsNullOrEmpty(request.ReplaceFileName));
@@ -153,6 +174,8 @@ public sealed partial class CatalogModResolverService
         var instanceRoot = Path.GetFullPath(instance.Path);
         var modsDir = Path.GetFullPath(Path.Combine(instanceRoot, "mods"));
         Directory.CreateDirectory(modsDir);
+        if ((new DirectoryInfo(modsDir).Attributes & FileAttributes.ReparsePoint) != 0)
+            return FailInstall(instance.Id, "Target mods directory must not be a reparse point.");
 
         var destPath = Path.GetFullPath(Path.Combine(modsDir, fileName));
         if (!IsDirectChildOfDirectory(destPath, modsDir))
@@ -160,7 +183,8 @@ public sealed partial class CatalogModResolverService
 
         var partPath = Path.Combine(modsDir, $".{fileName}.{Guid.NewGuid():N}.part");
         var backups = new List<(string OriginalPath, string BackupPath)>();
-        bool replaced = false;
+        bool moveSucceeded = false;
+        bool rolledBack = false;
         try
         {
             await using (var partStream = new FileStream(partPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -172,19 +196,13 @@ public sealed partial class CatalogModResolverService
             if (!downloadedInfo.Exists || downloadedInfo.Length == 0)
                 return FailInstall(instance.Id, "Downloaded mod archive is empty.");
 
-            if (!string.IsNullOrWhiteSpace(expectedSha512) || !string.IsNullOrWhiteSpace(expectedSha1))
+            if (hasSha512 || hasSha1)
             {
                 var actual = await ComputeFileHashesAsync(partPath, ct).ConfigureAwait(false);
-                if (!string.IsNullOrWhiteSpace(expectedSha512) &&
-                    !string.Equals(actual.Sha512, expectedSha512, StringComparison.OrdinalIgnoreCase))
-                {
+                if (hasSha512 && !string.Equals(actual.Sha512, expectedSha512, StringComparison.OrdinalIgnoreCase))
                     return FailInstall(instance.Id, $"SHA-512 verification failed for '{fileName}'.");
-                }
-                if (!string.IsNullOrWhiteSpace(expectedSha1) &&
-                    !string.Equals(actual.Sha1, expectedSha1, StringComparison.OrdinalIgnoreCase))
-                {
+                if (hasSha1 && !string.Equals(actual.Sha1, expectedSha1, StringComparison.OrdinalIgnoreCase))
                     return FailInstall(instance.Id, $"SHA-1 verification failed for '{fileName}'.");
-                }
             }
 
             ct.ThrowIfCancellationRequested();
@@ -225,12 +243,14 @@ public sealed partial class CatalogModResolverService
 
             // Backups strictly reside outside mods/ so ModConflictAudit never detects stale duplicates.
             var backupDir = Path.Combine(instanceRoot, ".zenith_backups", "mods");
+            bool replacingDisabled = false;
             if (!string.IsNullOrWhiteSpace(request.ReplaceFileName))
             {
-                var replaceName = SanitizeJarFileName(request.ReplaceFileName);
+                var replaceName = SanitizeJarFileName(request.ReplaceFileName, allowDisabled: true);
                 if (replaceName == null)
                     return FailInstall(instance.Id, "Invalid ReplaceFileName.");
 
+                replacingDisabled = replaceName.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase);
                 if (BackupExistingMod(modsDir, backupDir, replaceName) is { } primaryBackup)
                     backups.Add(primaryBackup);
             }
@@ -243,9 +263,7 @@ public sealed partial class CatalogModResolverService
                 : NormalizeRequestedModId(rawEffectiveModId);
 
             if (!string.IsNullOrWhiteSpace(effectiveModId))
-            {
-                BackupAllModsByModId(modsDir, backupDir, effectiveModId, partPath, backups);
-            }
+                BackupAllModsByModId(modsDir, backupDir, effectiveModId, partPath, replacingDisabled, backups);
 
             if (File.Exists(destPath))
             {
@@ -258,10 +276,24 @@ public sealed partial class CatalogModResolverService
                 MoveFileForTest(partPath, destPath);
             else
                 File.Move(partPath, destPath, overwrite: true);
-            replaced = true;
+            moveSucceeded = true;
 
             if (!string.IsNullOrWhiteSpace(projectId))
-                ContentInstalledRegistry.MarkInstalled(instanceRoot, projectId, fileName);
+            {
+                var source = ResolveContentSource(request.Version?.Source, uri);
+                try
+                {
+                    ContentInstalledRegistry.MarkInstalled(instanceRoot, projectId, fileName, source);
+                }
+                catch (Exception regEx)
+                {
+                    var rollbackErrors = RollbackInstalledFile(destPath, backups);
+                    rolledBack = true;
+                    if (rollbackErrors.Count > 0)
+                        throw new IOException($"Registry update failed ({regEx.Message}); backup recovery failed: {string.Join("; ", rollbackErrors)}", regEx);
+                    throw;
+                }
+            }
 
             onInstanceMutated?.Invoke(instance.Id);
             instance.Operations?.Complete(operation);
@@ -276,13 +308,13 @@ public sealed partial class CatalogModResolverService
         }
         catch (OperationCanceledException)
         {
-            if (!replaced)
+            if (!moveSucceeded && !rolledBack)
                 RestoreBackups(backups);
             throw;
         }
         catch (Exception ex)
         {
-            var recoveryFailures = !replaced ? RestoreBackups(backups) : Array.Empty<string>();
+            var recoveryFailures = !moveSucceeded && !rolledBack ? RestoreBackups(backups) : Array.Empty<string>();
             var message = recoveryFailures.Count > 0
                 ? $"{ex.Message} (Backup recovery failed: {string.Join("; ", recoveryFailures)})"
                 : ex.Message;
@@ -290,7 +322,7 @@ public sealed partial class CatalogModResolverService
         }
         finally
         {
-            try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
+            try { if (File.Exists(partPath)) File.Delete(partPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 
@@ -397,7 +429,7 @@ public sealed partial class CatalogModResolverService
         return string.Equals(fileBaseToken, expectedToken, StringComparison.Ordinal)
             || string.Equals(versionBaseToken, expectedToken, StringComparison.Ordinal)
             || string.Equals(titleToken, expectedToken, StringComparison.Ordinal)
-            || (!string.IsNullOrEmpty(titleToken) && expectedToken.Length >= 4 &&
+            || (titleToken.Length >= 4 && expectedToken.Length >= 4 &&
                 (titleToken.StartsWith(expectedToken, StringComparison.Ordinal) ||
                  expectedToken.StartsWith(titleToken, StringComparison.Ordinal)));
     }
@@ -418,6 +450,7 @@ public sealed partial class CatalogModResolverService
         string backupDir,
         string modId,
         string skipPath,
+        bool includeDisabled,
         List<(string OriginalPath, string BackupPath)> backups)
     {
         if (!Directory.Exists(modsDir))
@@ -431,8 +464,12 @@ public sealed partial class CatalogModResolverService
                 continue;
 
             var name = Path.GetFileName(fullExisting);
-            if (!name.EndsWith(".jar", StringComparison.OrdinalIgnoreCase) &&
-                !name.EndsWith(".jar.disabled", StringComparison.OrdinalIgnoreCase))
+            bool isEnabledJar = name.EndsWith(".jar", StringComparison.OrdinalIgnoreCase);
+            bool isDisabledJar = name.EndsWith(".jar.disabled", StringComparison.OrdinalIgnoreCase);
+            if (!isEnabledJar && !(includeDisabled && isDisabledJar))
+                continue;
+
+            if ((File.GetAttributes(fullExisting) & FileAttributes.ReparsePoint) != 0)
                 continue;
 
             if (!ModMetaReader.TryReadDetailedMetadata(fullExisting, out var meta) ||
@@ -459,6 +496,8 @@ public sealed partial class CatalogModResolverService
     {
         if (!File.Exists(candidatePath) || !IsDirectChildOfDirectory(candidatePath, modsDir))
             return null;
+        if ((File.GetAttributes(candidatePath) & FileAttributes.ReparsePoint) != 0)
+            throw new UnauthorizedAccessException($"Refusing to move reparse point mod file '{candidatePath}'.");
 
         Directory.CreateDirectory(backupDir);
         var actualName = Path.GetFileName(candidatePath);
@@ -536,16 +575,92 @@ public sealed partial class CatalogModResolverService
         };
     }
 
-    private static string? SanitizeJarFileName(string? rawName)
+    private static IReadOnlyList<string> RollbackInstalledFile(
+        string installedPath,
+        IReadOnlyList<(string OriginalPath, string BackupPath)> backups)
+    {
+        var failures = new List<string>();
+        try
+        {
+            if (File.Exists(installedPath))
+                File.Delete(installedPath);
+        }
+        catch (Exception ex)
+        {
+            failures.Add($"delete '{installedPath}' ({ex.Message})");
+        }
+
+        failures.AddRange(RestoreBackups(backups));
+        return failures;
+    }
+
+    private static readonly HashSet<string> ReservedWindowsNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
+    private static string? SanitizeJarFileName(string? rawName, bool allowDisabled)
     {
         if (string.IsNullOrWhiteSpace(rawName))
             return null;
-        var name = Path.GetFileName(rawName.Trim());
-        if (!string.Equals(name, rawName.Trim(), StringComparison.Ordinal) ||
+
+        var trimmed = rawName.Trim();
+        var name = Path.GetFileName(trimmed);
+        if (!string.Equals(name, trimmed, StringComparison.Ordinal) ||
             name.Contains("..", StringComparison.Ordinal) ||
+            name.Contains(':', StringComparison.Ordinal) ||
+            name.EndsWith('.') ||
+            name.EndsWith(' ') ||
             name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
             return null;
+        }
+
+        bool isJar = name.EndsWith(".jar", StringComparison.OrdinalIgnoreCase);
+        bool isDisabledJar = allowDisabled && name.EndsWith(".jar.disabled", StringComparison.OrdinalIgnoreCase);
+        if (!isJar && !isDisabledJar)
+            return null;
+
+        var stem = name.Split('.')[0];
+        if (ReservedWindowsNames.Contains(stem))
+            return null;
+
         return name;
+    }
+
+    private static bool IsValidHex(string value, int expectedLength)
+    {
+        if (value.Length != expectedLength)
+            return false;
+        foreach (var ch in value)
+        {
+            if (!Uri.IsHexDigit(ch))
+                return false;
+        }
+        return true;
+    }
+
+    private static ContentSource ResolveContentSource(string? sourceHint, Uri downloadUri)
+    {
+        if (!string.IsNullOrWhiteSpace(sourceHint))
+        {
+            var normalized = sourceHint.Trim().ToLowerInvariant();
+            if (normalized.Contains("modrinth", StringComparison.Ordinal))
+                return ContentSource.Modrinth;
+            if (normalized.Contains("curseforge", StringComparison.Ordinal))
+                return ContentSource.CurseForge;
+        }
+
+        var host = downloadUri.Host;
+        if (host.EndsWith("modrinth.com", StringComparison.OrdinalIgnoreCase))
+            return ContentSource.Modrinth;
+        if (host.EndsWith("forgecdn.net", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith("curseforge.com", StringComparison.OrdinalIgnoreCase))
+            return ContentSource.CurseForge;
+
+        return ContentSource.All;
     }
 
     private static bool IsDirectChildOfDirectory(string candidateFullPath, string directoryFullPath)

@@ -32,8 +32,9 @@ internal sealed class PluginHostCatalogOperations
 
     public IPluginCatalogService CreateScopedCatalogService(
         Action<string, string, string> ensurePermission,
-        bool isFullTrust)
-        => new ScopedPluginCatalogService(_instanceOps, _catalogResolver, _onInstanceMutated, ensurePermission, isFullTrust);
+        bool isFullTrust,
+        Action<string, string>? validateModFilePath = null)
+        => new ScopedPluginCatalogService(_instanceOps, _catalogResolver, _onInstanceMutated, ensurePermission, isFullTrust, validateModFilePath);
 
     public IPluginJavaService CreateScopedJavaService(
         Action<string, string, string> ensurePermission,
@@ -52,19 +53,22 @@ internal sealed class PluginHostCatalogOperations
         private readonly Action<string>? _onInstanceMutated;
         private readonly Action<string, string, string> _ensurePermission;
         private readonly bool _isFullTrust;
+        private readonly Action<string, string>? _validateModFilePath;
 
         public ScopedPluginCatalogService(
             PluginHostInstanceOperations instanceOps,
             CatalogModResolverService resolver,
             Action<string>? onInstanceMutated,
             Action<string, string, string> ensurePermission,
-            bool isFullTrust)
+            bool isFullTrust,
+            Action<string, string>? validateModFilePath = null)
         {
             _instanceOps = instanceOps;
             _resolver = resolver;
             _onInstanceMutated = onInstanceMutated;
             _ensurePermission = ensurePermission;
             _isFullTrust = isFullTrust;
+            _validateModFilePath = validateModFilePath;
         }
 
         public Task<PluginCatalogIdentifyResult> IdentifyModAsync(string filePath, CancellationToken ct = default)
@@ -73,6 +77,7 @@ internal sealed class PluginHostCatalogOperations
             {
                 _ensurePermission(PluginPermissions.Network, "catalog.identifyMod", filePath ?? string.Empty);
                 _ensurePermission(PluginPermissions.FsInstances, "catalog.identifyMod", filePath ?? string.Empty);
+                _validateModFilePath?.Invoke(filePath ?? string.Empty, "catalog.identifyMod");
             }
             return _resolver.IdentifyModFileAsync(filePath ?? string.Empty, ct);
         }
@@ -81,12 +86,15 @@ internal sealed class PluginHostCatalogOperations
             IReadOnlyList<string> filePaths,
             CancellationToken ct = default)
         {
+            var safePaths = filePaths ?? Array.Empty<string>();
             if (!_isFullTrust)
             {
-                _ensurePermission(PluginPermissions.Network, "catalog.identifyMods", $"{filePaths?.Count ?? 0} file(s)");
-                _ensurePermission(PluginPermissions.FsInstances, "catalog.identifyMods", $"{filePaths?.Count ?? 0} file(s)");
+                _ensurePermission(PluginPermissions.Network, "catalog.identifyMods", $"{safePaths.Count} file(s)");
+                _ensurePermission(PluginPermissions.FsInstances, "catalog.identifyMods", $"{safePaths.Count} file(s)");
+                foreach (var fp in safePaths)
+                    _validateModFilePath?.Invoke(fp ?? string.Empty, "catalog.identifyMods");
             }
-            return _resolver.IdentifyModFilesAsync(filePaths ?? Array.Empty<string>(), ct);
+            return _resolver.IdentifyModFilesAsync(safePaths, ct);
         }
 
         public Task<PluginCatalogVersionInfo?> FindCompatibleVersionAsync(
@@ -94,7 +102,14 @@ internal sealed class PluginHostCatalogOperations
             CancellationToken ct = default)
         {
             if (!_isFullTrust)
+            {
                 _ensurePermission(PluginPermissions.Network, "catalog.findCompatibleVersion", request?.ProjectId ?? request?.ModId ?? request?.Query ?? string.Empty);
+                if (!string.IsNullOrWhiteSpace(request?.RequesterFilePath))
+                {
+                    _ensurePermission(PluginPermissions.FsInstances, "catalog.findCompatibleVersion", request.RequesterFilePath);
+                    _validateModFilePath?.Invoke(request.RequesterFilePath, "catalog.findCompatibleVersion");
+                }
+            }
             return _resolver.FindCompatibleVersionAsync(request ?? new PluginCatalogFindRequest(), ct);
         }
 
@@ -121,7 +136,7 @@ internal sealed class PluginHostCatalogOperations
                 });
             }
 
-            return _resolver.InstallResolvedModAsync(instance, request, progress, _onInstanceMutated, ct);
+            return _resolver.InstallResolvedModAsync(instance, request, progress, _onInstanceMutated, requireHash: !_isFullTrust, ct);
         }
 
         public Task<PluginCatalogInstallResult> FindAndInstallCompatibleModAsync(
@@ -136,6 +151,8 @@ internal sealed class PluginHostCatalogOperations
             {
                 _ensurePermission(PluginPermissions.Network, "catalog.findAndInstallCompatibleMod", request.ProjectId ?? request.ModId ?? request.Query ?? string.Empty);
                 _ensurePermission(PluginPermissions.FsInstances, "catalog.findAndInstallCompatibleMod", instanceId ?? string.Empty);
+                if (!string.IsNullOrWhiteSpace(request.RequesterFilePath))
+                    _validateModFilePath?.Invoke(request.RequesterFilePath, "catalog.findAndInstallCompatibleMod");
             }
 
             var instance = _instanceOps.FindInstanceModel(instanceId);
@@ -149,7 +166,7 @@ internal sealed class PluginHostCatalogOperations
                 });
             }
 
-            return _resolver.FindAndInstallCompatibleModAsync(instance, request, replaceFileName, progress, _onInstanceMutated, ct);
+            return _resolver.FindAndInstallCompatibleModAsync(instance, request, replaceFileName, progress, _onInstanceMutated, requireHash: !_isFullTrust, ct);
         }
     }
 

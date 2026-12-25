@@ -29,8 +29,11 @@ internal static class JsFsAndHttpApi
         {
             var arg0 = JsPluginInstance.ArgAt(args, 0);
             var url = JsPluginInstance.IsNullOrUndef(arg0) ? string.Empty : arg0.ToString();
-            var text = RunWithoutEngineLock(ctx, () => ctx.Host.HttpGetText(url));
-            if (ctx.IsDisposed)
+            var text = RunWithoutEngineLock(ctx, () =>
+                ctx.Host is PluginScopedHost scoped
+                    ? scoped.HttpGetText(url, ctx.Host.LifetimeToken)
+                    : ctx.Host.HttpGetText(url));
+            if (ctx.IsDisposed || ctx.Host.LifetimeToken.IsCancellationRequested)
                 throw new OperationCanceledException("Plugin was unloaded.");
             return new JsString(text);
         }));
@@ -43,8 +46,11 @@ internal static class JsFsAndHttpApi
             var bodyJson = bodyArg.IsString()
                 ? bodyArg.AsString()
                 : new Jint.Native.Json.JsonSerializer(engine).Serialize(bodyArg).ToString();
-            var text = RunWithoutEngineLock(ctx, () => ctx.Host.HttpPostJson(url, bodyJson));
-            if (ctx.IsDisposed)
+            var text = RunWithoutEngineLock(ctx, () =>
+                ctx.Host is PluginScopedHost scoped
+                    ? scoped.HttpPostJson(url, bodyJson, ctx.Host.LifetimeToken)
+                    : ctx.Host.HttpPostJson(url, bodyJson));
+            if (ctx.IsDisposed || ctx.Host.LifetimeToken.IsCancellationRequested)
                 throw new OperationCanceledException("Plugin was unloaded.");
             return new JsString(text);
         }));

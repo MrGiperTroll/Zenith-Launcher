@@ -319,7 +319,9 @@ public sealed partial class PluginManager
             return true;
 
         return fileName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
-               fileName.EndsWith(".plugin.json", StringComparison.OrdinalIgnoreCase);
+               fileName.EndsWith(".plugin.json", StringComparison.OrdinalIgnoreCase) ||
+               fileName.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase) ||
+               fileName.EndsWith(".runtimeconfig.json", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool DirectoryContainsManagedArtifact(string dirPath)
@@ -415,6 +417,8 @@ public sealed partial class PluginManager
 
             foreach (var subDir in Directory.EnumerateDirectories(pluginsDir))
             {
+                if (Path.GetFileName(subDir).StartsWith(".", StringComparison.Ordinal))
+                    continue;
                 foreach (var file in Directory.EnumerateFiles(subDir, "*.*", SearchOption.TopDirectoryOnly))
                 {
                     var name = Path.GetFileName(file);

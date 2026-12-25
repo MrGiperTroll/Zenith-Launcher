@@ -271,7 +271,7 @@ internal sealed class PluginScopedServiceProvider : IServiceProvider
         if (_rootRegistry != null && _scopedHost is PluginScopedHost { LifecycleScope: { } owner })
         {
             if (serviceType == typeof(IPluginEventBus) || serviceType == typeof(IPluginCommandRegistry))
-                return new PluginExchange.Endpoint(_rootRegistry.Exchange, owner);
+                return new PluginExchange.Endpoint(_rootRegistry.Exchange, owner, isFullTrust: _isFullTrust);
             if (serviceType == typeof(IPluginOperationHooks)) return new PluginOperations.Scoped(_rootRegistry.Operations, owner);
         }
 

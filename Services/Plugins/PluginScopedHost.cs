@@ -1,10 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
+using Microsoft.Win32.SafeHandles;
 using ZenithLauncher.PluginApi;
 
 namespace ZenithLauncher.Services.Plugins;
@@ -51,7 +55,8 @@ internal sealed class PluginScopedHost : IPluginHost
         _scopedModalService = inner.ModalCoordinator.CreateScopedService(pluginId, scope);
         _scopedThemeService = inner.ServiceRegistry.Wrap(inner.ThemeService.CreateScopedService(pluginId, scope));
         _scopedPatchService = inner.VisualPatchService.CreateScopedService(pluginId, scope);
-        _scopedCatalogService = inner.ServiceRegistry.Wrap(inner.CatalogOperations.CreateScopedCatalogService(EnsurePermission, isFullTrust));
+        _scopedCatalogService = inner.ServiceRegistry.Wrap(
+            inner.CatalogOperations.CreateScopedCatalogService(EnsurePermission, isFullTrust, EnforceCatalogModFileAccess));
         _scopedJavaService = inner.CatalogOperations.CreateScopedJavaService(EnsurePermission, isFullTrust);
         _scopedModAuditService = inner.CatalogOperations.CreateScopedModAuditService(EnsurePermission, isFullTrust);
         _services = new PluginScopedServiceProvider(
@@ -139,11 +144,25 @@ internal sealed class PluginScopedHost : IPluginHost
         return _inner.HttpGetText(url);
     }
 
+    internal string HttpGetText(string url, CancellationToken ct)
+    {
+        var uri = PluginHostHttpOperations.ValidateHttpUrl(url);
+        EnsurePermission(PluginPermissions.Network, "http.get", $"GET {uri.Host}{uri.AbsolutePath}");
+        return PluginHostHttpOperations.HttpGetText(url, ct);
+    }
+
     public string HttpPostJson(string url, string jsonBody)
     {
         var uri = PluginHostHttpOperations.ValidateHttpUrl(url);
         EnsurePermission(PluginPermissions.Network, "http.postJson", $"POST {uri.Host}{uri.AbsolutePath}");
         return _inner.HttpPostJson(url, jsonBody);
+    }
+
+    internal string HttpPostJson(string url, string jsonBody, CancellationToken ct)
+    {
+        var uri = PluginHostHttpOperations.ValidateHttpUrl(url);
+        EnsurePermission(PluginPermissions.Network, "http.postJson", $"POST {uri.Host}{uri.AbsolutePath}");
+        return PluginHostHttpOperations.HttpPostJson(url, jsonBody, ct);
     }
 
     public Task<PluginHttpResponse> SendHttpAsync(PluginHttpRequestOptions options, CancellationToken ct = default)
@@ -159,7 +178,7 @@ internal sealed class PluginScopedHost : IPluginHost
     {
         var uri = PluginHostHttpOperations.ValidateHttpUrl(url);
         EnsurePermission(PluginPermissions.Network, "http.download", $"{uri.Host}{uri.AbsolutePath}");
-        EnforcePathAccess(destPath, "http.download", isDirectoryContainerOp: false, logWhenAllowed: true);
+        EnforcePathAccess(destPath, "http.download", isDirectoryContainerOp: false, logWhenAllowed: true, isWriteOrMutate: true);
         return _inner.DownloadFileAsync(url, destPath, ct);
     }
 
@@ -191,54 +210,99 @@ internal sealed class PluginScopedHost : IPluginHost
 
     public void WriteFileText(string path, string content)
     {
-        EnforcePathAccess(path, "fs.writeText", isDirectoryContainerOp: false, logWhenAllowed: true);
+        EnforcePathAccess(path, "fs.writeText", isDirectoryContainerOp: false, logWhenAllowed: true, isWriteOrMutate: true);
         _inner.WriteFileText(path, content);
     }
 
     public void CreateDirectory(string path)
     {
-        EnforcePathAccess(path, "fs.createDir", isDirectoryContainerOp: false, logWhenAllowed: false);
+        EnforcePathAccess(path, "fs.createDir", isDirectoryContainerOp: false, logWhenAllowed: false, isWriteOrMutate: true);
         _inner.CreateDirectory(path);
     }
 
     public void CopyDirectory(string sourceDir, string targetDir, bool overwrite = true)
     {
-        EnforcePathAccess(sourceDir, "fs.copyDir", isDirectoryContainerOp: true, logWhenAllowed: true);
-        EnforcePathAccess(targetDir, "fs.copyDir", isDirectoryContainerOp: false, logWhenAllowed: true);
+        EnforcePathAccess(sourceDir, "fs.copyDir", isDirectoryContainerOp: true, logWhenAllowed: true, isWriteOrMutate: false);
+        EnforcePathAccess(targetDir, "fs.copyDir", isDirectoryContainerOp: true, logWhenAllowed: true, isWriteOrMutate: true);
+        if (!_isFullTrust)
+            EnforceNoProtectedPluginArtifactsInSource(sourceDir, targetDir, "fs.copyDir");
         _inner.CopyDirectory(sourceDir, targetDir, overwrite);
     }
 
     public void ZipDirectory(string sourceDir, string zipFilePath)
     {
-        EnforcePathAccess(sourceDir, "fs.zipDir", isDirectoryContainerOp: true, logWhenAllowed: true);
-        EnforcePathAccess(zipFilePath, "fs.zipDir", isDirectoryContainerOp: false, logWhenAllowed: true);
+        EnforcePathAccess(sourceDir, "fs.zipDir", isDirectoryContainerOp: true, logWhenAllowed: true, isWriteOrMutate: false);
+        EnforcePathAccess(zipFilePath, "fs.zipDir", isDirectoryContainerOp: false, logWhenAllowed: true, isWriteOrMutate: true);
         _inner.ZipDirectory(sourceDir, zipFilePath);
     }
 
     public void DeleteFile(string path)
     {
-        EnforcePathAccess(path, "fs.deleteFile", isDirectoryContainerOp: false, logWhenAllowed: true);
+        EnforcePathAccess(path, "fs.deleteFile", isDirectoryContainerOp: false, logWhenAllowed: true, isWriteOrMutate: true);
         _inner.DeleteFile(path);
     }
 
     public void DeleteDirectory(string path, bool recursive = true)
     {
-        EnforcePathAccess(path, "fs.deleteDir", isDirectoryContainerOp: true, logWhenAllowed: true);
+        EnforcePathAccess(path, "fs.deleteDir", isDirectoryContainerOp: true, logWhenAllowed: true, isWriteOrMutate: true);
         _inner.DeleteDirectory(path, recursive);
     }
 
     public void MovePath(string sourcePath, string destPath, bool overwrite = true)
     {
         bool srcIsDir = !string.IsNullOrWhiteSpace(sourcePath) && Directory.Exists(sourcePath);
-        EnforcePathAccess(sourcePath, "fs.move", isDirectoryContainerOp: srcIsDir, logWhenAllowed: true);
-        EnforcePathAccess(destPath, "fs.move", isDirectoryContainerOp: true, logWhenAllowed: true);
+        EnforcePathAccess(sourcePath, "fs.move", isDirectoryContainerOp: srcIsDir, logWhenAllowed: true, isWriteOrMutate: true);
+        EnforcePathAccess(destPath, "fs.move", isDirectoryContainerOp: true, logWhenAllowed: true, isWriteOrMutate: true);
+        if (!_isFullTrust)
+            EnforceNoProtectedPluginArtifactsInSource(sourcePath, destPath, "fs.move", forbidReplacingOwnDataDir: srcIsDir);
         _inner.MovePath(sourcePath, destPath, overwrite);
+    }
+
+    private void EnforceNoProtectedPluginArtifactsInSource(string sourcePath, string destPath, string action, bool forbidReplacingOwnDataDir = false)
+    {
+        var fullDest = NormalizePath(destPath);
+        var resolvedDest = ResolveLinkTargetIfPresent(fullDest) ?? fullDest;
+        var pluginsRoot = NormalizePath(ZenithPaths.PluginsDir);
+        var resolvedPluginsRoot = ResolveLinkTargetIfPresent(pluginsRoot) ?? pluginsRoot;
+        bool targetsPlugins = IsPathWithin(fullDest, pluginsRoot) || IsPathWithin(resolvedDest, resolvedPluginsRoot);
+        if (!targetsPlugins)
+            return;
+
+        var ownDataDir = NormalizePath(_inner.GetPluginDataDir(_pluginId));
+        var resolvedOwnDataDir = ResolveLinkTargetIfPresent(ownDataDir) ?? ownDataDir;
+        if (forbidReplacingOwnDataDir &&
+            (string.Equals(fullDest, ownDataDir, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(resolvedDest, resolvedOwnDataDir, StringComparison.OrdinalIgnoreCase)))
+        {
+            _recordAudit(_pluginId, action, "Blocked replacing own plugin data directory", PluginAuditOutcome.Denied);
+            throw new UnauthorizedAccessException("Replacing the plugin data directory itself is forbidden.");
+        }
+
+        var fullSource = NormalizePath(sourcePath);
+        if (File.Exists(fullSource))
+        {
+            var srcName = Path.GetFileName(fullSource);
+            if (string.Equals(srcName, "PLUGINS_AI_GUIDE.md", StringComparison.OrdinalIgnoreCase) || IsProtectedPluginArtifactName(srcName))
+            {
+                _recordAudit(_pluginId, action, $"Blocked moving/copying protected artifact '{srcName}' into plugins/", PluginAuditOutcome.Denied);
+                throw new UnauthorizedAccessException($"Moving or copying protected plugin artifact '{srcName}' into plugins/ is forbidden.");
+            }
+            return;
+        }
+
+        if (Directory.Exists(fullSource) && DirectoryContainsAnyProtectedArtifactRecursive(fullSource))
+        {
+            _recordAudit(_pluginId, action, "Blocked moving/copying protected plugin artifact into plugins/", PluginAuditOutcome.Denied);
+            throw new UnauthorizedAccessException("Moving or copying protected plugin artifacts into plugins/ is forbidden.");
+        }
     }
 
     public void UnzipArchive(string zipPath, string destDir, bool overwrite = true)
     {
-        EnforcePathAccess(zipPath, "fs.unzip", isDirectoryContainerOp: false, logWhenAllowed: true);
-        EnforcePathAccess(destDir, "fs.unzip", isDirectoryContainerOp: true, logWhenAllowed: true);
+        EnforcePathAccess(zipPath, "fs.unzip", isDirectoryContainerOp: false, logWhenAllowed: true, isWriteOrMutate: false);
+        EnforcePathAccess(destDir, "fs.unzip", isDirectoryContainerOp: true, logWhenAllowed: true, isWriteOrMutate: true);
+        if (!_isFullTrust)
+            ValidateZipEntriesForDestination(zipPath, destDir);
         _inner.UnzipArchive(zipPath, destDir, overwrite);
     }
 
@@ -404,7 +468,58 @@ internal sealed class PluginScopedHost : IPluginHost
         throw new UnauthorizedAccessException($"Plugin '{_pluginId}' lacks required permission '{permission}' for '{action}'.");
     }
 
-    private void EnforcePathAccess(string rawPath, string action, bool isDirectoryContainerOp, bool logWhenAllowed)
+    private static readonly string[] ProtectedPluginArtifactSuffixes =
+    [
+        ".dll",
+        ".deps.json",
+        ".runtimeconfig.json",
+        ".plugin.json",
+        ".js",
+        ".mjs",
+        ".cjs",
+        ".pdb",
+        ".exe",
+        ".so",
+        ".dylib"
+    ];
+
+    private void EnforceCatalogModFileAccess(string rawPath, string action)
+    {
+        if (_isFullTrust)
+            return;
+
+        EnforcePathAccess(rawPath, action, isDirectoryContainerOp: false, logWhenAllowed: false, isWriteOrMutate: false);
+
+        var fullPath = NormalizePath(rawPath);
+        var resolvedTarget = ResolveLinkTargetIfPresent(fullPath);
+        var effectivePath = resolvedTarget ?? fullPath;
+
+        if (!IsJarOrDisabledJar(fullPath) || !IsJarOrDisabledJar(effectivePath))
+        {
+            _recordAudit(_pluginId, action, $"Blocked non-jar target '{Path.GetFileName(fullPath)}'", PluginAuditOutcome.Denied);
+            throw new UnauthorizedAccessException($"Catalog operations only accept .jar or .jar.disabled files: '{fullPath}'.");
+        }
+
+        var ownDataDir = NormalizePath(_inner.GetPluginDataDir(_pluginId));
+        var resolvedOwnDataDir = ResolveLinkTargetIfPresent(ownDataDir) ?? ownDataDir;
+        bool inOwnData = IsPathWithin(fullPath, ownDataDir) &&
+                         (resolvedTarget == null || IsPathWithin(resolvedTarget, ownDataDir) || IsPathWithin(resolvedTarget, resolvedOwnDataDir));
+        bool inInstance = IsWithinAnyInstanceDirectory(fullPath) &&
+                          (resolvedTarget == null || IsWithinAnyInstanceDirectory(resolvedTarget));
+
+        if (!inOwnData && !inInstance)
+        {
+            _recordAudit(_pluginId, action, $"Blocked catalog path outside instances/dataDir '{Path.GetFileName(fullPath)}'", PluginAuditOutcome.Denied);
+            throw new UnauthorizedAccessException($"Plugin '{_pluginId}' may only inspect mod archives within instance directories or its own data directory.");
+        }
+    }
+
+    private void EnforcePathAccess(
+        string rawPath,
+        string action,
+        bool isDirectoryContainerOp,
+        bool logWhenAllowed,
+        bool isWriteOrMutate = false)
     {
         if (string.IsNullOrWhiteSpace(rawPath))
             throw new ArgumentException("Path cannot be empty.", nameof(rawPath));
@@ -425,6 +540,12 @@ internal sealed class PluginScopedHost : IPluginHost
 
         var ownDataDir = NormalizePath(_inner.GetPluginDataDir(_pluginId));
         var resolvedOwnDataDir = ResolveLinkTargetIfPresent(ownDataDir) ?? ownDataDir;
+
+        if (isWriteOrMutate)
+        {
+            EnforcePluginsDirWriteProtection(fullPath, resolvedTarget, ownDataDir, resolvedOwnDataDir, isDirectoryContainerOp, action);
+        }
+
         if (IsPathWithin(fullPath, ownDataDir) &&
             (resolvedTarget == null || IsPathWithin(resolvedTarget, ownDataDir) || IsPathWithin(resolvedTarget, resolvedOwnDataDir)))
             return;
@@ -451,6 +572,153 @@ internal sealed class PluginScopedHost : IPluginHost
 
         _recordAudit(_pluginId, action, $"{fullPath} (missing {PluginPermissions.FsFull})", PluginAuditOutcome.Denied);
         throw new UnauthorizedAccessException($"Plugin '{_pluginId}' requires '{PluginPermissions.FsFull}' to access '{fullPath}'.");
+    }
+
+    private void EnforcePluginsDirWriteProtection(
+        string fullPath,
+        string? resolvedTarget,
+        string ownDataDir,
+        string resolvedOwnDataDir,
+        bool isDirectoryContainerOp,
+        string action)
+    {
+        var pluginsRoot = NormalizePath(ZenithPaths.PluginsDir);
+        var resolvedPluginsRoot = ResolveLinkTargetIfPresent(pluginsRoot) ?? pluginsRoot;
+
+        bool CheckSingle(string candidate)
+        {
+            bool withinPlugins = IsPathWithin(candidate, pluginsRoot) || IsPathWithin(candidate, resolvedPluginsRoot);
+            if (!withinPlugins)
+            {
+                if (isDirectoryContainerOp && (IsPathWithin(pluginsRoot, candidate) || IsPathWithin(resolvedPluginsRoot, candidate)))
+                    return false;
+                return true;
+            }
+
+            // Never allow mutating the plugins root directory itself or PLUGINS_AI_GUIDE.md.
+            if (string.Equals(candidate, pluginsRoot, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(candidate, resolvedPluginsRoot, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            var fileName = Path.GetFileName(candidate);
+            if (string.Equals(fileName, "PLUGINS_AI_GUIDE.md", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (IsProtectedPluginArtifactName(fileName))
+                return false;
+
+            bool withinOwn = IsPathWithin(candidate, ownDataDir) || IsPathWithin(candidate, resolvedOwnDataDir);
+            if (!withinOwn)
+                return false;
+
+            if (DirectoryContainsManagedPluginArtifact(ownDataDir) ||
+                (!string.Equals(ownDataDir, resolvedOwnDataDir, StringComparison.OrdinalIgnoreCase) &&
+                 DirectoryContainsManagedPluginArtifact(resolvedOwnDataDir)))
+                return false;
+
+            if (isDirectoryContainerOp && Directory.Exists(candidate) && DirectoryContainsAnyProtectedArtifactRecursive(candidate))
+                return false;
+
+            return true;
+        }
+
+        if (!CheckSingle(fullPath) || (resolvedTarget != null && !CheckSingle(resolvedTarget)))
+        {
+            _recordAudit(_pluginId, action, $"Blocked plugin artifact mutation '{Path.GetFileName(fullPath)}'", PluginAuditOutcome.Denied);
+            LauncherLog.Warn($"[Plugin:{_pluginId}] Security block on plugin directory mutation '{fullPath}' ({action}).");
+            throw new UnauthorizedAccessException($"Mutating plugin code, sidecars, or sibling plugin folders is forbidden: '{fullPath}'.");
+        }
+    }
+
+    private void ValidateZipEntriesForDestination(string zipPath, string destDir)
+    {
+        var fullDest = NormalizePath(destDir);
+        var resolvedDest = ResolveLinkTargetIfPresent(fullDest) ?? fullDest;
+        var pluginsRoot = NormalizePath(ZenithPaths.PluginsDir);
+        var resolvedPluginsRoot = ResolveLinkTargetIfPresent(pluginsRoot) ?? pluginsRoot;
+        bool targetsPluginsDir = IsPathWithin(fullDest, pluginsRoot) || IsPathWithin(resolvedDest, resolvedPluginsRoot);
+        if (!targetsPluginsDir)
+            return;
+
+        using var archive = ZipFile.OpenRead(NormalizePath(zipPath));
+        foreach (var entry in archive.Entries)
+        {
+            var entryName = (entry.FullName ?? string.Empty).Replace('\\', '/');
+            if (entryName.Contains("..", StringComparison.Ordinal) ||
+                entryName.StartsWith('/') ||
+                entryName.Contains(':'))
+            {
+                _recordAudit(_pluginId, "fs.unzip", $"Blocked unsafe zip entry '{entryName}'", PluginAuditOutcome.Denied);
+                throw new UnauthorizedAccessException($"Archive contains unsafe entry path '{entryName}'.");
+            }
+
+            var leaf = Path.GetFileName(entryName.TrimEnd('/'));
+            if (!string.IsNullOrEmpty(leaf) &&
+                (IsProtectedPluginArtifactName(leaf) || string.Equals(leaf, "PLUGINS_AI_GUIDE.md", StringComparison.OrdinalIgnoreCase)))
+            {
+                _recordAudit(_pluginId, "fs.unzip", $"Blocked protected artifact in archive '{entryName}'", PluginAuditOutcome.Denied);
+                throw new UnauthorizedAccessException($"Extracting executable or plugin artifact '{entryName}' into plugins directory is forbidden.");
+            }
+        }
+    }
+
+    private static bool IsJarOrDisabledJar(string path)
+    {
+        var name = Path.GetFileName(path);
+        return !string.IsNullOrEmpty(name) &&
+               (name.EndsWith(".jar", StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith(".jar.disabled", StringComparison.OrdinalIgnoreCase));
+    }
+
+    internal static bool IsProtectedPluginArtifactName(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+            return false;
+
+        foreach (var suffix in ProtectedPluginArtifactSuffixes)
+        {
+            if (fileName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool DirectoryContainsManagedPluginArtifact(string dirPath)
+    {
+        try
+        {
+            if (!Directory.Exists(dirPath))
+                return false;
+            foreach (var file in Directory.EnumerateFiles(dirPath, "*", SearchOption.TopDirectoryOnly))
+            {
+                if (IsProtectedPluginArtifactName(Path.GetFileName(file)))
+                    return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true; // Fail closed if plugin folder cannot be inspected
+        }
+
+        return false;
+    }
+
+    private static bool DirectoryContainsAnyProtectedArtifactRecursive(string dirPath)
+    {
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(dirPath, "*", SearchOption.AllDirectories))
+            {
+                if (IsProtectedPluginArtifactName(Path.GetFileName(file)))
+                    return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+
+        return false;
     }
 
     private bool IsWithinAnyInstanceDirectory(string fullPath)
@@ -515,31 +783,37 @@ internal sealed class PluginScopedHost : IPluginHost
     internal static string? ResolveLinkTargetIfPresent(string fullPath)
     {
         const int MaxHops = 8;
-        try
-        {
-            var currentPath = NormalizePath(fullPath);
-            var resolvedAny = false;
+        var currentPath = NormalizePath(fullPath);
+        var resolvedAny = false;
 
-            for (int hop = 0; hop < MaxHops; hop++)
+        int hop = 0;
+        for (; hop < MaxHops; hop++)
+        {
+            var nextPath = ResolveDeepestLinkSegment(currentPath);
+            if (nextPath == null)
+                break;
+
+            resolvedAny = true;
+            if (string.Equals(nextPath, currentPath, StringComparison.OrdinalIgnoreCase))
+                break;
+
+            currentPath = nextPath;
+        }
+
+        if (hop == MaxHops && ResolveDeepestLinkSegment(currentPath) != null)
+            throw new UnauthorizedAccessException($"Symbolic link resolution exceeded maximum depth ({MaxHops}) for '{fullPath}'.");
+
+        if (OperatingSystem.IsWindows())
+        {
+            var finalPath = ResolveFinalPathNameWindowsIfExists(currentPath);
+            if (finalPath != null && !string.Equals(finalPath, currentPath, StringComparison.OrdinalIgnoreCase))
             {
-                var nextPath = ResolveDeepestLinkSegment(currentPath);
-                if (nextPath == null)
-                    break;
-
+                currentPath = finalPath;
                 resolvedAny = true;
-                if (string.Equals(nextPath, currentPath, StringComparison.OrdinalIgnoreCase))
-                    break;
-
-                currentPath = nextPath;
             }
+        }
 
-            return resolvedAny ? currentPath : null;
-        }
-        catch
-        {
-            // Fall back cleanly if link metadata cannot be inspected
-            return null;
-        }
+        return resolvedAny ? currentPath : null;
     }
 
     private static string? ResolveDeepestLinkSegment(string normalizedPath)
@@ -580,32 +854,210 @@ internal sealed class PluginScopedHost : IPluginHost
 
     private static string? TryResolveSingleLinkTarget(string path)
     {
-        if (File.Exists(path))
+        try
         {
-            var info = new FileInfo(path);
-            if (!string.IsNullOrEmpty(info.LinkTarget))
+            FileAttributes attrs;
+            try { attrs = File.GetAttributes(path); }
+            catch (FileNotFoundException) { return null; }
+            catch (DirectoryNotFoundException) { return null; }
+
+            if ((attrs & FileAttributes.ReparsePoint) != 0)
             {
-                var target = info.ResolveLinkTarget(returnFinalTarget: true);
-                if (target != null)
-                    return NormalizePath(target.FullName);
+                FileSystemInfo info = (attrs & FileAttributes.Directory) != 0
+                    ? new DirectoryInfo(path)
+                    : new FileInfo(path);
+                if (!string.IsNullOrEmpty(info.LinkTarget))
+                {
+                    var target = info.ResolveLinkTarget(returnFinalTarget: false);
+                    if (target != null)
+                        return NormalizePath(target.FullName);
+                }
             }
         }
-        else if (Directory.Exists(path))
+        catch (UnauthorizedAccessException)
         {
-            var dir = new DirectoryInfo(path);
-            if (!string.IsNullOrEmpty(dir.LinkTarget))
-            {
-                var target = dir.ResolveLinkTarget(returnFinalTarget: true);
-                if (target != null)
-                    return NormalizePath(target.FullName);
-            }
+            throw;
+        }
+        catch (IOException ex)
+        {
+            throw new UnauthorizedAccessException($"Failed to resolve link metadata for '{path}': {ex.Message}", ex);
         }
 
         return null;
     }
 
-    private static string NormalizePath(string path) =>
-        Path.GetFullPath(path.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+    private static string? ResolveFinalPathNameWindowsIfExists(string normalizedPath)
+    {
+        var suffixSegments = new List<string>();
+        var probe = normalizedPath;
+
+        while (!string.IsNullOrEmpty(probe))
+        {
+            if (File.Exists(probe) || Directory.Exists(probe))
+            {
+                var resolvedBase = TryGetFinalPathNameByHandle(probe);
+                if (resolvedBase == null)
+                    return null;
+
+                var cleanBase = StripExtendedPrefixes(resolvedBase);
+                if (suffixSegments.Count == 0)
+                    return Path.GetFullPath(cleanBase).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+                suffixSegments.Reverse();
+                var combined = cleanBase;
+                foreach (var seg in suffixSegments)
+                    combined = Path.Combine(combined, seg);
+                return Path.GetFullPath(combined).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
+
+            var parent = Path.GetDirectoryName(probe);
+            if (string.IsNullOrEmpty(parent) || string.Equals(parent, probe, StringComparison.OrdinalIgnoreCase))
+                break;
+
+            var leaf = Path.GetFileName(probe);
+            if (!string.IsNullOrEmpty(leaf))
+                suffixSegments.Add(leaf);
+
+            probe = parent.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (probe.EndsWith(':'))
+                probe += Path.DirectorySeparatorChar;
+        }
+
+        return null;
+    }
+
+    private static string? TryGetFinalPathNameByHandle(string path)
+    {
+        const uint FileShareAll = 0x00000001 | 0x00000002 | 0x00000004;
+        const uint OpenExisting = 3;
+        const uint FileFlagBackupSemantics = 0x02000000;
+
+        using var handle = CreateFileW(path, 0, FileShareAll, IntPtr.Zero, OpenExisting, FileFlagBackupSemantics, IntPtr.Zero);
+        if (handle.IsInvalid)
+            return null;
+
+        var buf = new char[512];
+        uint len = GetFinalPathNameByHandleW(handle, buf, (uint)buf.Length, 0);
+        if (len == 0)
+            return null;
+
+        if (len >= buf.Length)
+        {
+            buf = new char[len + 1];
+            len = GetFinalPathNameByHandleW(handle, buf, (uint)buf.Length, 0);
+            if (len == 0 || len >= buf.Length)
+                return null;
+        }
+
+        return new string(buf, 0, (int)len);
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(
+        string lpFileName,
+        uint dwDesiredAccess,
+        uint dwShareMode,
+        IntPtr lpSecurityAttributes,
+        uint dwCreationDisposition,
+        uint dwFlagsAndAttributes,
+        IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleW(
+        SafeFileHandle hFile,
+        [Out] char[] lpszFilePath,
+        uint cchFilePath,
+        uint dwFlags);
+
+    internal static string NormalizePath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            throw new ArgumentException("Path cannot be empty.", nameof(path));
+
+        if (path.IndexOf('\0') >= 0)
+            throw new UnauthorizedAccessException("Path contains null characters.");
+
+        var raw = path.Trim();
+        var slashNormalized = raw.Replace('/', '\\');
+
+        if (OperatingSystem.IsWindows())
+        {
+            if (slashNormalized.StartsWith(@"\\.\", StringComparison.Ordinal))
+                throw new UnauthorizedAccessException($"Raw device paths are forbidden: '{path}'.");
+
+            var stripped = StripExtendedPrefixes(slashNormalized);
+            if (stripped.StartsWith(@"\\?\", StringComparison.Ordinal))
+                throw new UnauthorizedAccessException($"Unsupported extended device path: '{path}'.");
+
+            ValidateNoAlternateDataStreamsOrTrailingDots(stripped, path);
+            return Path.GetFullPath(stripped).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+
+        if (raw.Contains("::", StringComparison.Ordinal) || raw.EndsWith("$DATA", StringComparison.OrdinalIgnoreCase))
+            throw new UnauthorizedAccessException($"Alternate Data Stream syntax is forbidden: '{path}'.");
+
+        return Path.GetFullPath(raw).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+    }
+
+    private static string StripExtendedPrefixes(string slashNormalized)
+    {
+        var current = slashNormalized;
+        for (int i = 0; i < 4; i++)
+        {
+            if (current.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+            {
+                current = @"\\" + current[@"\\?\UNC\".Length..];
+                continue;
+            }
+
+            if (current.StartsWith(@"\\?\", StringComparison.Ordinal))
+            {
+                var rest = current[@"\\?\".Length..];
+                if (rest.Length >= 3 && char.IsAsciiLetter(rest[0]) && rest[1] == ':' && rest[2] == '\\')
+                {
+                    current = rest;
+                    continue;
+                }
+                throw new UnauthorizedAccessException($"Unsupported extended device path: '{current}'.");
+            }
+
+            break;
+        }
+
+        return current;
+    }
+
+    private static void ValidateNoAlternateDataStreamsOrTrailingDots(string path, string original)
+    {
+        int checkStart = 0;
+        if (path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':')
+        {
+            checkStart = 2;
+        }
+        else if (path.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            var thirdSlash = path.IndexOf('\\', 2);
+            if (thirdSlash < 0)
+                throw new UnauthorizedAccessException($"Invalid UNC path: '{original}'.");
+            var fourthSlash = path.IndexOf('\\', thirdSlash + 1);
+            checkStart = fourthSlash >= 0 ? fourthSlash + 1 : path.Length;
+        }
+
+        if (checkStart < path.Length && path.IndexOf(':', checkStart) >= 0)
+            throw new UnauthorizedAccessException($"Alternate Data Streams and colons are forbidden: '{original}'.");
+
+        if (checkStart >= path.Length)
+            return;
+
+        var remainder = path[checkStart..];
+        foreach (var segment in remainder.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (segment is "." or "..")
+                continue;
+            if (segment.EndsWith('.') || segment.EndsWith(' '))
+                throw new UnauthorizedAccessException($"Path segments with trailing dots or spaces are forbidden: '{original}'.");
+        }
+    }
 
     private static bool IsPathWithin(string candidate, string root)
     {

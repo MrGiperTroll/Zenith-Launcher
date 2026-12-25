@@ -1053,6 +1053,136 @@ export function register(api) {
     return files.length > 0 ? api.fs.join(instancePath, "crash-reports", files[files.length - 1]) : null;
   }
 
+  function isProtectedConfigFileName(name) {
+    const lower = String(name || "").trim().replace(/[.\s]+$/g, "").toLowerCase();
+    return lower === "instance.json" ||
+      lower === ".zenith-installed.json" ||
+      lower === "options.txt" ||
+      lower === "servers.dat" ||
+      /\.bak$/i.test(lower);
+  }
+
+  function hasUnsafePathCharsOrTraversal(raw) {
+    if (typeof raw !== "string") return true;
+    const s = raw.trim();
+    if (!s || /[\x00-\x1f\x7f]/.test(s)) return true;
+    if (s.indexOf(":") >= 0) return true;
+    if (s.charAt(0) === "~" || /^[\\\/]/.test(s)) return true;
+    const parts = s.replace(/\\/g, "/").split("/");
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i] === "..") return true;
+    }
+    return false;
+  }
+
+  function normalizeConfigSegments(raw) {
+    if (hasUnsafePathCharsOrTraversal(raw)) return null;
+    const parts = String(raw).trim().replace(/\\/g, "/").split("/");
+    const clean = [];
+    for (let i = 0; i < parts.length; i++) {
+      const seg = parts[i];
+      if (!seg || seg === ".") continue;
+      if (seg === "..") return null;
+      clean.push(seg);
+    }
+    if (clean.length === 0) return null;
+    const first = clean[0].toLowerCase();
+    if (first === "saves" || first === "mods" || first === "logs" || first === "crash-reports" || first === ".zenith_backups") {
+      return null;
+    }
+    if (isProtectedConfigFileName(clean[clean.length - 1])) return null;
+    return clean;
+  }
+
+  function isSafeConfigRef(raw) {
+    return normalizeConfigSegments(raw) !== null;
+  }
+
+  function isStrictlyInsideDir(candidate, dir) {
+    if (!candidate || !dir) return false;
+    const normDir = String(dir).replace(/\\/g, "/").replace(/\/+$/, "");
+    const normCand = String(candidate).replace(/\\/g, "/");
+    if (!normDir || !normCand) return false;
+    const parts = normCand.split("/");
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i] === "..") return false;
+    }
+    return normCand.toLowerCase().indexOf(normDir.toLowerCase() + "/") === 0;
+  }
+
+  function resolveSafeConfigTarget(instancePath, configRef) {
+    if (!instancePath) return "";
+    const segments = normalizeConfigSegments(configRef);
+    if (!segments) return "";
+
+    const first = segments[0].toLowerCase();
+    const candidates = [];
+    if (first === "config" || first === "defaultconfigs") {
+      if (segments.length < 2) return "";
+      const allowedDir = api.fs.join(instancePath, segments[0]);
+      const full = api.fs.join.apply(api.fs, [instancePath].concat(segments));
+      candidates.push({ path: full, root: allowedDir });
+    } else {
+      const configDir = api.fs.join(instancePath, "config");
+      const nested = api.fs.join.apply(api.fs, [instancePath, "config"].concat(segments));
+      candidates.push({ path: nested, root: configDir });
+      if (segments.length === 1) {
+        const defaultCfgDir = api.fs.join(instancePath, "defaultconfigs");
+        candidates.push({ path: api.fs.join(defaultCfgDir, segments[0]), root: defaultCfgDir });
+      }
+    }
+
+    for (let i = 0; i < candidates.length; i++) {
+      const entry = candidates[i];
+      if (!isStrictlyInsideDir(entry.path, entry.root)) continue;
+      try {
+        if (api.fs.exists(entry.path)) return entry.path;
+      } catch (_) {}
+    }
+    return "";
+  }
+
+  function resolveSafeCrashReportPath(instancePath, savedPath) {
+    if (!instancePath || typeof savedPath !== "string") return "";
+    const raw = savedPath.trim();
+    if (!raw || /[\x00-\x1f\x7f]/.test(raw) || !/\.txt$/i.test(raw)) return "";
+
+    const crashDir = api.fs.join(instancePath, "crash-reports");
+    const normCrashDir = String(crashDir).replace(/\\/g, "/").replace(/\/+$/, "");
+    let normSaved = raw.replace(/\\/g, "/");
+    if (normSaved.indexOf("./") === 0) normSaved = normSaved.slice(2);
+
+    const parts = normSaved.split("/");
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i] === "..") return "";
+    }
+
+    let relName = "";
+    if (normSaved.toLowerCase().indexOf("crash-reports/") === 0) {
+      relName = normSaved.slice("crash-reports/".length);
+    } else if (normSaved.toLowerCase().indexOf(normCrashDir.toLowerCase() + "/") === 0) {
+      relName = normSaved.slice(normCrashDir.length + 1);
+    } else {
+      return "";
+    }
+
+    if (!relName || relName.indexOf("/") >= 0 || relName.indexOf("\\") >= 0 || relName.indexOf(":") >= 0) {
+      return "";
+    }
+    const candidate = api.fs.join(crashDir, relName);
+    return isStrictlyInsideDir(candidate, crashDir) ? candidate : "";
+  }
+
+  function scrubSecretsBeforeAi(text) {
+    return String(text || "")
+      .replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/\s:@]+:[^/\s@]+@/g, "$1[REDACTED]@")
+      .replace(/(--(?:accessToken|uuid|username|xuid|clientId)(?:=|\s+))(?:"[^"]*"|'[^']*'|\S+)/gi, "$1[REDACTED]")
+      .replace(/\b(accessToken|access_token|refreshToken|refresh_token|client_secret|clientSecret|apiKey|api_key|password|passwd|secret|token)\b(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\S+)/gi, "$1$2[REDACTED]")
+      .replace(/\b(Authorization\s*[:=]\s*)(?:(?:Bearer|Basic|Token|Digest|ApiKey|Key)\s+)?(?:"[^"]*"|'[^']*'|\S+)/gi, "$1[REDACTED]")
+      .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, "$1[REDACTED]")
+      .replace(/\beyJ[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}\b/g, "[REDACTED_JWT]");
+  }
+
   function toInstanceRelativePath(instancePath, fullPath) {
     if (!instancePath || !fullPath) return "";
     const normRoot = String(instancePath).replace(/\\/g, "/").replace(/\/+$/, "");
@@ -2029,7 +2159,7 @@ export function register(api) {
       const cfgModId = (cfgMatch && cfgMatch[2]) ? cfgMatch[2].trim() : "";
       const mod = cfgModId ? matchMod(cfgModId, modIndex) : null;
       const fixes = [];
-      if (cfgMatch) {
+      if (cfgMatch && isSafeConfigRef(rawCfg)) {
         fixes.push({ id: "backup_cfg:" + rawCfg, kind: "backup_config", configRef: rawCfg, style: "primary", labelKey: "fix_backup_config", labelArgs: [rawCfg.replace(/^.*[\\\/]/, "")] });
       }
       if (mod) {
@@ -2763,7 +2893,13 @@ export function register(api) {
       return runDownloadJavaFix(report, targetMajor);
     }
     if (fix.kind === "update_loader") {
-      const targetLoader = fix.loader || inst.loaderType || "Vanilla";
+      const currentLoader = String(inst.loaderType || "Vanilla").trim();
+      const targetLoader = String(fix.loader || currentLoader || "").trim();
+      const isCurrentModded = currentLoader.toLowerCase() !== "vanilla" && currentLoader.toLowerCase() !== "";
+      if (!targetLoader || (targetLoader.toLowerCase() === "vanilla" && isCurrentModded)) {
+        setInlineError(report, fix.causeRuleId, t("err_action_failed_title"), t("toast_fix_failed", "loader downgrade blocked"));
+        return Promise.resolve(false);
+      }
       return api.instances.updateSettings(inst.id, {
         loaderType: targetLoader,
         loaderVersion: ""
@@ -2866,23 +3002,7 @@ export function register(api) {
     }
     if (fix.kind === "backup_config") {
       try {
-        const cleanRef = String(fix.configRef || "").replace(/^[\\\/]+/, "");
-        const baseName = cleanRef.replace(/^.*[\\\/]/, "");
-        const candidates = [
-          api.fs.join(inst.path, cleanRef),
-          api.fs.join(inst.path, "config", cleanRef),
-          api.fs.join(inst.path, "config", baseName),
-          cleanRef
-        ];
-        let target = "";
-        for (let i = 0; i < candidates.length; i++) {
-          try {
-            if (candidates[i] && api.fs.exists(candidates[i])) {
-              target = candidates[i];
-              break;
-            }
-          } catch (_) {}
-        }
+        const target = resolveSafeConfigTarget(inst.path, fix.configRef);
         if (!target) {
           api.instances.openFolder(inst.id, "config");
           return Promise.resolve(false);
@@ -3044,17 +3164,6 @@ export function register(api) {
     return null;
   }
 
-  function extractModQueryHint(label, fallbackModId) {
-    const raw = String(label || "").trim();
-    if (!raw) return fallbackModId || "";
-    const stripped = raw
-      .replace(/^(?:install|update|reinstall|download|установить|обновить|встановити|оновити|installieren|aktualisieren|installer|mettre à jour|kur|güncelle)\s+/i, "")
-      .replace(/\s+\d+(?:\.\d+)+.*$/i, "")
-      .replace(/\s+[\[(].*[\])]\s*$/i, "")
-      .trim();
-    return stripped.length >= 2 ? stripped : (fallbackModId || "");
-  }
-
   function stripDisabledJarSuffix(name) {
     return String(name || "").replace(/\.disabled$/i, "");
   }
@@ -3071,7 +3180,7 @@ export function register(api) {
         kind: "install_dependency",
         depModId: action.modId,
         targetModKey: normalizeModKey(action.modId),
-        queryHint: extractModQueryHint(action.label, action.modId),
+        queryHint: String(action.modId),
         versionRange: action.versionRange || "",
         causeRuleId: ruleId,
         title: action.label || t("fix_install_dep", action.modId),
@@ -3092,7 +3201,7 @@ export function register(api) {
           targetModKey: normalizeModKey(matched.id || action.modId || baseFile),
           modName: display,
           modFileName: matched.fileName,
-          queryHint: extractModQueryHint(action.label, display),
+          queryHint: String(matched.id || display),
           versionRange: action.versionRange || "",
           causeRuleId: ruleId,
           title: action.label || t("fix_update_mod", display),
@@ -3105,7 +3214,7 @@ export function register(api) {
         kind: "install_dependency",
         depModId: action.modId,
         targetModKey: normalizeModKey(action.modId),
-        queryHint: extractModQueryHint(action.label, action.modId),
+        queryHint: String(action.modId),
         versionRange: action.versionRange || "",
         causeRuleId: ruleId,
         title: action.label || t("fix_update_mod", action.modId),
@@ -3143,7 +3252,12 @@ export function register(api) {
     }
 
     if (action.type === "update_loader") {
-      const targetLoader = action.loader || report.loaderType || "Fabric";
+      const currentLoader = String(report.loaderType || "Vanilla").trim();
+      const targetLoader = String(action.loader || currentLoader || "").trim();
+      const isCurrentModded = currentLoader.toLowerCase() !== "vanilla" && currentLoader.toLowerCase() !== "";
+      if (!targetLoader || (targetLoader.toLowerCase() === "vanilla" && isCurrentModded)) {
+        return null;
+      }
       return {
         id: "ai_loader:" + targetLoader,
         kind: "update_loader",
@@ -3214,11 +3328,19 @@ export function register(api) {
       }
     }
     const baseSummary = (report.keyLines || []).slice(0, 4).join(" | ");
-    const crashSummary = dupSummaryParts.length > 0
+    const rawCrashSummary = dupSummaryParts.length > 0
       ? "Duplicates in mods/: " + dupSummaryParts.join("; ") + (baseSummary ? " | " + baseSummary : "")
       : baseSummary;
-    const raw = String(report.rawBlob || "");
-    const logTail = raw.length > 9000 ? raw.slice(raw.length - 9000) : raw;
+    const crashSummary = scrubSecretsBeforeAi(rawCrashSummary);
+    const raw = scrubSecretsBeforeAi(String(report.rawBlob || ""));
+    let logTail = raw;
+    if (logTail.length > 9000) {
+      logTail = logTail.slice(logTail.length - 9000);
+      const firstNl = logTail.indexOf("\n");
+      if (firstNl >= 0 && firstNl < logTail.length - 1) {
+        logTail = logTail.slice(firstNl + 1);
+      }
+    }
     return {
       locale: currentLang,
       minecraftVersion: report.instanceVersion || inst.version || "",
@@ -4135,10 +4257,12 @@ export function register(api) {
     if (!existing) return;
 
     const inst = api.instances.getById(session.instanceId) || session.instance;
+    const safeSavedPath = resolveSafeCrashReportPath(inst && inst.path, savedPath);
+    if (!safeSavedPath) return;
     const refreshed = analyzeCrash({
       instance: inst,
       exitCode: existing.exitCode,
-      crashReportPath: savedPath,
+      crashReportPath: safeSavedPath,
       latestLogPath: existing.latestLogPath || api.fs.join(inst.path, "logs", "latest.log"),
       jvmErrorLogPath: existing.jvmErrorLogPath || null,
       tailLogs: readSessionLines(session),
@@ -4196,17 +4320,20 @@ export function register(api) {
       if (!session.detectedCrashReportPath && mayContainCrashReportSaved(line)) {
         const savedMatch = CRASH_REPORT_SAVED_REGEX.exec(line);
         if (savedMatch && savedMatch[1]) {
-          const savedPath = String(savedMatch[1]).trim();
-          session.detectedCrashReportPath = savedPath;
-          if (session.modalShownLive && activeModal && activeModalInstanceId === session.instanceId) {
-            if (api.timers && api.timers.setTimeout) {
-              api.timers.setTimeout(() => {
-                if (activeSessions[session.instanceId] === session && activeModal && activeModalInstanceId === session.instanceId) {
-                  refreshLiveModalWithCrashReport(session, savedPath);
-                }
-              }, 500);
-            } else {
-              refreshLiveModalWithCrashReport(session, savedPath);
+          const liveInst = api.instances.getById(session.instanceId) || session.instance;
+          const savedPath = resolveSafeCrashReportPath(liveInst && liveInst.path, String(savedMatch[1]).trim());
+          if (savedPath) {
+            session.detectedCrashReportPath = savedPath;
+            if (session.modalShownLive && activeModal && activeModalInstanceId === session.instanceId) {
+              if (api.timers && api.timers.setTimeout) {
+                api.timers.setTimeout(() => {
+                  if (activeSessions[session.instanceId] === session && activeModal && activeModalInstanceId === session.instanceId) {
+                    refreshLiveModalWithCrashReport(session, savedPath);
+                  }
+                }, 500);
+              } else {
+                refreshLiveModalWithCrashReport(session, savedPath);
+              }
             }
           }
         }

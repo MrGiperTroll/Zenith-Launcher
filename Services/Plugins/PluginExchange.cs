@@ -17,8 +17,41 @@ internal sealed class PluginExchange
     private readonly List<Entry> _entries = [];
     private readonly AsyncLocal<int> _depth = new();
 
-    internal sealed class Endpoint(PluginExchange hub, PluginLifecycleScope scope) : IPluginEventBus, IPluginCommandRegistry
+    private const int MaxHotkeysPerScope = 16;
+    private static readonly TimeSpan MaxEventFanOutBudget = TimeSpan.FromSeconds(10);
+
+    internal static bool IsReservedOsShortcut(KeyGesture gesture)
     {
+        if ((gesture.KeyModifiers & KeyModifiers.Meta) != 0 || gesture.Key is Key.LWin or Key.RWin)
+            return true;
+        if (gesture is { Key: Key.F4, KeyModifiers: KeyModifiers.Alt })
+            return true;
+        if (gesture is { Key: Key.Tab, KeyModifiers: KeyModifiers.Alt })
+            return true;
+        if ((gesture.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Alt)) == (KeyModifiers.Control | KeyModifiers.Alt) &&
+            gesture.Key == Key.Delete)
+            return true;
+        return false;
+    }
+
+    internal static bool IsReservedNonFullTrustShortcut(KeyGesture gesture) =>
+        IsReservedOsShortcut(gesture) ||
+        (gesture.KeyModifiers == KeyModifiers.Control &&
+         gesture.Key is Key.C or Key.V or Key.X or Key.A or Key.Z or Key.S);
+
+    internal sealed class Endpoint : IPluginEventBus, IPluginCommandRegistry
+    {
+        private readonly PluginExchange hub;
+        private readonly PluginLifecycleScope scope;
+        private readonly bool isFullTrust;
+
+        public Endpoint(PluginExchange hub, PluginLifecycleScope scope, bool isFullTrust = true)
+        {
+            this.hub = hub;
+            this.scope = scope;
+            this.isFullTrust = isFullTrust;
+        }
+
         public IDisposable Subscribe(string topic, Func<PluginMessage, CancellationToken, Task> handler)
         {
             ArgumentNullException.ThrowIfNull(handler);
@@ -39,7 +72,7 @@ internal sealed class PluginExchange
             var gesture = hotkey == null ? null : KeyGesture.Parse(hotkey);
             if (gesture != null && (!Enum.IsDefined(gesture.Key) || gesture.Key == Key.None ||
                 (gesture.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) == 0 ||
-                gesture is { Key: Key.F4, KeyModifiers: KeyModifiers.Alt }))
+                (isFullTrust ? IsReservedOsShortcut(gesture) : IsReservedNonFullTrustShortcut(gesture))))
                 throw new ArgumentException("Expected a non-reserved Ctrl, Alt or Meta shortcut.");
             return hub.Add(new(scope, Channel.Command, id, handler, gesture));
         }
@@ -62,6 +95,8 @@ internal sealed class PluginExchange
         lock (_entries)
         {
             if (_entries.Count(e => e.Scope == entry.Scope) >= 256) throw new InvalidOperationException("Registration limit.");
+            if (entry.Gesture != null && _entries.Count(e => e.Scope == entry.Scope && e.Gesture != null) >= MaxHotkeysPerScope)
+                throw new InvalidOperationException("Shortcut registration limit.");
             if (entry.Channel != Channel.Event && _entries.Any(e => e.Channel == entry.Channel &&
                 (e.Id.Equals(entry.Id, StringComparison.OrdinalIgnoreCase) || entry.Gesture != null && e.Gesture?.Equals(entry.Gesture) == true)))
                 throw new InvalidOperationException($"Already registered: {entry.Id} or shortcut.");
@@ -86,10 +121,23 @@ internal sealed class PluginExchange
         Entry[] snapshot;
         lock (_entries) snapshot = _entries.Where(e => e.Channel == channel && e.Id.Equals(id, StringComparison.OrdinalIgnoreCase)).ToArray();
         var message = new PluginMessage(sender.PluginId, id, Copy(data));
+        using var fanOutCts = channel == Channel.Event
+            ? CancellationTokenSource.CreateLinkedTokenSource(token, sender.LifetimeToken)
+            : null;
+        fanOutCts?.CancelAfter(MaxEventFanOutBudget);
         foreach (var entry in snapshot)
         {
+            if (fanOutCts?.IsCancellationRequested == true)
+            {
+                if (!token.IsCancellationRequested && !sender.IsRolledBack)
+                    LauncherLog.Warn($"[Plugin:{sender.PluginId}] Event {id}: fan-out budget exceeded.");
+                break;
+            }
             lock (_entries) if (entry.Scope.IsRolledBack || !_entries.Any(e => ReferenceEquals(entry, e))) continue;
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, sender.LifetimeToken, entry.Scope.LifetimeToken);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(
+                fanOutCts?.Token ?? token,
+                sender.LifetimeToken,
+                entry.Scope.LifetimeToken);
             linked.CancelAfter(TimeSpan.FromSeconds(5));
             try
             {

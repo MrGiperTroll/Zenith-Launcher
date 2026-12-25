@@ -76,7 +76,7 @@ internal sealed class PluginHostInstanceOperations
             throw new ArgumentException("Relative path cannot be empty.", nameof(relativePath));
 
         var rel = relativePath.Trim();
-        if (Path.IsPathRooted(rel) || rel.StartsWith("~", StringComparison.Ordinal))
+        if (Path.IsPathRooted(rel) || rel.StartsWith("~", StringComparison.Ordinal) || rel.Contains(':'))
             throw new UnauthorizedAccessException($"Absolute or anchored path '{relativePath}' is forbidden.");
 
         var segments = rel.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
@@ -130,6 +130,8 @@ internal sealed class PluginHostInstanceOperations
         foreach (var file in Directory.EnumerateFiles(modsDir, "*", SearchOption.TopDirectoryOnly)
                      .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
         {
+            if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                continue;
             var fileName = Path.GetFileName(file);
             bool isDisabled = fileName.EndsWith(".jar.disabled", StringComparison.OrdinalIgnoreCase);
             bool isJar = fileName.EndsWith(".jar", StringComparison.OrdinalIgnoreCase);
@@ -333,7 +335,7 @@ internal sealed class PluginHostInstanceOperations
             return false;
 
         var cleanFile = modFileName.Trim();
-        if (cleanFile.Contains('/') || cleanFile.Contains('\\') || cleanFile.Contains("..", StringComparison.Ordinal))
+        if (cleanFile.Contains('/') || cleanFile.Contains('\\') || cleanFile.Contains(':') || cleanFile.Contains("..", StringComparison.Ordinal))
             throw new ArgumentException("Invalid mod file name.", nameof(modFileName));
 
         var modsDir = ResolveSafeInstanceFolderPath(instanceId, "mods");
@@ -355,6 +357,9 @@ internal sealed class PluginHostInstanceOperations
 
         if (!File.Exists(sourcePath))
             return false;
+
+        EnsureNoSymlinkEscape(sourcePath, ResolveSafeInstanceFolderPath(instanceId, null));
+        EnsureNoSymlinkEscape(destPath, ResolveSafeInstanceFolderPath(instanceId, null));
 
         if (string.Equals(sourcePath, destPath, StringComparison.OrdinalIgnoreCase))
             return true;
@@ -390,19 +395,20 @@ internal sealed class PluginHostInstanceOperations
             throw new UnauthorizedAccessException($"Subfolder '{subfolder}' escapes instance directory.");
         }
 
+        EnsureNoSymlinkEscape(combined, root);
         return combined;
     }
 
     private static string? FilterJvmArgs(string rawArgs, bool allowAdvancedJvmArgs, Action<string>? onFiltered)
     {
-        var tokens = rawArgs.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (tokens.Length == 0)
+        var tokens = SplitJvmArgsPreservingQuotes(rawArgs);
+        if (tokens.Count == 0)
             return null;
 
         if (allowAdvancedJvmArgs)
             return string.Join(' ', tokens);
 
-        var safeTokens = new List<string>(tokens.Length);
+        var safeTokens = new List<string>(tokens.Count);
         var filteredTokens = new List<string>();
         foreach (var token in tokens)
         {
@@ -418,33 +424,83 @@ internal sealed class PluginHostInstanceOperations
         return safeTokens.Count == 0 ? null : string.Join(' ', safeTokens);
     }
 
+    private static List<string> SplitJvmArgsPreservingQuotes(string rawArgs)
+    {
+        var tokens = new List<string>();
+        if (string.IsNullOrWhiteSpace(rawArgs))
+            return tokens;
+
+        int i = 0;
+        while (i < rawArgs.Length)
+        {
+            while (i < rawArgs.Length && char.IsWhiteSpace(rawArgs[i]))
+                i++;
+            if (i >= rawArgs.Length)
+                break;
+
+            int start = i;
+            char? quote = null;
+            while (i < rawArgs.Length)
+            {
+                char ch = rawArgs[i];
+                if (quote.HasValue)
+                {
+                    if (ch == quote.Value)
+                        quote = null;
+                }
+                else if (ch is '"' or '\'')
+                {
+                    quote = ch;
+                }
+                else if (char.IsWhiteSpace(ch))
+                {
+                    break;
+                }
+                i++;
+            }
+
+            tokens.Add(rawArgs[start..i]);
+        }
+
+        return tokens;
+    }
+
     internal static string ValidateCustomJavaExecutablePath(string rawPath)
     {
         if (string.IsNullOrWhiteSpace(rawPath) || !Path.IsPathFullyQualified(rawPath))
             throw new ArgumentException($"CustomJavaPath must be a full path to an existing java.exe or javaw.exe executable: '{rawPath}'.", nameof(rawPath));
 
+        var trimmed = rawPath.Trim();
+        if (IsUncOrDevicePath(trimmed))
+            throw new ArgumentException($"CustomJavaPath must not be a UNC or device path: '{rawPath}'.", nameof(rawPath));
+
         string fullPath;
         try
         {
-            fullPath = Path.GetFullPath(rawPath);
+            fullPath = Path.GetFullPath(trimmed);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
             throw new ArgumentException($"Invalid CustomJavaPath: '{rawPath}'.", nameof(rawPath), ex);
         }
 
-        if (!File.Exists(fullPath) || !IsAllowedJavaExecutableFileName(Path.GetFileName(fullPath)))
+        if (IsUncOrDevicePath(fullPath) || !File.Exists(fullPath) || !IsAllowedJavaExecutableFileName(Path.GetFileName(fullPath)))
             throw new ArgumentException($"CustomJavaPath must point to an existing java.exe or javaw.exe executable: '{rawPath}'.", nameof(rawPath));
 
         var resolvedTarget = PluginScopedHost.ResolveLinkTargetIfPresent(fullPath);
         if (resolvedTarget != null &&
-            (!File.Exists(resolvedTarget) || !IsAllowedJavaExecutableFileName(Path.GetFileName(resolvedTarget))))
+            (IsUncOrDevicePath(resolvedTarget) || !File.Exists(resolvedTarget) || !IsAllowedJavaExecutableFileName(Path.GetFileName(resolvedTarget))))
         {
             throw new ArgumentException($"CustomJavaPath link target must point to an existing java.exe or javaw.exe executable: '{rawPath}'.", nameof(rawPath));
         }
 
         return fullPath;
     }
+
+    private static bool IsUncOrDevicePath(string path) =>
+        path.StartsWith(@"\\", StringComparison.Ordinal) ||
+        path.StartsWith("//", StringComparison.Ordinal) ||
+        (Uri.TryCreate(path, UriKind.Absolute, out var uri) && uri.IsUnc);
 
     private static bool IsAllowedJavaExecutableFileName(string? fileName) =>
         string.Equals(fileName, "java.exe", StringComparison.OrdinalIgnoreCase) ||

@@ -47,11 +47,21 @@ public sealed partial class CatalogModResolverService
 
         try
         {
-            foreach (var jar in Directory.EnumerateFiles(modsDir, "*.jar"))
+            if ((new DirectoryInfo(modsDir).Attributes & FileAttributes.ReparsePoint) != 0)
+                return false;
+
+            var fullModsDir = Path.GetFullPath(modsDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var modsPrefix = fullModsDir + Path.DirectorySeparatorChar;
+            foreach (var jar in Directory.EnumerateFiles(fullModsDir, "*.jar"))
             {
                 if (jar.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase))
                     continue;
-                if (!ModMetaReader.TryReadDetailedMetadata(jar, out var meta))
+                var fullJar = Path.GetFullPath(jar);
+                if (!fullJar.StartsWith(modsPrefix, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if ((File.GetAttributes(fullJar) & FileAttributes.ReparsePoint) != 0)
+                    continue;
+                if (!ModMetaReader.TryReadDetailedMetadata(fullJar, out var meta))
                     continue;
 
                 if (string.Equals(meta.ModId, "fabric-api", StringComparison.OrdinalIgnoreCase) ||
@@ -78,13 +88,23 @@ public sealed partial class CatalogModResolverService
         return candidates.FirstOrDefault();
     }
 
-    public async Task<PluginCatalogInstallResult> FindAndInstallCompatibleModAsync(
+    public Task<PluginCatalogInstallResult> FindAndInstallCompatibleModAsync(
         InstanceModel instance,
         PluginCatalogFindRequest findRequest,
         string? replaceFileName = null,
         IProgress<double>? progress = null,
         Action<string>? onInstanceMutated = null,
         CancellationToken ct = default)
+        => FindAndInstallCompatibleModAsync(instance, findRequest, replaceFileName, progress, onInstanceMutated, requireHash: false, ct);
+
+    internal async Task<PluginCatalogInstallResult> FindAndInstallCompatibleModAsync(
+        InstanceModel instance,
+        PluginCatalogFindRequest findRequest,
+        string? replaceFileName,
+        IProgress<double>? progress,
+        Action<string>? onInstanceMutated,
+        bool requireHash,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(instance);
         ArgumentNullException.ThrowIfNull(findRequest);
@@ -110,7 +130,7 @@ public sealed partial class CatalogModResolverService
                 VersionRange = findRequest.VersionRange
             };
 
-            var res = await InstallResolvedModAsync(instance, installReq, progress, onInstanceMutated, ct).ConfigureAwait(false);
+            var res = await InstallResolvedModAsync(instance, installReq, progress, onInstanceMutated, requireHash, ct).ConfigureAwait(false);
             if (res.Success)
                 return res;
 
@@ -281,7 +301,7 @@ public sealed partial class CatalogModResolverService
     {
         try
         {
-            if (!File.Exists(requesterFilePath))
+            if (!File.Exists(requesterFilePath) || (File.GetAttributes(requesterFilePath) & FileAttributes.ReparsePoint) != 0)
                 return null;
 
             var hashes = await ComputeFileHashesAsync(requesterFilePath, ct).ConfigureAwait(false);

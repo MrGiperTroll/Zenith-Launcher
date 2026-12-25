@@ -98,6 +98,7 @@ public partial class MainWindowViewModel
                     ? string.Join(", ", request.RequestedPermissions)
                     : string.Empty;
                 IsPluginTrustDetailsExpanded = false;
+                PluginThemeService.SetSuspended(true);
                 IsPluginTrustModalOpen = true;
             });
             return request.Completion.Task;
@@ -294,6 +295,7 @@ public partial class MainWindowViewModel
     public void ConfirmPluginTrust()
     {
         IsPluginTrustModalOpen = false;
+        PluginThemeService.SetSuspended(false);
         var tcs = _pendingPluginTrustTcs;
         _pendingPluginTrustTcs = null;
         tcs?.TrySetResult(true);
@@ -303,6 +305,7 @@ public partial class MainWindowViewModel
     public void CancelPluginTrust()
     {
         IsPluginTrustModalOpen = false;
+        PluginThemeService.SetSuspended(false);
         var tcs = _pendingPluginTrustTcs;
         _pendingPluginTrustTcs = null;
         tcs?.TrySetResult(false);

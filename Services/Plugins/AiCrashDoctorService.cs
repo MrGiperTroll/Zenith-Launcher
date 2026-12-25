@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -58,6 +59,7 @@ public sealed partial class AiCrashDoctorService : IDisposable
 {
     public const string DefaultWorkerBaseUrl = "https://cf-curseforge-proxy.elijahsydorenko.workers.dev";
     public const int MaxLogTailBytes = 8192;
+    public const int MaxResponseBytes = 64 * 1024;
     public const int MaxModEntries = 400;
     public const int MaxActionCount = 6;
 
@@ -235,7 +237,7 @@ public sealed partial class AiCrashDoctorService : IDisposable
             using var req = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/ai/status");
             req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
-            using var resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseContentRead, timeoutCts.Token)
+            using var resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
                 .ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
@@ -243,7 +245,13 @@ public sealed partial class AiCrashDoctorService : IDisposable
                 return false;
             }
 
-            var json = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+            var json = await ReadBoundedStringAsync(resp.Content, MaxResponseBytes, timeoutCts.Token).ConfigureAwait(false);
+            if (json == null)
+            {
+                LauncherLog.Warn("[AiCrashDoctor] Status response exceeded maximum allowed size.");
+                SetCachedStatus(false);
+                return false;
+            }
             bool available = ParseStatusAvailable(json);
             SetCachedStatus(available);
             return available;
@@ -298,7 +306,7 @@ public sealed partial class AiCrashDoctorService : IDisposable
             };
             req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
-            using var resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseContentRead, timeoutCts.Token)
+            using var resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
                 .ConfigureAwait(false);
 
             if (resp.StatusCode == HttpStatusCode.ServiceUnavailable)
@@ -317,7 +325,12 @@ public sealed partial class AiCrashDoctorService : IDisposable
                 return new AiCrashDiagnosisResult(cached ?? true, false, null, $"http_{(int)resp.StatusCode}");
             }
 
-            var body = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+            var body = await ReadBoundedStringAsync(resp.Content, MaxResponseBytes, timeoutCts.Token).ConfigureAwait(false);
+            if (body == null)
+            {
+                LauncherLog.Warn("[AiCrashDoctor] AI diagnosis response exceeded maximum allowed size.");
+                return new AiCrashDiagnosisResult(cached ?? true, false, null, "response_too_large");
+            }
             var diagnosis = ParseDiagnosisResponse(body);
             if (diagnosis == null)
             {
@@ -356,7 +369,7 @@ public sealed partial class AiCrashDoctorService : IDisposable
         string? loader = ClipOptional(SanitizeLogText(request.Loader)?.ToLowerInvariant(), 24);
         string? loaderVersion = ClipOptional(SanitizeLogText(request.LoaderVersion), 48);
         string? signal = ClipOptional(SanitizeLogText(request.SignalName), 48);
-        string? summary = ClipOptional(SanitizeLogText(request.CrashSummary), 1024);
+        string? summary = ClipOptional(SanitizeLogText(request.CrashSummary), 1024, allowNewlines: true);
 
         string scrubbedTail = SanitizeLogText(request.LogTail);
         string tail = TrimToUtf8TailBytes(scrubbedTail, MaxLogTailBytes);
@@ -399,15 +412,19 @@ public sealed partial class AiCrashDoctorService : IDisposable
             return string.Empty;
 
         string output = raw;
+        output = WindowsUsersPathWithSpacesRegex().Replace(output, m => $"{m.Groups[1].Value}{m.Groups[2].Value}Users{m.Groups[2].Value}Player");
         output = WindowsUsersPathRegex().Replace(output, m => $"{m.Groups[1].Value}{m.Groups[2].Value}Users{m.Groups[2].Value}Player");
         output = MacUsersPathRegex().Replace(output, "$1Player");
         output = LinuxHomePathRegex().Replace(output, "$1player");
-        output = AccessTokenFlagRegex().Replace(output, "$1[REDACTED]");
-        output = UuidFlagRegex().Replace(output, "$1[REDACTED]");
-        output = SecretKeyValueRegex().Replace(output, "$1=[REDACTED]");
+        output = UncPathRegex().Replace(output, "[REDACTED_UNC]");
+        output = UrlBasicAuthRegex().Replace(output, "$1[REDACTED]@");
+        output = CliSecretFlagRegex().Replace(output, "$1[REDACTED]");
+        output = SecretKeyValueRegex().Replace(output, "$1$2[REDACTED]");
+        output = AuthorizationHeaderRegex().Replace(output, "$1[REDACTED]");
         output = BearerTokenRegex().Replace(output, "$1[REDACTED]");
         output = JwtRegex().Replace(output, "[REDACTED_JWT]");
         output = EmailRegex().Replace(output, "[REDACTED_EMAIL]");
+        output = Ipv6Regex().Replace(output, "[REDACTED_IP]");
         output = Ipv4Regex().Replace(output, "[REDACTED_IP]");
         output = LauncherBrandRegex().Replace(output, "Minecraft Launcher");
         output = LauncherDataDirRegex().Replace(output, "$1.minecraft");
@@ -429,7 +446,7 @@ public sealed partial class AiCrashDoctorService : IDisposable
             if (!root.TryGetProperty("summary", out var summaryEl) || summaryEl.ValueKind != JsonValueKind.String)
                 return null;
 
-            string summary = ClipRequired(summaryEl.GetString(), 1500);
+            string summary = ClipRequired(summaryEl.GetString(), 1500, allowNewlines: true);
             if (string.IsNullOrEmpty(summary))
                 return null;
 
@@ -493,7 +510,7 @@ public sealed partial class AiCrashDoctorService : IDisposable
             case "update_loader":
             {
                 string? loader = TryGetClippedString(item, "loader", 24)?.ToLowerInvariant();
-                if (!string.IsNullOrEmpty(loader) && !AllowedLoaders.Contains(loader))
+                if (!string.IsNullOrEmpty(loader) && (!AllowedLoaders.Contains(loader) || loader == "vanilla"))
                     return null;
                 string? minVersion = TryGetSafeVersionString(item, "minVersion", 48);
                 if (string.IsNullOrEmpty(loader) && string.IsNullOrEmpty(minVersion))
@@ -615,20 +632,70 @@ public sealed partial class AiCrashDoctorService : IDisposable
         return SafeModIdRegex().IsMatch(modId);
     }
 
-    private static string ClipRequired(string? value, int maxLen)
+    private static async Task<string?> ReadBoundedStringAsync(HttpContent content, int maxBytes, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength is long len && len > maxBytes)
+            return null;
+
+        await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var ms = new MemoryStream(Math.Min(maxBytes, 4096));
+        var buffer = new byte[4096];
+        int total = 0;
+        while (true)
+        {
+            int read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+            if (read == 0)
+                break;
+            total += read;
+            if (total > maxBytes)
+                return null;
+            ms.Write(buffer, 0, read);
+        }
+
+        return Encoding.UTF8.GetString(ms.ToArray());
+    }
+
+    private static bool IsDisallowedControlOrBidi(char c, bool allowNewlines)
+    {
+        if (allowNewlines && c is '\n' or '\r' or '\t')
+            return false;
+        if (char.IsControl(c))
+            return true;
+        return c is '\u200E' or '\u200F' or >= '\u202A' and <= '\u202E' or >= '\u2066' and <= '\u2069';
+    }
+
+    private static string CleanText(string value, bool allowNewlines)
+    {
+        var sb = new StringBuilder(value.Length);
+        foreach (char c in value)
+        {
+            if (IsDisallowedControlOrBidi(c, allowNewlines))
+            {
+                if (!allowNewlines && c is '\r' or '\n' or '\t')
+                    sb.Append(' ');
+                continue;
+            }
+            sb.Append(c);
+        }
+        return sb.ToString().Trim();
+    }
+
+    private static string ClipRequired(string? value, int maxLen, bool allowNewlines = false)
     {
         if (string.IsNullOrWhiteSpace(value))
             return string.Empty;
-        string trimmed = value.Trim();
-        return trimmed.Length <= maxLen ? trimmed : trimmed[..maxLen];
+        string cleaned = CleanText(value, allowNewlines);
+        return cleaned.Length <= maxLen ? cleaned : cleaned[..maxLen];
     }
 
-    private static string? ClipOptional(string? value, int maxLen)
+    private static string? ClipOptional(string? value, int maxLen, bool allowNewlines = false)
     {
         if (string.IsNullOrWhiteSpace(value))
             return null;
-        string trimmed = value.Trim();
-        return trimmed.Length <= maxLen ? trimmed : trimmed[..maxLen];
+        string cleaned = CleanText(value, allowNewlines);
+        if (cleaned.Length == 0)
+            return null;
+        return cleaned.Length <= maxLen ? cleaned : cleaned[..maxLen];
     }
 
     public void Dispose()
@@ -659,7 +726,10 @@ public sealed partial class AiCrashDoctorService : IDisposable
         string LogTail,
         IReadOnlyList<SanitizedModEntry> Mods);
 
-    [GeneratedRegex(@"([A-Za-z]:)([\\/]{1,2})Users[\\/]{1,2}[^\\/\s""'`:;,*?<>|]+", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"([A-Za-z]:)([\\/]+)Users[\\/]+[^\\/\s""'`:;,*?<>|]+(?:[ \t]+[^\\/\s""'`:;,*?<>|]+){0,5}?(?=[\\/\r\n""']|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex WindowsUsersPathWithSpacesRegex();
+
+    [GeneratedRegex(@"([A-Za-z]:)([\\/]+)Users[\\/]+[^\\/\s""'`:;,*?<>|]+", RegexOptions.IgnoreCase)]
     private static partial Regex WindowsUsersPathRegex();
 
     [GeneratedRegex(@"(/Users/)[^/\s""'`:;,*?<>|]+")]
@@ -668,14 +738,20 @@ public sealed partial class AiCrashDoctorService : IDisposable
     [GeneratedRegex(@"(/home/)[^/\s""'`:;,*?<>|]+")]
     private static partial Regex LinuxHomePathRegex();
 
-    [GeneratedRegex(@"(--accessToken(?:=|\s+))(?:""[^""]*""|'[^']*'|\S+)", RegexOptions.IgnoreCase)]
-    private static partial Regex AccessTokenFlagRegex();
+    [GeneratedRegex(@"(?:^|(?<=[\s""'`()\[{,=;:]))(?:(?:\\){2,}[^\\/\s""'`:;,*?<>|]+(?:\\+[^\\/\s""'`:;,*?<>|]+)+|(?:\/){2,}[^\\/\s""'`:;,*?<>|]+(?:\/+[^\\/\s""'`:;,*?<>|]+)+)")]
+    private static partial Regex UncPathRegex();
 
-    [GeneratedRegex(@"(--uuid(?:=|\s+))(?:""[^""]*""|'[^']*'|\S+)", RegexOptions.IgnoreCase)]
-    private static partial Regex UuidFlagRegex();
+    [GeneratedRegex(@"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@]+@")]
+    private static partial Regex UrlBasicAuthRegex();
 
-    [GeneratedRegex(@"\b(accessToken|refreshToken|client_secret|apiKey|api_key)\b\s*[:=]\s*(?:""[^""]*""|'[^']*'|\S+)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(--(?:accessToken|uuid|username|xuid|clientId)(?:=|\s+))(?:""[^""]*""|'[^']*'|\S+)", RegexOptions.IgnoreCase)]
+    private static partial Regex CliSecretFlagRegex();
+
+    [GeneratedRegex(@"\b(accessToken|access_token|refreshToken|refresh_token|client_secret|clientSecret|apiKey|api_key|password|passwd|secret|token)\b(?:[""']?\s*[:=]\s*)(?:""[^""]*""|'[^']*'|\S+)", RegexOptions.IgnoreCase)]
     private static partial Regex SecretKeyValueRegex();
+
+    [GeneratedRegex(@"\b(Authorization[""']?\s*[:=]\s*)(?:(?:Bearer|Basic|Token|Digest|ApiKey|Key)\s+)?(?:""[^""]*""|'[^']*'|\S+)", RegexOptions.IgnoreCase)]
+    private static partial Regex AuthorizationHeaderRegex();
 
     [GeneratedRegex(@"\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}", RegexOptions.IgnoreCase)]
     private static partial Regex BearerTokenRegex();
@@ -685,6 +761,9 @@ public sealed partial class AiCrashDoctorService : IDisposable
 
     [GeneratedRegex(@"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")]
     private static partial Regex EmailRegex();
+
+    [GeneratedRegex(@"(?<![A-Za-z0-9_:])(?:(?:[0-9A-Fa-f]{1,4}:){1,4}:(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|::(?:[Ff]{4}:)?(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|fe80:(?::[0-9A-Fa-f]{0,4}){0,6}%[0-9A-Za-z]{1,}|(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){2,7}:|(?:[0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,5}(?::[0-9A-Fa-f]{1,4}){1,2}|(?:[0-9A-Fa-f]{1,4}:){1,4}(?::[0-9A-Fa-f]{1,4}){1,3}|(?:[0-9A-Fa-f]{1,4}:){1,3}(?::[0-9A-Fa-f]{1,4}){1,4}|(?:[0-9A-Fa-f]{1,4}:){1,2}(?::[0-9A-Fa-f]{1,4}){1,5}|[0-9A-Fa-f]{1,4}:(?::[0-9A-Fa-f]{1,4}){1,6}|:(?::[0-9A-Fa-f]{1,4}){1,7})(?![A-Za-z0-9_:])")]
+    private static partial Regex Ipv6Regex();
 
     [GeneratedRegex(@"\b(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)(?::\d{1,5})?\b")]
     private static partial Regex Ipv4Regex();

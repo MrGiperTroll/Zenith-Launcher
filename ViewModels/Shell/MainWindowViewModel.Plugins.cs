@@ -80,6 +80,7 @@ public partial class MainWindowViewModel
         {
             PluginUiDispatch.Run(() =>
             {
+                var wasOpen = IsPluginTrustModalOpen;
                 _pendingPluginTrustTcs?.TrySetResult(false);
                 _pendingPluginTrustTcs = request.Completion;
                 PluginTrustName = string.IsNullOrWhiteSpace(request.DisplayName) ? request.PluginId : request.DisplayName;
@@ -98,7 +99,8 @@ public partial class MainWindowViewModel
                     ? string.Join(", ", request.RequestedPermissions)
                     : string.Empty;
                 IsPluginTrustDetailsExpanded = false;
-                PluginThemeService.SetSuspended(true);
+                if (!wasOpen)
+                    PluginThemeService.SetSuspended(true);
                 IsPluginTrustModalOpen = true;
             });
             return request.Completion.Task;
@@ -294,8 +296,10 @@ public partial class MainWindowViewModel
     [RelayCommand]
     public void ConfirmPluginTrust()
     {
+        var wasOpen = IsPluginTrustModalOpen;
         IsPluginTrustModalOpen = false;
-        PluginThemeService.SetSuspended(false);
+        if (wasOpen)
+            PluginThemeService.SetSuspended(false);
         var tcs = _pendingPluginTrustTcs;
         _pendingPluginTrustTcs = null;
         tcs?.TrySetResult(true);
@@ -304,8 +308,10 @@ public partial class MainWindowViewModel
     [RelayCommand]
     public void CancelPluginTrust()
     {
+        var wasOpen = IsPluginTrustModalOpen;
         IsPluginTrustModalOpen = false;
-        PluginThemeService.SetSuspended(false);
+        if (wasOpen)
+            PluginThemeService.SetSuspended(false);
         var tcs = _pendingPluginTrustTcs;
         _pendingPluginTrustTcs = null;
         tcs?.TrySetResult(false);

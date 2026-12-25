@@ -473,4 +473,71 @@ public class PluginDiscoveryAndTrustTests
         await WaitUntilAsync(() => manager.Plugins.Count == 0);
         Assert.True(manager.WatcherReloadCount > reloadsAfterDrop);
     }
+
+    [AvaloniaFact]
+    public async Task OverlappingTrustRequests_KeepThemeSuspendBalanced_AndRestorePluginBrushes()
+    {
+        using var scope = new TempAppDataScope();
+        using var instances = new InstanceService();
+        using var mainVm = new MainWindowViewModel(new FakeLaunchService(), instances, new FakeAccountService(), initializeDiscordRpc: false);
+
+        var prevAccent = mainVm.PluginThemeService.CurrentAccentHex;
+        try
+        {
+            mainVm.PluginThemeService.SetBrushes("test-plugin", new Dictionary<string, string>
+            {
+                ["AccentBrush"] = "#FF3366"
+            });
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Equal(
+                Avalonia.Media.Color.Parse("#FF3366"),
+                Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(Avalonia.Application.Current!.Resources["AccentBrush"]).Color);
+
+            var handler = mainVm.PluginsManager.TrustConfirmationHandler!;
+            var req1 = new PluginTrustRequest
+            {
+                PluginId = "p1",
+                DisplayName = "Plugin 1",
+                FileName = "p1.js",
+                SourcePath = Path.Combine(scope.Dir, "p1.js"),
+                FileHash = "hash1",
+                RequestedPermissions = ["network"],
+                Completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+            };
+            var req2 = new PluginTrustRequest
+            {
+                PluginId = "p2",
+                DisplayName = "Plugin 2",
+                FileName = "p2.js",
+                SourcePath = Path.Combine(scope.Dir, "p2.js"),
+                FileHash = "hash2",
+                RequestedPermissions = ["fs.instances"],
+                Completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+            };
+
+            var task1 = handler(req1);
+            var task2 = handler(req2);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            Assert.False(await task1);
+            Assert.True(mainVm.IsPluginTrustModalOpen);
+            Assert.NotEqual(
+                Avalonia.Media.Color.Parse("#FF3366"),
+                Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(Avalonia.Application.Current!.Resources["AccentBrush"]).Color);
+
+            mainVm.ConfirmPluginTrustCommand.Execute(null);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            Assert.True(await task2);
+            Assert.False(mainVm.IsPluginTrustModalOpen);
+            Assert.Equal(
+                Avalonia.Media.Color.Parse("#FF3366"),
+                Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(Avalonia.Application.Current!.Resources["AccentBrush"]).Color);
+        }
+        finally
+        {
+            mainVm.PluginThemeService.RevertPlugin("test-plugin");
+            ZenithLauncher.UI.Theming.ZenithTheme.Apply(new ZenithLauncher.Models.LauncherConfigData { AccentColor = prevAccent, SimpleAccentColor = prevAccent });
+        }
+    }
 }

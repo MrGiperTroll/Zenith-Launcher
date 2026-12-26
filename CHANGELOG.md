@@ -5,6 +5,16 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.7] - 2026-12-26
+
+### Fixed
+
+- **Launching modded versions & Java handling**: Fixed profiles on Fabric, Quilt, Forge, NeoForge, and OptiFine pulling native libraries from the wrong Minecraft version instead of the parent version, blocked 32-bit native DLLs, and kept custom garbage collector flags (such as ZGC) from conflicting with default G1GC flags. Fixed Java 8 launch flags, validated Java paths and major versions across all slots, fixed selecting specific OptiFine builds and legacy OptiFine launch arguments, fixed NeoForge version matching for 1.20 and 26.x.y releases, and redacted more token formats from game logs.
+- **Catalog, mod downloads & compatibility checks**: Fixed installing Modrinth content via **Add to Instance** when filters were reversed, stopped datapacks from being placed in `saves/datapacks/` without a chosen world, kept the originally selected profile when switching profiles during a download, preserved file checksums across manual version picks and modpack updates, backed up older tracked mod filenames when dependencies update under a new name, and fixed reading disabled mods, Forge/NeoForge `mods.toml` metadata, and mod conflict ranges.
+- **Worlds, servers, imports & logs**: Used Minecraft's Modified UTF-8 format when reading and writing `servers.dat` and `level.dat` (keeping emoji, `§` color codes, and prompt-for-server-resource-pack state intact), kept renamed profile IDs and modpack info when folders are renamed outside the launcher, tightened icon and manifest size checks on import, fixed duplicate log lines and source switching in the instance log viewer, and improved migration, staging, and Prism export behavior.
+- **Accounts, updates, Discord & UI**: Skipped broken encrypted tokens instead of sending unreadable data during background refresh, encrypted saved CurseForge API keys with Windows DPAPI, made Discord Rich Presence reconnect properly after Discord closes or restarts, aligned launcher update URL checks, fixed Reset buttons in profile settings, stopped duplicate capes in the skin manager, fixed gallery animation frames after unloading, and improved profile drag handling and navigation.
+- **Plugin permissions, Crash Doctor & proxy hardening**: Blocked `fs.full` plugins from touching `launcher_config.json`, `data_root.txt`, and state backups, closed launch-flag and local-network bypasses across plugins, downloads, imports, and server pings, fixed a memory leak when unloading the background particles plugin, sent the actual launched Java version and UTF-8 JSON to optional AI Crash Doctor checks (without reusing old crash reports), and added request rate limits, body size caps, and redirect validation to the Cloudflare Worker proxy.
+
 ## [1.6.6] - 2026-12-26
 
 ### Fixed

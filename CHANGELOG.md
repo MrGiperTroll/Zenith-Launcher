@@ -5,6 +5,13 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.4] - 2026-12-26
+
+### Fixed
+
+- **Safer dependency handling during mod updates**: Canceling or hitting an error while installing newly required dependencies no longer rolls back the already updated main mod.
+- **Switching worlds during datapack update checks**: Changing the selected world while checking or applying datapack updates no longer mixes results between worlds.
+
 ## [1.6.3] - 2026-12-26
 
 ### Added

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -17,6 +18,58 @@ public static class CurseForgeApiService
 {
     private const int MaxRedirects = 5;
     private const long MaxDownloadBytes = 256L * 1024 * 1024;
+    private const int MaxMemoryCacheEntries = 256;
+    private static readonly TimeSpan MemoryCacheTtl = TimeSpan.FromMinutes(5);
+
+    private sealed record CacheEntry<T>(T Value, DateTimeOffset ExpiresAtUtc);
+
+    private static readonly ConcurrentDictionary<string, CacheEntry<ModrinthFullProject>> ProjectDetailsCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, CacheEntry<List<ModrinthProjectVersion>>> ProjectVersionsCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, CacheEntry<List<CurseForgeProjectFileOption>>> ProjectFilesCache = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static void ClearMemoryCache()
+    {
+        ProjectDetailsCache.Clear();
+        ProjectVersionsCache.Clear();
+        ProjectFilesCache.Clear();
+    }
+
+    private static bool CanUseMemoryCache(string? callerApiKey) =>
+        string.IsNullOrWhiteSpace(callerApiKey);
+
+    private static string BuildCacheKey(string projectId) =>
+        $"{ApiBaseUrl.TrimEnd('/')}|{projectId.Trim()}";
+
+    private static bool TryGetCached<T>(ConcurrentDictionary<string, CacheEntry<T>> cache, string key, out T value)
+    {
+        if (cache.TryGetValue(key, out var entry))
+        {
+            if (entry.ExpiresAtUtc > DateTimeOffset.UtcNow)
+            {
+                value = entry.Value;
+                return true;
+            }
+            cache.TryRemove(key, out _);
+        }
+        value = default!;
+        return false;
+    }
+
+    private static void SetCached<T>(ConcurrentDictionary<string, CacheEntry<T>> cache, string key, T value)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (cache.Count >= MaxMemoryCacheEntries)
+        {
+            foreach (var kvp in cache)
+            {
+                if (kvp.Value.ExpiresAtUtc <= now)
+                    cache.TryRemove(kvp.Key, out _);
+            }
+            if (cache.Count >= MaxMemoryCacheEntries)
+                cache.Clear();
+        }
+        cache[key] = new CacheEntry<T>(value, now.Add(MemoryCacheTtl));
+    }
 
     private static readonly SocketsHttpHandler HttpHandler = new()
     {
@@ -536,6 +589,11 @@ public static class CurseForgeApiService
     {
         var list = new List<CurseForgeProjectFileOption>();
         if (string.IsNullOrWhiteSpace(projectId)) return list;
+
+        var cacheKey = BuildCacheKey(projectId);
+        if (CanUseMemoryCache(apiKey) && TryGetCached(ProjectFilesCache, cacheKey, out var cached))
+            return new List<CurseForgeProjectFileOption>(cached);
+
         const int pageSize = 50;
         const int maxPages = 5;
         try
@@ -598,6 +656,8 @@ public static class CurseForgeApiService
         {
             LauncherLog.Warn($"CurseForge GetProjectFilesAsync({projectId}) failed: {ex.Message}");
         }
+        if (CanUseMemoryCache(apiKey) && list.Count > 0)
+            SetCached(ProjectFilesCache, cacheKey, new List<CurseForgeProjectFileOption>(list));
         return list;
     }
 
@@ -866,6 +926,10 @@ public static class CurseForgeApiService
     {
         if (string.IsNullOrWhiteSpace(projectId)) return new();
 
+        var cacheKey = BuildCacheKey(projectId);
+        if (CanUseMemoryCache(apiKey) && TryGetCached(ProjectVersionsCache, cacheKey, out var cached))
+            return new List<ModrinthProjectVersion>(cached);
+
         var path = $"mods/{Uri.EscapeDataString(projectId.Trim())}/files?pageSize=50";
         using var request = CreateRequest(HttpMethod.Get, path, apiKey);
         using var response = await SendSafeAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
@@ -947,6 +1011,8 @@ public static class CurseForgeApiService
                 });
             }
         }
+        if (CanUseMemoryCache(apiKey) && list.Count > 0)
+            SetCached(ProjectVersionsCache, cacheKey, new List<ModrinthProjectVersion>(list));
         return list;
     }
 
@@ -988,6 +1054,10 @@ public static class CurseForgeApiService
         CancellationToken token = default)
     {
         if (string.IsNullOrWhiteSpace(projectId)) return null;
+
+        var cacheKey = BuildCacheKey(projectId);
+        if (CanUseMemoryCache(apiKey) && TryGetCached(ProjectDetailsCache, cacheKey, out var cached))
+            return cached;
 
         var escapedId = Uri.EscapeDataString(projectId.Trim());
         var path = $"mods/{escapedId}";
@@ -1058,7 +1128,7 @@ public static class CurseForgeApiService
             };
         }
 
-        return new ModrinthFullProject
+        var fullProject = new ModrinthFullProject
         {
             Id = id,
             Slug = slug,
@@ -1074,6 +1144,9 @@ public static class CurseForgeApiService
             ClientSide = "client",
             ServerSide = "optional"
         };
+        if (CanUseMemoryCache(apiKey))
+            SetCached(ProjectDetailsCache, cacheKey, fullProject);
+        return fullProject;
     }
 
     private static string? ExtractSha1Hash(JsonElement fileElement)

@@ -153,6 +153,16 @@ async function exchange(params) {
 	});
 }
 
+function getCurseForgeCacheTtl(method, pathname, hasClientApiKey) {
+	if (method !== "GET" || hasClientApiKey) return 0;
+	if (pathname === "/v1/mods/search") return 120;
+	if (pathname === "/v1/categories") return 900;
+	if (/^\/v1\/mods\/\d+\/description$/.test(pathname)) return 900;
+	if (/^\/v1\/mods\/\d+\/files$/.test(pathname)) return 300;
+	if (/^\/v1\/mods\/\d+$/.test(pathname)) return 300;
+	return 0;
+}
+
 async function proxyCurseForge(request, url, env) {
 	const method = request.method.toUpperCase();
 	if (method !== "GET" && method !== "POST" && method !== "HEAD") {
@@ -183,7 +193,7 @@ async function proxyCurseForge(request, url, env) {
 	}
 
 	const hasClientApiKey = Boolean(request.headers.get("x-api-key"));
-	const isCacheableSearch = method === "GET" && !hasClientApiKey && url.pathname === "/v1/mods/search";
+	const cacheTtl = getCurseForgeCacheTtl(method, url.pathname, hasClientApiKey);
 
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), CURSEFORGE_REQUEST_TIMEOUT_MS);
@@ -193,8 +203,8 @@ async function proxyCurseForge(request, url, env) {
 			headers,
 			signal: controller.signal,
 		};
-		if (isCacheableSearch) {
-			init.cf = { cacheTtl: 120, cacheEverything: true };
+		if (cacheTtl > 0) {
+			init.cf = { cacheTtl, cacheEverything: true };
 		}
 		if (method !== "GET" && method !== "HEAD") {
 			init.body = await request.arrayBuffer();
@@ -206,8 +216,8 @@ async function proxyCurseForge(request, url, env) {
 		const respEtag = upstream.headers.get("ETag");
 		if (respEtag) respHeaders.set("ETag", respEtag);
 		const respCc = upstream.headers.get("Cache-Control");
-		if (isCacheableSearch && upstream.ok) {
-			respHeaders.set("Cache-Control", "public, max-age=120");
+		if (cacheTtl > 0 && upstream.ok) {
+			respHeaders.set("Cache-Control", `public, max-age=${cacheTtl}`);
 		} else if (respCc) {
 			respHeaders.set("Cache-Control", respCc);
 		}

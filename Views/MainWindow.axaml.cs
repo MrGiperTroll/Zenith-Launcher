@@ -566,8 +566,7 @@ private void OnTopBarDoubleTapped(object? sender, TappedEventArgs e)
     {
         if (sender is Control { Tag: string url } && !string.IsNullOrWhiteSpace(url))
         {
-            try { Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true }); }
-            catch { }
+            Services.Catalog.CatalogDownloadHelper.OpenUrlExternal(url, "Failed to open link");
         }
     }
 

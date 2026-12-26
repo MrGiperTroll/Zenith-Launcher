@@ -28,7 +28,8 @@ public partial class AccountRow : ObservableObject, IDisposable
         }
         catch { }
     }
-    private static readonly HttpClient Http = new()
+    private static readonly HttpClient Http = new(NetworkUrlSafety.CreateSafeSocketsHttpHandler(
+        pooledConnectionLifetime: TimeSpan.FromMinutes(2)))
     {
         Timeout = TimeSpan.FromSeconds(10)
     };
@@ -97,7 +98,10 @@ public partial class AccountRow : ObservableObject, IDisposable
         try
         {
             var url = $"https://mc-heads.net/avatar/{Uri.EscapeDataString(Username)}/32";
-            var bytes = await Http.GetByteArrayAsync(url).ConfigureAwait(true);
+            if (!NetworkUrlSafety.IsSafePublicHttpsUrl(url, out var avatarUri) || avatarUri == null)
+                return;
+            var bytes = await MinecraftSkinLibrary.ReadBoundedBytesAsync(
+                Http, avatarUri, MinecraftSkinLibrary.MaxAssetDownloadBytes, default).ConfigureAwait(true);
             if (_disposed || bytes.Length == 0) return;
 
             MemoryCache.Set(Username, bytes);

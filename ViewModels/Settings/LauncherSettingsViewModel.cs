@@ -254,7 +254,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
             if (!string.IsNullOrWhiteSpace(cfg.Language))
                 SelectedLanguage = cfg.Language;
             if (!string.IsNullOrWhiteSpace(cfg.CurseForgeApiKey))
-                CurseForgeApiKey = cfg.CurseForgeApiKey;
+                CurseForgeApiKey = LauncherConfigData.UnprotectSecret(cfg.CurseForgeApiKey);
             UseDirectCurseForgeApi = cfg.UseDirectCurseForgeApi;
             CurseForgeApiService.UseDirectApi = cfg.UseDirectCurseForgeApi;
             AiCrashDoctorEnabled = cfg.AiCrashDoctorEnabled;

@@ -419,7 +419,11 @@ public sealed partial class PluginModalCoordinator : ObservableObject
         IsOpen = false;
         ActiveContent = null;
         Actions.Clear();
+        LeftActions.Clear();
+        RightActions.Clear();
         HasActions = false;
+        HasLeftActions = false;
+        HasRightActions = false;
         Title = string.Empty;
         HasTitle = false;
         Subtitle = null;

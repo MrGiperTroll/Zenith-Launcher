@@ -155,16 +155,21 @@ public partial class NavigationViewModel
 
         if (activeRemoved)
         {
+            // Eviction cleanup must not be vetoed by navigation hooks or theme prompts.
             if (_navHistory.Count == 0)
             {
                 _historyIndex = -1;
-                NavigateToProfiles();
+                var home = new HistoryEntry { Page = LauncherNavPage.Profiles, Title = L10n.T("nav_home") };
+                _navHistory.Add(home);
+                _historyIndex = 0;
+                ForceApplyHistoryEntry(home);
             }
             else
             {
                 _historyIndex = Math.Clamp(_historyIndex, 0, _navHistory.Count - 1);
-                NavigateCore(_navHistory[_historyIndex], NavTransitionKind.DrillOut);
+                ForceApplyHistoryEntry(_navHistory[_historyIndex]);
             }
+            UpdateHistoryButtons();
         }
         else
         {

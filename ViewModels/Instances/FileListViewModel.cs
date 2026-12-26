@@ -163,8 +163,12 @@ public partial class FileListViewModel : ObservableObject, IDisposable
 
     internal void UpdateInstancePaths(string folder, string instancePath)
     {
+        var changed = !string.Equals(_folder, folder, StringComparison.OrdinalIgnoreCase) ||
+                      !string.Equals(_instancePath, instancePath, StringComparison.OrdinalIgnoreCase);
         _folder = folder;
         _instancePath = instancePath;
+        if (changed)
+            ++_refreshToken;
         lock (_watcherGate)
         {
             if (_watcherActive && !_disposed)
@@ -175,6 +179,8 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                     StartWatcherLocked();
             }
         }
+        if (changed && !_isDisposed && (_all.Count > 0 || _watcherActive))
+            Refresh();
     }
 
     public void Refresh() => _ = RefreshAsync();
@@ -192,8 +198,10 @@ public partial class FileListViewModel : ObservableObject, IDisposable
     public async Task RefreshAsync()
     {
         if (_isDisposed) return;
+        var folder = _folder;
+        var instancePath = _instancePath;
         var token = ++_refreshToken;
-        var entries = await Task.Run(ReadEntries);
+        var entries = await Task.Run(() => ReadEntries(folder, instancePath));
         if (_isDisposed || token != _refreshToken)
         {
             foreach (var entry in entries) entry.Dispose();
@@ -219,15 +227,15 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         foreach (var entry in previous) entry.Dispose();
     }
 
-    private List<InstanceFileEntry> ReadEntries()
+    private List<InstanceFileEntry> ReadEntries(string folder, string instancePath)
     {
         var entries = new List<InstanceFileEntry>();
-        if (!Directory.Exists(_folder)) return entries;
+        if (!Directory.Exists(folder)) return entries;
 
         try
         {
-            var installedMap = LoadInstalledMap();
-            foreach (var f in Directory.GetFiles(_folder))
+            var installedMap = LoadInstalledMap(instancePath);
+            foreach (var f in Directory.GetFiles(folder))
             {
                 var isDisabled = Path.GetExtension(f).Equals(".disabled", StringComparison.OrdinalIgnoreCase);
                 var effectivePath = isDisabled ? f[..^9] : f;
@@ -245,10 +253,10 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                     ModifiedAt = SafeModified(f),
                     FileSize = SafeFileSize(f)
                 };
-                Enrich(entry, installedMap);
+                Enrich(entry, folder, instancePath, installedMap);
                 entries.Add(entry);
             }
-            foreach (var d in Directory.GetDirectories(_folder))
+            foreach (var d in Directory.GetDirectories(folder))
             {
                 var disabled = d.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase);
                 var entry = new InstanceFileEntry
@@ -259,13 +267,13 @@ public partial class FileListViewModel : ObservableObject, IDisposable
                     IsEnabled = !disabled,
                     ModifiedAt = SafeModified(d)
                 };
-                Enrich(entry, installedMap);
+                Enrich(entry, folder, instancePath, installedMap);
                 entries.Add(entry);
             }
         }
         catch (Exception ex)
         {
-            ReportErrorOnUi($"Unable to read '{_folder}': {ex.Message}");
+            ReportErrorOnUi($"Unable to read '{folder}': {ex.Message}");
         }
         return entries;
     }
@@ -278,7 +286,7 @@ public partial class FileListViewModel : ObservableObject, IDisposable
             Avalonia.Threading.Dispatcher.UIThread.Post(() => _reportError(message));
     }
 
-    private void Enrich(InstanceFileEntry entry, Dictionary<string, string>? installedMap = null)
+    private void Enrich(InstanceFileEntry entry, string folder, string instancePath, Dictionary<string, string>? installedMap = null)
     {
         if (_kind == InstanceFileKind.Generic) return;
         entry.Kind = _kind;
@@ -296,14 +304,14 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         }
 
         // Look up Modrinth project ID from the installed registry
-        if (!entry.IsDirectory && !string.IsNullOrEmpty(_instancePath))
+        if (!entry.IsDirectory && !string.IsNullOrEmpty(instancePath))
         {
-            var map = installedMap ?? LoadInstalledMap();
+            var map = installedMap ?? LoadInstalledMap(instancePath);
             var effectiveName = entry.Name.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase)
                 ? entry.Name[..^".disabled".Length]
                 : entry.Name;
             var worldPrefix = _kind == InstanceFileKind.DataPack
-                ? $"world:{Uri.EscapeDataString(Path.GetFileName(Path.GetDirectoryName(_folder) ?? ""))}:"
+                ? $"world:{Uri.EscapeDataString(Path.GetFileName(Path.GetDirectoryName(folder) ?? ""))}:"
                 : null;
 
             foreach (var kvp in map)
@@ -338,16 +346,16 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         }
     }
 
-    private Dictionary<string, string> LoadInstalledMap()
+    private static Dictionary<string, string> LoadInstalledMap(string instancePath)
     {
-        if (string.IsNullOrEmpty(_instancePath)) return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(instancePath)) return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            return ContentInstalledRegistry.LoadMap(_instancePath);
+            return ContentInstalledRegistry.LoadMap(instancePath);
         }
         catch (Exception ex)
         {
-            LauncherLog.Warn($"Failed to load installed registry for '{_instancePath}': {ex.Message}");
+            LauncherLog.Warn($"Failed to load installed registry for '{instancePath}': {ex.Message}");
             return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         }
     }

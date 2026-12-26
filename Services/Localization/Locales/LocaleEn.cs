@@ -694,6 +694,7 @@ internal static class LocaleEn
         ["update_failed"] = "Download failed. Try again or download manually from GitHub.",
         ["update_failed_checksum"] = "Update verification failed (SHA-256). Try again or download manually.",
         ["update_failed_launch"] = "Could not start the installer. Try again or download manually.",
+        ["update_failed_untrusted"] = "The update download URL could not be trusted. Download manually from GitHub.",
         ["update_btn"] = "Update",
         ["update_checking"] = "Checking for updates...",
         ["update_check_failed"] = "Could not check for updates. Check your internet connection or try again later.",

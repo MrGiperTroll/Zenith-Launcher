@@ -23,6 +23,8 @@ public partial class ProfilesView : UserControl
 
     private Border? _draggedCard;
     private InstanceModel? _draggedInstance;
+    private IPointer? _capturedPointer;
+    private bool _transferringCapture;
     private Point _dragStartPos;
     private Point _dragCardOffset;
     private bool _isDragging;
@@ -99,12 +101,36 @@ public partial class ProfilesView : UserControl
     {
         if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
         {
+            ResetDrag();
             _draggedCard = border;
             _draggedInstance = instance;
             _dragStartPos = e.GetPosition(this);
             _dragCardOffset = e.GetPosition(border);
             _isDragging = false;
+            _capturedPointer = e.Pointer;
+            // Capture on the card first so normal click/tap release still hits the card.
+            border.PointerCaptureLost += OnDraggedCardPointerCaptureLost;
+            e.Pointer.Capture(border);
         }
+    }
+
+    private void OnDraggedCardPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (!_transferringCapture)
+            ResetDrag();
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+        if (!_transferringCapture)
+            ResetDrag();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        ResetDrag();
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
@@ -123,6 +149,19 @@ public partial class ProfilesView : UserControl
         if (!_isDragging && (Math.Abs(diff.X) > 8 || Math.Abs(diff.Y) > 8))
         {
             _isDragging = true;
+            if (_capturedPointer != null)
+            {
+                _transferringCapture = true;
+                try
+                {
+                    _draggedCard.PointerCaptureLost -= OnDraggedCardPointerCaptureLost;
+                    _capturedPointer.Capture(this);
+                }
+                finally
+                {
+                    _transferringCapture = false;
+                }
+            }
 
             var cardWidth = Math.Max(150.0, _draggedCard.Bounds.Width > 0 ? _draggedCard.Bounds.Width : 150.0);
             var cardHeight = Math.Max(150.0, _draggedCard.Bounds.Height > 0 ? _draggedCard.Bounds.Height : 150.0);
@@ -341,6 +380,7 @@ public partial class ProfilesView : UserControl
 
         if (_draggedCard != null)
         {
+            _draggedCard.PointerCaptureLost -= OnDraggedCardPointerCaptureLost;
             _draggedCard.Classes.Remove("dragging");
             _draggedCard.IsHitTestVisible = true;
             _draggedCard.ZIndex = 0;
@@ -352,6 +392,16 @@ public partial class ProfilesView : UserControl
                 transform.X = 0;
                 transform.Y = 0;
             }
+        }
+
+        if (_capturedPointer != null)
+        {
+            var pointer = _capturedPointer;
+            _capturedPointer = null;
+            _transferringCapture = true;
+            try { pointer.Capture(null); }
+            catch { }
+            finally { _transferringCapture = false; }
         }
 
         if (_draggedInstance != null)

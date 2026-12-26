@@ -63,8 +63,9 @@ public partial class ModpacksBrowserViewModel
         ModrinthProjectVersion? version)
     {
         if (project == null || project.IsInstalling) return;
+        var installKey = InstallKey(project);
         var cts = new CancellationTokenSource();
-        if (!_installCts.TryAdd(project.ProjectId, cts))
+        if (!_installCts.TryAdd(installKey, cts))
         {
             cts.Dispose();
             return;
@@ -92,7 +93,7 @@ public partial class ModpacksBrowserViewModel
         }
         catch (OperationCanceledException)
         {
-            if (!_installCts.TryGetValue(project.ProjectId, out var active) || ReferenceEquals(active, cts))
+            if (!_installCts.TryGetValue(installKey, out var active) || ReferenceEquals(active, cts))
                 StatusText = L10n.T("install_cancelled");
         }
         catch (Exception ex)
@@ -112,9 +113,9 @@ public partial class ModpacksBrowserViewModel
         }
         finally
         {
-            var removedCurrent = _installCts.TryRemove(new System.Collections.Generic.KeyValuePair<string, CancellationTokenSource>(project.ProjectId, cts));
+            var removedCurrent = _installCts.TryRemove(new System.Collections.Generic.KeyValuePair<(string Source, string ProjectId), CancellationTokenSource>(installKey, cts));
             cts.Dispose();
-            if (removedCurrent || !_installCts.ContainsKey(project.ProjectId))
+            if (removedCurrent || !_installCts.ContainsKey(installKey))
                 project.IsInstalling = false;
             OnPropertyChanged(nameof(ReinstallText));
         }

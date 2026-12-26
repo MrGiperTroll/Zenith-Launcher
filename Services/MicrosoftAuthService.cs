@@ -105,18 +105,58 @@ public class MicrosoftAuthService : IMicrosoftSignIn
     private static string Base64UrlEncode(byte[] bytes) =>
         Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
+    private const int MaxAuthResponseBytes = 256 * 1024;
+
+    private static async Task<string> ReadBoundedStringAsync(HttpContent content, int maxBytes, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength is > 0 && content.Headers.ContentLength.Value > maxBytes)
+            throw new System.IO.InvalidDataException($"Auth response exceeds limit ({maxBytes} bytes).");
+
+        await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var ms = new System.IO.MemoryStream();
+        var buffer = new byte[4096];
+        int read;
+        while ((read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+        {
+            if (ms.Length + read > maxBytes)
+                throw new System.IO.InvalidDataException($"Auth response exceeds limit ({maxBytes} bytes).");
+            ms.Write(buffer, 0, read);
+        }
+        return Encoding.UTF8.GetString(ms.ToArray());
+    }
+
+    private static (HttpListener Listener, string RedirectUri, string ListenerPrefix) StartLoopbackListener()
+    {
+        const int maxAttempts = 5;
+        HttpListenerException? lastEx = null;
+        for (int attempt = 0; attempt < maxAttempts; attempt++)
+        {
+            var port = GetFreePort();
+            var redirectUri = $"http://localhost:{port}";
+            var listenerPrefix = redirectUri + "/";
+            var listener = new HttpListener();
+            listener.Prefixes.Add(listenerPrefix);
+            try
+            {
+                listener.Start();
+                return (listener, redirectUri, listenerPrefix);
+            }
+            catch (HttpListenerException ex)
+            {
+                lastEx = ex;
+                try { listener.Close(); } catch { }
+            }
+        }
+        if (lastEx != null)
+            throw lastEx;
+        throw new InvalidOperationException("Could not bind a local loopback listener for Microsoft sign-in.");
+    }
+
     private static async Task<MsTokens> AcquireTokensViaBrowserAsync(CancellationToken ct)
     {
-        // 1. Reserve a free localhost port.
-        var port = GetFreePort();
-        var redirectUri = $"http://localhost:{port}";
-        var listenerPrefix = redirectUri + "/";
-
-        // 2. Start listening BEFORE the browser opens so the very first
-        //    redirect cannot be missed.
-        var listener = new HttpListener();
-        listener.Prefixes.Add(listenerPrefix);
-        listener.Start();
+        // 1-2. Reserve a free localhost port and start listening BEFORE the browser opens
+        //      so the very first redirect cannot be missed; retry if the port was raced.
+        var (listener, redirectUri, listenerPrefix) = StartLoopbackListener();
 
         // Watchdog: if the user closes every browser window, abort the wait at
         // once so the launcher UI resets instead of hanging until the timeout.
@@ -130,7 +170,7 @@ public class MicrosoftAuthService : IMicrosoftSignIn
             var authUrl = BuildAuthorizeUrl(redirectUri, state, codeChallenge);
 
             LauncherLog.Info($"MSOAuth: opening system browser, loopback waiting on {listenerPrefix} ...");
-            Process.Start(new ProcessStartInfo { FileName = authUrl, UseShellExecute = true });
+            using (Process.Start(new ProcessStartInfo { FileName = authUrl, UseShellExecute = true })) { }
 
             // 3. Wait for the loopback redirect containing ?code=...
             while (true)
@@ -140,6 +180,14 @@ public class MicrosoftAuthService : IMicrosoftSignIn
                 var ctx = await GetContextAsync(listener, phaseCts.Token).ConfigureAwait(false);
                 if (ctx == null)
                     throw new OperationCanceledException("Microsoft sign-in was cancelled.");
+
+                var requestPath = ctx.Request.Url?.AbsolutePath;
+                if (!string.IsNullOrEmpty(requestPath) && !string.Equals(requestPath, "/", StringComparison.Ordinal))
+                {
+                    await WriteLoopbackResponse(ctx.Response, 404,
+                        "<html><body style='font-family:sans-serif'>Not found.</body></html>").ConfigureAwait(false);
+                    continue;
+                }
 
                 var query = ctx.Request.QueryString;
                 var stateValues = query.GetValues("state");
@@ -272,7 +320,7 @@ public class MicrosoftAuthService : IMicrosoftSignIn
         using var content = new FormUrlEncodedContent(form);
 
         using var response = await SharedHttp.PostAsync(TokenUrl, content, ct).ConfigureAwait(false);
-        var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        var body = await ReadBoundedStringAsync(response.Content, MaxAuthResponseBytes, ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
         {
@@ -323,11 +371,29 @@ public class MicrosoftAuthService : IMicrosoftSignIn
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
 
-        var token = root.GetProperty("Token").GetString();
-        var uhs = root.GetProperty("DisplayClaims").GetProperty("xui")[0].GetProperty("uhs").GetString();
+        var token = TryExtractTokenAndUhs(root, out var uhs) ? root.GetProperty("Token").GetString() : null;
         if (string.IsNullOrEmpty(token) || string.IsNullOrEmpty(uhs))
             throw new InvalidOperationException("Xbox Live authentication returned an empty token.");
         return (token!, uhs!);
+    }
+
+    private static bool TryExtractTokenAndUhs(JsonElement root, out string uhs)
+    {
+        uhs = string.Empty;
+        if (root.ValueKind != JsonValueKind.Object) return false;
+        if (!root.TryGetProperty("Token", out var tokEl) || tokEl.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(tokEl.GetString()))
+            return false;
+        if (!root.TryGetProperty("DisplayClaims", out var claims) || claims.ValueKind != JsonValueKind.Object)
+            return false;
+        if (!claims.TryGetProperty("xui", out var xui) || xui.ValueKind != JsonValueKind.Array || xui.GetArrayLength() == 0)
+            return false;
+        var first = xui[0];
+        if (first.ValueKind != JsonValueKind.Object || !first.TryGetProperty("uhs", out var uhsEl) || uhsEl.ValueKind != JsonValueKind.String)
+            return false;
+        var value = uhsEl.GetString();
+        if (string.IsNullOrEmpty(value)) return false;
+        uhs = value;
+        return true;
     }
 
     private static async Task<(string Token, string Uhs, long ErrorCode)> XstsAuthorizeAsync(string xblToken, CancellationToken ct)
@@ -343,24 +409,37 @@ public class MicrosoftAuthService : IMicrosoftSignIn
             TokenType = "JWT"
         });
 
-        var json = await PostJsonAsync(XstsAuthUrl, payload, ct, allowErrorStatus: true).ConfigureAwait(false);
+        var (json, statusCode) = await PostJsonWithStatusAsync(XstsAuthUrl, payload, ct, allowErrorStatus: true).ConfigureAwait(false);
+        JsonDocument doc;
         try
         {
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-
-            var token = root.GetProperty("Token").GetString();
-            var uhs = root.GetProperty("DisplayClaims").GetProperty("xui")[0].GetProperty("uhs").GetString();
-            if (string.IsNullOrEmpty(token) || string.IsNullOrEmpty(uhs))
-                throw new InvalidOperationException("XSTS authorization returned an empty token.");
-            return (token!, uhs!, 0);
+            doc = JsonDocument.Parse(json);
         }
-        catch (KeyNotFoundException)
+        catch (JsonException)
         {
-            // Error shape: {"XErr":2148916233,"Identity":"","Message":"","Redirect":""}
-            using var doc = JsonDocument.Parse(json);
-            var xerr = doc.RootElement.TryGetProperty("XErr", out var xe) ? xe.GetInt64() : -1;
-            return ("", "", xerr);
+            throw new InvalidOperationException($"XSTS authorization failed (HTTP {(int)statusCode}).");
+        }
+
+        using (doc)
+        {
+            var root = doc.RootElement;
+            if (TryExtractTokenAndUhs(root, out var uhs))
+            {
+                var token = root.GetProperty("Token").GetString()!;
+                return (token, uhs, 0);
+            }
+
+            if (root.ValueKind == JsonValueKind.Object &&
+                root.TryGetProperty("XErr", out var xe) &&
+                xe.TryGetInt64(out var xerr))
+            {
+                return ("", "", xerr);
+            }
+
+            if ((int)statusCode >= 400)
+                throw new InvalidOperationException($"XSTS authorization failed (HTTP {(int)statusCode}).");
+
+            throw new InvalidOperationException("XSTS authorization returned an incomplete response.");
         }
     }
 
@@ -400,7 +479,7 @@ public class MicrosoftAuthService : IMicrosoftSignIn
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", mcToken);
 
         using var response = await SharedHttp.SendAsync(req, ct).ConfigureAwait(false);
-        var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        var body = await ReadBoundedStringAsync(response.Content, MaxAuthResponseBytes, ct).ConfigureAwait(false);
 
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
             throw new InvalidOperationException(
@@ -424,16 +503,23 @@ public class MicrosoftAuthService : IMicrosoftSignIn
 
     private static async Task<string> PostJsonAsync(string url, string payload, CancellationToken ct, bool allowErrorStatus = false)
     {
+        var (body, _) = await PostJsonWithStatusAsync(url, payload, ct, allowErrorStatus).ConfigureAwait(false);
+        return body;
+    }
+
+    private static async Task<(string Body, HttpStatusCode StatusCode)> PostJsonWithStatusAsync(
+        string url, string payload, CancellationToken ct, bool allowErrorStatus = false)
+    {
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
 
         using var response = await SharedHttp.PostAsync(url, content, ct).ConfigureAwait(false);
-        var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        var body = await ReadBoundedStringAsync(response.Content, MaxAuthResponseBytes, ct).ConfigureAwait(false);
 
         if (!allowErrorStatus && !response.IsSuccessStatusCode)
         {
             LauncherLog.Error($"[MSOAuth] POST {url} failed ({(int)response.StatusCode}): {body.Length} bytes response (contents omitted for security).");
             throw new InvalidOperationException($"Request to {new Uri(url).Host} failed (HTTP {(int)response.StatusCode}).");
         }
-        return body;
+        return (body, response.StatusCode);
     }
 }

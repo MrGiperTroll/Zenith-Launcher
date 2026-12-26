@@ -16,6 +16,7 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
 {
     private readonly IAccountService _accountService;
     private CancellationTokenSource? _authCts;
+    private bool _authCancelledByUser;
     private bool _disposed;
 
     public event Action? AccountStateChanged;
@@ -71,6 +72,22 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
     public void ReorderAccount(string sourceId, string targetId, bool dropAfter, bool save = true)
     {
         if (IsAccountsBusy || _disposed) return;
+
+        if (save)
+        {
+            try
+            {
+                _accountService.ReorderAccounts(sourceId, targetId, dropAfter);
+            }
+            catch (Exception ex)
+            {
+                LauncherLog.Error("Failed to persist account order", ex);
+                var detail = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
+                AuthErrorText = detail;
+                return;
+            }
+        }
+
         var row = AccountRows.FirstOrDefault(r => r.Model.Id == sourceId);
         var targetRow = AccountRows.FirstOrDefault(r => r.Model.Id == targetId);
         if (row != null && targetRow != null && row != targetRow)
@@ -93,11 +110,6 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
             if (insertIdx < 0) insertIdx = 0;
             if (insertIdx > Accounts.Count) insertIdx = Accounts.Count;
             Accounts.Insert(insertIdx, acc);
-        }
-
-        if (save)
-        {
-            _accountService.ReorderAccounts(sourceId, targetId, dropAfter);
         }
     }
 
@@ -167,6 +179,15 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
             RefreshAccounts();
         }
         catch (OperationCanceledException) { RefreshAccounts(); }
+        catch (Exception ex)
+        {
+            LauncherLog.Error("Failed to add offline account", ex);
+            if (!_disposed)
+            {
+                AuthErrorText = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
+                OnStatusMessage?.Invoke(AuthErrorText);
+            }
+        }
         finally { IsAccountsBusy = false; }
     }
 
@@ -206,7 +227,9 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     public void CancelAuth()
     {
-        _authCts?.Cancel();
+        _authCancelledByUser = true;
+        try { _authCts?.Cancel(); }
+        catch (ObjectDisposedException) { }
         AuthErrorText = "";
         AuthStatusText = "";
     }
@@ -227,6 +250,15 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
             RefreshAccounts();
         }
         catch (OperationCanceledException) { RefreshAccounts(); }
+        catch (Exception ex)
+        {
+            LauncherLog.Error("Failed to update accounts", ex);
+            if (!_disposed)
+            {
+                AuthErrorText = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
+                OnStatusMessage?.Invoke(AuthErrorText);
+            }
+        }
         finally { IsAccountsBusy = false; }
     }
 
@@ -241,6 +273,7 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
         if (IsAccountsBusy || _disposed) return;
         bool microsoft = provider == AccountType.Microsoft;
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        _authCancelledByUser = false;
         _authCts = cts;
         IsAccountsBusy = true;
         try
@@ -256,7 +289,7 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
             RefreshAccounts();
             OnStatusMessage?.Invoke(microsoft ? L10n.T("acc_status_ms_added") : L10n.T("acc_status_ely_added"));
         }
-        catch (OperationCanceledException ex) when (!IsTimeoutException(ex))
+        catch (OperationCanceledException ex) when (!IsTimeoutException(ex) && !(cts.IsCancellationRequested && !_authCancelledByUser))
         {
             if (!_disposed)
             {
@@ -268,10 +301,11 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
         catch (Exception ex)
         {
             LauncherLog.Error(microsoft ? "Microsoft login failed" : "Ely.by login failed", ex);
-            if (_disposed || cts.IsCancellationRequested) return;
+            if (_disposed || (cts.IsCancellationRequested && _authCancelledByUser)) return;
             AuthStatusText = "";
+            var timedOut = IsTimeoutException(ex) || (ex is OperationCanceledException && cts.IsCancellationRequested && !_authCancelledByUser);
             var detail = string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message;
-            AuthErrorText = ex is HttpRequestException || IsTimeoutException(ex)
+            AuthErrorText = ex is HttpRequestException || timedOut
                 ? L10n.T("acc_status_conn_unreachable")
                 : string.Format(microsoft ? L10n.T("acc_status_ms_failed") : L10n.T("acc_status_ely_failed"), detail);
             OnStatusMessage?.Invoke(AuthErrorText);
@@ -297,6 +331,7 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
     {
         _disposed = true;
         CancelAuth();
+        CancelSkinLoad();
         foreach (var r in AccountRows)
             r.Dispose();
         AccountRows.Clear();

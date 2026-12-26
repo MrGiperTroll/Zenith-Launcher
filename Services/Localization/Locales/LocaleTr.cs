@@ -651,6 +651,7 @@ internal static class LocaleTr
         ["update_failed"] = "İndirme başarısız. Tekrar deneyin veya GitHub'dan manuel indirin.",
         ["update_failed_checksum"] = "Güncelleme doğrulaması başarısız (SHA-256). Tekrar deneyin veya manuel indirin.",
         ["update_failed_launch"] = "Kurulum başlatılamadı. Tekrar deneyin veya manuel indirin.",
+        ["update_failed_untrusted"] = "Güncelleme indirme bağlantısı doğrulanamadı. GitHub üzerinden manuel olarak indirin.",
         ["update_btn"] = "Güncelle",
         ["update_checking"] = "Güncellemeler denetleniyor…",
         ["update_check_failed"] = "Güncellemeler denetlenemedi. İnternet bağlantınızı kontrol edin veya daha sonra tekrar deneyin.",

@@ -101,9 +101,13 @@ public static class DiscordPresenceService
     private static string? _pluginOverrideDetails;
     private static string? _pluginOverrideState;
 
-    // Self-test plumbing (--rpc-selftest). Null outside the self-test run.
+    // Self-test plumbing (--rpc-selftest). Null/false outside the self-test run.
     private static TaskCompletionSource<bool>? _readyTcs;
     private static TaskCompletionSource<bool>? _ackTcs;
+    private static bool _selfTestActive;
+    private static bool _selfTestError;
+    private static bool _selfTestClosed;
+    private static bool _selfTestConnectionFailed;
 
     /// <summary>True when the client believes it is connected and usable.</summary>
     public static bool IsActive
@@ -562,18 +566,57 @@ public static class DiscordPresenceService
             // so the very first update can never be lost in a handshake race.
             lock (Gate)
             {
-                try { RenderAndPushInternal(); } catch { }
+                if (ReferenceEquals(_client, client))
+                {
+                    try { RenderAndPushInternal(); } catch { }
+                }
             }
         };
         client.OnClose += (s, e) =>
         {
             LauncherLog.Info($"Discord RPC: connection closed by Discord ({e.Code}, {e.Reason}).");
-            _readyTcs?.TrySetResult(false);
+            var shouldDispose = false;
+            lock (Gate)
+            {
+                if (_selfTestActive)
+                    _selfTestClosed = true;
+                _readyTcs?.TrySetResult(false);
+                if (ReferenceEquals(_client, client))
+                {
+                    _client = null;
+                    shouldDispose = true;
+                }
+            }
+            if (shouldDispose)
+                DisposeClientDeferred(client, "close");
         };
         client.OnConnectionFailed += (s, e) =>
+        {
             LauncherLog.Info("Discord RPC: pipe connect failed - is the Discord desktop app running?");
+            var shouldDispose = false;
+            lock (Gate)
+            {
+                if (_selfTestActive)
+                    _selfTestConnectionFailed = true;
+                _readyTcs?.TrySetResult(false);
+                if (ReferenceEquals(_client, client))
+                {
+                    _client = null;
+                    shouldDispose = true;
+                }
+            }
+            if (shouldDispose)
+                DisposeClientDeferred(client, "connection failure");
+        };
         client.OnError += (s, e) =>
+        {
             LauncherLog.Error($"Discord RPC: error {e.Code}: {e.Message}");
+            lock (Gate)
+            {
+                if (_selfTestActive)
+                    _selfTestError = true;
+            }
+        };
         client.OnPresenceUpdate += (s, e) =>
         {
             // This event fires ONLY after Discord echoed our presence back -
@@ -733,17 +776,41 @@ public static class DiscordPresenceService
         _client = null;
     }
 
+    private static void DisposeClientDeferred(DiscordRpcClient client, string reason)
+    {
+        // Dispose outside Gate and outside the Invoke() callback frame to avoid re-entrant deadlocks.
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try { client.Dispose(); }
+            catch (Exception dispEx) { LauncherLog.Warn($"Discord RPC: dispose on {reason} failed: {dispEx.Message}"); }
+        });
+    }
+
     private static string TruncateUtf8Bytes(string value, int maxBytes)
     {
-        if (string.IsNullOrEmpty(value))
-            return value;
+        if (string.IsNullOrEmpty(value) || maxBytes <= 0)
+            return string.Empty;
 
         var enc = System.Text.Encoding.UTF8;
-        var chars = value.ToCharArray();
-        var len = chars.Length;
-        while (len > 0 && enc.GetByteCount(chars, 0, len) > maxBytes)
-            len--;
-        return new string(chars, 0, len);
+        if (enc.GetByteCount(value) <= maxBytes)
+            return value;
+
+        var len = 0;
+        var bytes = 0;
+        while (len < value.Length)
+        {
+            var charCount = char.IsHighSurrogate(value[len]) &&
+                            len + 1 < value.Length &&
+                            char.IsLowSurrogate(value[len + 1])
+                ? 2
+                : 1;
+            var chunkBytes = enc.GetByteCount(value.AsSpan(len, charCount));
+            if (bytes + chunkBytes > maxBytes)
+                break;
+            bytes += chunkBytes;
+            len += charCount;
+        }
+        return value[..len];
     }
 
     // -------------------------------------------------------------- self-test
@@ -764,83 +831,116 @@ public static class DiscordPresenceService
             _appId = ResolveAppId(null);
             _readyTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             _ackTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _selfTestActive = true;
+            _selfTestError = false;
+            _selfTestClosed = false;
+            _selfTestConnectionFailed = false;
         }
 
-        LauncherLog.Info("Discord RPC SELFTEST: starting end-to-end packet validation.");
-        if (string.IsNullOrWhiteSpace(_appId))
+        try
         {
-            LauncherLog.Error("Discord RPC SELFTEST: FAIL - no valid Application ID resolved.");
-            return false;
-        }
-        LogAppIdSource();
-
-        bool ready;
-        lock (Gate)
-        {
-            TryInitializeInternal();
-            ready = _client != null && _client.IsInitialized;
-        }
-
-        if (!ready)
-        {
-            LauncherLog.Error("Discord RPC SELFTEST: FAIL - could not open the IPC pipe " +
-                              "\\\\.\\pipe\\discord-ipc-N (Discord desktop app not running?).");
-            CleanupSelfTest();
-            return false;
-        }
-
-        // Step 1: handshake completed and Discord answered READY?
-        var readyWinner = await Task.WhenAny(_readyTcs!.Task, Task.Delay(timeoutMs)).ConfigureAwait(false);
-        if (readyWinner != _readyTcs.Task || !_readyTcs.Task.Result)
-        {
-            LauncherLog.Error($"Discord RPC SELFTEST: FAIL - no READY within {timeoutMs} ms " +
-                              "(handshake rejected or Discord froze).");
-            CleanupSelfTest();
-            return false;
-        }
-        LauncherLog.Info("Discord RPC SELFTEST: step 1/2 OK - handshake complete, READY received.");
-
-        // Step 2: push a real presence and check delivery.
-        SetPlaying("RPC Self-Test", "self-test", "validation");
-        LauncherLog.Info("Discord RPC SELFTEST: presence queued - waiting for Discord...");
-
-        // The upstream library's Assets.Merge has a known NRE when Discord
-        // echoes a response with null assets, which eats the ack callback.
-        // We use a two-pronged approach: wait for ack OR check the pipe
-        // stayed alive (which means Discord accepted the payload).
-        var ackWinner = await Task.WhenAny(_ackTcs!.Task, Task.Delay(3000)).ConfigureAwait(false);
-        var ack = ackWinner == _ackTcs.Task && _ackTcs.Task.Result;
-
-        if (!ack)
-        {
-            // No explicit ack — wait a bit more and verify the connection
-            // is still alive (Discord accepted the presence without error).
-            await Task.Delay(2000).ConfigureAwait(false);
-            bool alive;
-            lock (Gate) { alive = _client != null && _client.IsInitialized; }
-            if (alive)
+            LauncherLog.Info("Discord RPC SELFTEST: starting end-to-end packet validation.");
+            if (string.IsNullOrWhiteSpace(_appId))
             {
-                ack = true;
-                LauncherLog.Info("Discord RPC SELFTEST: ack lost to upstream NRE, but " +
-                                 "pipe is alive — presence was accepted by Discord.");
+                LauncherLog.Error("Discord RPC SELFTEST: FAIL - no valid Application ID resolved.");
+                return false;
             }
+            LogAppIdSource();
+
+            bool ready;
+            lock (Gate)
+            {
+                TryInitializeInternal();
+                ready = _client != null && _client.IsInitialized;
+            }
+
+            if (!ready)
+            {
+                LauncherLog.Error("Discord RPC SELFTEST: FAIL - could not open the IPC pipe " +
+                                  "\\\\.\\pipe\\discord-ipc-N (Discord desktop app not running?).");
+                return false;
+            }
+
+            // Step 1: handshake completed and Discord answered READY?
+            var readyWinner = await Task.WhenAny(_readyTcs!.Task, Task.Delay(timeoutMs)).ConfigureAwait(false);
+            bool step1Failed;
+            lock (Gate) { step1Failed = _selfTestError || _selfTestClosed || _selfTestConnectionFailed; }
+            if (readyWinner != _readyTcs.Task || !_readyTcs.Task.Result || step1Failed)
+            {
+                LauncherLog.Error($"Discord RPC SELFTEST: FAIL - no READY within {timeoutMs} ms " +
+                                  "(handshake rejected, error received, or Discord froze).");
+                return false;
+            }
+            LauncherLog.Info("Discord RPC SELFTEST: step 1/2 OK - handshake complete, READY received.");
+
+            // Step 2: push a real presence and check delivery.
+            SetPlaying("RPC Self-Test", "self-test", "validation");
+            LauncherLog.Info("Discord RPC SELFTEST: presence queued - waiting for Discord...");
+
+            // The upstream library's Assets.Merge has a known NRE when Discord
+            // echoes a response with null assets, which eats the ack callback.
+            // We use a two-pronged approach: wait for ack OR check the pipe
+            // stayed alive without any error/close/connection-failed event.
+            var ackWinner = await Task.WhenAny(_ackTcs!.Task, Task.Delay(3000)).ConfigureAwait(false);
+            var ack = ackWinner == _ackTcs.Task && _ackTcs.Task.Result;
+            bool hadFailure;
+            lock (Gate) { hadFailure = _selfTestError || _selfTestClosed || _selfTestConnectionFailed; }
+
+            if (hadFailure)
+            {
+                ack = false;
+                LauncherLog.Error("Discord RPC SELFTEST: FAIL - error/close/connection failure observed during self-test.");
+            }
+            else if (!ack)
+            {
+                // No explicit ack — wait a bit more and verify the connection
+                // is still alive with no error or close events.
+                await Task.Delay(2000).ConfigureAwait(false);
+                bool alive;
+                lock (Gate)
+                {
+                    alive = _client != null && _client.IsInitialized;
+                    hadFailure = _selfTestError || _selfTestClosed || _selfTestConnectionFailed;
+                }
+                if (hadFailure)
+                {
+                    ack = false;
+                    LauncherLog.Error("Discord RPC SELFTEST: FAIL - error/close/connection failure observed after presence push.");
+                }
+                else if (alive)
+                {
+                    ack = true;
+                    LauncherLog.Info("Discord RPC SELFTEST: ack lost to upstream NRE, but " +
+                                     "pipe is alive without errors — presence was accepted by Discord.");
+                }
+            }
+
+            if (ack)
+                LauncherLog.Info("Discord RPC SELFTEST: PASS - presence was delivered and accepted by Discord " +
+                                 "(it should be visible on your profile right now).");
+            else
+                LauncherLog.Error("Discord RPC SELFTEST: FAIL - connection dropped after presence push " +
+                                  "(presence was NOT delivered).");
+
+            return ack;
         }
-
-        if (ack)
-            LauncherLog.Info("Discord RPC SELFTEST: PASS - presence was delivered and accepted by Discord " +
-                             "(it should be visible on your profile right now).");
-        else
-            LauncherLog.Error("Discord RPC SELFTEST: FAIL - connection dropped after presence push " +
-                              "(presence was NOT delivered).");
-
-        CleanupSelfTest();
-        return ack;
+        finally
+        {
+            CleanupSelfTest();
+        }
     }
 
     private static void CleanupSelfTest()
     {
-        _readyTcs = null;
-        _ackTcs = null;
+        lock (Gate)
+        {
+            _selfTestActive = false;
+            _selfTestError = false;
+            _selfTestClosed = false;
+            _selfTestConnectionFailed = false;
+            _readyTcs = null;
+            _ackTcs = null;
+        }
         Shutdown();
     }
 }

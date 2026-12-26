@@ -651,6 +651,7 @@ internal static class LocaleFr
         ["update_failed"] = "Échec du téléchargement. Réessayez ou téléchargez manuellement depuis GitHub.",
         ["update_failed_checksum"] = "Échec de la vérification de la mise à jour (SHA-256). Réessayez ou téléchargez manuellement.",
         ["update_failed_launch"] = "Impossible de lancer l'installateur. Réessayez ou téléchargez manuellement.",
+        ["update_failed_untrusted"] = "L'URL de téléchargement de la mise à jour n'est pas fiable. Téléchargez-la manuellement depuis GitHub.",
         ["update_btn"] = "Mettre à jour",
         ["update_checking"] = "Recherche de mises à jour...",
         ["update_check_failed"] = "Impossible de vérifier les mises à jour. Vérifiez votre connexion Internet ou réessayez plus tard.",

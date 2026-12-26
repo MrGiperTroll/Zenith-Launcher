@@ -155,15 +155,8 @@ public partial class AuthorProfileViewModel : ViewModelBase, IDisposable
     {
         if (Profile != null && !string.IsNullOrWhiteSpace(Profile.WebsiteUrl))
         {
-            try
-            {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = Profile.WebsiteUrl,
-                    UseShellExecute = true
-                });
-            }
-            catch (Exception ex) { LauncherLog.Error("Failed to open author website", ex); }
+            ZenithLauncher.Services.Catalog.CatalogDownloadHelper.OpenUrlExternal(
+                Profile.WebsiteUrl, "Failed to open author website");
         }
     }
 

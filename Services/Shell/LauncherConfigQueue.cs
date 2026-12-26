@@ -39,8 +39,10 @@ internal sealed class LauncherConfigQueue(
 
                 try
                 {
-                    return JsonSerializer.Deserialize(json, LauncherJsonContext.Default.LauncherConfigData)
+                    var loaded = JsonSerializer.Deserialize(json, LauncherJsonContext.Default.LauncherConfigData)
                         ?? throw new JsonException();
+                    loaded.CurseForgeApiKey = LauncherConfigData.UnprotectSecret(loaded.CurseForgeApiKey);
+                    return loaded;
                 }
                 catch (JsonException ex)
                 {
@@ -130,9 +132,17 @@ internal sealed class LauncherConfigQueue(
             var configData = capture();
             var op = operations?.Begin(PluginApi.PluginOperationKind.ConfigSave, subject: "language", value: configData.Language);
             if (op != null) configData.Language = op.Value;
-            var json = JsonSerializer.Serialize(configData, LauncherJsonContext.Default.LauncherConfigData);
+            var forDisk = configData.ShallowClone();
+            forDisk.CurseForgeApiKey = LauncherConfigData.ProtectSecret(forDisk.CurseForgeApiKey);
+            var json = JsonSerializer.Serialize(forDisk, LauncherJsonContext.Default.LauncherConfigData);
+            PluginApi.PluginOperation? supersededOp;
             lock (_configDiskGate)
+            {
+                supersededOp = _pendingConfig?.Operation;
                 _pendingConfig = new ConfigWrite(_configPath, json, configData, op);
+            }
+            if (supersededOp != null)
+                operations?.Complete(supersededOp);
             return true;
         }
         catch (OperationCanceledException) { return false; }
@@ -180,8 +190,11 @@ internal sealed class LauncherConfigQueue(
             if (_loadFailure != null)
             {
                 // A snapshot captured from startup defaults must not survive a later successful load.
+                var droppedOp = _pendingConfig.Operation;
                 _pendingConfig = null;
                 reportFailure(_loadFailure);
+                if (droppedOp != null)
+                    operations?.Complete(droppedOp);
                 return false;
             }
             try

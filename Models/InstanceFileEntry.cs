@@ -130,25 +130,99 @@ public partial class InstanceFileEntry : ObservableObject, IDisposable
         }
     }
 
+    private const long MaxScreenshotBytes = 32L * 1024 * 1024;
+    private const int MaxCodecDimension = 16384;
+    private const long MaxCodecPixels = 64L * 1024 * 1024;
+    private const int MaxScaledHeight = 2048;
+    private volatile bool _disposed;
+
+    private static bool TryComputeScaledTarget(SkiaSharp.SKCodec codec, int decodeWidth, out int targetW, out int targetH)
+    {
+        targetW = 0;
+        targetH = 0;
+        int w = codec.Info.Width;
+        int h = codec.Info.Height;
+        if (w <= 0 || h <= 0 || w > MaxCodecDimension || h > MaxCodecDimension || (long)w * h > MaxCodecPixels)
+            return false;
+
+        targetW = Math.Clamp(decodeWidth, 32, 800);
+        var scaledH = (double)h * targetW / w;
+        if (!double.IsFinite(scaledH) || scaledH <= 0)
+            return false;
+        targetH = Math.Clamp((int)Math.Round(scaledH), 1, MaxScaledHeight);
+        return true;
+    }
+
+    private void ReplaceScreenshotPreview(Bitmap? next)
+    {
+        if (Avalonia.Application.Current != null && !Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (_disposed)
+                {
+                    next?.Dispose();
+                    return;
+                }
+                var previous = ScreenshotPreview;
+                ScreenshotPreview = next;
+                previous?.Dispose();
+                OnPropertyChanged(nameof(HasPreview));
+            });
+            return;
+        }
+
+        var old = ScreenshotPreview;
+        ScreenshotPreview = next;
+        old?.Dispose();
+        OnPropertyChanged(nameof(HasPreview));
+    }
+
+    private static byte[]? ReadFileWithLimit(string filePath, long maxBytes)
+    {
+        using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (fs.Length > maxBytes)
+            return null;
+
+        using var ms = new MemoryStream((int)Math.Min(fs.Length, 1024 * 1024));
+        var buffer = new byte[81920];
+        long total = 0;
+        int read;
+        while ((read = fs.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            total += read;
+            if (total > maxBytes)
+                return null;
+            ms.Write(buffer, 0, read);
+        }
+        return ms.ToArray();
+    }
+
     public void SetPreviewFromFile(string filePath, int decodeWidth = 640)
     {
         if (Kind == InstanceFileKind.Screenshot)
         {
-            var previous = ScreenshotPreview;
-            ScreenshotPreview = null;
-            previous?.Dispose();
             PreviewBytes = null;
-            if (IsDirectory || string.IsNullOrWhiteSpace(filePath)) return;
+            if (IsDirectory || string.IsNullOrWhiteSpace(filePath))
+            {
+                ReplaceScreenshotPreview(null);
+                return;
+            }
+            Bitmap? decoded = null;
             try
             {
-                using var source = new MemoryStream(File.ReadAllBytes(filePath));
-                ScreenshotPreview = Bitmap.DecodeToWidth(source, 360, BitmapInterpolationMode.HighQuality);
+                var bytes = ReadFileWithLimit(filePath, MaxScreenshotBytes);
+                if (bytes != null)
+                {
+                    using var source = new MemoryStream(bytes);
+                    decoded = Bitmap.DecodeToWidth(source, 360, BitmapInterpolationMode.HighQuality);
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
                 // Missing, unreadable or invalid images retain the gallery's existing placeholder.
             }
-            OnPropertyChanged(nameof(HasPreview));
+            ReplaceScreenshotPreview(decoded);
             return;
         }
         if (string.IsNullOrWhiteSpace(filePath) || IsDirectory || !File.Exists(filePath))
@@ -162,10 +236,8 @@ public partial class InstanceFileEntry : ObservableObject, IDisposable
         {
             using var stream = File.OpenRead(filePath);
             using var codec = SkiaSharp.SKCodec.Create(stream);
-            if (codec != null)
+            if (codec != null && TryComputeScaledTarget(codec, decodeWidth, out var targetW, out var targetH))
             {
-                int targetW = Math.Clamp(decodeWidth, 32, 800);
-                int targetH = Math.Max(1, (int)((double)codec.Info.Height * targetW / Math.Max(1, codec.Info.Width)));
                 var info = new SkiaSharp.SKImageInfo(targetW, targetH, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Premul);
                 using var skBmp = new SkiaSharp.SKBitmap(info);
                 var opts = new SkiaSharp.SKCodecOptions(0);
@@ -195,10 +267,8 @@ public partial class InstanceFileEntry : ObservableObject, IDisposable
                 {
                     using var stream = new MemoryStream(bytes);
                     using var codec = SkiaSharp.SKCodec.Create(stream);
-                    if (codec != null)
+                    if (codec != null && TryComputeScaledTarget(codec, decodeWidth, out var targetW, out var targetH))
                     {
-                        int targetW = Math.Clamp(decodeWidth, 32, 800);
-                        int targetH = Math.Max(1, (int)((double)codec.Info.Height * targetW / Math.Max(1, codec.Info.Width)));
                         var info = new SkiaSharp.SKImageInfo(targetW, targetH, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Premul);
                         using var skBmp = new SkiaSharp.SKBitmap(info);
                         var opts = new SkiaSharp.SKCodecOptions(0);
@@ -215,7 +285,7 @@ public partial class InstanceFileEntry : ObservableObject, IDisposable
                     }
                     else
                     {
-                        PreviewBytes = bytes;
+                        PreviewBytes = null;
                     }
                 }
                 catch
@@ -238,9 +308,8 @@ public partial class InstanceFileEntry : ObservableObject, IDisposable
 
     public void Dispose()
     {
-        var preview = ScreenshotPreview;
-        ScreenshotPreview = null;
-        preview?.Dispose();
+        _disposed = true;
+        ReplaceScreenshotPreview(null);
         PreviewBytes = null;
         OnPropertyChanged(nameof(HasPreview));
     }

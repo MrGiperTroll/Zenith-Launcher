@@ -97,12 +97,15 @@ public sealed class GitHubUpdateService : IUpdateService
         using var proc = Process.Start(psi);
         if (proc is null)
             throw new InvalidOperationException($"Failed to start process '{psi.FileName}'.");
+        // If PowerShell fails immediately (e.g. ExecutionPolicy blocked by GPO), surface the error before exiting.
+        if (proc.WaitForExit(250) && proc.ExitCode != 0)
+            throw new InvalidOperationException($"Updater script exited immediately with code {proc.ExitCode}.");
     }
 
     public static string GetReleasePageUrl(string? version)
     {
         var clean = (version ?? string.Empty).Trim().TrimStart('v', 'V');
-        return string.IsNullOrEmpty(clean) ? $"{Releases}/latest" : $"{Releases}/tag/v{clean}";
+        return IsStrictReleaseVersion(clean) ? $"{Releases}/tag/v{clean}" : $"{Releases}/latest";
     }
 
     public async Task<UpdateCheckOutcome> CheckForUpdatesAsync(CancellationToken ct = default)
@@ -128,7 +131,8 @@ public sealed class GitHubUpdateService : IUpdateService
             var root = doc.RootElement;
 
             var tagName = root.TryGetProperty("tag_name", out var tag) ? tag.GetString() : null;
-            if (string.IsNullOrWhiteSpace(tagName) || !Version.TryParse(tagName.TrimStart('v', 'V'), out _))
+            var cleanTagVer = tagName?.Trim().TrimStart('v', 'V') ?? string.Empty;
+            if (!IsStrictReleaseVersion(cleanTagVer))
                 return new(UpdateCheckStatus.InvalidResponse);
 
             string? assetUrl = null;
@@ -170,7 +174,7 @@ public sealed class GitHubUpdateService : IUpdateService
                 }
             }
 
-            return CreateOutcome(tagName, assetUrl, root.TryGetProperty("body", out var body) ? body.GetString() : null);
+            return CreateOutcome(cleanTagVer, assetUrl, root.TryGetProperty("body", out var body) ? body.GetString() : null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (OperationCanceledException) { return new(UpdateCheckStatus.Timeout); }
@@ -208,9 +212,17 @@ public sealed class GitHubUpdateService : IUpdateService
     {
         var current = typeof(GitHubUpdateService).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
         var cleanVer = tagName.Trim().TrimStart('v', 'V');
+        if (!IsStrictReleaseVersion(cleanVer))
+            return new(UpdateCheckStatus.InvalidResponse);
+
         var normalizedTag = "v" + cleanVer;
         var isNewer = CompareVersions(cleanVer, current) > 0;
         var download = assetUrl ?? $"{Releases}/download/{normalizedTag}/ZenithLauncher_Setup_{normalizedTag}.exe";
+        if (isNewer && (!IsTrustedDownloadUrl(download) || !DownloadUrlMatchesVersion(download, cleanVer)))
+        {
+            LauncherLog.Warn($"Ignoring update '{normalizedTag}' with untrusted or mismatched asset URL: '{download}'.");
+            return new(UpdateCheckStatus.InvalidResponse);
+        }
         return new(isNewer ? UpdateCheckStatus.Available : UpdateCheckStatus.UpToDate,
             new UpdateCheckResult(normalizedTag, download, notes ?? "", isNewer));
     }
@@ -320,7 +332,12 @@ public sealed class GitHubUpdateService : IUpdateService
             LauncherLog.Info($"Update downloaded and verified (SHA-256: {actualSha256[..12]}...) to {tempFile}. Preparing silent installer runner...");
 
             var currentPid = Environment.ProcessId;
-            var appDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
+            var rawBaseDir = AppContext.BaseDirectory;
+            var baseRoot = Path.GetPathRoot(rawBaseDir);
+            var appDir = !string.IsNullOrEmpty(baseRoot) &&
+                         string.Equals(Path.GetFullPath(rawBaseDir), baseRoot, StringComparison.OrdinalIgnoreCase)
+                ? baseRoot
+                : rawBaseDir.TrimEnd('\\', '/');
             var exeName = Path.GetFileName(Environment.ProcessPath ?? "Zenith Launcher.exe");
             var exePath = Path.Combine(appDir, exeName);
             if (!File.Exists(exePath))
@@ -362,39 +379,67 @@ public sealed class GitHubUpdateService : IUpdateService
             [Parameter(Mandatory=$true)][string]$RelaunchExePath,
             [Parameter(Mandatory=$true)][string]$ExpectedSha256
         )
+        $ErrorActionPreference = 'Stop'
+        $logPath = Join-Path (Join-Path $env:APPDATA '.zenith') 'launcher.log'
+        function Write-UpdateLog([string]$msg) {
+            try {
+                $dir = Split-Path -Parent $logPath
+                if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+                $line = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] [Updater] $msg"
+                Add-Content -LiteralPath $logPath -Value $line -Encoding UTF8
+            } catch {}
+        }
         try {
-            $proc = Get-Process -Id $WaitPid -ErrorAction SilentlyContinue
-            if ($null -ne $proc) {
-                $null = $proc.WaitForExit(30000)
-            }
-        } catch {}
-        Start-Sleep -Milliseconds 500
-        if ([string]::IsNullOrWhiteSpace($ExpectedSha256) -or $ExpectedSha256 -notmatch '^[0-9a-fA-F]{64}$') {
-            Remove-Item -LiteralPath $InstallerPath -Force -ErrorAction SilentlyContinue
-            Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
-            exit 2
-        }
-        $actualHash = (Get-FileHash -LiteralPath $InstallerPath -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($actualHash -ne $ExpectedSha256.ToLowerInvariant()) {
-            Remove-Item -LiteralPath $InstallerPath -Force -ErrorAction SilentlyContinue
-            Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
-            exit 2
-        }
-        $installArgs = @(
-            '/VERYSILENT',
-            '/SUPPRESSMSGBOXES',
-            '/SP-',
-            '/NORESTART',
-            "/DIR=""$InstallDir"""
-        )
-        $p = Start-Process -FilePath $InstallerPath -ArgumentList $installArgs -Wait -PassThru
-        if ($null -ne $p -and $p.ExitCode -eq 0 -and (Test-Path -LiteralPath $RelaunchExePath)) {
+            try {
+                $proc = Get-Process -Id $WaitPid -ErrorAction SilentlyContinue
+                if ($null -ne $proc) {
+                    $null = $proc.WaitForExit(30000)
+                }
+            } catch {}
             Start-Sleep -Milliseconds 500
-            Start-Process -FilePath $RelaunchExePath -WorkingDirectory $InstallDir
+            if ([string]::IsNullOrWhiteSpace($ExpectedSha256) -or $ExpectedSha256 -notmatch '^[0-9a-fA-F]{64}$') {
+                Write-UpdateLog 'Missing or invalid expected SHA-256 hash; aborting update.'
+                Remove-Item -LiteralPath $InstallerPath -Force -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+                exit 2
+            }
+            $actualHash = (Get-FileHash -LiteralPath $InstallerPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualHash -ne $ExpectedSha256.ToLowerInvariant()) {
+                Write-UpdateLog "SHA-256 mismatch before install (expected $ExpectedSha256, got $actualHash); aborting update."
+                Remove-Item -LiteralPath $InstallerPath -Force -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+                exit 2
+            }
+            $installArgs = @(
+                '/VERYSILENT',
+                '/SUPPRESSMSGBOXES',
+                '/SP-',
+                '/NORESTART',
+                "/DIR=""$InstallDir"""
+            )
+            $p = Start-Process -FilePath $InstallerPath -ArgumentList $installArgs -Wait -PassThru
+            if ($null -eq $p) {
+                Write-UpdateLog 'Failed to launch installer process.'
+                exit 1
+            }
+            if ($p.ExitCode -ne 0) {
+                Write-UpdateLog "Installer exited with non-zero code $($p.ExitCode)."
+                exit $p.ExitCode
+            }
+            if (Test-Path -LiteralPath $RelaunchExePath) {
+                Start-Sleep -Milliseconds 500
+                Start-Process -FilePath $RelaunchExePath -WorkingDirectory $InstallDir
+            } else {
+                Write-UpdateLog "Relaunch executable not found at '$RelaunchExePath'."
+            }
+        } catch {
+            Write-UpdateLog "Updater failed: $($_.Exception.Message)"
+            exit 1
+        } finally {
+            Start-Sleep -Seconds 2
+            Remove-Item -LiteralPath $InstallerPath -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
         }
-        Start-Sleep -Seconds 2
-        Remove-Item -LiteralPath $InstallerPath -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
         """";
 
     internal static ProcessStartInfo BuildUpdaterProcessStartInfo(
@@ -655,7 +700,32 @@ public sealed class GitHubUpdateService : IUpdateService
         }
     }
 
-    private static bool IsStrictReleaseVersion(string version)
+    internal static bool IsSafeReleasePageUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return false;
+        var trimmed = url.Trim();
+        foreach (var ch in trimmed)
+        {
+            if (ch < 0x20 || ch == 0x7F)
+                return false;
+        }
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+            return false;
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            !uri.IsDefaultPort)
+        {
+            return false;
+        }
+        var path = uri.AbsolutePath;
+        if (path.Contains("..", StringComparison.Ordinal) || path.Contains('\\'))
+            return false;
+        return path.StartsWith($"/{Owner}/{Repo}/releases/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool IsStrictReleaseVersion(string version)
     {
         if (string.IsNullOrWhiteSpace(version)) return false;
         var parts = version.Split('.');

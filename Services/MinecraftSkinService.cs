@@ -24,20 +24,20 @@ public static class MinecraftSkinService
     public const string ActiveCapeUrl = "https://api.minecraftservices.com/minecraft/profile/capes/active";
     public const string ElySkinsUrl = "https://ely.by/skins";
     private const int MaxSkinBytes = 64 * 1024;
+    private const int MaxErrorBodyBytes = 4096;
+    private const int MaxProfileJsonBytes = 512 * 1024;
 
     private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
-    private static readonly HttpClient SharedHttp = new(new SocketsHttpHandler
-    {
-        PooledConnectionLifetime = TimeSpan.FromMinutes(2)
-    })
+    private static readonly HttpClient SharedHttp = new(NetworkUrlSafety.CreateSafeSocketsHttpHandler(
+        pooledConnectionLifetime: TimeSpan.FromMinutes(2)))
     {
         Timeout = TimeSpan.FromSeconds(25)
     };
 
     public static (bool Valid, string? Error) ValidateSkinPng(byte[] bytes)
     {
-        if (bytes == null || bytes.Length < 24)
+        if (bytes == null || bytes.Length < 29)
             return (false, L10n.T("acc_skin_invalid_file"));
         if (bytes.Length > MaxSkinBytes)
             return (false, L10n.T("acc_skin_too_large"));
@@ -46,6 +46,10 @@ public static class MinecraftSkinService
             if (bytes[i] != PngSignature[i])
                 return (false, L10n.T("acc_skin_invalid_file"));
         }
+
+        uint ihdrLength = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(8, 4));
+        if (ihdrLength != 13)
+            return (false, L10n.T("acc_skin_invalid_file"));
 
         if (bytes[12] != (byte)'I' || bytes[13] != (byte)'H' || bytes[14] != (byte)'D' || bytes[15] != (byte)'R')
             return (false, L10n.T("acc_skin_invalid_file"));
@@ -58,12 +62,30 @@ public static class MinecraftSkinService
         return (true, null);
     }
 
+    private static async Task<string> ReadBoundedBodyAsync(HttpContent content, int maxBytes, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength is > 0 && content.Headers.ContentLength.Value > maxBytes)
+            throw new InvalidDataException($"Response body exceeds limit ({maxBytes} bytes).");
+
+        await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var ms = new MemoryStream();
+        var buffer = new byte[4096];
+        int read;
+        while ((read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+        {
+            if (ms.Length + read > maxBytes)
+                throw new InvalidDataException($"Response body exceeds limit ({maxBytes} bytes).");
+            ms.Write(buffer, 0, read);
+        }
+        return Encoding.UTF8.GetString(ms.ToArray());
+    }
+
     private static async Task ThrowApiErrorAsync(string action, HttpResponseMessage resp, CancellationToken ct)
     {
         string detail = string.Empty;
         try
         {
-            var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            var body = await ReadBoundedBodyAsync(resp.Content, MaxErrorBodyBytes, ct).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(body))
                 detail = body.Length > 240 ? body[..240] : body;
         }
@@ -84,11 +106,11 @@ public static class MinecraftSkinService
         using var req = new HttpRequestMessage(HttpMethod.Get, ProfileUrl);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
 
-        using var resp = await http.SendAsync(req, ct).ConfigureAwait(false);
+        using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
             await ThrowApiErrorAsync("Minecraft profile request", resp, ct).ConfigureAwait(false);
 
-        var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        var body = await ReadBoundedBodyAsync(resp.Content, MaxProfileJsonBytes, ct).ConfigureAwait(false);
         return ParseProfileJson(body);
     }
 

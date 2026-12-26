@@ -21,8 +21,11 @@ const REFRESH_SCOPE = "minecraft_server_session account_info offline_access";
 const AI_MAX_LOG_BYTES = 8192;
 const AI_MAX_MODS = 400;
 const AI_MAX_BODY_BYTES = 65536;
-const AI_REQUEST_TIMEOUT_MS = 50000;
+const AI_REQUEST_TIMEOUT_MS = 30000;
+const CURSEFORGE_MAX_BODY_BYTES = 65536;
 const CURSEFORGE_REQUEST_TIMEOUT_MS = 12000;
+const CURSEFORGE_DEFAULT_RATE_LIMIT_MAX = 120;
+const CURSEFORGE_DEFAULT_RATE_LIMIT_WINDOW_MS = 60000;
 const AI_PROVIDER_COOLDOWN_MS = 5 * 60 * 1000;
 const AI_DEFAULT_RATE_LIMIT_MAX = 10;
 const AI_DEFAULT_RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
@@ -78,6 +81,7 @@ const AI_SYSTEM_PROMPT = [
 
 // Per-isolate sliding-window rate limiters, AI provider cooldown tracking, and detected wire API cache.
 const oauthHits = new Map(); // ip -> number[]
+const cfHits = new Map(); // ip -> number[]
 const aiHits = new Map(); // ip -> number[]
 const providerCooldowns = new Map(); // providerKey -> cooldownUntilMs
 const providerWireApis = new Map(); // providerKey -> "responses" | "chat_completions"
@@ -121,14 +125,55 @@ function clipStr(value, maxLen) {
 	return trimmed.length <= maxLen ? trimmed : trimmed.slice(0, maxLen);
 }
 
+async function readBoundedBytes(request, maxBytes) {
+	const clHeader = request.headers.get("Content-Length");
+	if (clHeader !== null && /^\d+$/.test(clHeader.trim())) {
+		const declaredLen = Number(clHeader.trim());
+		if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+			return { tooLarge: true, bytes: null };
+		}
+	}
+	if (!request.body) {
+		return { tooLarge: false, bytes: new Uint8Array(0) };
+	}
+	const reader = request.body.getReader();
+	const chunks = [];
+	let total = 0;
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (!value || value.byteLength === 0) continue;
+			total += value.byteLength;
+			if (total > maxBytes) {
+				try { await reader.cancel(); } catch { /* ignore cancel errors */ }
+				return { tooLarge: true, bytes: null };
+			}
+			chunks.push(value);
+		}
+	} finally {
+		reader.releaseLock();
+	}
+	const merged = new Uint8Array(total);
+	let offset = 0;
+	for (const chunk of chunks) {
+		merged.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return { tooLarge: false, bytes: merged };
+}
+
 async function readJsonBody(request, maxBytes = 4096) {
 	const ct = (request.headers.get("Content-Type") || "").toLowerCase();
 	if (!ct.includes("application/json"))
 		throw new Error("content_type_must_be_json");
-	const text = await request.text();
-	if (!text) throw new Error("empty_body");
-	if (new TextEncoder().encode(text).length > maxBytes)
+	const { tooLarge, bytes } = await readBoundedBytes(request, maxBytes);
+	if (tooLarge)
 		throw new Error("body_too_large");
+	if (!bytes || bytes.byteLength === 0)
+		throw new Error("empty_body");
+	const text = new TextDecoder("utf-8").decode(bytes);
+	if (!text) throw new Error("empty_body");
 	let parsed;
 	try {
 		parsed = JSON.parse(text);
@@ -163,13 +208,23 @@ function getCurseForgeCacheTtl(method, pathname, hasClientApiKey) {
 	return 0;
 }
 
-async function proxyCurseForge(request, url, env) {
+async function proxyCurseForge(request, url, env, ip) {
 	const method = request.method.toUpperCase();
 	if (method !== "GET" && method !== "POST" && method !== "HEAD") {
 		return json(405, { error: "method_not_allowed" });
 	}
 	if (request.headers.get("Origin")) {
 		return json(403, { error: "forbidden" });
+	}
+
+	const cfMax = parseInt(env.CF_RATE_LIMIT_MAX || String(CURSEFORGE_DEFAULT_RATE_LIMIT_MAX), 10)
+		|| CURSEFORGE_DEFAULT_RATE_LIMIT_MAX;
+	const cfWindowMs = parseInt(
+		env.CF_RATE_LIMIT_WINDOW_MS || env.RATE_LIMIT_WINDOW_MS || String(CURSEFORGE_DEFAULT_RATE_LIMIT_WINDOW_MS),
+		10
+	) || CURSEFORGE_DEFAULT_RATE_LIMIT_WINDOW_MS;
+	if (rateLimited(cfHits, ip, cfMax, cfWindowMs)) {
+		return json(429, { error: "rate_limited", retry_after_ms: cfWindowMs });
 	}
 
 	const apiKey = clipStr(
@@ -181,6 +236,15 @@ async function proxyCurseForge(request, url, env) {
 			error: "curseforge_not_configured",
 			detail: "CURSEFORGE_API_KEY secret is missing.",
 		});
+	}
+
+	let requestBody = null;
+	if (method !== "GET" && method !== "HEAD") {
+		const { tooLarge, bytes } = await readBoundedBytes(request, CURSEFORGE_MAX_BODY_BYTES);
+		if (tooLarge) {
+			return json(413, { error: "payload_too_large" });
+		}
+		requestBody = bytes;
 	}
 
 	const upstreamUrl = CURSEFORGE_UPSTREAM_ORIGIN + url.pathname + url.search;
@@ -201,16 +265,32 @@ async function proxyCurseForge(request, url, env) {
 		const init = {
 			method,
 			headers,
+			redirect: "manual",
 			signal: controller.signal,
 		};
 		if (cacheTtl > 0) {
 			init.cf = { cacheTtl, cacheEverything: true };
 		}
-		if (method !== "GET" && method !== "HEAD") {
-			init.body = await request.arrayBuffer();
+		if (requestBody !== null) {
+			init.body = requestBody;
 		}
 		const upstream = await fetch(upstreamUrl, init);
 		const respHeaders = new Headers();
+		if (upstream.status >= 300 && upstream.status < 400) {
+			const rawLocation = upstream.headers.get("Location");
+			if (rawLocation) {
+				let locUrl;
+				try {
+					locUrl = new URL(rawLocation, upstreamUrl);
+				} catch {
+					return json(502, { error: "unsafe_upstream_redirect" });
+				}
+				if (locUrl.protocol !== "https:" || locUrl.username || locUrl.password) {
+					return json(502, { error: "unsafe_upstream_redirect" });
+				}
+				respHeaders.set("Location", locUrl.toString());
+			}
+		}
 		const respCt = upstream.headers.get("Content-Type");
 		if (respCt) respHeaders.set("Content-Type", respCt);
 		const respEtag = upstream.headers.get("ETag");
@@ -704,7 +784,8 @@ async function invokeUpstreamAi(provider, userPrompt, wireApi, options = {}, tim
 			rawText.toLowerCase().includes("response_format")
 		) {
 			clearTimeout(timer);
-			return invokeUpstreamAi(provider, userPrompt, wireApi, { ...options, useResponseFormat: false }, timeoutMs);
+			const remainingMs = Math.max(1000, timeoutMs - elapsedMs);
+			return invokeUpstreamAi(provider, userPrompt, wireApi, { ...options, useResponseFormat: false }, remainingMs);
 		}
 
 		if (
@@ -714,7 +795,8 @@ async function invokeUpstreamAi(provider, userPrompt, wireApi, options = {}, tim
 			rawText.toLowerCase().includes("reasoning")
 		) {
 			clearTimeout(timer);
-			return invokeUpstreamAi(provider, userPrompt, wireApi, { ...options, useReasoning: false }, timeoutMs);
+			const remainingMs = Math.max(1000, timeoutMs - elapsedMs);
+			return invokeUpstreamAi(provider, userPrompt, wireApi, { ...options, useReasoning: false }, remainingMs);
 		}
 
 		if (!resp.ok) {
@@ -821,6 +903,25 @@ async function handleAiDiagnose(request, env, ip) {
 	if (request.method !== "POST") return json(405, { error: "method_not_allowed" });
 	if (request.headers.get("Origin")) return json(403, { error: "forbidden" });
 
+	const providers = parseAiProviders(env);
+	if (!providers.length || !hasAliveProvider(providers)) {
+		return json(503, { available: false });
+	}
+
+	// Validate payload size and schema before consuming an hourly rate-limit slot.
+	let body;
+	try {
+		body = await readJsonBody(request, AI_MAX_BODY_BYTES);
+	} catch (e) {
+		const isTooLarge = e && e.message === "body_too_large";
+		return json(isTooLarge ? 413 : 400, { error: isTooLarge ? "payload_too_large" : "invalid_request", detail: e.message });
+	}
+
+	const sanitized = sanitizeDiagnosisInput(body);
+	if (!sanitized.logTail && !sanitized.crashSummary && sanitized.exitCode === null) {
+		return json(400, { error: "invalid_request", detail: "missing crash diagnostics input" });
+	}
+
 	const aiMax = parseInt(env.AI_RATE_LIMIT_MAX || String(AI_DEFAULT_RATE_LIMIT_MAX), 10)
 		|| AI_DEFAULT_RATE_LIMIT_MAX;
 	const aiWindowMs = parseInt(
@@ -831,26 +932,9 @@ async function handleAiDiagnose(request, env, ip) {
 		return json(429, { error: "rate_limited", retry_after_ms: aiWindowMs });
 	}
 
-	const providers = parseAiProviders(env);
-	if (!providers.length || !hasAliveProvider(providers)) {
-		return json(503, { available: false });
-	}
-
-	let body;
-	try {
-		body = await readJsonBody(request, AI_MAX_BODY_BYTES);
-	} catch (e) {
-		return json(400, { error: "invalid_request", detail: e.message });
-	}
-
-	const sanitized = sanitizeDiagnosisInput(body);
-	if (!sanitized.logTail && !sanitized.crashSummary && sanitized.exitCode === null) {
-		return json(400, { error: "invalid_request", detail: "missing crash diagnostics input" });
-	}
-
 	const timeoutMsRaw = parseInt(env.AI_TIMEOUT_MS || String(AI_REQUEST_TIMEOUT_MS), 10);
 	const timeoutMs = Number.isFinite(timeoutMsRaw)
-		? Math.max(5000, Math.min(60000, timeoutMsRaw))
+		? Math.max(5000, Math.min(30000, timeoutMsRaw))
 		: AI_REQUEST_TIMEOUT_MS;
 
 	const userPrompt = buildUserPrompt(sanitized);
@@ -894,7 +978,7 @@ export default {
 		}
 
 		if (path === "/v1" || path.startsWith("/v1/")) {
-			return proxyCurseForge(request, url, env);
+			return proxyCurseForge(request, url, env, ip);
 		}
 
 		if (request.method !== "POST") return json(405, { error: "method_not_allowed" });

@@ -95,6 +95,9 @@ public class LauncherConfigData
 
     public bool IsSetupCompleted { get; set; }
 
+    private const string SecretPrefix = "dpapi:";
+    private static readonly byte[] SecretEntropy = System.Text.Encoding.UTF8.GetBytes("ZenithLauncher_Config_v1");
+
     private static readonly System.StringComparison PathComparison =
         System.OperatingSystem.IsWindows() ? System.StringComparison.OrdinalIgnoreCase : System.StringComparison.Ordinal;
 
@@ -102,6 +105,54 @@ public class LauncherConfigData
     private static string? _cachedPath;
     private static System.DateTime _cachedWriteUtc;
     private static readonly object CacheGate = new();
+
+    internal LauncherConfigData ShallowClone() => (LauncherConfigData)MemberwiseClone();
+
+    internal static string ProtectSecret(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+            return string.Empty;
+        if (value.StartsWith(SecretPrefix, System.StringComparison.Ordinal))
+            return value;
+        if (!System.OperatingSystem.IsWindows())
+            return value;
+
+        try
+        {
+            var plaintext = System.Text.Encoding.UTF8.GetBytes(value);
+            var encrypted = System.Security.Cryptography.ProtectedData.Protect(
+                plaintext, SecretEntropy, System.Security.Cryptography.DataProtectionScope.CurrentUser);
+            return SecretPrefix + System.Convert.ToBase64String(encrypted);
+        }
+        catch (System.Exception ex)
+        {
+            ZenithLauncher.Services.LauncherLog.Error("[Config] DPAPI encryption failed for config secret.", ex);
+            throw new System.InvalidOperationException("Failed to encrypt config secret securely.", ex);
+        }
+    }
+
+    internal static string UnprotectSecret(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+            return string.Empty;
+        if (!value.StartsWith(SecretPrefix, System.StringComparison.Ordinal))
+            return value; // Legacy plaintext value; encrypted on next save.
+        if (!System.OperatingSystem.IsWindows())
+            return string.Empty;
+
+        try
+        {
+            var encrypted = System.Convert.FromBase64String(value[SecretPrefix.Length..]);
+            var decrypted = System.Security.Cryptography.ProtectedData.Unprotect(
+                encrypted, SecretEntropy, System.Security.Cryptography.DataProtectionScope.CurrentUser);
+            return System.Text.Encoding.UTF8.GetString(decrypted);
+        }
+        catch (System.Exception ex)
+        {
+            ZenithLauncher.Services.LauncherLog.Warn($"[Config] Failed to decrypt protected config secret: {ex.Message}");
+            return string.Empty;
+        }
+    }
 
     public static void ResetCacheForTests()
     {
@@ -151,6 +202,7 @@ public class LauncherConfigData
 
                 var json = System.IO.File.ReadAllText(path);
                 var parsed = System.Text.Json.JsonSerializer.Deserialize(json, LauncherJsonContext.Default.LauncherConfigData) ?? new LauncherConfigData();
+                parsed.CurseForgeApiKey = UnprotectSecret(parsed.CurseForgeApiKey);
                 lock (CacheGate)
                 {
                     _cached = (LauncherConfigData)parsed.MemberwiseClone();

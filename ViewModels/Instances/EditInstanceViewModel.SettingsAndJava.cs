@@ -58,8 +58,8 @@ public partial class EditInstanceViewModel
     [RelayCommand]
     private void ResetJvmArgs()
     {
-        _jvmArgsDirty = false;
         JvmArgs = _globalConfig.JvmArgs ?? "";
+        _jvmArgsDirty = false;
         ValidateJvmArgs();
         NotifyResetState(nameof(CanResetJvmArgs), nameof(IsJvmArgsInherited));
         ScheduleSettingsSave();
@@ -68,8 +68,8 @@ public partial class EditInstanceViewModel
     [RelayCommand]
     private void ResetMemory()
     {
-        _memoryDirty = false;
         RamMb = _settings.EffectiveGlobalRamMb(_globalConfig);
+        _memoryDirty = false;
         NotifyResetState(nameof(CanResetMemory), nameof(IsMemoryInherited));
         ScheduleSettingsSave();
     }
@@ -77,10 +77,10 @@ public partial class EditInstanceViewModel
     [RelayCommand]
     private void ResetWindow()
     {
-        _windowDirty = false;
         GameWidth = _globalConfig.GameWidth > 0 ? _globalConfig.GameWidth : 1280;
         GameHeight = _globalConfig.GameHeight > 0 ? _globalConfig.GameHeight : 720;
         IsFullscreen = _globalConfig.IsFullscreen;
+        _windowDirty = false;
         NotifyResetState(nameof(CanResetWindow), nameof(IsWindowInherited));
         ScheduleSettingsSave();
     }
@@ -243,10 +243,14 @@ public partial class EditInstanceViewModel
     /// </summary>
     private async Task ResolveJavaPathAsync()
     {
+        var expectedVersion = Instance.Version;
         try
         {
-            var resolved = await _host.ResolveJavaForEditorAsync(Instance.Version);
-            if (SelectedJavaMode == "Recommended" && !string.IsNullOrEmpty(resolved))
+            var resolved = await _host.ResolveJavaForEditorAsync(expectedVersion);
+            if (!_disposed &&
+                string.Equals(Instance.Version, expectedVersion, StringComparison.Ordinal) &&
+                SelectedJavaMode == "Recommended" &&
+                !string.IsNullOrEmpty(resolved))
             {
                 JavaDisplayPath = resolved;
                 SyncEffectiveJavaPath(resolved);

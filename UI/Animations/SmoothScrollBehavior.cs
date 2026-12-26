@@ -28,6 +28,19 @@ public static class SmoothScrollBehavior
 
     private static readonly ConditionalWeakTable<ScrollViewer, ScrollState> States = new();
     private static readonly List<WeakReference<ScrollViewer>> ActiveViewers = new();
+    private static int _viewerAddsSincePrune;
+
+    private static void PruneActiveViewers(ScrollViewer? removeTarget = null)
+    {
+        for (int i = ActiveViewers.Count - 1; i >= 0; i--)
+        {
+            if (!ActiveViewers[i].TryGetTarget(out var target) ||
+                (removeTarget != null && ReferenceEquals(target, removeTarget)))
+            {
+                ActiveViewers.RemoveAt(i);
+            }
+        }
+    }
 
     static SmoothScrollBehavior()
     {
@@ -83,6 +96,11 @@ public static class SmoothScrollBehavior
                     LastLimitY = maxScroll
                 };
                 States.AddOrUpdate(sv, state);
+                if (++_viewerAddsSincePrune >= 32)
+                {
+                    _viewerAddsSincePrune = 0;
+                    PruneActiveViewers();
+                }
                 ActiveViewers.Add(new WeakReference<ScrollViewer>(sv));
             }
             else if (!state.IsRunning || IsExternalJump(sv.Offset.Y, state.LastWrittenY, state.LastLimitY, maxScroll))
@@ -163,7 +181,7 @@ public static class SmoothScrollBehavior
                 // Keep integrating at full precision, but avoid arranging the same pixel
                 // repeatedly during the slow tail. The final step writes the exact target.
                 double scale = tl.RenderScaling;
-                double offset = sv.UseLayoutRounding
+                double offset = sv.UseLayoutRounding && scale > 0 && double.IsFinite(scale)
                     ? Math.Clamp(Math.Round(nextY * scale) / scale, 0, limit)
                     : nextY;
                 if (offset != sv.Offset.Y)
@@ -177,18 +195,26 @@ public static class SmoothScrollBehavior
 
         host.DetachedFromVisualTree += (_, _) =>
         {
-            if (host is ScrollViewer sv && States.TryGetValue(sv, out var state))
+            if (host is ScrollViewer sv)
             {
-                state.IsRunning = false;
-                States.Remove(sv);
+                if (States.TryGetValue(sv, out var state))
+                {
+                    state.IsRunning = false;
+                    States.Remove(sv);
+                }
+                PruneActiveViewers(sv);
             }
             else
             {
                 var inner = host.FindDescendantOfType<ScrollViewer>();
-                if (inner != null && States.TryGetValue(inner, out var innerState))
+                if (inner != null)
                 {
-                    innerState.IsRunning = false;
-                    States.Remove(inner);
+                    if (States.TryGetValue(inner, out var innerState))
+                    {
+                        innerState.IsRunning = false;
+                        States.Remove(inner);
+                    }
+                    PruneActiveViewers(inner);
                 }
             }
         };

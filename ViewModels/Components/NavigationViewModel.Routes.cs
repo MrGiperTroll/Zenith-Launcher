@@ -80,9 +80,33 @@ public partial class NavigationViewModel
         {
             var home = new HistoryEntry { Page = LauncherNavPage.Profiles, Title = L10n.T("nav_home") };
             _navHistory.Insert(++_historyIndex, home);
-            ApplyHistoryEntry(home, null);
+            ForceApplyHistoryEntry(home);
         }
         UpdateHistoryButtons();
+    }
+
+    private void ForceApplyHistoryEntry(HistoryEntry entry)
+    {
+        Control? content = null;
+        if (entry.Page == LauncherNavPage.PluginPage && entry.PluginPageId == null)
+        {
+            var to = Describe(entry);
+            if (_routes.TryGetValue(to.Path, out var route) && !route.Owner.IsRolledBack)
+            {
+                try { content = route.Create(to); }
+                catch (Exception ex) { LauncherLog.Warn($"[Plugins] Route {to.Path}: {ex.Message}"); }
+            }
+            if (content == null || content.Parent != null)
+            {
+                var home = new HistoryEntry { Page = LauncherNavPage.Profiles, Title = L10n.T("nav_home") };
+                _navHistory[_historyIndex] = home;
+                entry = home;
+                content = null;
+            }
+        }
+        LastNavigationKind = NavTransitionKind.DrillOut;
+        LastNavigationOrderDelta = -1;
+        ApplyHistoryEntry(entry, content);
     }
 
     private static string? Normalize(string path)

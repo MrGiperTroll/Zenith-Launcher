@@ -61,7 +61,7 @@ public class AccountService : IAccountService
     {
         lock (_lock)
         {
-            return _accounts.ToList().AsReadOnly();
+            return _accounts.Select(SanitizeAccountForReturnLocked).ToList().AsReadOnly();
         }
     }
 
@@ -69,8 +69,29 @@ public class AccountService : IAccountService
     {
         lock (_lock)
         {
-            return _accounts.FirstOrDefault(a => a.Id == _activeAccountId) ?? _accounts.FirstOrDefault();
+            var active = _accounts.FirstOrDefault(a => a.Id == _activeAccountId) ?? _accounts.FirstOrDefault();
+            return active == null ? null : SanitizeAccountForReturnLocked(active);
         }
+    }
+
+    // Never expose raw DPAPI ciphertext as a usable token while keeping the stored ciphertext intact on disk.
+    private AccountModel SanitizeAccountForReturnLocked(AccountModel account)
+    {
+        var undecAccess = _undecryptableAccessTokens.Contains(account.Id);
+        var undecRefresh = _undecryptableRefreshTokens.Contains(account.Id);
+        if (!undecAccess && !undecRefresh)
+            return account;
+
+        return new AccountModel
+        {
+            Id = account.Id,
+            Username = account.Username,
+            Uuid = account.Uuid,
+            AccessToken = undecAccess ? string.Empty : account.AccessToken,
+            RefreshToken = undecRefresh ? string.Empty : account.RefreshToken,
+            AccessTokenExpiresAtUtc = undecAccess ? DateTimeOffset.MinValue : account.AccessTokenExpiresAtUtc,
+            Type = account.Type
+        };
     }
 
     public void SetActiveAccount(string accountId)
@@ -212,6 +233,8 @@ public class AccountService : IAccountService
                     if (id == account.Id) continue;
                     _undecryptableAccessTokens.Remove(id);
                     _undecryptableRefreshTokens.Remove(id);
+                    _refreshLocks.TryRemove(id, out _);
+                    _lastRefreshedUtc.TryRemove(id, out _);
                 }
             }
         }
@@ -241,7 +264,9 @@ public class AccountService : IAccountService
         lock (_lock)
         {
             accountIds = _accounts
-                .Where(a => a.Type != AccountType.Offline && !string.IsNullOrEmpty(a.RefreshToken))
+                .Where(a => a.Type != AccountType.Offline &&
+                            !string.IsNullOrEmpty(a.RefreshToken) &&
+                            !_undecryptableRefreshTokens.Contains(a.Id))
                 .Select(a => a.Id)
                 .ToList();
         }
@@ -279,32 +304,44 @@ public class AccountService : IAccountService
     public async Task<AccountModel?> EnsureSessionFreshAsync(string accountId, bool forceRefresh = false, CancellationToken ct = default)
     {
         AccountModel? current;
+        bool accessUndecryptable;
+        bool refreshUndecryptable;
         lock (_lock)
+        {
             current = _accounts.FirstOrDefault(a => a.Id == accountId);
-
-        if (current == null || current.Type == AccountType.Offline || string.IsNullOrWhiteSpace(current.RefreshToken))
-            return current;
-
-        if (!forceRefresh && !current.IsSessionExpiredOrExpiring())
-            return current;
+            if (current == null)
+                return null;
+            accessUndecryptable = _undecryptableAccessTokens.Contains(accountId);
+            refreshUndecryptable = _undecryptableRefreshTokens.Contains(accountId);
+            if (current.Type == AccountType.Offline || string.IsNullOrWhiteSpace(current.RefreshToken) || refreshUndecryptable)
+                return SanitizeAccountForReturnLocked(current);
+            if (!forceRefresh && !accessUndecryptable && !current.IsSessionExpiredOrExpiring())
+                return current;
+        }
 
         var gate = _refreshLocks.GetOrAdd(accountId, static _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             lock (_lock)
+            {
                 current = _accounts.FirstOrDefault(a => a.Id == accountId);
+                if (current == null)
+                    return null;
+                accessUndecryptable = _undecryptableAccessTokens.Contains(accountId);
+                refreshUndecryptable = _undecryptableRefreshTokens.Contains(accountId);
+                if (current.Type == AccountType.Offline || string.IsNullOrWhiteSpace(current.RefreshToken) || refreshUndecryptable)
+                    return SanitizeAccountForReturnLocked(current);
+            }
 
-            if (current == null || current.Type == AccountType.Offline || string.IsNullOrWhiteSpace(current.RefreshToken))
-                return current;
-
-            if (_lastRefreshedUtc.TryGetValue(accountId, out var refreshedAt) &&
+            if (!forceRefresh && !accessUndecryptable &&
+                _lastRefreshedUtc.TryGetValue(accountId, out var refreshedAt) &&
                 DateTimeOffset.UtcNow - refreshedAt < TimeSpan.FromMinutes(2))
             {
                 return current;
             }
 
-            if (!forceRefresh && !current.IsSessionExpiredOrExpiring())
+            if (!forceRefresh && !accessUndecryptable && !current.IsSessionExpiredOrExpiring())
                 return current;
 
             try
@@ -316,6 +353,7 @@ public class AccountService : IAccountService
                 throw;
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException &&
+                                       !accessUndecryptable &&
                                        current.AccessTokenExpiresAtUtc is { } exp &&
                                        exp > DateTimeOffset.UtcNow.AddMinutes(1))
             {
@@ -323,7 +361,10 @@ public class AccountService : IAccountService
             }
 
             lock (_lock)
-                return _accounts.FirstOrDefault(a => a.Id == accountId) ?? current;
+            {
+                var updated = _accounts.FirstOrDefault(a => a.Id == accountId);
+                return updated == null ? null : SanitizeAccountForReturnLocked(updated);
+            }
         }
         finally
         {
@@ -346,10 +387,14 @@ public class AccountService : IAccountService
 
             AccountModel? acc;
             lock (_lock)
+            {
                 acc = _accounts.FirstOrDefault(a => a.Id == accountId);
-
-            if (acc == null || acc.Type == AccountType.Offline || string.IsNullOrWhiteSpace(acc.RefreshToken))
-                return false;
+                if (acc == null || acc.Type == AccountType.Offline || string.IsNullOrWhiteSpace(acc.RefreshToken) ||
+                    _undecryptableRefreshTokens.Contains(acc.Id))
+                {
+                    return false;
+                }
+            }
 
             return await RefreshSingleAccountLockedAsync(acc.Id, acc.Type, acc.RefreshToken, ct).ConfigureAwait(false);
         }
@@ -451,6 +496,8 @@ public class AccountService : IAccountService
                 }
                 _undecryptableAccessTokens.Remove(accountId);
                 _undecryptableRefreshTokens.Remove(accountId);
+                _refreshLocks.TryRemove(accountId, out _);
+                _lastRefreshedUtc.TryRemove(accountId, out _);
             }
             else return;
         }

@@ -465,7 +465,6 @@ public partial class InstancesViewModel
         IsDeleteConfirmOpen = false;
         PendingDeleteInstance = null;
         OnStatusChanged?.Invoke(string.Format(L10n.T("inst_deleting"), inst.Name));
-        _getNavigation().ReleaseInstancePages(inst.Id, inst.Path);
 
         try
         {
@@ -477,6 +476,7 @@ public partial class InstancesViewModel
             OnStatusChanged?.Invoke(string.Format(L10n.T("cs_delete_error"), ex.Message));
             return;
         }
+        _getNavigation().ReleaseInstancePages(inst.Id, inst.Path);
         OnStatusChanged?.Invoke(string.Format(L10n.T("cb_deleted"), inst.Name));
         RefreshStateRequested?.Invoke();
         _getHost().ModpacksBrowser?.UpdateInstalledFlags();

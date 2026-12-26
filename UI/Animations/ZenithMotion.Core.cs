@@ -360,10 +360,22 @@ public static partial class ZenithMotion
         pending?.Invoke();
     }
 
+    private static int _activeAddsSincePrune;
+
     private static MotionTrack GetOrCreateTrack(Control control)
     {
         if (Tracks.TryGetValue(control, out var existing))
             return existing;
+
+        if (++_activeAddsSincePrune >= 64)
+        {
+            _activeAddsSincePrune = 0;
+            for (int i = ActiveControls.Count - 1; i >= 0; i--)
+            {
+                if (!ActiveControls[i].TryGetTarget(out _))
+                    ActiveControls.RemoveAt(i);
+            }
+        }
 
         var created = new MotionTrack();
         Tracks.Add(control, created);

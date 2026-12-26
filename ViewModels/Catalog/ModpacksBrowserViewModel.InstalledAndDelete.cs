@@ -26,9 +26,12 @@ public partial class ModpacksBrowserViewModel
     [ObservableProperty] private bool _isDetailsInstallButtonHovered;
 
     private CancellationTokenSource? _reinstallCts;
-    private readonly ConcurrentDictionary<string, CancellationTokenSource> _installCts = new();
+    private readonly ConcurrentDictionary<(string Source, string ProjectId), CancellationTokenSource> _installCts = new();
     private int _installedFlagsGeneration;
     private string? _pendingPackInstanceId;
+
+    private static (string Source, string ProjectId) InstallKey(ModrinthProjectItemViewModel project) =>
+        ((project.Origin?.ProviderId ?? project.Source.ToString()).Trim().ToLowerInvariant(), project.ProjectId ?? string.Empty);
 
     public string ReinstallConfirmButtonText => ReinstallCountdownSeconds > 0
         ? $"{L10n.T("mi_reinstall")} ({ReinstallCountdownSeconds})"
@@ -55,7 +58,7 @@ public partial class ModpacksBrowserViewModel
 
     public void CancelInstall(ModrinthProjectItemViewModel project)
     {
-        if (_installCts.TryRemove(project.ProjectId, out var cts))
+        if (_installCts.TryRemove(InstallKey(project), out var cts))
         {
             try
             {

@@ -2,8 +2,8 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Catalog;
 using System;
-using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -64,7 +64,7 @@ public partial class UpdateNotificationViewModel : ObservableObject
 
     private static void OpenUrlInBrowser(string url)
     {
-        Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        CatalogDownloadHelper.OpenUrlExternal(url, "Open update URL");
     }
 
     private void ReportProgress(DownloadProgress p)
@@ -86,6 +86,7 @@ public partial class UpdateNotificationViewModel : ObservableObject
         {
             UpdateFailureKind.ChecksumUnavailable or UpdateFailureKind.ChecksumMismatch => L10n.T("update_failed_checksum"),
             UpdateFailureKind.LaunchFailed => L10n.T("update_failed_launch"),
+            UpdateFailureKind.UntrustedUrl => L10n.T("update_failed_untrusted"),
             _ => L10n.T("update_failed")
         };
         HasError = true;
@@ -158,17 +159,27 @@ public partial class UpdateNotificationViewModel : ObservableObject
             return;
         }
 
-        // Non-installer asset (e.g. a web fallback URL): open it instead of downloading junk.
+        // Non-installer asset (e.g. a web fallback URL): validate before opening in the browser.
         if (!_update.DownloadUrl.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
         {
+            var safeFallbackUrl = GitHubUpdateService.IsSafeReleasePageUrl(_update.DownloadUrl)
+                ? _update.DownloadUrl
+                : (GitHubUpdateService.IsSafeReleasePageUrl(ReleasePageUrl) ? ReleasePageUrl : null);
+            if (safeFallbackUrl == null)
+            {
+                LauncherLog.Warn($"Rejected unsafe non-installer update URL '{_update.DownloadUrl}'.");
+                ShowFailure(UpdateFailureKind.UntrustedUrl);
+                return;
+            }
+
             try
             {
                 StatusText = L10n.T("update_browser");
-                OpenUrl(_update.DownloadUrl);
+                OpenUrl(safeFallbackUrl);
             }
             catch (Exception ex)
             {
-                LauncherLog.Warn($"Failed to open update fallback URL '{_update.DownloadUrl}': {ex.Message}");
+                LauncherLog.Warn($"Failed to open update fallback URL '{safeFallbackUrl}': {ex.Message}");
                 ShowFailure(UpdateFailureKind.NetworkError);
             }
             return;
@@ -191,6 +202,7 @@ public partial class UpdateNotificationViewModel : ObservableObject
 
             if (success)
             {
+                IsDownloading = false;
                 StatusText = L10n.T("update_installing");
 
                 await Task.Delay(350);

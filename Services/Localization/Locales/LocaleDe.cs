@@ -651,6 +651,7 @@ internal static class LocaleDe
         ["update_failed"] = "Download fehlgeschlagen. Erneut versuchen oder manuell von GitHub herunterladen.",
         ["update_failed_checksum"] = "Update-Prüfung fehlgeschlagen (SHA-256). Erneut versuchen oder manuell herunterladen.",
         ["update_failed_launch"] = "Installer konnte nicht gestartet werden. Erneut versuchen oder manuell herunterladen.",
+        ["update_failed_untrusted"] = "Die Download-URL des Updates ist nicht vertrauenswürdig. Bitte manuell von GitHub herunterladen.",
         ["sort_by"] = "Sortieren nach: ",
         ["filter_game_version"] = "Spielversion",
         ["filter_any_loader"] = "Beliebiger Loader",

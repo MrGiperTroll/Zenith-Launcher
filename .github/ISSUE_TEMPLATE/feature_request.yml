@@ -1,13 +1,8 @@
 name: Feature Request
-description: Suggest a new feature, improvement, or Plugin API addition for Zenith Launcher.
+description: Suggest a feature, improvement, or Plugin API addition.
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
-  - type: markdown
-    attributes:
-      value: |
-        Have an idea that would make Zenith Launcher better? Describe the problem you want to solve and how you envision it working.
-
   - type: dropdown
     id: area
     attributes:
@@ -27,8 +22,8 @@ body:
   - type: textarea
     id: problem
     attributes:
-      label: What problem does this solve?
-      description: Describe the workflow gap, annoyance, or use case.
+      label: Problem
+      description: What is missing or awkward right now?
     validations:
       required: true
 
@@ -36,14 +31,12 @@ body:
     id: solution
     attributes:
       label: Proposed Solution
-      description: Describe how you would like this feature to work.
     validations:
       required: true
 
   - type: textarea
     id: alternatives
     attributes:
-      label: Alternatives Considered
-      description: Optional — any workarounds or alternative designs you considered.
+      label: Alternatives
     validations:
       required: false

@@ -29,10 +29,9 @@ internal static class JsFsAndHttpApi
         {
             var arg0 = JsPluginInstance.ArgAt(args, 0);
             var url = JsPluginInstance.IsNullOrUndef(arg0) ? string.Empty : arg0.ToString();
-            var text = RunWithoutEngineLock(ctx, () =>
-                ctx.Host is PluginScopedHost scoped
-                    ? scoped.HttpGetText(url, ctx.Host.LifetimeToken)
-                    : ctx.Host.HttpGetText(url));
+            var text = ctx.Host is PluginScopedHost scoped
+                ? scoped.HttpGetText(url, ctx.Host.LifetimeToken)
+                : ctx.Host.HttpGetText(url);
             if (ctx.IsDisposed || ctx.Host.LifetimeToken.IsCancellationRequested)
                 throw new OperationCanceledException("Plugin was unloaded.");
             return new JsString(text);
@@ -46,10 +45,9 @@ internal static class JsFsAndHttpApi
             var bodyJson = bodyArg.IsString()
                 ? bodyArg.AsString()
                 : new Jint.Native.Json.JsonSerializer(engine).Serialize(bodyArg).ToString();
-            var text = RunWithoutEngineLock(ctx, () =>
-                ctx.Host is PluginScopedHost scoped
-                    ? scoped.HttpPostJson(url, bodyJson, ctx.Host.LifetimeToken)
-                    : ctx.Host.HttpPostJson(url, bodyJson));
+            var text = ctx.Host is PluginScopedHost scoped
+                ? scoped.HttpPostJson(url, bodyJson, ctx.Host.LifetimeToken)
+                : ctx.Host.HttpPostJson(url, bodyJson);
             if (ctx.IsDisposed || ctx.Host.LifetimeToken.IsCancellationRequested)
                 throw new OperationCanceledException("Plugin was unloaded.");
             return new JsString(text);
@@ -383,29 +381,5 @@ internal static class JsFsAndHttpApi
             return parts.Length == 0 ? new JsString(string.Empty) : new JsString(Path.Combine(parts));
         }));
         return fsObj;
-    }
-
-    private static T RunWithoutEngineLock<T>(JsPluginInstance ctx, Func<T> work)
-    {
-        bool heldLock = Monitor.IsEntered(ctx.EngineLock);
-        int savedDepth = heldLock ? ctx.BeginUnlockedCall() : 0;
-        int exitCount = 0;
-        while (Monitor.IsEntered(ctx.EngineLock))
-        {
-            Monitor.Exit(ctx.EngineLock);
-            exitCount++;
-        }
-
-        try
-        {
-            return work();
-        }
-        finally
-        {
-            for (int i = 0; i < exitCount; i++)
-                Monitor.Enter(ctx.EngineLock);
-            if (heldLock)
-                ctx.EndUnlockedCall(savedDepth);
-        }
     }
 }

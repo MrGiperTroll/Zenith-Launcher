@@ -39,8 +39,8 @@ internal sealed class JsPluginInstance : IPluginInstance
     private volatile bool _disposed;
     private int _disposing;
     private int _engineReleased;
+    // Kept strictly for deferred Engine.Dispose() accounting; active Jint frames never release EngineLock.
     private int _activeExecutions;
-    private int _activeUnlockedCalls;
     private int _executionDepth;
 
     public JsPluginInstance(
@@ -120,22 +120,6 @@ internal sealed class JsPluginInstance : IPluginInstance
             if (Interlocked.Decrement(ref _activeExecutions) == 0 && _disposed)
                 TryReleaseEngineLocked();
         }
-    }
-
-    // Called while holding EngineLock right before temporarily releasing it for blocking HTTP I/O.
-    internal int BeginUnlockedCall()
-    {
-        Interlocked.Increment(ref _activeUnlockedCalls);
-        int savedDepth = _executionDepth;
-        _executionDepth = 0;
-        return savedDepth;
-    }
-
-    // Called while holding EngineLock immediately after re-acquiring it from blocking HTTP I/O.
-    internal void EndUnlockedCall(int savedDepth)
-    {
-        _executionDepth += savedDepth;
-        Interlocked.Decrement(ref _activeUnlockedCalls);
     }
 
     internal void ExecuteLocked(Action action)
@@ -697,7 +681,7 @@ internal sealed class JsPluginInstance : IPluginInstance
         Timers.CancelAll();
         // A callback may be waiting for the manager's state lock during rollback.
         // Never block that lock on the engine while a background invocation finishes;
-        // defer Engine.Dispose() until all active Jint frames and unlocked I/O calls exit.
+        // defer Engine.Dispose() until all active Jint frames exit.
         if (!Monitor.TryEnter(_engineLock))
         {
             _ = Task.Run(() => { lock (_engineLock) TryReleaseEngineLocked(); });
@@ -710,7 +694,7 @@ internal sealed class JsPluginInstance : IPluginInstance
     private void TryReleaseEngineLocked()
     {
         if (!_disposed) return;
-        if (Volatile.Read(ref _activeExecutions) != 0 || Volatile.Read(ref _activeUnlockedCalls) != 0)
+        if (Volatile.Read(ref _activeExecutions) != 0)
             return;
         if (Interlocked.Exchange(ref _engineReleased, 1) != 0)
             return;

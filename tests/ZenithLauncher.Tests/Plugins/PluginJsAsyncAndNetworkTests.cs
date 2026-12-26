@@ -334,7 +334,7 @@ public class PluginJsAsyncAndNetworkTests
     }
 
     [AvaloniaFact]
-    public async Task SyncHttpGet_ReleasesEngineLockDuringIo_AndAsyncHttpCancelsOnUnload()
+    public async Task SyncHttpGet_KeepsEngineLockHeldDuringIo_AndAsyncHttpCancelsOnUnload()
     {
         using var scope = new TempAppDataScope();
         var instances = new InstanceService();
@@ -437,23 +437,25 @@ public class PluginJsAsyncAndNetworkTests
             Assert.True(await manager.SetPluginEnabledAsync(entry.Id, true));
             await asyncRequestArrived.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-            // Start synchronous http.get on a background thread and verify EngineLock is released during I/O
+            // Start synchronous http.get on a background thread and verify EngineLock stays held during I/O
+            // so concurrent hooks cannot re-enter the single-threaded Jint.Engine.
             var launchTask = Task.Run(() => manager.InvokeBeforeGameLaunchAsync(inst!), TestContext.Current.CancellationToken);
             await syncRequestArrived.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-            // While sync http.get is blocked on network I/O, onGameLog must acquire EngineLock immediately without waiting
             manager.InvokeGameLog(new ZenithLauncher.PluginApi.PluginLogEntry(inst!.Id, "s1", DateTimeOffset.UtcNow, "game", "ping"));
-            var logDeadline = DateTime.UtcNow.AddSeconds(3);
-            while (DateTime.UtcNow < logDeadline)
+            await Task.Delay(150, TestContext.Current.CancellationToken);
+            Assert.False(host.LoadPluginConfig("http-lock-cancel").ContainsKey("logDuringSync"));
+
+            releaseSyncResponse.TrySetResult();
+            await launchTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+            var runDeadline = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < runDeadline)
             {
                 if (host.LoadPluginConfig("http-lock-cancel").ContainsKey("logDuringSync"))
                     break;
                 await Task.Delay(25, TestContext.Current.CancellationToken);
             }
-            Assert.True(host.LoadPluginConfig("http-lock-cancel").TryGetValue("logDuringSync", out var logVal) && logVal.GetBoolean());
-
-            releaseSyncResponse.TrySetResult();
-            await launchTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
             var cfg = host.LoadPluginConfig("http-lock-cancel");
             Assert.Equal("sync-ok", cfg["syncRes"].GetString());

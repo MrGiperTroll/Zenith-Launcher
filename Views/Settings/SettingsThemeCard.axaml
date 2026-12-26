@@ -104,6 +104,19 @@
             <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
             <Setter Property="BorderBrush" Value="Transparent"/>
         </Style>
+        <Style Selector="Button.themeCardBtn">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+        </Style>
+        <Style Selector="Button.themeCardBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+        </Style>
+        <Style Selector="Button.themeCardBtn:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+        </Style>
         <Style Selector="Border.themePreviewCard">
             <Setter Property="BorderBrush" Value="{DynamicResource BorderDarkBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
@@ -194,7 +207,8 @@
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="pages:ThemeCardModel">
-                        <Button Command="{Binding $parent[settings:SettingsThemeCard].((pages:LauncherSettingsViewModel)DataContext).SelectThemeCardCommand}"
+                        <Button Classes="themeCardBtn"
+                                Command="{Binding $parent[settings:SettingsThemeCard].((pages:LauncherSettingsViewModel)DataContext).SelectThemeCardCommand}"
                                 CommandParameter="{Binding Id}"
                                 Click="OnThemeCardClicked"
                                 Background="Transparent"
@@ -204,14 +218,6 @@
                                 Cursor="Hand"
                                 HorizontalAlignment="Left"
                                 VerticalAlignment="Top">
-                            <Button.Styles>
-                                <Style Selector="Button:pointerover /template/ ContentPresenter">
-                                    <Setter Property="Background" Value="Transparent"/>
-                                </Style>
-                                <Style Selector="Button:pressed /template/ ContentPresenter">
-                                    <Setter Property="Background" Value="Transparent"/>
-                                </Style>
-                            </Button.Styles>
                             <StackPanel Spacing="7" Width="144">
                                 <!-- Outer Card Container -->
                                 <Border Classes="themePreviewCard"

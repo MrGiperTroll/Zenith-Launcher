@@ -5,6 +5,18 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.3] - 2026-12-26
+
+### Added
+
+- **Updates for manually added CurseForge mods**: Checking for updates now matches manual `.jar` and `.zip` files using CurseForge fingerprints so they can be updated cleanly with backups and hash checks.
+- **Required dependencies on mod updates**: Updating a mod from Modrinth or CurseForge now checks for newly required library mods, installs missing ones automatically, and reports any that could not be fetched without rolling back the main update.
+- **Per-world datapack updates**: Check and update datapacks directly in **Edit Instance → Data Packs** for the selected world, with automatic backups before replacing existing archives.
+
+### Changed
+
+- **Faster CurseForge browsing**: Added short-term caching for CurseForge categories, project details, descriptions, and file lists in both the launcher and proxy worker so reopening projects feels faster and hits rate limits less often.
+
 ## [1.6.2] - 2026-12-26
 
 ### Added

@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -28,37 +29,47 @@ public static class MinecraftServerPinger
 {
     private const int DefaultPort = 25565;
     private const int MaxPayload = 2 * 1024 * 1024;
+    private const int MaxLegacyChars = 4096;
+    private const ushort DnsTypeSrv = 0x0021;
+    private const uint DnsQueryStandard = 0;
+    private const int DnsFreeRecordList = 1;
     private static readonly Regex TranslatePlaceholderRegex = new(@"%(?:(\d+)\$)?s", RegexOptions.Compiled);
 
     internal static (string Host, int Port) ParseHostPort(string hostPort)
     {
+        var (host, port, _) = ParseHostPortWithFlag(hostPort);
+        return (host, port);
+    }
+
+    internal static (string Host, int Port, bool HasExplicitPort) ParseHostPortWithFlag(string hostPort)
+    {
         var trimmed = hostPort?.Trim() ?? string.Empty;
         if (trimmed.Length == 0)
-            return (string.Empty, DefaultPort);
+            return (string.Empty, DefaultPort, false);
 
         if (trimmed[0] == '[')
         {
             var closeIdx = trimmed.IndexOf(']');
             if (closeIdx <= 1)
-                return (string.Empty, DefaultPort);
+                return (string.Empty, DefaultPort, false);
 
             var ipv6Host = trimmed[1..closeIdx].Trim();
             var remainder = trimmed[(closeIdx + 1)..];
             if (remainder.Length == 0)
-                return (ipv6Host, DefaultPort);
+                return (ipv6Host, DefaultPort, false);
 
             if (remainder[0] == ':' &&
                 int.TryParse(remainder[1..], NumberStyles.None, CultureInfo.InvariantCulture, out var v6Port) &&
                 v6Port > 0 && v6Port < 65536)
             {
-                return (ipv6Host, v6Port);
+                return (ipv6Host, v6Port, true);
             }
 
-            return (string.Empty, DefaultPort);
+            return (string.Empty, DefaultPort, false);
         }
 
         if (trimmed.Count(c => c == ':') > 1)
-            return (trimmed, DefaultPort);
+            return (trimmed, DefaultPort, false);
 
         var idx = trimmed.IndexOf(':');
         if (idx >= 0)
@@ -66,19 +77,104 @@ public static class MinecraftServerPinger
             var hostPart = trimmed[..idx].Trim();
             var portPart = trimmed[(idx + 1)..].Trim();
             if (hostPart.Length == 0 || portPart.Length == 0)
-                return (string.Empty, DefaultPort);
+                return (string.Empty, DefaultPort, false);
 
             if (int.TryParse(portPart, NumberStyles.None, CultureInfo.InvariantCulture, out var p) &&
                 p > 0 && p < 65536)
             {
-                return (hostPart, p);
+                return (hostPart, p, true);
             }
 
-            return (string.Empty, DefaultPort);
+            return (string.Empty, DefaultPort, false);
         }
 
-        return (trimmed, DefaultPort);
+        return (trimmed, DefaultPort, false);
     }
+
+    internal static (string TargetHost, int Port)? TryResolveSrvWindows(string host)
+    {
+        if (!OperatingSystem.IsWindows() ||
+            string.IsNullOrWhiteSpace(host) ||
+            IPAddress.TryParse(host, out _))
+        {
+            return null;
+        }
+
+        IntPtr recordsPtr = IntPtr.Zero;
+        try
+        {
+            var status = DnsQuery($"_minecraft._tcp.{host}", DnsTypeSrv, DnsQueryStandard, IntPtr.Zero, out recordsPtr, IntPtr.Zero);
+            if (status != 0 || recordsPtr == IntPtr.Zero)
+                return null;
+
+            string? bestTarget = null;
+            int bestPort = DefaultPort;
+            ushort bestPriority = ushort.MaxValue;
+            int bestWeight = -1;
+
+            for (var ptr = recordsPtr; ptr != IntPtr.Zero;)
+            {
+                var record = Marshal.PtrToStructure<DnsRecordSrv>(ptr);
+                if (record.wType == DnsTypeSrv && record.pNameTarget != IntPtr.Zero)
+                {
+                    var target = Marshal.PtrToStringUni(record.pNameTarget)?.Trim().TrimEnd('.');
+                    if (!string.IsNullOrWhiteSpace(target) && record.wPort > 0)
+                    {
+                        if (bestTarget == null ||
+                            record.wPriority < bestPriority ||
+                            (record.wPriority == bestPriority && record.wWeight > bestWeight))
+                        {
+                            bestTarget = target;
+                            bestPort = record.wPort;
+                            bestPriority = record.wPriority;
+                            bestWeight = record.wWeight;
+                        }
+                    }
+                }
+                ptr = record.pNext;
+            }
+
+            return bestTarget != null ? (bestTarget, bestPort) : null;
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            return null;
+        }
+        finally
+        {
+            if (recordsPtr != IntPtr.Zero)
+                DnsRecordListFree(recordsPtr, DnsFreeRecordList);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DnsRecordSrv
+    {
+        public IntPtr pNext;
+        public IntPtr pName;
+        public ushort wType;
+        public ushort wDataLength;
+        public uint flags;
+        public uint dwTtl;
+        public uint dwReserved;
+        public IntPtr pNameTarget;
+        public ushort wPriority;
+        public ushort wWeight;
+        public ushort wPort;
+        public ushort wPad;
+    }
+
+    [DllImport("dnsapi.dll", EntryPoint = "DnsQuery_W", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int DnsQuery(
+        string pszName,
+        ushort wType,
+        uint options,
+        IntPtr pExtra,
+        out IntPtr ppQueryResults,
+        IntPtr pReserved);
+
+    [DllImport("dnsapi.dll", ExactSpelling = true)]
+    private static extern void DnsRecordListFree(IntPtr pRecordList, int freeType);
 
     public static Task<ServerStatusResult?> PingAsync(string hostPort, int timeoutMs = 4000) =>
         PingCoreAsync(hostPort, timeoutMs, publicOnly: false, allowLoopback: true, CancellationToken.None);
@@ -97,7 +193,7 @@ public static class MinecraftServerPinger
         bool allowLoopback,
         CancellationToken outerCt)
     {
-        var (host, port) = ParseHostPort(hostPort);
+        var (host, port, hasExplicitPort) = ParseHostPortWithFlag(hostPort);
         if (string.IsNullOrWhiteSpace(host)) return null;
 
         var effectiveTimeoutMs = Math.Clamp(timeoutMs <= 0 ? 4000 : timeoutMs, 100, 30000);
@@ -105,52 +201,36 @@ public static class MinecraftServerPinger
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(outerCt, timeoutCts.Token);
         var ct = linkedCts.Token;
 
+        var connectHost = host;
+        var connectPort = port;
+        if (!hasExplicitPort && !IPAddress.TryParse(host, out _))
+        {
+            try
+            {
+                var srv = await Task.Run(() => TryResolveSrvWindows(host), ct).WaitAsync(ct).ConfigureAwait(false);
+                if (srv != null &&
+                    (!publicOnly || NetworkUrlSafety.IsHostAllowed(srv.Value.TargetHost, disallowLoopback: !allowLoopback)))
+                {
+                    connectHost = srv.Value.TargetHost;
+                    connectPort = srv.Value.Port;
+                }
+            }
+            catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested || outerCt.IsCancellationRequested)
+            {
+                return null;
+            }
+        }
+
         var sw = System.Diagnostics.Stopwatch.StartNew();
+        bool ssrfBlocked = false;
         try
         {
-            using var client = publicOnly
-                ? await ConnectValidatedTcpClientAsync(host, port, allowLoopback, ct).ConfigureAwait(false)
-                : await ConnectUnrestrictedTcpClientAsync(host, port, ct).ConfigureAwait(false);
-            if (client == null || !client.Connected) return null;
-
-            await using var stream = client.GetStream();
-
-            // --- Handshake (state 1 = status) + Status request ---
-            var hostBytes = Encoding.UTF8.GetBytes(host);
-            using var outBuf = new MemoryStream();
-            using (var hs = new MemoryStream())
+            var modern = await TryModernPingAsync(connectHost, connectPort, publicOnly, allowLoopback, ct).ConfigureAwait(false);
+            if (modern != null)
             {
-                WriteVarInt(hs, -1);
-                WriteVarInt(hs, hostBytes.Length);
-                hs.Write(hostBytes, 0, hostBytes.Length);
-                hs.WriteByte((byte)(port >> 8));
-                hs.WriteByte((byte)(port & 0xFF));
-                WriteVarInt(hs, 1);
-                var payload = hs.ToArray();
-                WriteVarInt(outBuf, payload.Length + 1);
-                WriteVarInt(outBuf, 0); // packet id 0x00
-                outBuf.Write(payload, 0, payload.Length);
+                modern.LatencyMs = sw.ElapsedMilliseconds;
+                return modern;
             }
-
-            // Status request (packet id 0x00, empty payload)
-            outBuf.WriteByte(1);
-            outBuf.WriteByte(0);
-            var packetBytes = outBuf.ToArray();
-            await stream.WriteAsync(packetBytes, ct).ConfigureAwait(false);
-            await stream.FlushAsync(ct).ConfigureAwait(false);
-
-            int len = await ReadVarIntAsync(stream, ct).ConfigureAwait(false);
-            if (len <= 0 || len > MaxPayload) return null;
-            if (await ReadVarIntAsync(stream, ct).ConfigureAwait(false) != 0) return null; // status response id
-            int jsonLen = await ReadVarIntAsync(stream, ct).ConfigureAwait(false);
-            if (jsonLen < 0 || jsonLen > MaxPayload) return null;
-            var jsonBytes = new byte[jsonLen];
-            await stream.ReadExactlyAsync(jsonBytes, ct).ConfigureAwait(false);
-
-            var result = ParseJson(Encoding.UTF8.GetString(jsonBytes, 0, jsonLen));
-            if (result != null)
-                result.LatencyMs = sw.ElapsedMilliseconds;
-            return result;
         }
         catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested || outerCt.IsCancellationRequested)
         {
@@ -158,7 +238,31 @@ public static class MinecraftServerPinger
         }
         catch (UnauthorizedAccessException ex)
         {
+            ssrfBlocked = true;
             LauncherLog.Warn($"Blocked server ping to '{hostPort}': {ex.Message}");
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"Modern ping failed for '{hostPort}', trying legacy 0xFE 0x01: {ex.Message}");
+        }
+
+        if (ssrfBlocked || ct.IsCancellationRequested)
+            return null;
+
+        try
+        {
+            var legacy = await TryLegacyPingAsync(connectHost, connectPort, publicOnly, allowLoopback, ct).ConfigureAwait(false);
+            if (legacy != null)
+                legacy.LatencyMs = sw.ElapsedMilliseconds;
+            return legacy;
+        }
+        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested || outerCt.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            LauncherLog.Warn($"Blocked legacy server ping to '{hostPort}': {ex.Message}");
             return null;
         }
         catch (Exception ex)
@@ -166,6 +270,134 @@ public static class MinecraftServerPinger
             LauncherLog.Error($"Failed to ping server '{hostPort}'", ex);
             return null;
         }
+    }
+
+    private static async Task<ServerStatusResult?> TryModernPingAsync(
+        string host,
+        int port,
+        bool publicOnly,
+        bool allowLoopback,
+        CancellationToken ct)
+    {
+        using var client = publicOnly
+            ? await ConnectValidatedTcpClientAsync(host, port, allowLoopback, ct).ConfigureAwait(false)
+            : await ConnectUnrestrictedTcpClientAsync(host, port, ct).ConfigureAwait(false);
+        if (client == null || !client.Connected) return null;
+
+        await using var stream = client.GetStream();
+
+        // --- Handshake (state 1 = status) + Status request ---
+        var hostBytes = Encoding.UTF8.GetBytes(host);
+        using var outBuf = new MemoryStream();
+        using (var hs = new MemoryStream())
+        {
+            WriteVarInt(hs, -1);
+            WriteVarInt(hs, hostBytes.Length);
+            hs.Write(hostBytes, 0, hostBytes.Length);
+            hs.WriteByte((byte)(port >> 8));
+            hs.WriteByte((byte)(port & 0xFF));
+            WriteVarInt(hs, 1);
+            var payload = hs.ToArray();
+            WriteVarInt(outBuf, payload.Length + 1);
+            WriteVarInt(outBuf, 0); // packet id 0x00
+            outBuf.Write(payload, 0, payload.Length);
+        }
+
+        // Status request (packet id 0x00, empty payload)
+        outBuf.WriteByte(1);
+        outBuf.WriteByte(0);
+        var packetBytes = outBuf.ToArray();
+        await stream.WriteAsync(packetBytes, ct).ConfigureAwait(false);
+        await stream.FlushAsync(ct).ConfigureAwait(false);
+
+        int len = await ReadVarIntAsync(stream, ct).ConfigureAwait(false);
+        if (len <= 0 || len > MaxPayload) return null;
+        if (await ReadVarIntAsync(stream, ct).ConfigureAwait(false) != 0) return null; // status response id
+        int jsonLen = await ReadVarIntAsync(stream, ct).ConfigureAwait(false);
+        if (jsonLen < 0 || jsonLen > MaxPayload) return null;
+        var jsonBytes = new byte[jsonLen];
+        await stream.ReadExactlyAsync(jsonBytes, ct).ConfigureAwait(false);
+
+        return ParseJson(Encoding.UTF8.GetString(jsonBytes, 0, jsonLen));
+    }
+
+    private static async Task<ServerStatusResult?> TryLegacyPingAsync(
+        string host,
+        int port,
+        bool publicOnly,
+        bool allowLoopback,
+        CancellationToken ct)
+    {
+        using var client = publicOnly
+            ? await ConnectValidatedTcpClientAsync(host, port, allowLoopback, ct).ConfigureAwait(false)
+            : await ConnectUnrestrictedTcpClientAsync(host, port, ct).ConfigureAwait(false);
+        if (client == null || !client.Connected) return null;
+
+        await using var stream = client.GetStream();
+        await stream.WriteAsync(new byte[] { 0xFE, 0x01 }, ct).ConfigureAwait(false);
+        await stream.FlushAsync(ct).ConfigureAwait(false);
+
+        var header = new byte[3];
+        await stream.ReadExactlyAsync(header, ct).ConfigureAwait(false);
+        if (header[0] != 0xFF)
+            return null;
+
+        int charCount = (header[1] << 8) | header[2];
+        if (charCount <= 0 || charCount > MaxLegacyChars)
+            return null;
+
+        var utf16Bytes = new byte[charCount * 2];
+        await stream.ReadExactlyAsync(utf16Bytes, ct).ConfigureAwait(false);
+        var raw = Encoding.BigEndianUnicode.GetString(utf16Bytes);
+        return ParseLegacyPingString(raw);
+    }
+
+    internal static ServerStatusResult? ParseLegacyPingString(string raw)
+    {
+        if (string.IsNullOrEmpty(raw))
+            return null;
+
+        // 1.4 - 1.6 format: §1\0<protocol>\0<version>\0<motd>\0<online>\0<max>
+        if (raw.StartsWith("§1\0", StringComparison.Ordinal))
+        {
+            var fields = raw.Split('\0');
+            if (fields.Length < 6)
+                return null;
+
+            int.TryParse(fields[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out var online);
+            int.TryParse(fields[5], NumberStyles.Integer, CultureInfo.InvariantCulture, out var max);
+            return new ServerStatusResult
+            {
+                Version = fields[2].Trim(),
+                Motd = ServerText.StripColorCodes(fields[3]).Trim(),
+                Online = Math.Max(0, online),
+                Max = Math.Max(0, max)
+            };
+        }
+
+        // Beta 1.8 - 1.3 format: <motd>§<online>§<max>
+        var lastSep = raw.LastIndexOf('§');
+        if (lastSep <= 0)
+            return null;
+        var prevSep = raw.LastIndexOf('§', lastSep - 1);
+        if (prevSep <= 0)
+            return null;
+
+        var motdPart = raw[..prevSep];
+        var onlinePart = raw[(prevSep + 1)..lastSep];
+        var maxPart = raw[(lastSep + 1)..];
+        if (!int.TryParse(onlinePart, NumberStyles.Integer, CultureInfo.InvariantCulture, out var betaOnline) ||
+            !int.TryParse(maxPart, NumberStyles.Integer, CultureInfo.InvariantCulture, out var betaMax))
+        {
+            return null;
+        }
+
+        return new ServerStatusResult
+        {
+            Motd = ServerText.StripColorCodes(motdPart).Trim(),
+            Online = Math.Max(0, betaOnline),
+            Max = Math.Max(0, betaMax)
+        };
     }
 
     private static async Task<TcpClient> ConnectUnrestrictedTcpClientAsync(string host, int port, CancellationToken ct)

@@ -178,16 +178,24 @@ public partial class LaunchService
         return version.StartsWith("1.7") || version.StartsWith("1.8") ? 2048 : 4096;
     }
 
-    private static MSession CreateSession(AccountModel account) =>
-        account.Type == AccountType.Offline
-            ? MSession.CreateOfflineSession(account.Username)
-            : new MSession
-            {
-                Username = account.Username,
-                UUID = account.Uuid,
-                AccessToken = account.AccessToken,
-                UserType = account.Type == AccountType.Microsoft ? "msa" : "mojang"
-            };
+    internal static MSession CreateSession(AccountModel account)
+    {
+        if (account.Type == AccountType.Offline)
+        {
+            var offline = MSession.CreateOfflineSession(account.Username);
+            // CmlLib generates a random UUIDv4; Minecraft offline mode uses deterministic UUIDv3(OfflinePlayer:<name>).
+            offline.UUID = AccountService.CreateOfflineUuid(account.Username);
+            return offline;
+        }
+
+        return new MSession
+        {
+            Username = account.Username,
+            UUID = account.Uuid,
+            AccessToken = account.AccessToken,
+            UserType = account.Type == AccountType.Microsoft ? "msa" : "mojang"
+        };
+    }
 
     private static int ResolveRequiredJavaMajor(InstanceModel instance, IVersion version)
     {

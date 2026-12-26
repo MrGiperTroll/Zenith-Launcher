@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -83,6 +84,27 @@ public class MicrosoftAuthService : IMicrosoftSignIn
 
     // ------------------------------------------------------------------ browser + loopback step
 
+    internal static (string Verifier, string Challenge) CreatePkcePair()
+    {
+        var verifier = Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        var challenge = Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+        return (verifier, challenge);
+    }
+
+    internal static string BuildAuthorizeUrl(string redirectUri, string state, string codeChallenge) =>
+        AuthorizeUrl +
+        "?client_id=" + Uri.EscapeDataString(ClientId) +
+        "&response_type=code" +
+        "&redirect_uri=" + Uri.EscapeDataString(redirectUri) +
+        "&scope=" + Uri.EscapeDataString(Scope) +
+        "&prompt=select_account" +
+        "&state=" + Uri.EscapeDataString(state) +
+        "&code_challenge=" + Uri.EscapeDataString(codeChallenge) +
+        "&code_challenge_method=S256";
+
+    private static string Base64UrlEncode(byte[] bytes) =>
+        Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
     private static async Task<MsTokens> AcquireTokensViaBrowserAsync(CancellationToken ct)
     {
         // 1. Reserve a free localhost port.
@@ -103,15 +125,9 @@ public class MicrosoftAuthService : IMicrosoftSignIn
 
         try
         {
-            var state = Guid.NewGuid().ToString("N");
-            var authUrl =
-                AuthorizeUrl +
-                "?client_id=" + Uri.EscapeDataString(ClientId) +
-                "&response_type=code" +
-                "&redirect_uri=" + Uri.EscapeDataString(redirectUri) +
-                "&scope=" + Uri.EscapeDataString(Scope) +
-                "&prompt=select_account" +
-                "&state=" + state;
+            var state = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+            var (codeVerifier, codeChallenge) = CreatePkcePair();
+            var authUrl = BuildAuthorizeUrl(redirectUri, state, codeChallenge);
 
             LauncherLog.Info($"MSOAuth: opening system browser, loopback waiting on {listenerPrefix} ...");
             Process.Start(new ProcessStartInfo { FileName = authUrl, UseShellExecute = true });
@@ -126,11 +142,12 @@ public class MicrosoftAuthService : IMicrosoftSignIn
                     throw new OperationCanceledException("Microsoft sign-in was cancelled.");
 
                 var query = ctx.Request.QueryString;
-                var code = query["code"];
-                var error = query["error"];
-                var queryState = query["state"];
+                var stateValues = query.GetValues("state");
+                var codeValues = query.GetValues("code");
+                var errorValues = query.GetValues("error");
 
-                if (!string.Equals(queryState, state, StringComparison.Ordinal))
+                if (stateValues is not { Length: 1 } ||
+                    !string.Equals(stateValues[0], state, StringComparison.Ordinal))
                 {
                     // Stray request (favicon.ico etc.) or forged callback - answer and keep waiting.
                     await WriteLoopbackResponse(ctx.Response, 404,
@@ -138,20 +155,22 @@ public class MicrosoftAuthService : IMicrosoftSignIn
                     continue;
                 }
 
-                if (!string.IsNullOrEmpty(error))
+                if (errorValues is { Length: > 0 })
                 {
+                    var error = errorValues.Length == 1 ? (errorValues[0] ?? "oauth_error") : "oauth_error";
                     await WriteLoopbackResponse(ctx.Response, 400,
                         "<html><body style='font-family:sans-serif'>Sign-in failed.</body></html>").ConfigureAwait(false);
                     throw new InvalidOperationException($"Microsoft sign-in failed: {SanitizeOAuthError(error)}");
                 }
 
-                if (string.IsNullOrEmpty(code))
+                if (codeValues is not { Length: 1 } || string.IsNullOrEmpty(codeValues[0]))
                 {
                     await WriteLoopbackResponse(ctx.Response, 404,
                         "<html><body style='font-family:sans-serif'>Not found.</body></html>").ConfigureAwait(false);
                     continue;
                 }
 
+                var code = codeValues[0]!;
                 await WriteLoopbackResponse(ctx.Response, 200,
                     "<html><body style='font-family:sans-serif;background:#0f1420;color:#e6edf7;" +
                     "text-align:center;padding-top:60px;'>" +
@@ -168,9 +187,10 @@ public class MicrosoftAuthService : IMicrosoftSignIn
                 var form = new Dictionary<string, string>
                 {
                     ["grant_type"] = "authorization_code",
-                    ["code"] = code!,
+                    ["code"] = code,
                     ["client_id"] = ClientId,
-                    ["redirect_uri"] = redirectUri
+                    ["redirect_uri"] = redirectUri,
+                    ["code_verifier"] = codeVerifier
                 };
                 return await PostTokenRequestAsync(form, ct).ConfigureAwait(false);
             }
@@ -181,6 +201,7 @@ public class MicrosoftAuthService : IMicrosoftSignIn
                 phaseCts.Cancel();
             await watchdog.ConfigureAwait(false);
             try { listener.Stop(); } catch { /* already closed */ }
+            try { listener.Close(); } catch { /* already disposed */ }
         }
     }
 

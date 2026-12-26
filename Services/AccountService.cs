@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -98,13 +98,21 @@ public class AccountService : IAccountService
         if (op != null) Operations?.Complete(op with { Value = accountId });
     }
 
+    internal static string CreateOfflineUuid(string username)
+    {
+        var bytes = MD5.HashData(Encoding.UTF8.GetBytes($"OfflinePlayer:{username}"));
+        bytes[6] = (byte)((bytes[6] & 0x0F) | 0x30); // UUID version 3
+        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80); // RFC 4122 variant
+        return Convert.ToHexStringLower(bytes);
+    }
+
     public AccountModel AddOfflineAccount(string username)
     {
         var account = new AccountModel
         {
             Username = username,
             Type = AccountType.Offline,
-            Uuid = Guid.NewGuid().ToString("N"),
+            Uuid = CreateOfflineUuid(username),
             AccessToken = "offline_token"
         };
         return AddAndActivate(account);

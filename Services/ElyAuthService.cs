@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -235,15 +236,18 @@ public class ElyAuthService : IElySignIn
 
         if (string.IsNullOrEmpty(username))
             throw new InvalidOperationException("Ely.by account info did not contain a username.");
+        if (string.IsNullOrEmpty(uuid))
+            throw new InvalidOperationException("Ely.by account info did not contain a valid UUID.");
 
-        return (username!, string.IsNullOrEmpty(uuid) ? Guid.NewGuid().ToString("N") : uuid!);
+        return (username!, uuid!);
     }
 
     /// <summary>Ely.by returns dashed UUIDs; Minecraft expects the compact form.</summary>
-    private static string FormatUuid(string? dashedUuid)
+    private static string? FormatUuid(string? dashedUuid)
     {
-        if (string.IsNullOrWhiteSpace(dashedUuid)) return Guid.NewGuid().ToString("N");
-        return dashedUuid.Replace("-", "").ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(dashedUuid)) return null;
+        var compact = dashedUuid.Trim().Replace("-", "").ToLowerInvariant();
+        return compact.Length == 32 && compact.All(Uri.IsHexDigit) ? compact : null;
     }
 
     private static string? TryExtractSafeOAuthError(string? body)

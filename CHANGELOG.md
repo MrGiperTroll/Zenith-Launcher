@@ -5,6 +5,17 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.8] - 2026-12-26
+
+### Added
+
+- **One-time OptiFine mirror confirmation**: Before installing an uncached OptiFine build from the third-party BMCLAPI mirror (which does not provide an official SHA-256 checksum), Zenith Launcher now shows a clear one-time confirmation dialog and remembers your choice.
+- **SRV & legacy Minecraft server ping**: Server status checks now resolve `_minecraft._tcp` DNS SRV records on Windows when no port is specified and fall back to the legacy `0xFE 0x01` ping protocol for Minecraft 1.6 and older servers.
+
+### Fixed
+
+- **Safer synchronous HTTP calls in JS plugins**: Synchronous `api.http.get` / `postJson` calls now keep the script engine lock held until completion so concurrent events cannot mutate the same script engine mid-call.
+
 ## [1.6.7] - 2026-12-26
 
 ### Fixed

@@ -111,6 +111,60 @@ public sealed class ReviewFixesTests
         Assert.True(string.IsNullOrEmpty(entry.Description));
     }
 
+    [Fact]
+    public async Task ElyAuthService_UsesWorkerProxyWithoutClientSecret_AndRejectsMissingUuid()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        string? lastUrl = null;
+        string? lastBody = null;
+        bool hadOrigin = false;
+
+        var handler = new StubHandler(async req =>
+        {
+            lastUrl = req.RequestUri?.AbsoluteUri;
+            hadOrigin = req.Headers.Contains("Origin");
+            lastBody = req.Content != null ? await req.Content.ReadAsStringAsync(ct) : null;
+
+            if (lastUrl?.EndsWith("/token", StringComparison.Ordinal) == true ||
+                lastUrl?.EndsWith("/refresh", StringComparison.Ordinal) == true)
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        """{"access_token":"tok1","refresh_token":"ref1","expires_in":3600}""",
+                        Encoding.UTF8,
+                        "application/json")
+                };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"username":"PlayerOne"}""", Encoding.UTF8, "application/json")
+            };
+        });
+
+        var ely = new ElyAuthService(handler, "https://worker.test/");
+        var exchanged = await ely.ExchangeCodeForTokensAsync("auth-code", ct);
+        Assert.Equal("https://worker.test/token", lastUrl);
+        Assert.False(hadOrigin);
+        Assert.NotNull(lastBody);
+        Assert.Contains("\"code\":\"auth-code\"", lastBody);
+        Assert.Contains("\"redirect_uri\":\"http://localhost:7356/auth/callback\"", lastBody);
+        Assert.DoesNotContain("client_secret", lastBody, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("tok1", exchanged.AccessToken);
+        Assert.Equal("ref1", exchanged.RefreshToken);
+        Assert.NotNull(exchanged.AccessTokenExpiresAtUtc);
+
+        var refreshed = await ely.RefreshTokensAsync("ref0", ct);
+        Assert.Equal("https://worker.test/refresh", lastUrl);
+        Assert.False(hadOrigin);
+        Assert.Contains("\"refresh_token\":\"ref0\"", lastBody);
+        Assert.DoesNotContain("client_secret", lastBody, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("tok1", refreshed.AccessToken);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ely.FetchUserInfoAsync("tok1", ct));
+    }
+
     private sealed class StubHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

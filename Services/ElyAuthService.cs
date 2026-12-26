@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,17 +14,15 @@ namespace ZenithLauncher.Services;
 
 /// <summary>
 /// Ely.by OAuth2 (authorization code) sign-in.
-/// Performs the entire OAuth flow locally — the launcher opens the system browser,
-/// catches the redirect on a local loopback port, and exchanges the authorization
-/// code for tokens directly with Ely.by. The client_secret is embedded in this
-/// binary (safe: it is a public-type app registration on Ely.by).
+/// Opens the system browser, catches the redirect on a local loopback port, and
+/// exchanges/refreshes tokens via the Cloudflare Worker proxy so the OAuth client_secret
+/// never ships in the client binary.
 /// Docs: https://docs.ely.by/en/oauth.html
 /// </summary>
 public class ElyAuthService : IElySignIn
 {
-    // ---- credentials (fill in from your Ely.by app registration) ----
     public const string ClientId = "zenith-launcher2";
-    public const string ClientSecret = "A8oanlDVdf2pfvzHSCIC3rXqZ5FDqQ2rfRggieaiaY2X55-SG2ThTQygzbJxJK0z";
+    public const string DefaultWorkerBaseUrl = "https://cf-curseforge-proxy.elijahsydorenko.workers.dev";
 
     private const string RedirectUri = "http://localhost:7356/auth/callback";
     private const int CallbackPort = 7356;
@@ -32,9 +31,6 @@ public class ElyAuthService : IElySignIn
     /// <summary>Base Ely.by OAuth endpoint. prompt=select_account forces the
     /// account picker instead of silently continuing the last session.</summary>
     private const string AuthUrlBase = "https://account.ely.by/oauth2/v1";
-
-    /// <summary>Token exchange endpoint — direct POST, no proxy.</summary>
-    private const string TokenUrl = "https://account.ely.by/api/oauth2/v1/token";
 
     /// <summary>Account info endpoint (user details after token exchange).</summary>
     private const string UserInfoUrl = "https://account.ely.by/api/account/v1/info";
@@ -47,9 +43,25 @@ public class ElyAuthService : IElySignIn
         Timeout = TimeSpan.FromSeconds(30)
     };
 
-    public static bool IsConfigured =>
+    private readonly HttpClient _httpClient;
+    private readonly string _workerBaseUrl;
+
+    public ElyAuthService()
+        : this(handler: null, workerBaseUrl: null)
+    {
+    }
+
+    internal ElyAuthService(HttpMessageHandler? handler = null, string? workerBaseUrl = null)
+    {
+        _httpClient = handler != null
+            ? new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(30) }
+            : SharedHttp;
+        _workerBaseUrl = (string.IsNullOrWhiteSpace(workerBaseUrl) ? DefaultWorkerBaseUrl : workerBaseUrl.Trim()).TrimEnd('/');
+    }
+
+    public bool IsConfigured =>
         !string.IsNullOrWhiteSpace(ClientId) &&
-        !string.IsNullOrWhiteSpace(ClientSecret);
+        !string.IsNullOrWhiteSpace(_workerBaseUrl);
 
     public sealed record ElyOAuthResult(string Username, string Uuid, string AccessToken, string RefreshToken, DateTimeOffset? AccessTokenExpiresAtUtc = null);
 
@@ -57,9 +69,8 @@ public class ElyAuthService : IElySignIn
     {
         if (!IsConfigured)
             throw new InvalidOperationException(
-                "Ely.by OAuth is not configured. Register an app at https://account.ely.by/dev/applications/new " +
-                "(type \"Website\", redirect URI \"" + RedirectUri + "\"), set ElyAuthService.ClientId / ClientSecret " +
-                "and ensure the redirect URI exactly matches.");
+                "Ely.by OAuth is not configured. Configure ClientId and the OAuth proxy worker URL " +
+                "(ELY_CLIENT_ID and ELY_CLIENT_SECRET secrets must be set in the Cloudflare Worker).");
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(TimeSpan.FromMinutes(5));
@@ -67,7 +78,7 @@ public class ElyAuthService : IElySignIn
         var state = GenerateState();
         LauncherLog.Info("ElyOAuth: opening browser...");
         var code = await RequestAuthorizationCodeAsync(state, timeoutCts.Token).ConfigureAwait(false);
-        LauncherLog.Info("ElyOAuth: authorization code received, exchanging tokens directly...");
+        LauncherLog.Info("ElyOAuth: authorization code received, exchanging tokens via worker...");
         var token = await ExchangeCodeForTokensAsync(code, timeoutCts.Token).ConfigureAwait(false);
         LauncherLog.Info("ElyOAuth: token exchange OK, fetching account info...");
         var (username, uuid) = await FetchUserInfoAsync(token.AccessToken, timeoutCts.Token).ConfigureAwait(false);
@@ -137,19 +148,16 @@ public class ElyAuthService : IElySignIn
     /// <summary>Result of token exchange or refresh from Ely.by.</summary>
     public sealed record TokenResponse(string AccessToken, string? RefreshToken, DateTimeOffset? AccessTokenExpiresAtUtc = null);
 
-    private async Task<TokenResponse> ExchangeCodeForTokensAsync(string code, CancellationToken ct)
+    internal async Task<TokenResponse> ExchangeCodeForTokensAsync(string code, CancellationToken ct)
     {
-        var payload = new Dictionary<string, string>
+        var payload = JsonSerializer.Serialize(new
         {
-            ["grant_type"] = "authorization_code",
-            ["client_id"] = ClientId,
-            ["client_secret"] = ClientSecret,
-            ["code"] = code,
-            ["redirect_uri"] = RedirectUri
-        };
-        using var content = new FormUrlEncodedContent(payload);
+            code,
+            redirect_uri = RedirectUri
+        });
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
 
-        using var response = await SharedHttp.PostAsync(TokenUrl, content, ct).ConfigureAwait(false);
+        using var response = await _httpClient.PostAsync($"{_workerBaseUrl}/token", content, ct).ConfigureAwait(false);
         var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
@@ -175,19 +183,17 @@ public class ElyAuthService : IElySignIn
         return new TokenResponse(accessToken!, refreshToken, expiresAtUtc);
     }
 
-    /// <summary>Refresh a stored Ely refresh token.</summary>
+    /// <summary>Refresh a stored Ely refresh token via the Cloudflare Worker proxy.</summary>
     public async Task<TokenResponse> RefreshTokensAsync(string refreshToken, CancellationToken ct = default)
     {
-        var payload = new Dictionary<string, string>
+        var payload = JsonSerializer.Serialize(new
         {
-            ["grant_type"] = "refresh_token",
-            ["client_id"] = ClientId,
-            ["client_secret"] = ClientSecret,
-            ["refresh_token"] = refreshToken
-        };
-        using var content = new FormUrlEncodedContent(payload);
+            refresh_token = refreshToken,
+            redirect_uri = RedirectUri
+        });
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
 
-        using var response = await SharedHttp.PostAsync(TokenUrl, content, ct).ConfigureAwait(false);
+        using var response = await _httpClient.PostAsync($"{_workerBaseUrl}/refresh", content, ct).ConfigureAwait(false);
         var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
@@ -215,12 +221,12 @@ public class ElyAuthService : IElySignIn
 
     // --------------------------------------------------------------------- user info
 
-    private async Task<(string Username, string Uuid)> FetchUserInfoAsync(string accessToken, CancellationToken ct)
+    internal async Task<(string Username, string Uuid)> FetchUserInfoAsync(string accessToken, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, UserInfoUrl);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
 
-        using var response = await SharedHttp.SendAsync(req, ct).ConfigureAwait(false);
+        using var response = await _httpClient.SendAsync(req, ct).ConfigureAwait(false);
         var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)

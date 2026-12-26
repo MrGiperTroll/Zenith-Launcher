@@ -26,13 +26,6 @@ internal static class PluginHostHttpOperations
         "Proxy-Authorization"
     };
 
-    private static readonly HashSet<string> BlockedMetadataHosts = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "metadata.google.internal",
-        "metadata.goog",
-        "metadata.azure.com"
-    };
-
     // Disabled by default in production so plugins cannot reach localhost services (SSRF).
     // Individual loopback unit tests opt in strictly inside a try/finally scope.
     internal static bool AllowLoopbackForTests { get; set; } = false;
@@ -41,39 +34,10 @@ internal static class PluginHostHttpOperations
 
     private static HttpClient CreateHttpClient()
     {
-        var handler = new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            ConnectCallback = async (context, cancellationToken) =>
-            {
-                var host = context.DnsEndPoint.Host.Trim().TrimEnd('.');
-                var disallowLoopback = !AllowLoopbackForTests;
-                if (BlockedMetadataHosts.Contains(host))
-                    throw new UnauthorizedAccessException($"Access to metadata host '{host}' is forbidden.");
-
-                var addresses = IPAddress.TryParse(host.Trim('[', ']'), out var literalIp)
-                    ? new[] { literalIp }
-                    : await System.Net.Dns.GetHostAddressesAsync(host, cancellationToken).ConfigureAwait(false);
-                if (addresses.Length == 0)
-                    throw new HttpRequestException($"Unable to resolve host '{host}'.");
-
-                foreach (var addr in addresses)
-                    ValidateIpNotBlocked(addr, disallowLoopback);
-
-                var socket = new System.Net.Sockets.Socket(addresses[0].AddressFamily, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp);
-                try
-                {
-                    await socket.ConnectAsync(addresses[0], context.DnsEndPoint.Port, cancellationToken).ConfigureAwait(false);
-                    return new System.Net.Sockets.NetworkStream(socket, ownsSocket: true);
-                }
-                catch
-                {
-                    socket.Dispose();
-                    throw;
-                }
-            }
-        };
+        var handler = NetworkUrlSafety.CreateSafeSocketsHttpHandler(
+            allowLoopbackProvider: () => AllowLoopbackForTests,
+            decompression: DecompressionMethods.None,
+            useCookies: false);
         var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(70) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("ZenithLauncher-PluginHost/1.0");
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("*/*"));
@@ -229,108 +193,40 @@ internal static class PluginHostHttpOperations
 
     public static Uri ValidateHttpUrl(string url)
     {
-        if (string.IsNullOrWhiteSpace(url) ||
-            !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+        if (string.IsNullOrWhiteSpace(url))
+            throw new ArgumentException("Only http:// and https:// URLs are supported.", nameof(url));
+
+        var trimmed = url.Trim();
+        foreach (var ch in trimmed)
+        {
+            if (ch < 0x20 || ch == 0x7F)
+                throw new ArgumentException("URL must not contain control characters.", nameof(url));
+        }
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
             throw new ArgumentException("Only http:// and https:// URLs are supported.", nameof(url));
         }
 
-        ValidateHostNotBlocked(uri, disallowLoopback: !AllowLoopbackForTests);
+        if (uri.IsUnc || !string.IsNullOrEmpty(uri.UserInfo))
+            throw new ArgumentException("URL must not contain credentials or UNC components.", nameof(url));
+
+        NetworkUrlSafety.ValidateHostNotBlocked(uri, disallowLoopback: !AllowLoopbackForTests);
         return uri;
     }
 
-    internal static void ValidateRedirectTarget(Uri initialUri, Uri currentUri, Uri nextUri)
-    {
-        if (nextUri.Scheme != Uri.UriSchemeHttp && nextUri.Scheme != Uri.UriSchemeHttps)
-            throw new InvalidOperationException("Redirect to a non-HTTP(S) scheme is forbidden.");
+    internal static void ValidateRedirectTarget(Uri initialUri, Uri currentUri, Uri nextUri) =>
+        NetworkUrlSafety.ValidateRedirectTarget(
+            initialUri,
+            currentUri,
+            nextUri,
+            requireHttps: false,
+            allowLoopback: AllowLoopbackForTests);
 
-        if (string.Equals(currentUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(nextUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException("HTTPS to HTTP redirect downgrade is forbidden.");
-        }
+    internal static bool IsSameOrigin(Uri a, Uri b) => NetworkUrlSafety.IsSameOrigin(a, b);
 
-        bool disallowLoopback = !AllowLoopbackForTests || !IsLoopbackHost(initialUri);
-        ValidateHostNotBlocked(nextUri, disallowLoopback);
-    }
-
-    internal static bool IsSameOrigin(Uri a, Uri b) =>
-        string.Equals(a.Scheme, b.Scheme, StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(a.Host, b.Host, StringComparison.OrdinalIgnoreCase) &&
-        a.Port == b.Port;
-
-    internal static bool IsRedirectStatus(HttpStatusCode statusCode) =>
-        statusCode is HttpStatusCode.MovedPermanently
-            or HttpStatusCode.Found
-            or HttpStatusCode.SeeOther
-            or HttpStatusCode.TemporaryRedirect
-            or HttpStatusCode.PermanentRedirect;
-
-    private static void ValidateHostNotBlocked(Uri uri, bool disallowLoopback)
-    {
-        var host = uri.Host.Trim().TrimEnd('.');
-        if (string.IsNullOrEmpty(host))
-            throw new ArgumentException("URL host cannot be empty.", nameof(uri));
-
-        if (BlockedMetadataHosts.Contains(host))
-            throw new UnauthorizedAccessException($"Access to metadata host '{host}' is forbidden.");
-
-        if (disallowLoopback && string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
-            throw new UnauthorizedAccessException("Access to loopback host is forbidden.");
-
-        if (IPAddress.TryParse(host.Trim('[', ']'), out var ip))
-            ValidateIpNotBlocked(ip, disallowLoopback);
-    }
-
-    private static bool IsLoopbackHost(Uri uri)
-    {
-        var host = uri.Host.Trim().TrimEnd('.');
-        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
-            return true;
-
-        if (IPAddress.TryParse(host.Trim('[', ']'), out var ip))
-        {
-            if (ip.IsIPv4MappedToIPv6)
-                ip = ip.MapToIPv4();
-            return IPAddress.IsLoopback(ip);
-        }
-
-        return false;
-    }
-
-    private static void ValidateIpNotBlocked(IPAddress ip, bool disallowLoopback)
-    {
-        if (ip.IsIPv4MappedToIPv6)
-            ip = ip.MapToIPv4();
-
-        if (ip.AddressFamily == AddressFamily.InterNetwork)
-        {
-            var b = ip.GetAddressBytes();
-            if (b[0] == 0) // 0.0.0.0/8
-                throw new UnauthorizedAccessException($"Access to unspecified address '{ip}' is forbidden.");
-            if (b[0] == 169 && b[1] == 254) // 169.254.0.0/16 link-local & cloud metadata
-                throw new UnauthorizedAccessException($"Access to link-local/metadata address '{ip}' is forbidden.");
-            if (b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168))
-                throw new UnauthorizedAccessException($"Access to private network address '{ip}' is forbidden.");
-            if (disallowLoopback && b[0] == 127)
-                throw new UnauthorizedAccessException($"Access to loopback address '{ip}' is forbidden.");
-            return;
-        }
-
-        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
-        {
-            var b = ip.GetAddressBytes();
-            if (ip.Equals(IPAddress.IPv6Any))
-                throw new UnauthorizedAccessException("Access to unspecified IPv6 address is forbidden.");
-            if (ip.IsIPv6LinkLocal || (b[0] == 0xfe && (b[1] & 0xc0) == 0x80))
-                throw new UnauthorizedAccessException($"Access to link-local IPv6 address '{ip}' is forbidden.");
-            if ((b[0] & 0xfe) == 0xfc) // fc00::/7 includes fd00:ec2::254 AWS metadata
-                throw new UnauthorizedAccessException($"Access to private/metadata IPv6 address '{ip}' is forbidden.");
-            if (disallowLoopback && IPAddress.IsLoopback(ip))
-                throw new UnauthorizedAccessException($"Access to loopback IPv6 address '{ip}' is forbidden.");
-        }
-    }
+    internal static bool IsRedirectStatus(HttpStatusCode statusCode) => NetworkUrlSafety.IsRedirectStatus(statusCode);
 
     private static HttpRequestMessage BuildRequest(
         HttpMethod method,

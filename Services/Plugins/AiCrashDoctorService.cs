@@ -59,6 +59,7 @@ public sealed partial class AiCrashDoctorService : IDisposable
 {
     public const string DefaultWorkerBaseUrl = "https://cf-curseforge-proxy.elijahsydorenko.workers.dev";
     public const int MaxLogTailBytes = 8192;
+    public const int MaxRequestBytes = 64 * 1024;
     public const int MaxResponseBytes = 64 * 1024;
     public const int MaxModEntries = 400;
     public const int MaxActionCount = 6;
@@ -66,11 +67,12 @@ public sealed partial class AiCrashDoctorService : IDisposable
     private static readonly TimeSpan DefaultStatusCacheDuration = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan DefaultNegativeStatusCacheDuration = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan DefaultStatusTimeout = TimeSpan.FromSeconds(3);
-    private static readonly TimeSpan DefaultDiagnoseTimeout = TimeSpan.FromSeconds(65);
+    private static readonly TimeSpan DefaultDiagnoseTimeout = TimeSpan.FromSeconds(75);
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
     private static readonly HashSet<string> SupportedLocales = new(StringComparer.OrdinalIgnoreCase)
@@ -325,7 +327,7 @@ public sealed partial class AiCrashDoctorService : IDisposable
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(_diagnoseTimeout);
 
-            var serialized = JsonSerializer.Serialize(sanitizedPayload, JsonOptions);
+            var serialized = SerializePayloadWithinLimit(sanitizedPayload, MaxRequestBytes);
             using var req = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}/ai/diagnose")
             {
                 Content = new StringContent(serialized, Encoding.UTF8, "application/json")
@@ -386,6 +388,52 @@ public sealed partial class AiCrashDoctorService : IDisposable
             LauncherLog.Warn($"[AiCrashDoctor] Unexpected AI diagnosis error: {ex.Message}");
             return new AiCrashDiagnosisResult(cached ?? true, false, null, "error");
         }
+    }
+
+    internal static string SerializePayloadWithinLimit(SanitizedDiagnosePayload payload, int maxBytes = MaxRequestBytes)
+    {
+        var current = payload;
+        var json = JsonSerializer.Serialize(current, JsonOptions);
+        if (Encoding.UTF8.GetByteCount(json) <= maxBytes)
+            return json;
+
+        // First trim logTail progressively down to empty.
+        var tail = current.LogTail ?? string.Empty;
+        while (tail.Length > 0 && Encoding.UTF8.GetByteCount(json) > maxBytes)
+        {
+            var excess = Encoding.UTF8.GetByteCount(json) - maxBytes;
+            var targetTailBytes = Math.Max(0, Encoding.UTF8.GetByteCount(tail) - Math.Max(excess, 256));
+            tail = TrimToUtf8TailBytes(tail, targetTailBytes);
+            current = current with { LogTail = tail };
+            json = JsonSerializer.Serialize(current, JsonOptions);
+        }
+
+        // Next trim trailing mods entries if payload is still over the byte limit.
+        if (Encoding.UTF8.GetByteCount(json) > maxBytes && current.Mods.Count > 0)
+        {
+            var mods = new List<SanitizedModEntry>(current.Mods);
+            while (mods.Count > 0 && Encoding.UTF8.GetByteCount(json) > maxBytes)
+            {
+                int removeCount = Math.Min(mods.Count, Math.Max(1, mods.Count / 4));
+                mods.RemoveRange(mods.Count - removeCount, removeCount);
+                current = current with { Mods = mods };
+                json = JsonSerializer.Serialize(current, JsonOptions);
+            }
+        }
+
+        // Final safeguard: trim crashSummary if somehow still above the cap.
+        if (Encoding.UTF8.GetByteCount(json) > maxBytes && !string.IsNullOrEmpty(current.CrashSummary))
+        {
+            var summary = current.CrashSummary;
+            while (summary.Length > 0 && Encoding.UTF8.GetByteCount(json) > maxBytes)
+            {
+                summary = summary.Length <= 64 ? string.Empty : summary[..Math.Max(0, summary.Length / 2)];
+                current = current with { CrashSummary = string.IsNullOrEmpty(summary) ? null : summary };
+                json = JsonSerializer.Serialize(current, JsonOptions);
+            }
+        }
+
+        return json;
     }
 
     internal static SanitizedDiagnosePayload SanitizeRequestPayload(AiCrashDiagnosisRequest request)

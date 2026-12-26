@@ -89,6 +89,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
 
         if (seedBundledPlugins)
             SeedBundledPlugins();
+        DotNetPluginRuntime.CleanupStaleNativeShadowDirs();
         ReloadPlugins();
         StartPluginsWatcher();
     }

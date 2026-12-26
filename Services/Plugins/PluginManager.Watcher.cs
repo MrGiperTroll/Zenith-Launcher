@@ -260,9 +260,15 @@ public sealed partial class PluginManager
             new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
             StringSplitOptions.RemoveEmptyEntries);
 
-        // Discovery only inspects root plugins/ and 1st-level subfolders plugins/<id>/*.dll.
-        if (segments.Length is 0 or > 2)
+        // Discovery inspects root plugins/ and managed bundle artifacts under plugins/<id>/ up to depth 6.
+        if (segments.Length is 0 or > 6)
             return false;
+
+        for (int i = 0; i < segments.Length - 1; i++)
+        {
+            if (segments[i].StartsWith(".", StringComparison.Ordinal))
+                return false;
+        }
 
         var fileName = segments[^1];
         if (IsAlwaysIgnoredWatcherFileName(fileName))
@@ -282,7 +288,7 @@ public sealed partial class PluginManager
             return false;
         }
 
-        // Depth 2: plugins/<id>/<file> — only .dll and .plugin.json sidecars affect discovery.
+        // Depth >= 2: plugins/<id>/... — pinned managed bundle artifacts affect discovery and bundle hash.
         if (changeType != WatcherChangeTypes.Deleted && Directory.Exists(normalized))
             return false;
 
@@ -318,21 +324,36 @@ public sealed partial class PluginManager
         if (allowJs && fileName.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
             return true;
 
-        return fileName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
-               fileName.EndsWith(".plugin.json", StringComparison.OrdinalIgnoreCase) ||
-               fileName.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase) ||
-               fileName.EndsWith(".runtimeconfig.json", StringComparison.OrdinalIgnoreCase);
+        return DotNetPluginRuntime.IsPinnedBundleArtifact(fileName);
     }
 
     private static bool DirectoryContainsManagedArtifact(string dirPath)
     {
         try
         {
-            foreach (var file in Directory.EnumerateFiles(dirPath, "*.*", SearchOption.TopDirectoryOnly))
+            var stack = new Stack<(string Dir, int Depth)>();
+            stack.Push((dirPath, 0));
+            while (stack.Count > 0)
             {
-                var name = Path.GetFileName(file);
-                if (!IsAlwaysIgnoredWatcherFileName(name) && IsPluginArtifactFileName(name, allowJs: false))
-                    return true;
+                var (currentDir, depth) = stack.Pop();
+                if (depth > 5)
+                    continue;
+                if ((new DirectoryInfo(currentDir).Attributes & FileAttributes.ReparsePoint) != 0)
+                    continue;
+
+                foreach (var file in Directory.EnumerateFiles(currentDir, "*.*", SearchOption.TopDirectoryOnly))
+                {
+                    var name = Path.GetFileName(file);
+                    if (!IsAlwaysIgnoredWatcherFileName(name) && IsPluginArtifactFileName(name, allowJs: false))
+                        return true;
+                }
+
+                foreach (var sub in Directory.EnumerateDirectories(currentDir, "*", SearchOption.TopDirectoryOnly))
+                {
+                    if (Path.GetFileName(sub).StartsWith(".", StringComparison.Ordinal))
+                        continue;
+                    stack.Push((sub, depth + 1));
+                }
             }
         }
         catch
@@ -415,11 +436,21 @@ public sealed partial class PluginManager
                 }
             }
 
+            var stack = new Stack<(string Dir, int Depth)>();
             foreach (var subDir in Directory.EnumerateDirectories(pluginsDir))
             {
                 if (Path.GetFileName(subDir).StartsWith(".", StringComparison.Ordinal))
                     continue;
-                foreach (var file in Directory.EnumerateFiles(subDir, "*.*", SearchOption.TopDirectoryOnly))
+                stack.Push((subDir, 1));
+            }
+            while (stack.Count > 0)
+            {
+                var (currentDir, depth) = stack.Pop();
+                if (depth > 6)
+                    continue;
+                if ((new DirectoryInfo(currentDir).Attributes & FileAttributes.ReparsePoint) != 0)
+                    continue;
+                foreach (var file in Directory.EnumerateFiles(currentDir, "*.*", SearchOption.TopDirectoryOnly))
                 {
                     var name = Path.GetFileName(file);
                     if (!IsAlwaysIgnoredWatcherFileName(name) &&
@@ -428,6 +459,12 @@ public sealed partial class PluginManager
                     {
                         return true;
                     }
+                }
+                foreach (var child in Directory.EnumerateDirectories(currentDir, "*", SearchOption.TopDirectoryOnly))
+                {
+                    if (Path.GetFileName(child).StartsWith(".", StringComparison.Ordinal))
+                        continue;
+                    stack.Push((child, depth + 1));
                 }
             }
         }

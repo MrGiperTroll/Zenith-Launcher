@@ -35,6 +35,8 @@ public sealed class PluginThemeAndStyleService : IDisposable
     private readonly List<BrushOverrideEntry> _brushOverrides = new();
     private readonly Dictionary<string, BaselineEntry> _hostBaseline = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _fallbackResources = new(StringComparer.Ordinal);
+    private Dictionary<string, string> _paletteSnapshot = new(StringComparer.Ordinal);
+    private bool _hasPaletteSnapshot;
     private readonly List<(string PluginId, IStyle Style)> _injectedStyles = new();
     private readonly List<(string PluginId, IResourceProvider Dictionary)> _injectedDictionaries = new();
     private bool _disposed;
@@ -111,6 +113,7 @@ public sealed class PluginThemeAndStyleService : IDisposable
     public PluginThemeAndStyleService()
     {
         ZenithTheme.ThemeApplied += OnHostThemeApplied;
+        RefreshPaletteSnapshotIfUiThread();
     }
 
     public string CurrentAccentHex
@@ -139,12 +142,38 @@ public sealed class PluginThemeAndStyleService : IDisposable
 
         if (app != null)
         {
-            PluginUiDispatch.Run(() =>
+            if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
             {
-                CollectResourceBrushes(app.Resources, result);
-                foreach (var dict in app.Resources.MergedDictionaries)
-                    CollectResourceBrushes(dict, result);
-            });
+                CollectAppPalette(app, result);
+                lock (_lock)
+                {
+                    _paletteSnapshot = new Dictionary<string, string>(result, StringComparer.Ordinal);
+                    _hasPaletteSnapshot = true;
+                }
+            }
+            else
+            {
+                bool hasSnap;
+                lock (_lock)
+                {
+                    hasSnap = _hasPaletteSnapshot;
+                    if (hasSnap)
+                    {
+                        foreach (var kv in _paletteSnapshot)
+                            result[kv.Key] = kv.Value;
+                    }
+                }
+
+                if (!hasSnap)
+                {
+                    PluginUiDispatch.Invoke(() => CollectAppPalette(app, result));
+                    lock (_lock)
+                    {
+                        _paletteSnapshot = new Dictionary<string, string>(result, StringComparer.Ordinal);
+                        _hasPaletteSnapshot = true;
+                    }
+                }
+            }
         }
 
         lock (_lock)
@@ -176,24 +205,55 @@ public sealed class PluginThemeAndStyleService : IDisposable
                 return fallbackHex;
         }
 
-        string? resolved = null;
         var app = Application.Current;
-        if (app != null)
-        {
-            PluginUiDispatch.Run(() =>
-            {
-                if (app.Resources.TryGetValue(key, out var localVal) && TryFormatColor(localVal, out var hex))
-                {
-                    resolved = hex;
-                    return;
-                }
+        if (app == null)
+            return null;
 
-                if (app.TryGetResource(key, app.ActualThemeVariant, out var inherited) && TryFormatColor(inherited, out var inheritedHex))
-                    resolved = inheritedHex;
-            });
+        if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+            return ResolveBrushHexOnUiThread(app, key);
+
+        lock (_lock)
+        {
+            if (_hasPaletteSnapshot)
+                return _paletteSnapshot.TryGetValue(key, out var snapHex) ? snapHex : null;
         }
 
+        string? resolved = null;
+        PluginUiDispatch.Invoke(() => resolved = ResolveBrushHexOnUiThread(app, key));
         return resolved;
+    }
+
+    private static void CollectAppPalette(Application app, Dictionary<string, string> target)
+    {
+        CollectResourceBrushes(app.Resources, target);
+        foreach (var dict in app.Resources.MergedDictionaries)
+            CollectResourceBrushes(dict, target);
+    }
+
+    private static string? ResolveBrushHexOnUiThread(Application app, string key)
+    {
+        if (app.Resources.TryGetValue(key, out var localVal) && TryFormatColor(localVal, out var hex))
+            return hex;
+
+        if (app.TryGetResource(key, app.ActualThemeVariant, out var inherited) && TryFormatColor(inherited, out var inheritedHex))
+            return inheritedHex;
+
+        return null;
+    }
+
+    private void RefreshPaletteSnapshotIfUiThread()
+    {
+        var app = Application.Current;
+        if (app == null || !Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+            return;
+
+        var fresh = new Dictionary<string, string>(StringComparer.Ordinal);
+        CollectAppPalette(app, fresh);
+        lock (_lock)
+        {
+            _paletteSnapshot = fresh;
+            _hasPaletteSnapshot = true;
+        }
     }
 
     public bool SetBrush(string pluginId, string resourceKey, string hexColor)
@@ -417,13 +477,15 @@ public sealed class PluginThemeAndStyleService : IDisposable
         List<BrushOverrideEntry> activeTops;
         lock (_lock)
         {
-            if (_disposed || _suspendDepth > 0 || _brushOverrides.Count == 0)
+            if (_disposed)
                 return;
 
-            activeTops = _brushOverrides
-                .GroupBy(e => e.Key, StringComparer.Ordinal)
-                .Select(g => g.Last())
-                .ToList();
+            activeTops = _suspendDepth > 0 || _brushOverrides.Count == 0
+                ? new List<BrushOverrideEntry>()
+                : _brushOverrides
+                    .GroupBy(e => e.Key, StringComparer.Ordinal)
+                    .Select(g => g.Last())
+                    .ToList();
         }
 
         PluginUiDispatch.Run(() =>
@@ -431,6 +493,14 @@ public sealed class PluginThemeAndStyleService : IDisposable
             var app = Application.Current;
             if (app == null)
                 return;
+
+            var freshSnapshot = new Dictionary<string, string>(StringComparer.Ordinal);
+            CollectAppPalette(app, freshSnapshot);
+            lock (_lock)
+            {
+                _paletteSnapshot = freshSnapshot;
+                _hasPaletteSnapshot = true;
+            }
 
             foreach (var entry in activeTops)
             {

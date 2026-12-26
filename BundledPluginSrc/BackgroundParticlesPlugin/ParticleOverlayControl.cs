@@ -260,6 +260,7 @@ public partial class ParticleOverlayControl : Control
     private bool _syncQueued;
     private bool _snowDataRequested;
     private long _contextSwitchTicks;
+    private ISnowColliderService? _subscribedColliderService;
     private readonly List<PluginColliderSnapshot> _stagingSnapshots = [];
     private SharedPhysicsBridge _bridge = new();
     internal ISnowColliderService? ColliderService { get; set; }
@@ -273,6 +274,7 @@ public partial class ParticleOverlayControl : Control
 
     public void ClearSnowAccumulation()
     {
+        WeatherAccumulationStore.AdvanceGeneration();
         _bridge.ResetLatestPersistence();
         _customVisual?.SendHandlerMessage(ClearSnowMsg.Instance);
         _ = Task.Run(WeatherAccumulationStore.ClearFile);
@@ -293,10 +295,10 @@ public partial class ParticleOverlayControl : Control
             signal.Wait(80);
         }
 
-        var snapshot = _bridge.TakeLatestPersistenceCopy();
+        var (snapshot, generation) = _bridge.TakeLatestPersistenceCopyWithGeneration();
         if (snapshot != null)
         {
-            WeatherAccumulationStore.Save(snapshot);
+            WeatherAccumulationStore.SaveIfCurrent(snapshot, generation);
         }
     }
 
@@ -491,8 +493,9 @@ public partial class ParticleOverlayControl : Control
                 _physicsHooksAttached = true;
                 if (ColliderService != null)
                 {
-                    ColliderService.IsCollectionActive = true;
-                    ColliderService.LayoutDirty += OnColliderLayoutDirty;
+                    _subscribedColliderService = ColliderService;
+                    _subscribedColliderService.IsCollectionActive = true;
+                    _subscribedColliderService.LayoutDirty += OnColliderLayoutDirty;
                 }
                 _hostWindow.LayoutUpdated += OnHostWindowLayoutUpdated;
                 _hostWindow.AddHandler(PointerPressedEvent, OnHostPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -531,10 +534,11 @@ public partial class ParticleOverlayControl : Control
     {
         if (!_physicsHooksAttached) return;
         _physicsHooksAttached = false;
-        if (ColliderService != null)
+        if (_subscribedColliderService != null)
         {
-            ColliderService.IsCollectionActive = false;
-            ColliderService.LayoutDirty -= OnColliderLayoutDirty;
+            _subscribedColliderService.IsCollectionActive = false;
+            _subscribedColliderService.LayoutDirty -= OnColliderLayoutDirty;
+            _subscribedColliderService = null;
         }
         if (_hostWindow != null)
         {
@@ -553,14 +557,19 @@ public partial class ParticleOverlayControl : Control
     private void LoadPersistedSnowAsync()
     {
         var visual = _customVisual;
+        var loadGeneration = WeatherAccumulationStore.CurrentGeneration;
         _ = Task.Run(() =>
         {
             var data = WeatherAccumulationStore.Load();
             Dispatcher.UIThread.Post(() =>
             {
-                if (_customVisual != null && _customVisual == visual && IsSnowPhysicsActive && SnowPersistenceEnabled)
+                if (_customVisual != null &&
+                    _customVisual == visual &&
+                    IsSnowPhysicsActive &&
+                    SnowPersistenceEnabled &&
+                    WeatherAccumulationStore.CurrentGeneration == loadGeneration)
                 {
-                    _customVisual.SendHandlerMessage(new LoadSnowMsg(data));
+                    _customVisual.SendHandlerMessage(new LoadSnowMsg(data, loadGeneration));
                 }
             });
         });

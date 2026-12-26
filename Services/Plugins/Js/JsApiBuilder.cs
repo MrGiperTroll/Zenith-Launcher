@@ -50,7 +50,10 @@ internal static class JsApiBuilder
 
             var elem = ctx.JsValueToJsonElement(JsPluginInstance.ArgAt(args, 1));
             ctx.ConfigData[key] = elem;
-            ctx.Host.SavePluginConfig(ctx.Manifest.Id, ctx.ConfigData);
+            if (ctx.Host is PluginScopedHost or PluginHostBridge)
+                PluginHostFsOperations.UpdatePluginConfigKey(ctx.Manifest.Id, key, elem);
+            else
+                ctx.Host.SavePluginConfig(ctx.Manifest.Id, ctx.ConfigData);
             ctx.Host.NotifyConfigUpdated(ctx.Manifest.Id, key, elem);
             return JsValue.Undefined;
         }));

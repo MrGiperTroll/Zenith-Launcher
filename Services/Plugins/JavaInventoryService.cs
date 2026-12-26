@@ -61,7 +61,8 @@ public sealed class JavaInventoryService : IPluginJavaService
             _zenithRoot,
             msg => { lock (logMessages) logMessages.Add(msg); },
             forceRedownload: false,
-            progress: progress).ConfigureAwait(false);
+            progress: progress,
+            cancellationToken: ct).ConfigureAwait(false);
 
         if (!ok)
         {

@@ -41,12 +41,29 @@ public sealed partial class PluginManager
         "-djava.system.class.loader",
         "-djavax.net.ssl.truststore",
         "-djava.security.",
+        "-djava.ext.dirs",
+        "-djava.endorsed.dirs",
+        "-djava.util.logging.config.",
         "-dfabric.addmods",
         "-dfabric.modsfolder",
         "-dlog4j.configurationfile",
+        "-dlog4j2.",
         "-dorg.apache.logging.log4j.configurationfile",
         "-djava.rmi.server.codebase",
-        "-dcom.sun.jndi.rmi.object.trusturlcodebase"
+        "-dcom.sun.jndi.",
+        "-dcom.sun.jndi.ldap.",
+        "-dcom.sun.jndi.cosnaming.",
+        "-dcom.sun.jndi.rmi.object.trusturlcodebase",
+        "-dhttp.proxy",
+        "-dhttps.proxy",
+        "-dsocksproxy",
+        "-xloggc:",
+        "-xx:+startattachlistener",
+        "-xx:startflightrecording",
+        "-xx:flightrecorderoptions",
+        "-xx:dumploadedclasslist",
+        "-xx:compilecommand",
+        "-xshare:dump"
     ];
 
     private static readonly string[] RestrictedGameFlags =
@@ -190,49 +207,12 @@ public sealed partial class PluginManager
                 }
             }
 
-            bool skipNextGameArg = false;
-            foreach (var rawGameArg in perPluginCtx.GameArgs)
-            {
-                if (string.IsNullOrWhiteSpace(rawGameArg))
-                    continue;
-
-                var trimmed = rawGameArg.Trim();
-                if (skipNextGameArg)
-                {
-                    skipNextGameArg = false;
-                    if (!StripOuterQuotes(trimmed).StartsWith('-'))
-                    {
-                        RecordAudit(
-                            pinnedId,
-                            "gamearg.filter",
-                            $"Filtered value '{trimmed}' (missing {PluginPermissions.JvmAdvanced})",
-                            PluginAuditOutcome.Filtered);
-                        continue;
-                    }
-                }
-
-                if (IsRestrictedGameArg(trimmed, out var consumesNext))
-                {
-                    if (hasJvmAdvanced)
-                    {
-                        combinedGameArgs.Add(trimmed);
-                        RecordAudit(pinnedId, "gamearg.advanced", $"Added '{trimmed}'", PluginAuditOutcome.Allowed);
-                    }
-                    else
-                    {
-                        skipNextGameArg = consumesNext;
-                        RecordAudit(
-                            pinnedId,
-                            "gamearg.filter",
-                            $"Filtered '{trimmed}' (missing {PluginPermissions.JvmAdvanced})",
-                            PluginAuditOutcome.Filtered);
-                    }
-                }
-                else
-                {
-                    combinedGameArgs.Add(trimmed);
-                }
-            }
+            var filteredGameArgs = FilterGameArgs(
+                perPluginCtx.GameArgs,
+                hasJvmAdvanced,
+                onAllowed: arg => RecordAudit(pinnedId, "gamearg.advanced", $"Added '{arg}'", PluginAuditOutcome.Allowed),
+                onFiltered: msg => RecordAudit(pinnedId, "gamearg.filter", msg, PluginAuditOutcome.Filtered));
+            combinedGameArgs.AddRange(filteredGameArgs);
 
             if (perPluginCtx.Cancel)
             {
@@ -274,6 +254,84 @@ public sealed partial class PluginManager
         return false;
     }
 
+    internal static bool HasControlChars(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+            return false;
+        foreach (var ch in value)
+        {
+            if (ch < 0x20 || ch == 0x7F)
+                return true;
+        }
+        return false;
+    }
+
+    internal static List<string> FilterGameArgs(
+        IEnumerable<string> rawArgs,
+        bool allowAdvanced,
+        Action<string>? onAllowed = null,
+        Action<string>? onFiltered = null)
+    {
+        var output = new List<string>();
+        bool skipNextGameArg = false;
+        foreach (var rawGameArg in rawArgs)
+        {
+            if (string.IsNullOrWhiteSpace(rawGameArg))
+                continue;
+
+            var trimmed = rawGameArg.Trim();
+            if (HasControlChars(trimmed))
+            {
+                onFiltered?.Invoke("Filtered game argument containing control characters");
+                continue;
+            }
+
+            if (skipNextGameArg)
+            {
+                skipNextGameArg = false;
+                if (!StripOuterQuotes(trimmed).StartsWith('-'))
+                {
+                    onFiltered?.Invoke($"Filtered value '{trimmed}' (missing {PluginPermissions.JvmAdvanced})");
+                    continue;
+                }
+            }
+
+            bool isRestricted = IsRestrictedGameArg(trimmed, out var consumesNext);
+            if (!isRestricted && trimmed.Any(char.IsWhiteSpace))
+            {
+                var parts = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    if (IsRestrictedGameArg(parts[i], out var partConsumesNext))
+                    {
+                        isRestricted = true;
+                        consumesNext = partConsumesNext && i == parts.Length - 1;
+                        break;
+                    }
+                }
+            }
+
+            if (isRestricted)
+            {
+                if (allowAdvanced)
+                {
+                    output.Add(trimmed);
+                    onAllowed?.Invoke(trimmed);
+                }
+                else
+                {
+                    skipNextGameArg = consumesNext;
+                    onFiltered?.Invoke($"Filtered '{trimmed}' (missing {PluginPermissions.JvmAdvanced})");
+                }
+            }
+            else
+            {
+                output.Add(trimmed);
+            }
+        }
+        return output;
+    }
+
     internal static bool IsRestrictedGameArg(string arg, out bool consumesNextValue)
     {
         consumesNextValue = false;
@@ -312,6 +370,9 @@ public sealed partial class PluginManager
     {
         if (tokenLower.StartsWith('@'))
             return true;
+
+        if (string.Equals(tokenLower, "-dlog4j2.formatmsgnolookups=true", StringComparison.Ordinal))
+            return false;
 
         if (tokenLower is "-cp" or "-p" ||
             tokenLower.StartsWith("-cp=", StringComparison.Ordinal) ||

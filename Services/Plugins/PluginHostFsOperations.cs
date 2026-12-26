@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -10,6 +11,11 @@ namespace ZenithLauncher.Services.Plugins;
 
 internal static class PluginHostFsOperations
 {
+    internal const int MaxJsReadTextChars = 16 * 1024 * 1024;
+    private static readonly ConcurrentDictionary<string, object> ConfigLocks = new(StringComparer.OrdinalIgnoreCase);
+
+    private static object GetConfigLock(string pluginId) =>
+        ConfigLocks.GetOrAdd(SanitizePluginFolderName(pluginId), static _ => new object());
     public static string GetPluginDataDir(string pluginId)
     {
         var safeId = SanitizePluginFolderName(pluginId);
@@ -28,6 +34,30 @@ internal static class PluginHostFsOperations
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
         return reader.ReadToEnd();
+    }
+
+    public static string ReadFileTextCapped(string path, int maxChars)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            throw new ArgumentException("File path cannot be empty.", nameof(path));
+        if (maxChars <= 0)
+            return string.Empty;
+
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (stream.CanSeek && stream.Length > (long)maxChars * 4L)
+            throw new InvalidOperationException($"File exceeds maximum readable size ({maxChars / (1024 * 1024)} MB).");
+
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        var sb = new StringBuilder();
+        var buffer = new char[8192];
+        int read;
+        while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            if (sb.Length + read > maxChars)
+                throw new InvalidOperationException($"File exceeds maximum readable size ({maxChars / (1024 * 1024)} MB).");
+            sb.Append(buffer, 0, read);
+        }
+        return sb.ToString();
     }
 
     public static string ReadFileTextBounded(string path, int maxChars)
@@ -243,6 +273,12 @@ internal static class PluginHostFsOperations
 
     public static Dictionary<string, JsonElement> LoadPluginConfig(string pluginId)
     {
+        lock (GetConfigLock(pluginId))
+            return LoadPluginConfigUnlocked(pluginId);
+    }
+
+    private static Dictionary<string, JsonElement> LoadPluginConfigUnlocked(string pluginId)
+    {
         var configPath = Path.Combine(GetPluginDataDir(pluginId), "config.json");
         if (!File.Exists(configPath))
             return new Dictionary<string, JsonElement>(StringComparer.Ordinal);
@@ -267,9 +303,25 @@ internal static class PluginHostFsOperations
 
     public static void SavePluginConfig(string pluginId, Dictionary<string, JsonElement> values)
     {
-        var configPath = Path.Combine(GetPluginDataDir(pluginId), "config.json");
-        var json = JsonSerializer.Serialize(values, Models.LauncherJsonContext.Default.DictionaryStringJsonElement);
-        AtomicFileWriter.WriteAllText(configPath, json);
+        lock (GetConfigLock(pluginId))
+        {
+            var configPath = Path.Combine(GetPluginDataDir(pluginId), "config.json");
+            var json = JsonSerializer.Serialize(values, Models.LauncherJsonContext.Default.DictionaryStringJsonElement);
+            AtomicFileWriter.WriteAllText(configPath, json);
+        }
+    }
+
+    public static Dictionary<string, JsonElement> UpdatePluginConfigKey(string pluginId, string key, JsonElement value)
+    {
+        lock (GetConfigLock(pluginId))
+        {
+            var current = LoadPluginConfigUnlocked(pluginId);
+            current[key] = value;
+            var configPath = Path.Combine(GetPluginDataDir(pluginId), "config.json");
+            var json = JsonSerializer.Serialize(current, Models.LauncherJsonContext.Default.DictionaryStringJsonElement);
+            AtomicFileWriter.WriteAllText(configPath, json);
+            return current;
+        }
     }
 
     internal static string SanitizePluginFolderName(string pluginId)

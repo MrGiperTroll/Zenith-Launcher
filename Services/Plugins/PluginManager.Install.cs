@@ -142,6 +142,24 @@ public sealed partial class PluginManager
                             continue;
                         }
 
+                        var oldFileBackups = new List<(string Original, string Backup)>();
+                        string? oldEntryPathToRetire = null;
+                        if (_stateStore.Plugins.TryGetValue(manifest.Id, out var prevState) &&
+                            !string.IsNullOrWhiteSpace(prevState.FileName) &&
+                            !string.Equals(prevState.FileName, manifest.FileName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            var pluginsRoot = Path.GetFullPath(ZenithPaths.PluginsDir)
+                                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                            var candidateOld = Path.GetFullPath(Path.Combine(pluginsRoot, prevState.FileName));
+                            if (candidateOld.StartsWith(pluginsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+                                !string.Equals(candidateOld, Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase) &&
+                                File.Exists(candidateOld) &&
+                                (File.GetAttributes(candidateOld) & FileAttributes.ReparsePoint) == 0)
+                            {
+                                oldEntryPathToRetire = candidateOld;
+                            }
+                        }
+
                         var backups = new List<(string Original, string Backup)>();
                         if (!isSameDest)
                         {
@@ -167,22 +185,43 @@ public sealed partial class PluginManager
                             LauncherLog.Error($"[PluginManager] Aborted install of '{manifest.FileName}': installed hash mismatch.");
                             continue;
                         }
+
+                        if (oldEntryPathToRetire != null)
+                        {
+                            RetireFileAndSidecars(oldEntryPathToRetire, manifest.RuntimeKind, oldFileBackups);
+                        }
+
+                        try
+                        {
+                            _stateStore.Plugins[manifest.Id] = new PluginStateEntry
+                            {
+                                Id = manifest.Id,
+                                FileName = manifest.FileName,
+                                Enabled = true,
+                                TrustAccepted = true,
+                                AcceptedHash = installedHash,
+                                GrantedPermissions = new List<string>(requestedPerms),
+                                RequestedPermissions = new List<string>(requestedPerms)
+                            };
+                            SaveStateStore(_stateStore);
+                        }
+                        catch
+                        {
+                            foreach (var (orig, bak) in oldFileBackups)
+                            {
+                                try { if (File.Exists(bak)) FileRetry.MoveFile(bak, orig, overwrite: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                            }
+                            throw;
+                        }
+
                         foreach (var (_, bak) in backups)
                         {
                             try { if (File.Exists(bak)) File.Delete(bak); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                         }
-
-                        _stateStore.Plugins[manifest.Id] = new PluginStateEntry
+                        foreach (var (_, bak) in oldFileBackups)
                         {
-                            Id = manifest.Id,
-                            FileName = manifest.FileName,
-                            Enabled = true,
-                            TrustAccepted = true,
-                            AcceptedHash = installedHash,
-                            GrantedPermissions = new List<string>(requestedPerms),
-                            RequestedPermissions = new List<string>(requestedPerms)
-                        };
-                        SaveStateStore(_stateStore);
+                            try { if (File.Exists(bak)) File.Delete(bak); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                        }
                     }
 
                     installedCount++;
@@ -226,7 +265,7 @@ public sealed partial class PluginManager
 
         if (!enabled)
         {
-            PluginUiDispatch.Run(() => vm.CustomSettingsView = null);
+            PluginUiDispatch.Invoke(() => vm.CustomSettingsView = null);
 
             IReadOnlyList<PluginProfileMenuItem> menuItems;
             lock (_stateLock)
@@ -241,7 +280,6 @@ public sealed partial class PluginManager
 
                 if (_loadedInstances.Remove(vm.Id, out var loaded))
                 {
-                    PluginUiDispatch.Run(() => vm.CustomSettingsView = null);
                     try { loaded.Dispose(); } catch { /* ignore dispose errors */ }
                 }
 
@@ -406,17 +444,16 @@ public sealed partial class PluginManager
     public void RemovePlugin(string pluginId)
     {
         EnsureHost();
-        PluginEntryViewModel? vm;
-        string? sourcePath = null;
+        var vm = Plugins.FirstOrDefault(p => string.Equals(p.Id, pluginId, StringComparison.OrdinalIgnoreCase));
+        if (vm != null)
+            PluginUiDispatch.Invoke(() => vm.CustomSettingsView = null);
 
+        string? sourcePath = null;
         lock (_stateLock)
         {
-            vm = Plugins.FirstOrDefault(p => string.Equals(p.Id, pluginId, StringComparison.OrdinalIgnoreCase));
+            vm ??= Plugins.FirstOrDefault(p => string.Equals(p.Id, pluginId, StringComparison.OrdinalIgnoreCase));
             if (vm != null)
-            {
-                PluginUiDispatch.Run(() => vm.CustomSettingsView = null);
                 sourcePath = vm.SourcePath;
-            }
 
             RollbackScopeLocked(pluginId);
 
@@ -458,10 +495,11 @@ public sealed partial class PluginManager
                     if (!string.IsNullOrWhiteSpace(parentDir) &&
                         !string.Equals(parentDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), pluginsRoot, StringComparison.OrdinalIgnoreCase) &&
                         parentDir.StartsWith(pluginsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
-                        Directory.Exists(parentDir) &&
-                        !Directory.EnumerateFileSystemEntries(parentDir).Any())
+                        Directory.Exists(parentDir))
                     {
-                        Directory.Delete(parentDir, recursive: false);
+                        RemovePinnedBundleArtifactsPreserveData(parentDir);
+                        if (!Directory.EnumerateFileSystemEntries(parentDir).Any())
+                            Directory.Delete(parentDir, recursive: false);
                     }
                 }
                 catch (Exception ex)
@@ -616,6 +654,71 @@ public sealed partial class PluginManager
         var backup = $"{path}.{Guid.NewGuid():N}.upgrade.bak";
         File.Copy(path, backup, overwrite: false);
         backups.Add((path, backup));
+    }
+
+    private static void RetireFileAndSidecars(string oldEntryPath, PluginRuntimeKind kind, List<(string Original, string Backup)> backups)
+    {
+        var paths = new List<string> { oldEntryPath };
+        if (kind == PluginRuntimeKind.ManagedDll)
+        {
+            foreach (var ext in ManagedSidecarExtensions)
+            {
+                var sidecar = Path.ChangeExtension(oldEntryPath, ext);
+                if (File.Exists(sidecar) && (File.GetAttributes(sidecar) & FileAttributes.ReparsePoint) == 0)
+                    paths.Add(sidecar);
+            }
+        }
+
+        foreach (var path in paths)
+        {
+            var backup = $"{path}.{Guid.NewGuid():N}.retire.bak";
+            FileRetry.MoveFile(path, backup, overwrite: false);
+            backups.Add((path, backup));
+        }
+    }
+
+    private static void RemovePinnedBundleArtifactsPreserveData(string pluginSubDir)
+    {
+        if ((new DirectoryInfo(pluginSubDir).Attributes & FileAttributes.ReparsePoint) != 0)
+            return;
+
+        var dirsToPrune = new List<string>();
+        var stack = new Stack<(string Dir, int Depth)>();
+        stack.Push((pluginSubDir, 0));
+        while (stack.Count > 0)
+        {
+            var (currentDir, depth) = stack.Pop();
+            if (depth > 6)
+                continue;
+            foreach (var file in Directory.EnumerateFiles(currentDir, "*", SearchOption.TopDirectoryOnly))
+            {
+                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                    continue;
+                if (!DotNetPluginRuntime.IsPinnedBundleArtifact(Path.GetFileName(file)))
+                    continue;
+                try { File.Delete(file); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            foreach (var sub in Directory.EnumerateDirectories(currentDir, "*", SearchOption.TopDirectoryOnly))
+            {
+                if ((new DirectoryInfo(sub).Attributes & FileAttributes.ReparsePoint) != 0)
+                    continue;
+                stack.Push((sub, depth + 1));
+                dirsToPrune.Add(sub);
+            }
+        }
+
+        for (int i = dirsToPrune.Count - 1; i >= 0; i--)
+        {
+            try
+            {
+                if (Directory.Exists(dirsToPrune[i]) && !Directory.EnumerateFileSystemEntries(dirsToPrune[i]).Any())
+                    Directory.Delete(dirsToPrune[i], recursive: false);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 
     private static void CopySidecarFilesAtomically(string sourceDll, string destDll, PluginRuntimeKind kind, List<string> copiedPaths)

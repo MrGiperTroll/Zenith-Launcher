@@ -295,6 +295,17 @@ internal static class PluginUiDispatch
 
         Dispatcher.UIThread.Post(action);
     }
+
+    public static void Invoke(Action action)
+    {
+        if (Avalonia.Application.Current == null || Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+            return;
+        }
+
+        Dispatcher.UIThread.Invoke(action);
+    }
 }
 
 internal static class PluginJsonHelper

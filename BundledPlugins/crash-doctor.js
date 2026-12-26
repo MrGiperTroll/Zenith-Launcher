@@ -2299,6 +2299,40 @@ export function register(api) {
     return causes;
   }
 
+  function parseJavaMajorFromLog(blob) {
+    if (!blob) return null;
+    const text = String(blob);
+    const patterns = [
+      /Java Version:\s*(?:1\.)?(\d{1,2})\b/i,
+      /Running (?:with )?Java\s+(?:version\s+)?(?:1\.)?(\d{1,2})\b/i,
+      /\bjava\.version["'\s:=]+(?:1\.)?(\d{1,2})\b/i,
+      /OpenJDK Runtime Environment[^\r\n]*?\b(?:1\.)?(\d{1,2})\.\d+/i
+    ];
+    for (let i = 0; i < patterns.length; i++) {
+      const m = patterns[i].exec(text);
+      if (m && m[1]) {
+        const major = parseInt(m[1], 10);
+        if (major >= 8 && major <= 25) return major;
+      }
+    }
+    return null;
+  }
+
+  function inferConfiguredJavaMajor(instSettings) {
+    if (!instSettings) return null;
+    if (typeof instSettings.actualJavaMajor === "number" && instSettings.actualJavaMajor >= 8 && instSettings.actualJavaMajor <= 25) {
+      return Math.trunc(instSettings.actualJavaMajor);
+    }
+    const p = String(instSettings.customJavaPath || "");
+    if (!p) return null;
+    const m = /(?:jdk|jre|java|temurin|zulu|corretto|graalvm|adoptium)[-_]?(?:1\.)?(\d{1,2})(?=[._\\\/-]|$)/i.exec(p);
+    if (m && m[1]) {
+      const major = parseInt(m[1], 10);
+      if (major >= 8 && major <= 25) return major;
+    }
+    return null;
+  }
+
   function analyzeCrash(params) {
     const inst = params.instance;
     const exitCode = Number(params.exitCode || 0);
@@ -2341,6 +2375,7 @@ export function register(api) {
       javaLabels: [],
       javaMap: {},
       selectedJavaLabel: "",
+      actualJavaMajor: parseJavaMajorFromLog(blob) || inferConfiguredJavaMajor(instSettings) || null,
       preferredJavaMajor: api.java.getRecommendedMajor(inst.version),
       bulkPreview: null,
       busy: null,
@@ -3034,9 +3069,10 @@ export function register(api) {
   }
 
   function normalizeModKey(raw) {
-    const s = stripDisabledJarSuffix(String(raw || "").trim())
+    let s = stripDisabledJarSuffix(String(raw || "").trim())
       .replace(/\.jar$/i, "")
-      .replace(/[-_](?:v?\d+(?:[._-]\d+)+.*|v?\d+\.\d+.*|mc\d+.*|fabric.*|forge.*|neoforge.*|quilt.*)$/i, "");
+      .replace(/[-_](?:v?\d+(?:[._-]\d+)+.*|v?\d+\.\d+.*|mc\d+.*)$/i, "")
+      .replace(/[-_](?:fabric|forge|neoforge|quilt)$/i, "");
     return cleanId(s || raw);
   }
 
@@ -3346,7 +3382,7 @@ export function register(api) {
       minecraftVersion: report.instanceVersion || inst.version || "",
       loader: report.loaderType || inst.loaderType || "",
       loaderVersion: inst.loaderVersion || "",
-      javaMajor: report.preferredJavaMajor || null,
+      javaMajor: report.actualJavaMajor || (instSettings && instSettings.actualJavaMajor ? instSettings.actualJavaMajor : null) || null,
       ramMb: instSettings.effectiveRamMb || null,
       exitCode: report.exitCode,
       crashSummary: crashSummary,
@@ -3422,6 +3458,14 @@ export function register(api) {
       return Promise.resolve(true);
     }
 
+    if (cached === false) {
+      report.aiAvailable = false;
+      report.aiMode = false;
+      report.aiLoading = false;
+      report.aiCheckedOnce = true;
+      return Promise.resolve(false);
+    }
+
     if (typeof api.ai.checkStatus !== "function") {
       report.aiAvailable = false;
       report.aiMode = false;
@@ -3429,7 +3473,7 @@ export function register(api) {
       return Promise.resolve(false);
     }
 
-    const forceRefresh = cached === false;
+    const forceRefresh = false;
     let settled = false;
     return new Promise(resolve => {
       let timerId = null;
@@ -4395,7 +4439,7 @@ export function register(api) {
 
     if (!hasCrashSignals) return;
 
-    const crashReportPath = d.crashReportPath || detectedPath || newSessionCrashPath || (exitCode !== 0 ? findLatestCrashFile(instance.path) : null);
+    const crashReportPath = d.crashReportPath || detectedPath || newSessionCrashPath || null;
     const mergedTailLogs = (Array.isArray(d.tailLogs) && d.tailLogs.length > 0)
       ? d.tailLogs
       : sessionLines;

@@ -41,15 +41,16 @@ public sealed partial class PluginManager
             SyncPluginsGuideFile();
         }
 
+        // Release any custom Avalonia controls owned by collectible ALCs synchronously on the UI thread
+        // before taking _stateLock and unloading ALCs (prevents UI-thread vs _stateLock deadlocks).
+        PluginUiDispatch.Invoke(() =>
+        {
+            foreach (var p in Plugins)
+                p.CustomSettingsView = null;
+        });
+
         lock (_stateLock)
         {
-            // Release any custom Avalonia controls owned by collectible ALCs on the UI thread before unloading
-            PluginUiDispatch.Run(() =>
-            {
-                foreach (var p in Plugins)
-                    p.CustomSettingsView = null;
-            });
-
             UnloadAllInstancesLocked();
             _stateStore = LoadStateStore(out var previousJson);
 
@@ -297,9 +298,17 @@ public sealed partial class PluginManager
     {
         try
         {
-            var current = _host!.LoadPluginConfig(pluginId);
-            current[key] = PluginJsonHelper.ToJsonElement(value);
-            _host.SavePluginConfig(pluginId, current);
+            var elem = PluginJsonHelper.ToJsonElement(value);
+            if (_host is PluginHostBridge or PluginScopedHost)
+            {
+                PluginHostFsOperations.UpdatePluginConfigKey(pluginId, key, elem);
+            }
+            else
+            {
+                var current = _host!.LoadPluginConfig(pluginId);
+                current[key] = elem;
+                _host.SavePluginConfig(pluginId, current);
+            }
 
             IPluginInstance? loaded;
             lock (_stateLock)

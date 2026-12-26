@@ -151,9 +151,9 @@ public sealed class BackgroundParticlesPlugin : IZenithPlugin, ICustomSettingsVi
 
         if (_overlay != null)
         {
-            _overlay.ColliderService = null;
-            _overlay.HasModalOverlay = null;
             _overlay.ParticleType = "Off";
+            _overlay.HasModalOverlay = null;
+            _overlay.ColliderService = null;
             _overlay = null;
         }
 

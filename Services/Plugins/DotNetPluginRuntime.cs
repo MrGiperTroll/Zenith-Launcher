@@ -171,7 +171,7 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
                string.Equals(parentOfCandidate, rootDir, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsPinnedBundleArtifact(string fileName)
+    internal static bool IsPinnedBundleArtifact(string fileName)
     {
         foreach (var suffix in PinnedBundleSuffixes)
         {
@@ -181,14 +181,42 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
         return false;
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> ActiveShadowDirs =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private static string NativeShadowRoot => Path.Combine(Path.GetTempPath(), "ZenithPluginNative");
+
+    internal static void CleanupStaleNativeShadowDirs()
+    {
+        try
+        {
+            var root = NativeShadowRoot;
+            if (!Directory.Exists(root))
+                return;
+
+            foreach (var dir in Directory.EnumerateDirectories(root))
+            {
+                var fullDir = Path.GetFullPath(dir);
+                if (ActiveShadowDirs.ContainsKey(fullDir))
+                    continue;
+                try { Directory.Delete(fullDir, recursive: true); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
     internal static string ComputeManagedPluginBundleHash(string entryDllPath, bool includeAllSubfolderArtifacts)
-        => ComputeManagedPluginBundleHash(entryDllPath, includeAllSubfolderArtifacts, null, null, out _);
+        => ComputeManagedPluginBundleHash(entryDllPath, includeAllSubfolderArtifacts, null, null, null, out _);
 
     private static string ComputeManagedPluginBundleHash(
         string entryDllPath,
         bool includeAllSubfolderArtifacts,
         byte[]? entryBytesOverride,
         byte[]? pdbBytesOverride,
+        byte[]? sidecarBytesOverride,
         out Dictionary<string, string> pinnedFileHashes)
     {
         var fullEntry = Path.GetFullPath(entryDllPath);
@@ -226,7 +254,7 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
                     throw new UnauthorizedAccessException($"Plugin artifact must not be a reparse point: '{file}'.");
 
                 var fullFile = Path.GetFullPath(file);
-                string hash = GetArtifactHash(fullFile, fullEntry, entryBytesOverride, pdbBytesOverride);
+                string hash = GetArtifactHash(fullFile, fullEntry, entryBytesOverride, pdbBytesOverride, sidecarBytesOverride);
                 pinned[fullFile] = hash;
             }
         }
@@ -245,7 +273,7 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
                     throw new UnauthorizedAccessException($"Plugin sidecar must not be a reparse point: '{sidecar}'.");
 
                 var fullSidecar = Path.GetFullPath(sidecar);
-                pinned[fullSidecar] = GetArtifactHash(fullSidecar, fullEntry, entryBytesOverride, pdbBytesOverride);
+                pinned[fullSidecar] = GetArtifactHash(fullSidecar, fullEntry, entryBytesOverride, pdbBytesOverride, sidecarBytesOverride);
             }
         }
 
@@ -273,7 +301,8 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
         string fullFile,
         string fullEntry,
         byte[]? entryBytesOverride,
-        byte[]? pdbBytesOverride)
+        byte[]? pdbBytesOverride,
+        byte[]? sidecarBytesOverride)
     {
         if (entryBytesOverride != null && string.Equals(fullFile, fullEntry, StringComparison.OrdinalIgnoreCase))
             return Convert.ToHexStringLower(SHA256.HashData(entryBytesOverride));
@@ -281,6 +310,10 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
         var expectedPdb = Path.ChangeExtension(fullEntry, ".pdb");
         if (pdbBytesOverride != null && string.Equals(fullFile, expectedPdb, StringComparison.OrdinalIgnoreCase))
             return Convert.ToHexStringLower(SHA256.HashData(pdbBytesOverride));
+
+        var expectedSidecar = Path.ChangeExtension(fullEntry, ".plugin.json");
+        if (sidecarBytesOverride != null && string.Equals(fullFile, expectedSidecar, StringComparison.OrdinalIgnoreCase))
+            return Convert.ToHexStringLower(SHA256.HashData(sidecarBytesOverride));
 
         return JsPluginRuntime.ComputeFileSha256(fullFile);
     }
@@ -291,14 +324,26 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
     internal PluginMetadataProbeResult ProbeMetadata(string filePath, bool includeAllSubfolderArtifacts)
     {
         var fullPath = Path.GetFullPath(filePath);
-        var fileHash = ComputeManagedPluginBundleHash(fullPath, includeAllSubfolderArtifacts);
         var dllBytes = File.ReadAllBytes(fullPath);
-        return ProbeMetadataFromBytes(fullPath, dllBytes, fileHash, out _);
+        var sidecarBytes = ReadSidecarBytesIfPresent(fullPath);
+        var fileHash = ComputeManagedPluginBundleHash(fullPath, includeAllSubfolderArtifacts, dllBytes, null, sidecarBytes, out _);
+        return ProbeMetadataFromBytes(fullPath, dllBytes, sidecarBytes, fileHash, out _);
+    }
+
+    private static byte[]? ReadSidecarBytesIfPresent(string fullDllPath)
+    {
+        var sidecarPath = Path.ChangeExtension(fullDllPath, ".plugin.json");
+        if (!File.Exists(sidecarPath))
+            return null;
+        if ((File.GetAttributes(sidecarPath) & FileAttributes.ReparsePoint) != 0)
+            throw new UnauthorizedAccessException($"Plugin sidecar must not be a reparse point: '{sidecarPath}'.");
+        return File.ReadAllBytes(sidecarPath);
     }
 
     private static PluginMetadataProbeResult ProbeMetadataFromBytes(
         string fullPath,
         byte[] dllBytes,
+        byte[]? sidecarBytes,
         string fileHash,
         out string? sidecarId)
     {
@@ -343,8 +388,8 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
             parseError = ex.Message;
         }
 
-        // Optional sidecar <name>.plugin.json override (parsed passively via JsonDocument)
-        sidecarId = TryApplySidecarJson(fullPath, ref id, ref name, ref version, ref author, ref description);
+        // Optional sidecar <name>.plugin.json override (parsed passively from pinned bytes)
+        sidecarId = TryApplySidecarJson(fullPath, sidecarBytes, ref id, ref name, ref version, ref author, ref description);
 
         return new PluginMetadataProbeResult
         {
@@ -380,12 +425,14 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
         byte[]? pdbBytes = File.Exists(pdbPath) && (File.GetAttributes(pdbPath) & FileAttributes.ReparsePoint) == 0
             ? File.ReadAllBytes(pdbPath)
             : null;
+        var sidecarBytes = ReadSidecarBytesIfPresent(fullPath);
 
         var computedHash = ComputeManagedPluginBundleHash(
             fullPath,
             IsDedicatedSubfolderPath(fullPath),
             dllBytes,
             pdbBytes,
+            sidecarBytes,
             out var pinnedArtifactHashes);
 
         if (!string.IsNullOrEmpty(fileHash) &&
@@ -394,7 +441,7 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
             throw new InvalidDataException($"Plugin bundle hash mismatch for '{Path.GetFileName(fullPath)}'.");
         }
 
-        var probe = ProbeMetadataFromBytes(fullPath, dllBytes, computedHash, out var sidecarId);
+        var probe = ProbeMetadataFromBytes(fullPath, dllBytes, sidecarBytes, computedHash, out var sidecarId);
         var alc = new PluginAssemblyLoadContext(fullPath, pinnedArtifactHashes);
         IZenithPlugin? pluginObj = null;
 
@@ -461,6 +508,7 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
             (host as PluginScopedHost)?.Rollback();
             try { pluginObj?.Dispose(); } catch (Exception ex) { LauncherLog.Warn($"[Plugins] Failed initialization cleanup: {ex.Message}"); }
             try { alc.Unload(); } catch { /* ignore unload error on failed load */ }
+            alc.CleanupShadowDir();
             throw;
         }
     }
@@ -617,19 +665,20 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
 
     private static string? TryApplySidecarJson(
         string dllPath,
+        byte[]? sidecarBytes,
         ref string id,
         ref string name,
         ref string version,
         ref string author,
         ref string description)
     {
-        var sidecarPath = Path.ChangeExtension(dllPath, ".plugin.json");
-        if (!File.Exists(sidecarPath))
+        if (sidecarBytes == null || sidecarBytes.Length == 0)
             return null;
 
+        var sidecarPath = Path.ChangeExtension(dllPath, ".plugin.json");
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(sidecarPath));
+            using var doc = JsonDocument.Parse(sidecarBytes);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
                 return null;
@@ -666,6 +715,7 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
         private readonly AssemblyDependencyResolver _resolver;
         private readonly string _pluginDir;
         private readonly IReadOnlyDictionary<string, string> _pinnedArtifactHashes;
+        private readonly string _shadowDir;
 
         public PluginAssemblyLoadContext(string pluginPath, IReadOnlyDictionary<string, string> pinnedArtifactHashes)
             : base(name: $"ZenithPlugin:{Path.GetFileNameWithoutExtension(pluginPath)}", isCollectible: true)
@@ -673,6 +723,20 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
             _resolver = new AssemblyDependencyResolver(pluginPath);
             _pluginDir = Path.GetDirectoryName(Path.GetFullPath(pluginPath)) ?? string.Empty;
             _pinnedArtifactHashes = pinnedArtifactHashes;
+            _shadowDir = Path.GetFullPath(Path.Combine(NativeShadowRoot, $"{Environment.ProcessId}_{Guid.NewGuid():N}"));
+            Unloading += _ => CleanupShadowDir();
+        }
+
+        internal void CleanupShadowDir()
+        {
+            ActiveShadowDirs.TryRemove(_shadowDir, out _);
+            try
+            {
+                if (Directory.Exists(_shadowDir))
+                    Directory.Delete(_shadowDir, recursive: true);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         protected override Assembly? Load(AssemblyName assemblyName)
@@ -722,13 +786,33 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
                 if (!_pinnedArtifactHashes.TryGetValue(fullPath, out var expectedHash))
                     throw new UnauthorizedAccessException($"Refusing to load unpinned plugin dependency '{Path.GetFileName(fullPath)}'.");
 
-                // Hold read-share-only handle across verification and OS loader mapping to block concurrent writes (TOCTOU).
-                using var lockStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-                var actualHash = Convert.ToHexStringLower(SHA256.HashData(lockStream));
-                if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException($"Plugin dependency hash mismatch for '{Path.GetFileName(fullPath)}'.");
+                // Shadow-copy verified bytes to a per-load temp dir under read-share lock to prevent
+                // TOCTOU writes and avoid locking native DLLs inside plugins/ during uninstall/upgrade.
+                Directory.CreateDirectory(_shadowDir);
+                ActiveShadowDirs[_shadowDir] = 0;
+                var shadowPath = Path.Combine(_shadowDir, Path.GetFileName(fullPath));
+                using (var lockStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+                using (var shadowOut = new FileStream(shadowPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    var buffer = new byte[65536];
+                    int read;
+                    while ((read = lockStream.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        sha.AppendData(buffer, 0, read);
+                        shadowOut.Write(buffer, 0, read);
+                    }
 
-                return LoadUnmanagedDllFromPath(fullPath);
+                    var actualHash = Convert.ToHexStringLower(sha.GetHashAndReset());
+                    if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+                    {
+                        shadowOut.Dispose();
+                        try { File.Delete(shadowPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                        throw new InvalidDataException($"Plugin dependency hash mismatch for '{Path.GetFileName(fullPath)}'.");
+                    }
+                }
+
+                return LoadUnmanagedDllFromPath(shadowPath);
             }
 
             return IntPtr.Zero;
@@ -1043,6 +1127,7 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
                 {
                     LauncherLog.Warn($"[DotNetPlugin:{Manifest.Id}] Error unloading AssemblyLoadContext: {ex.Message}");
                 }
+                alc.CleanupShadowDir();
             }
         }
     }

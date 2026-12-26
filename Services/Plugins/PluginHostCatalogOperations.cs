@@ -125,6 +125,20 @@ internal sealed class PluginHostCatalogOperations
                 _ensurePermission(PluginPermissions.FsInstances, "catalog.installMod", $"{request.InstanceId}:{request.FileName ?? request.Version?.FileName ?? ""}");
             }
 
+            var downloadUrl = !string.IsNullOrWhiteSpace(request.DownloadUrl)
+                ? request.DownloadUrl.Trim()
+                : request.Version?.DownloadUrl?.Trim();
+            if (!string.IsNullOrWhiteSpace(downloadUrl) &&
+                !NetworkUrlSafety.IsSafePublicHttpOrHttpsUrl(downloadUrl, out _, allowLoopback: PluginHostHttpOperations.AllowLoopbackForTests))
+            {
+                return Task.FromResult(new PluginCatalogInstallResult
+                {
+                    Success = false,
+                    InstanceId = request.InstanceId,
+                    Error = "Invalid or unsafe mod download URL."
+                });
+            }
+
             var instance = _instanceOps.FindInstanceModel(request.InstanceId);
             if (instance == null)
             {

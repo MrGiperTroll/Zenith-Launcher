@@ -31,6 +31,7 @@ public partial class ParticleOverlayControl
 
         private readonly object _persistLock = new();
         private WeatherAccumulationData? _latestPersistence;
+        private long _latestPersistenceGeneration;
 
         public void PublishSnapshots(List<PluginColliderSnapshot> list)
         {
@@ -149,11 +150,14 @@ public partial class ParticleOverlayControl
             }
         }
 
-        public void SetLatestPersistence(WeatherAccumulationData data)
+        public void SetLatestPersistence(WeatherAccumulationData data, long generation)
         {
             lock (_persistLock)
             {
+                if (generation < _latestPersistenceGeneration)
+                    return;
                 _latestPersistence = data;
+                _latestPersistenceGeneration = generation;
             }
         }
 
@@ -162,6 +166,14 @@ public partial class ParticleOverlayControl
             lock (_persistLock)
             {
                 return _latestPersistence != null;
+            }
+        }
+
+        public (WeatherAccumulationData? Data, long Generation) TakeLatestPersistenceCopyWithGeneration()
+        {
+            lock (_persistLock)
+            {
+                return (_latestPersistence, _latestPersistenceGeneration);
             }
         }
 
@@ -178,6 +190,7 @@ public partial class ParticleOverlayControl
             lock (_persistLock)
             {
                 _latestPersistence = null;
+                _latestPersistenceGeneration = WeatherAccumulationStore.CurrentGeneration;
             }
         }
     }
@@ -289,7 +302,12 @@ public partial class ParticleOverlayControl
     private sealed class LoadSnowMsg
     {
         public readonly WeatherAccumulationData Data;
-        public LoadSnowMsg(WeatherAccumulationData data) => Data = data;
+        public readonly long Generation;
+        public LoadSnowMsg(WeatherAccumulationData data, long generation)
+        {
+            Data = data;
+            Generation = generation;
+        }
     }
 
     private sealed class ClearSnowMsg

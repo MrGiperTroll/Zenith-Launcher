@@ -33,15 +33,19 @@ internal sealed class DefaultCatalogHttpClient : ICatalogHttpClient
     private const int MaxJsonResponseBytes = 16 * 1024 * 1024;
     private const long MaxDownloadBytes = 256L * 1024 * 1024;
 
-    private static readonly SocketsHttpHandler Handler = new()
+    private static readonly SocketsHttpHandler Handler = CreateHandler();
+
+    private static SocketsHttpHandler CreateHandler()
     {
-        AllowAutoRedirect = false,
-        UseCookies = false,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-        PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30),
-        MaxConnectionsPerServer = 6,
-        AutomaticDecompression = System.Net.DecompressionMethods.All
-    };
+        var handler = NetworkUrlSafety.CreateSafeSocketsHttpHandler(
+            allowLoopbackProvider: () => PluginHostHttpOperations.AllowLoopbackForTests,
+            decompression: System.Net.DecompressionMethods.None,
+            useCookies: false,
+            pooledConnectionLifetime: TimeSpan.FromMinutes(2));
+        handler.PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30);
+        handler.MaxConnectionsPerServer = 6;
+        return handler;
+    }
 
     private static readonly HttpClient Client = new(Handler)
     {
@@ -126,10 +130,10 @@ internal sealed class DefaultCatalogHttpClient : ICatalogHttpClient
         IReadOnlyDictionary<string, string>? headers,
         CancellationToken ct)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var initialUri) ||
-            (initialUri.Scheme != Uri.UriSchemeHttp && initialUri.Scheme != Uri.UriSchemeHttps))
+        if (!NetworkUrlSafety.IsSafePublicHttpOrHttpsUrl(url, out var initialUri, allowLoopback: PluginHostHttpOperations.AllowLoopbackForTests) ||
+            initialUri == null)
         {
-            throw new ArgumentException("Only http:// and https:// URLs are supported.", nameof(url));
+            throw new ArgumentException("Only safe public http:// and https:// URLs are supported.", nameof(url));
         }
 
         var currentUri = initialUri;
@@ -171,13 +175,12 @@ internal sealed class DefaultCatalogHttpClient : ICatalogHttpClient
                 throw new HttpRequestException($"Exceeded maximum redirect count ({MaxRedirects}).");
 
             var nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
-            if (nextUri.Scheme != Uri.UriSchemeHttp && nextUri.Scheme != Uri.UriSchemeHttps)
-                throw new HttpRequestException("Redirect to a non-HTTP(S) scheme is forbidden.");
-            if (string.Equals(currentUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(nextUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new HttpRequestException("HTTPS to HTTP redirect downgrade is forbidden.");
-            }
+            NetworkUrlSafety.ValidateRedirectTarget(
+                initialUri,
+                currentUri,
+                nextUri,
+                requireHttps: false,
+                allowLoopback: PluginHostHttpOperations.AllowLoopbackForTests);
 
             if (!PluginHostHttpOperations.IsSameOrigin(initialUri, nextUri))
                 crossOrigin = true;

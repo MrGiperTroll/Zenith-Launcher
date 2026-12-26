@@ -208,6 +208,12 @@ internal sealed class PluginScopedHost : IPluginHost
         return PluginHostFsOperations.ReadFileTextBounded(path, maxChars);
     }
 
+    internal string ReadFileTextCapped(string path, int maxChars)
+    {
+        EnforcePathAccess(path, "fs.readText", isDirectoryContainerOp: false, logWhenAllowed: true);
+        return PluginHostFsOperations.ReadFileTextCapped(path, maxChars);
+    }
+
     public void WriteFileText(string path, string content)
     {
         EnforcePathAccess(path, "fs.writeText", isDirectoryContainerOp: false, logWhenAllowed: true, isWriteOrMutate: true);
@@ -386,8 +392,55 @@ internal sealed class PluginScopedHost : IPluginHost
 
     public Task<bool> LaunchInstanceAsync(string instanceId, PluginLaunchOptions? options = null)
     {
+        var effectiveOptions = SanitizeLaunchOptions(options);
         _recordAudit(_pluginId, "launch.start", instanceId, PluginAuditOutcome.Allowed);
-        return _inner.LaunchInstanceAsync(instanceId, options);
+        return _inner.LaunchInstanceAsync(instanceId, effectiveOptions);
+    }
+
+    private PluginLaunchOptions? SanitizeLaunchOptions(PluginLaunchOptions? options)
+    {
+        if (options == null)
+            return null;
+
+        bool allowAdvanced = _isFullTrust || _hasPermission(_pluginId, PluginPermissions.JvmAdvanced);
+        string? quickPlay = options.QuickPlayServer;
+        if (!string.IsNullOrWhiteSpace(quickPlay))
+        {
+            var trimmedQp = quickPlay.Trim();
+            if (PluginManager.HasControlChars(trimmedQp) ||
+                trimmedQp.StartsWith('-') ||
+                trimmedQp.IndexOfAny([' ', '\t', '"', '\'']) >= 0)
+            {
+                _recordAudit(_pluginId, "launch.quickPlay", $"Blocked invalid QuickPlayServer '{trimmedQp}'", PluginAuditOutcome.Denied);
+                throw new UnauthorizedAccessException("QuickPlayServer contains forbidden flag prefix, whitespace, quotes, or control characters.");
+            }
+            quickPlay = trimmedQp;
+        }
+
+        List<string> safeGameArgs = new();
+        if (options.ExtraGameArgs is { Count: > 0 })
+        {
+            foreach (var rawArg in options.ExtraGameArgs)
+            {
+                if (rawArg != null && PluginManager.HasControlChars(rawArg))
+                {
+                    _recordAudit(_pluginId, "gamearg.filter", "Blocked game argument containing control characters", PluginAuditOutcome.Denied);
+                    throw new UnauthorizedAccessException("ExtraGameArgs must not contain control characters.");
+                }
+            }
+
+            safeGameArgs = PluginManager.FilterGameArgs(
+                options.ExtraGameArgs,
+                allowAdvanced,
+                onAllowed: arg => _recordAudit(_pluginId, "gamearg.advanced", $"Added '{arg}'", PluginAuditOutcome.Allowed),
+                onFiltered: msg => _recordAudit(_pluginId, "gamearg.filter", msg, PluginAuditOutcome.Filtered));
+        }
+
+        return new PluginLaunchOptions
+        {
+            QuickPlayServer = quickPlay,
+            ExtraGameArgs = safeGameArgs
+        };
     }
 
     public bool KillInstance(string instanceId)
@@ -753,20 +806,70 @@ internal sealed class PluginScopedHost : IPluginHost
     {
         var accountsPath = NormalizePath(ZenithPaths.AccountsFilePath);
         var statePath = NormalizePath(ZenithPaths.PluginsStateFilePath);
+        var configPath = NormalizePath(ZenithPaths.ConfigFilePath);
+        var defaultAppDataDir = NormalizePath(ZenithPaths.DefaultAppDataDir);
+        var dataRootPointerPath = NormalizePath(Path.Combine(ZenithPaths.DefaultAppDataDir, "data_root.txt"));
+        var appDataDir = NormalizePath(ZenithPaths.AppDataDir);
 
-        if (MatchesProtectedPath(fullPath, accountsPath, isDirectoryContainerOp) ||
-            MatchesProtectedPath(fullPath, statePath, isDirectoryContainerOp))
+        var protectedFiles = new List<string>(8)
         {
-            return true;
+            accountsPath,
+            statePath,
+            configPath,
+            dataRootPointerPath
+        };
+
+        var stateDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { appDataDir };
+        var rawStateDir = Path.GetDirectoryName(statePath);
+        if (!string.IsNullOrWhiteSpace(rawStateDir))
+            stateDirs.Add(NormalizePath(rawStateDir));
+
+        foreach (var path in protectedFiles.ToArray())
+        {
+            var resolved = ResolveLinkTargetIfPresent(path);
+            if (resolved != null)
+                protectedFiles.Add(resolved);
         }
 
-        var resolvedAccounts = ResolveLinkTargetIfPresent(accountsPath);
-        if (resolvedAccounts != null && MatchesProtectedPath(fullPath, resolvedAccounts, isDirectoryContainerOp))
-            return true;
-
         var resolvedState = ResolveLinkTargetIfPresent(statePath);
-        if (resolvedState != null && MatchesProtectedPath(fullPath, resolvedState, isDirectoryContainerOp))
-            return true;
+        var resolvedStateDir = resolvedState != null ? Path.GetDirectoryName(resolvedState) : null;
+        if (!string.IsNullOrWhiteSpace(resolvedStateDir))
+            stateDirs.Add(NormalizePath(resolvedStateDir));
+
+        var resolvedDefaultAppData = ResolveLinkTargetIfPresent(defaultAppDataDir);
+        if (resolvedDefaultAppData != null)
+            protectedFiles.Add(NormalizePath(Path.Combine(resolvedDefaultAppData, "data_root.txt")));
+
+        foreach (var protectedFile in protectedFiles)
+        {
+            if (MatchesProtectedPath(fullPath, protectedFile, isDirectoryContainerOp))
+                return true;
+        }
+
+        if (isDirectoryContainerOp)
+        {
+            foreach (var dir in stateDirs)
+            {
+                if (IsPathWithin(dir, fullPath))
+                    return true;
+            }
+            if (IsPathWithin(defaultAppDataDir, fullPath) ||
+                (resolvedDefaultAppData != null && IsPathWithin(resolvedDefaultAppData, fullPath)))
+                return true;
+        }
+
+        var candidateDirRaw = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrWhiteSpace(candidateDirRaw))
+        {
+            var candidateDir = NormalizePath(candidateDirRaw);
+            var candidateName = Path.GetFileName(fullPath);
+            if (candidateName.StartsWith("plugins_state.json", StringComparison.OrdinalIgnoreCase) &&
+                candidateName.EndsWith(".bak", StringComparison.OrdinalIgnoreCase) &&
+                stateDirs.Contains(candidateDir))
+            {
+                return true;
+            }
+        }
 
         return false;
     }

@@ -150,10 +150,11 @@ public sealed partial class CatalogModResolverService
 
         if (string.IsNullOrWhiteSpace(instance.Path))
             return FailInstall(instance.Id, "Instance path is empty.");
-        if (string.IsNullOrWhiteSpace(downloadUrl) || !Uri.TryCreate(downloadUrl, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        if (string.IsNullOrWhiteSpace(downloadUrl) ||
+            !NetworkUrlSafety.IsSafePublicHttpOrHttpsUrl(downloadUrl, out var uri, allowLoopback: PluginHostHttpOperations.AllowLoopbackForTests) ||
+            uri == null)
         {
-            return FailInstall(instance.Id, "Invalid mod download URL.");
+            return FailInstall(instance.Id, "Invalid or unsafe mod download URL.");
         }
 
         var hasSha512 = !string.IsNullOrWhiteSpace(expectedSha512);

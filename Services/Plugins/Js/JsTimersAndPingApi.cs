@@ -14,6 +14,7 @@ internal sealed class JsTimerController
 {
     private const int MinTimeoutMs = 50;
     private const int MinIntervalMs = 500;
+    internal const int MaxActiveTimers = 64;
 
     private readonly JsPluginInstance _ctx;
     private readonly Dictionary<int, CancellationTokenSource> _timers = new();
@@ -124,6 +125,11 @@ internal sealed class JsTimerController
             {
                 cts.Dispose();
                 return 0;
+            }
+            if (_timers.Count >= MaxActiveTimers)
+            {
+                cts.Dispose();
+                throw new InvalidOperationException($"Active timer limit ({MaxActiveTimers}) exceeded.");
             }
             id = ++_nextTimerId;
             _timers[id] = cts;

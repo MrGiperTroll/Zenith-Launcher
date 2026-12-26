@@ -100,23 +100,26 @@ internal sealed class ShellRuntime(ILaunchService launch, PluginManager plugins,
     private void OnInstanceDeleted(string id) => _ = plugins.InvokeInstanceDeletedAsync(id);
 
     public static string? PluginArguments(string version, PluginLaunchOptions? options,
-        Func<string?, string?, string?> quickPlay)
+        Func<string?, string?, string?> quickPlay, bool allowAdvancedArgs = false)
     {
         var argParts = new List<string>();
         if (!string.IsNullOrWhiteSpace(options?.QuickPlayServer))
         {
-            var qp = quickPlay(version, options.QuickPlayServer);
-            if (!string.IsNullOrWhiteSpace(qp))
-                argParts.Add(qp);
+            var server = options.QuickPlayServer.Trim();
+            if (!PluginManager.HasControlChars(server) &&
+                !server.StartsWith('-') &&
+                server.IndexOfAny([' ', '\t', '"', '\'']) < 0)
+            {
+                var qp = quickPlay(version, server);
+                if (!string.IsNullOrWhiteSpace(qp))
+                    argParts.Add(qp);
+            }
         }
 
         if (options?.ExtraGameArgs is { Count: > 0 })
         {
-            foreach (var arg in options.ExtraGameArgs)
-            {
-                if (!string.IsNullOrWhiteSpace(arg))
-                    argParts.Add(arg.Trim());
-            }
+            var filtered = PluginManager.FilterGameArgs(options.ExtraGameArgs, allowAdvancedArgs);
+            argParts.AddRange(filtered);
         }
 
         return argParts.Count > 0 ? string.Join(' ', argParts) : null;

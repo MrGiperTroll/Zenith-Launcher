@@ -38,6 +38,9 @@ internal sealed class JsPluginInstance : IPluginInstance
     internal readonly JsTimerController Timers;
     private volatile bool _disposed;
     private int _disposing;
+    private int _engineReleased;
+    private int _activeExecutions;
+    private int _activeUnlockedCalls;
     private int _executionDepth;
 
     public JsPluginInstance(
@@ -81,9 +84,12 @@ internal sealed class JsPluginInstance : IPluginInstance
     /// </summary>
     internal void ExecuteWhileHoldingLock(Action action)
     {
+        if (_disposed)
+            return;
         if (_executionDepth == 0)
             _engine.Constraints.Reset();
         _executionDepth++;
+        Interlocked.Increment(ref _activeExecutions);
         try
         {
             action();
@@ -91,14 +97,19 @@ internal sealed class JsPluginInstance : IPluginInstance
         finally
         {
             _executionDepth--;
+            if (Interlocked.Decrement(ref _activeExecutions) == 0 && _disposed)
+                TryReleaseEngineLocked();
         }
     }
 
     internal T ExecuteWhileHoldingLock<T>(Func<T> action)
     {
+        if (_disposed)
+            throw new OperationCanceledException("Plugin unloaded.");
         if (_executionDepth == 0)
             _engine.Constraints.Reset();
         _executionDepth++;
+        Interlocked.Increment(ref _activeExecutions);
         try
         {
             return action();
@@ -106,7 +117,25 @@ internal sealed class JsPluginInstance : IPluginInstance
         finally
         {
             _executionDepth--;
+            if (Interlocked.Decrement(ref _activeExecutions) == 0 && _disposed)
+                TryReleaseEngineLocked();
         }
+    }
+
+    // Called while holding EngineLock right before temporarily releasing it for blocking HTTP I/O.
+    internal int BeginUnlockedCall()
+    {
+        Interlocked.Increment(ref _activeUnlockedCalls);
+        int savedDepth = _executionDepth;
+        _executionDepth = 0;
+        return savedDepth;
+    }
+
+    // Called while holding EngineLock immediately after re-acquiring it from blocking HTTP I/O.
+    internal void EndUnlockedCall(int savedDepth)
+    {
+        _executionDepth += savedDepth;
+        Interlocked.Decrement(ref _activeUnlockedCalls);
     }
 
     internal void ExecuteLocked(Action action)
@@ -533,7 +562,11 @@ internal sealed class JsPluginInstance : IPluginInstance
             {
                 try
                 {
-                    await awaitedPromise.ConfigureAwait(false);
+                    await awaitedPromise.WaitAsync(TimeSpan.FromSeconds(30), _host.LifetimeToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (_host.LifetimeToken.IsCancellationRequested || _disposed)
+                {
+                    // Expected when unloading while a callback promise is pending.
                 }
                 catch (Exception ex)
                 {
@@ -663,14 +696,25 @@ internal sealed class JsPluginInstance : IPluginInstance
         UiCallbacks.Dispose();
         Timers.CancelAll();
         // A callback may be waiting for the manager's state lock during rollback.
-        // Never block that lock on the engine while a background invocation finishes.
+        // Never block that lock on the engine while a background invocation finishes;
+        // defer Engine.Dispose() until all active Jint frames and unlocked I/O calls exit.
         if (!Monitor.TryEnter(_engineLock))
         {
-            _ = Task.Run(() => { lock (_engineLock) ReleaseEngine(); });
+            _ = Task.Run(() => { lock (_engineLock) TryReleaseEngineLocked(); });
             return;
         }
-        try { ReleaseEngine(); }
+        try { TryReleaseEngineLocked(); }
         finally { Monitor.Exit(_engineLock); }
+    }
+
+    private void TryReleaseEngineLocked()
+    {
+        if (!_disposed) return;
+        if (Volatile.Read(ref _activeExecutions) != 0 || Volatile.Read(ref _activeUnlockedCalls) != 0)
+            return;
+        if (Interlocked.Exchange(ref _engineReleased, 1) != 0)
+            return;
+        ReleaseEngine();
     }
 
     private void ReleaseEngine()

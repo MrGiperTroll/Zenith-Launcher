@@ -253,7 +253,8 @@ public partial class ParticleOverlayControl
                         EnsureAnimationScheduled();
                     break;
                 case LoadSnowMsg load:
-                    ApplyLoadedSnowData(load.Data);
+                    if (load.Generation == WeatherAccumulationStore.CurrentGeneration)
+                        ApplyLoadedSnowData(load.Data);
                     break;
                 case ClearSnowMsg:
                     ClearAllDrifts();

@@ -4,6 +4,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 
 namespace ZenithLauncher.Plugins.BackgroundParticles;
 
@@ -52,6 +53,10 @@ public sealed class WeatherAccumulationData
 public static class WeatherAccumulationStore
 {
     private static readonly object FileGate = new();
+    private static long _generation;
+
+    public static long CurrentGeneration => Interlocked.Read(ref _generation);
+    public static long AdvanceGeneration() => Interlocked.Increment(ref _generation);
     private static readonly JsonSerializerOptions CompactJsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -105,9 +110,16 @@ public static class WeatherAccumulationStore
 
     public static void Save(WeatherAccumulationData data)
     {
+        SaveIfCurrent(data, CurrentGeneration);
+    }
+
+    public static void SaveIfCurrent(WeatherAccumulationData data, long expectedGeneration)
+    {
         if (data == null) return;
         lock (FileGate)
         {
+            if (expectedGeneration != Interlocked.Read(ref _generation))
+                return;
             try
             {
                 Directory.CreateDirectory(ParticlePaths.AppDataDir);

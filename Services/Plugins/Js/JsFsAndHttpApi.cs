@@ -298,6 +298,8 @@ internal static class JsFsAndHttpApi
                 var maxChars = Math.Clamp((int)arg1.AsNumber(), 1, 2_000_000);
                 return new JsString(scopedHost.ReadFileTextBounded(path, maxChars));
             }
+            if (ctx.Host is PluginScopedHost scopedCapped)
+                return new JsString(scopedCapped.ReadFileTextCapped(path, PluginHostFsOperations.MaxJsReadTextChars));
             return new JsString(ctx.Host.ReadFileText(path));
         }));
         fsObj.Set("writeText", ctx.HostFn("writeText", (_, args) =>
@@ -385,6 +387,8 @@ internal static class JsFsAndHttpApi
 
     private static T RunWithoutEngineLock<T>(JsPluginInstance ctx, Func<T> work)
     {
+        bool heldLock = Monitor.IsEntered(ctx.EngineLock);
+        int savedDepth = heldLock ? ctx.BeginUnlockedCall() : 0;
         int exitCount = 0;
         while (Monitor.IsEntered(ctx.EngineLock))
         {
@@ -400,6 +404,8 @@ internal static class JsFsAndHttpApi
         {
             for (int i = 0; i < exitCount; i++)
                 Monitor.Enter(ctx.EngineLock);
+            if (heldLock)
+                ctx.EndUnlockedCall(savedDepth);
         }
     }
 }

@@ -422,7 +422,10 @@ public sealed class PluginHostBridge : IPluginHost
         var clampedPort = port is > 0 and < 65536 ? port : 25565;
         var clampedTimeout = Math.Clamp(timeoutMs, 500, 10000);
         var hostArg = host.Contains(':') ? host.Trim() : $"{host.Trim()}:{clampedPort}";
-        var res = await MinecraftServerPinger.PingAsync(hostArg, clampedTimeout).ConfigureAwait(false);
+        var res = await MinecraftServerPinger.PingPublicAsync(
+            hostArg,
+            clampedTimeout,
+            PluginHostHttpOperations.AllowLoopbackForTests).ConfigureAwait(false);
         if (res == null)
             return new PluginServerPingResult { Success = false, Error = "Server unreachable or timed out." };
 

@@ -275,16 +275,90 @@ public sealed partial class PluginManager
                 throw new UnauthorizedAccessException($"Bundled plugin destination escapes plugins directory: '{destSubDir}'.");
 
             Directory.CreateDirectory(destSubDir);
-            foreach (var entryFile in Directory.EnumerateFiles(srcDir, "*", SearchOption.TopDirectoryOnly))
+            var destPrefix = destSubDir + Path.DirectorySeparatorChar;
+            var srcFiles = new List<(string Src, string Rel)>();
+            var srcRelSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            var dirStack = new Stack<(string Dir, int Depth)>();
+            dirStack.Push((srcDir, 0));
+            while (dirStack.Count > 0)
             {
-                if ((File.GetAttributes(entryFile) & FileAttributes.ReparsePoint) != 0)
+                var (currentDir, depth) = dirStack.Pop();
+                if (depth > 6)
                     continue;
-                var targetEntry = Path.GetFullPath(Path.Combine(destSubDir, Path.GetFileName(entryFile)));
-                if (!targetEntry.StartsWith(destSubDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                foreach (var entryFile in Directory.EnumerateFiles(currentDir, "*", SearchOption.TopDirectoryOnly))
+                {
+                    if ((File.GetAttributes(entryFile) & FileAttributes.ReparsePoint) != 0)
+                        continue;
+                    var rel = Path.GetRelativePath(srcDir, entryFile);
+                    srcFiles.Add((entryFile, rel));
+                    srcRelSet.Add(rel.Replace('\\', '/'));
+                }
+                foreach (var subDir in Directory.EnumerateDirectories(currentDir, "*", SearchOption.TopDirectoryOnly))
+                {
+                    if ((new DirectoryInfo(subDir).Attributes & FileAttributes.ReparsePoint) != 0)
+                        continue;
+                    dirStack.Push((subDir, depth + 1));
+                }
+            }
+
+            foreach (var (entryFile, rel) in srcFiles)
+            {
+                var targetEntry = Path.GetFullPath(Path.Combine(destSubDir, rel));
+                if (!targetEntry.StartsWith(destPrefix, StringComparison.OrdinalIgnoreCase))
                     continue;
+                var targetParent = Path.GetDirectoryName(targetEntry);
+                if (!string.IsNullOrEmpty(targetParent))
+                    Directory.CreateDirectory(targetParent);
                 if (overwrite || !File.Exists(targetEntry))
                     CopyFileAtomically(entryFile, targetEntry);
             }
+
+            if (overwrite)
+            {
+                var destStack = new Stack<(string Dir, int Depth)>();
+                var dirsToPrune = new List<string>();
+                destStack.Push((destSubDir, 0));
+                while (destStack.Count > 0)
+                {
+                    var (currentDir, depth) = destStack.Pop();
+                    if (depth > 6)
+                        continue;
+                    foreach (var existingFile in Directory.EnumerateFiles(currentDir, "*", SearchOption.TopDirectoryOnly))
+                    {
+                        if ((File.GetAttributes(existingFile) & FileAttributes.ReparsePoint) != 0)
+                            continue;
+                        var fileName = Path.GetFileName(existingFile);
+                        if (!DotNetPluginRuntime.IsPinnedBundleArtifact(fileName))
+                            continue;
+                        var relNorm = Path.GetRelativePath(destSubDir, existingFile).Replace('\\', '/');
+                        if (srcRelSet.Contains(relNorm))
+                            continue;
+                        try { File.Delete(existingFile); }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                    }
+                    foreach (var subDir in Directory.EnumerateDirectories(currentDir, "*", SearchOption.TopDirectoryOnly))
+                    {
+                        if ((new DirectoryInfo(subDir).Attributes & FileAttributes.ReparsePoint) != 0)
+                            continue;
+                        destStack.Push((subDir, depth + 1));
+                        dirsToPrune.Add(subDir);
+                    }
+                }
+
+                for (int i = dirsToPrune.Count - 1; i >= 0; i--)
+                {
+                    try
+                    {
+                        if (Directory.Exists(dirsToPrune[i]) && !Directory.EnumerateFileSystemEntries(dirsToPrune[i]).Any())
+                            Directory.Delete(dirsToPrune[i], recursive: false);
+                    }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
+
             return Path.Combine(destSubDir, Path.GetFileName(fullSource));
         }
 

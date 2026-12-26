@@ -129,7 +129,7 @@ public partial class ParticleOverlayControl
             }
 
             _persistenceDirty = false;
-            _bridge.SetLatestPersistence(data);
+            _bridge.SetLatestPersistence(data, WeatherAccumulationStore.CurrentGeneration);
             Invalidate();
         }
 
@@ -352,8 +352,9 @@ public partial class ParticleOverlayControl
 
             _persistenceDirty = false;
             _lastSaveTicks = nowTicks;
+            var saveGeneration = WeatherAccumulationStore.CurrentGeneration;
             var snapshot = BuildPersistenceSnapshot();
-            _bridge.SetLatestPersistence(snapshot);
+            _bridge.SetLatestPersistence(snapshot, saveGeneration);
 
             if (Interlocked.CompareExchange(ref _pendingSaveInFlight, 1, 0) != 0)
                 return;
@@ -362,8 +363,10 @@ public partial class ParticleOverlayControl
             {
                 try
                 {
-                    var latest = _bridge.TakeLatestPersistenceCopy() ?? snapshot;
-                    WeatherAccumulationStore.Save(latest);
+                    var (latest, latestGen) = _bridge.TakeLatestPersistenceCopyWithGeneration();
+                    var dataToSave = latest ?? snapshot;
+                    var effectiveGen = latest != null ? latestGen : saveGeneration;
+                    WeatherAccumulationStore.SaveIfCurrent(dataToSave, effectiveGen);
                 }
                 finally
                 {
@@ -379,17 +382,19 @@ public partial class ParticleOverlayControl
 
             _persistenceDirty = false;
             _lastSaveTicks = Stopwatch.GetTimestamp();
+            var saveGeneration = WeatherAccumulationStore.CurrentGeneration;
             var snapshot = BuildPersistenceSnapshot();
-            _bridge.SetLatestPersistence(snapshot);
+            _bridge.SetLatestPersistence(snapshot, saveGeneration);
 
             if (syncToDisk)
             {
-                WeatherAccumulationStore.Save(snapshot);
+                WeatherAccumulationStore.SaveIfCurrent(snapshot, saveGeneration);
             }
         }
 
         private void ClearAllDrifts()
         {
+            WeatherAccumulationStore.AdvanceGeneration();
             ClearStore(_snowStore);
             ClearStore(_leavesStore);
             ClearStore(_sakuraStore);

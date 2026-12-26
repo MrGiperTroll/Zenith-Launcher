@@ -5,6 +5,15 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.5] - 2026-12-26
+
+### Fixed
+
+- **Ely.by sign-in without an embedded secret**: Token exchange and refresh now go through the server proxy instead of shipping the app secret in the launcher, and the proxy now accepts longer Ely.by authorization codes and refresh tokens. Invalid or missing UUIDs from account responses are now rejected instead of generating a random one.
+- **Stronger Microsoft sign-in**: Added PKCE (`S256`) verification, cryptographic `state` generation, and duplicate query parameter checks during browser sign-in, and ensured the local callback listener closes cleanly.
+- **Consistent offline player IDs**: Offline accounts now use Minecraft's standard deterministic UUID based on your username both in the account list and when starting the game, instead of generating a new random ID on every launch.
+- **Pack preview safety & cleanup**: Reading unpacked resource packs, datapacks, and world icons now enforces file-size limits to avoid excessive memory usage, optional AI crash checks reuse a shared HTTP client, and an unused Forge installer dependency was removed.
+
 ## [1.6.4] - 2026-12-26
 
 ### Fixed

@@ -170,7 +170,8 @@ public partial class EditInstanceViewModel
     [RelayCommand]
     public async Task CheckDataPackUpdatesAsync()
     {
-        if (IsCheckingDataPackUpdates || IsUpdatingDataPacks || string.IsNullOrWhiteSpace(SelectedWorld))
+        var world = SelectedWorld;
+        if (IsCheckingDataPackUpdates || IsUpdatingDataPacks || string.IsNullOrWhiteSpace(world))
             return;
 
         IsCheckingDataPackUpdates = true;
@@ -180,7 +181,10 @@ public partial class EditInstanceViewModel
             var candidates = await svc.CheckUpdatesAsync(
                 Instance,
                 "datapack",
-                world: SelectedWorld);
+                world: world);
+
+            if (!string.Equals(SelectedWorld, world, StringComparison.OrdinalIgnoreCase))
+                return;
 
             _pendingDataPackUpdates.Clear();
             foreach (var c in candidates)
@@ -197,8 +201,9 @@ public partial class EditInstanceViewModel
         }
         catch (Exception ex)
         {
-            LauncherLog.Error($"[DataPackUpdates] Failed checking updates for world '{SelectedWorld}'", ex);
-            _host.ShowToast(string.Format(L10n.T("fl_updates_check_failed"), ex.Message));
+            LauncherLog.Error($"[DataPackUpdates] Failed checking updates for world '{world}'", ex);
+            if (string.Equals(SelectedWorld, world, StringComparison.OrdinalIgnoreCase))
+                _host.ShowToast(string.Format(L10n.T("fl_updates_check_failed"), ex.Message));
         }
         finally
         {
@@ -209,7 +214,8 @@ public partial class EditInstanceViewModel
     [RelayCommand]
     public async Task UpdateDataPackAsync(InstanceFileEntry? entry)
     {
-        if (entry?.AvailableUpdate == null || entry.IsUpdating || IsUpdatingDataPacks || string.IsNullOrWhiteSpace(SelectedWorld))
+        var world = SelectedWorld;
+        if (entry?.AvailableUpdate == null || entry.IsUpdating || IsUpdatingDataPacks || string.IsNullOrWhiteSpace(world))
             return;
 
         var candidate = entry.AvailableUpdate;
@@ -217,15 +223,19 @@ public partial class EditInstanceViewModel
         try
         {
             var svc = DataPackUpdateServiceOverride ?? new ContentUpdateService();
-            var result = await svc.ApplyUpdateAsync(Instance, "datapack", candidate, world: SelectedWorld);
+            var result = await svc.ApplyUpdateAsync(Instance, "datapack", candidate, world: world);
+            var sameWorld = string.Equals(SelectedWorld, world, StringComparison.OrdinalIgnoreCase);
             if (result.Success)
             {
-                _pendingDataPackUpdates.Remove(candidate.CurrentFilePath);
-                entry.AvailableUpdate = null;
-                RefreshDataPacks();
+                if (sameWorld)
+                {
+                    _pendingDataPackUpdates.Remove(candidate.CurrentFilePath);
+                    entry.AvailableUpdate = null;
+                    RefreshDataPacks();
+                }
                 _host.ShowToast(string.Format(L10n.T("fl_update_single_done"), entry.Title, candidate.LatestVersionNumber));
             }
-            else
+            else if (sameWorld)
             {
                 _host.ShowToast(string.Format(L10n.T("fl_update_failed"), result.Error ?? "Unknown error"));
             }
@@ -233,7 +243,8 @@ public partial class EditInstanceViewModel
         catch (Exception ex)
         {
             LauncherLog.Error($"[DataPackUpdates] Failed updating datapack '{entry.Name}'", ex);
-            _host.ShowToast(string.Format(L10n.T("fl_update_failed"), ex.Message));
+            if (string.Equals(SelectedWorld, world, StringComparison.OrdinalIgnoreCase))
+                _host.ShowToast(string.Format(L10n.T("fl_update_failed"), ex.Message));
         }
         finally
         {
@@ -244,7 +255,8 @@ public partial class EditInstanceViewModel
     [RelayCommand]
     public async Task UpdateAllDataPacksAsync()
     {
-        if (IsCheckingDataPackUpdates || IsUpdatingDataPacks || string.IsNullOrWhiteSpace(SelectedWorld))
+        var world = SelectedWorld;
+        if (IsCheckingDataPackUpdates || IsUpdatingDataPacks || string.IsNullOrWhiteSpace(world))
             return;
 
         var outdated = DataPacks.Where(d => d.AvailableUpdate != null).ToList();
@@ -264,21 +276,24 @@ public partial class EditInstanceViewModel
             {
                 DataPackUpdateProgressText = string.Format(L10n.T("fl_updating_progress"), p.Completed, p.Total);
             });
-            var results = await svc.ApplyUpdatesAsync(Instance, "datapack", candidates, progress, world: SelectedWorld);
+            var results = await svc.ApplyUpdatesAsync(Instance, "datapack", candidates, progress, world: world);
+            var sameWorld = string.Equals(SelectedWorld, world, StringComparison.OrdinalIgnoreCase);
             int ok = 0, failed = 0;
             for (int i = 0; i < results.Count; i++)
             {
                 if (results[i].Success)
                 {
                     ok++;
-                    _pendingDataPackUpdates.Remove(candidates[i].CurrentFilePath);
+                    if (sameWorld)
+                        _pendingDataPackUpdates.Remove(candidates[i].CurrentFilePath);
                 }
                 else
                 {
                     failed++;
                 }
             }
-            RefreshDataPacks();
+            if (sameWorld)
+                RefreshDataPacks();
             if (failed == 0)
                 _host.ShowToast(string.Format(L10n.T("fl_update_all_done"), ok));
             else
@@ -286,8 +301,9 @@ public partial class EditInstanceViewModel
         }
         catch (Exception ex)
         {
-            LauncherLog.Error($"[DataPackUpdates] Failed batch update for world '{SelectedWorld}'", ex);
-            _host.ShowToast(string.Format(L10n.T("fl_update_failed"), ex.Message));
+            LauncherLog.Error($"[DataPackUpdates] Failed batch update for world '{world}'", ex);
+            if (string.Equals(SelectedWorld, world, StringComparison.OrdinalIgnoreCase))
+                _host.ShowToast(string.Format(L10n.T("fl_update_failed"), ex.Message));
         }
         finally
         {

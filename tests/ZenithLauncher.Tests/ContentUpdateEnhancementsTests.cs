@@ -357,6 +357,66 @@ public sealed class ContentUpdateEnhancementsTests
     }
 
     [Fact]
+    public async Task ModUpdate_CancelDuringDependencyInstall_DoesNotRollbackMainMod()
+    {
+        using var scope = new TempAppDataScope();
+        var ct = TestContext.Current.CancellationToken;
+        var instance = CreateInstance(scope.Dir);
+        var modsDir = Path.Combine(instance.Path, "mods");
+
+        var oldBytes = CreateMinimalZipPayload("main-old-cancel");
+        var newBytes = CreateMinimalZipPayload("main-new-cancel");
+        var oldPath = Path.Combine(modsDir, "main-1.0.jar");
+        await File.WriteAllBytesAsync(oldPath, oldBytes, ct);
+
+        const string mainUrl = "https://cdn.modrinth.com/data/mainProj/versions/v2/main-2.0.jar";
+        var handler = new MockHandler((req, _) =>
+        {
+            if (req.RequestUri?.AbsoluteUri == mainUrl)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(newBytes)
+                });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        });
+
+        using var cancelCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var service = new ContentUpdateService(handler)
+        {
+            DependencyResolver = (_, _, _, _, _) =>
+            {
+                cancelCts.Cancel();
+                throw new OperationCanceledException(cancelCts.Token);
+            }
+        };
+
+        var candidate = new ContentUpdateCandidate(
+            CurrentFilePath: oldPath,
+            IsDisabled: false,
+            ProjectId: "mainProj",
+            VersionId: "v2",
+            CurrentVersionName: "main-1.0.jar",
+            LatestVersionNumber: "2.0.0",
+            DownloadUrl: mainUrl,
+            NewFileName: "main-2.0.jar",
+            ExpectedSha512: Sha512Hex(newBytes),
+            Source: "Modrinth",
+            RequiredDependencies: new[]
+            {
+                new ModrinthDependency { ProjectId = "cancelledLib", DependencyType = "required" }
+            });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.ApplyUpdateAsync(instance, "mod", candidate, cancelCts.Token));
+
+        Assert.True(File.Exists(Path.Combine(modsDir, "main-2.0.jar")));
+        Assert.False(File.Exists(oldPath));
+        var registry = ContentInstalledRegistry.LoadMap(instance.Path);
+        Assert.True(registry.TryGetValue("mainProj", out var savedName));
+        Assert.Equal("main-2.0.jar", savedName);
+    }
+
+    [Fact]
     public async Task DatapackUpdate_ScansWorldFolder_UsesDatapackLoader_AndBacksUpOffTree()
     {
         using var scope = new TempAppDataScope();

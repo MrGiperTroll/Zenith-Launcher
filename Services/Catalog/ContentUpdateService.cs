@@ -242,6 +242,10 @@ public sealed class ContentUpdateService
                 RestoreBackupIfNeeded(moves[i].To, moves[i].From);
         }
 
+        var source = string.Equals(candidate.Source, "CurseForge", StringComparison.OrdinalIgnoreCase)
+            ? ContentSource.CurseForge
+            : ContentSource.Modrinth;
+        string? backupFilePath = null;
         try
         {
             await DownloadToFileAsync(candidate.DownloadUrl, tmpPath, cancellationToken).ConfigureAwait(false);
@@ -292,9 +296,6 @@ public sealed class ContentUpdateService
             moves.Add((tmpPath, destPath));
             cancellationToken.ThrowIfCancellationRequested();
 
-            var source = string.Equals(candidate.Source, "CurseForge", StringComparison.OrdinalIgnoreCase)
-                ? ContentSource.CurseForge
-                : ContentSource.Modrinth;
             if (!string.IsNullOrWhiteSpace(candidate.ProjectId))
                 ContentInstalledRegistry.MarkInstalled(
                     instanceRoot,
@@ -305,21 +306,7 @@ public sealed class ContentUpdateService
 
             instance.Operations?.Complete(operation);
 
-            IReadOnlyList<string>? installedDeps = null;
-            IReadOnlyList<string>? missingDeps = null;
-            if (normalizedType == "mod" && candidate.RequiredDependencies is { Count: > 0 })
-            {
-                (installedDeps, missingDeps) = await InstallMissingRequiredDependenciesAsync(
-                    instance, instanceRoot, source, candidate, cancellationToken).ConfigureAwait(false);
-            }
-
-            return new ContentUpdateApplyResult(
-                true,
-                destPath,
-                moves.Count > 1 ? moves[0].To : null,
-                null,
-                installedDeps,
-                missingDeps);
+            backupFilePath = moves.Count > 1 ? moves[0].To : null;
         }
         catch (OperationCanceledException)
         {
@@ -336,6 +323,36 @@ public sealed class ContentUpdateService
         {
             SafeDeleteTempFile(tmpPath);
         }
+
+        IReadOnlyList<string>? installedDeps = null;
+        IReadOnlyList<string>? missingDeps = null;
+        if (normalizedType == "mod" && candidate.RequiredDependencies is { Count: > 0 })
+        {
+            try
+            {
+                (installedDeps, missingDeps) = await InstallMissingRequiredDependenciesAsync(
+                    instance, instanceRoot, source, candidate, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                LauncherLog.Warn($"[ContentUpdate] Dependency install failed after updating '{sanitizedNewName}': {ex.Message}");
+                missingDeps = candidate.RequiredDependencies
+                    .Select(d => !string.IsNullOrWhiteSpace(d.ProjectId) ? d.ProjectId : (d.VersionId ?? "unknown"))
+                    .ToList();
+            }
+        }
+
+        return new ContentUpdateApplyResult(
+            true,
+            destPath,
+            backupFilePath,
+            null,
+            installedDeps,
+            missingDeps);
     }
 
     public async Task<IReadOnlyList<ContentUpdateApplyResult>> ApplyUpdatesAsync(

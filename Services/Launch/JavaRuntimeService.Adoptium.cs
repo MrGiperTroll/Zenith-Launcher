@@ -108,12 +108,14 @@ internal static partial class JavaRuntimeService
         string zenithRoot,
         Action<string>? log,
         bool forceRedownload = false,
-        IProgress<double>? progress = null)
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         AdoptiumReleaseInfo? latest = null;
         if (!forceRedownload)
         {
-            var found = await FindLocalJavaAsync(major, zenithRoot).ConfigureAwait(false);
+            var found = await FindLocalJavaAsync(major, zenithRoot, cancellationToken).ConfigureAwait(false);
             if (found != null)
             {
                 if (JavaVersionHelper.IsVulnerableToJava4Shell(found, out _, out var cVer, out var minSafe))
@@ -123,7 +125,7 @@ internal static partial class JavaRuntimeService
                 }
                 else
                 {
-                    latest = await GetLatestAdoptiumReleaseCachedAsync(major, bypassCache: true).ConfigureAwait(false);
+                    latest = await GetLatestAdoptiumReleaseCachedAsync(major, bypassCache: true, cancellationToken).ConfigureAwait(false);
                     var localMarker = ReadLocalReleaseMarker(found);
                     var localVer = !string.IsNullOrEmpty(localMarker.ComparableVersion)
                         ? localMarker.ComparableVersion
@@ -147,7 +149,7 @@ internal static partial class JavaRuntimeService
             }
         }
 
-        var downloaded = await DownloadAdoptiumRuntimeAsync(major, zenithRoot, log, forceRedownload, progress, latest).ConfigureAwait(false);
+        var downloaded = await DownloadAdoptiumRuntimeAsync(major, zenithRoot, log, forceRedownload, progress, latest, cancellationToken).ConfigureAwait(false);
         if (downloaded == null)
             log?.Invoke($"Failed to install Java {major}. See the log above for details.");
         else
@@ -173,7 +175,9 @@ internal static partial class JavaRuntimeService
 
         var gate = InstallGates.GetOrAdd(major, static _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        var staging = Path.Combine(javaDir, $".install-{Guid.NewGuid():N}");
+        var staging = Path.Combine(javaDir, $".install-java{major}");
+        var temp = Path.Combine(staging, "adoptium.zip");
+        bool preservePartialDownload = false;
         try
         {
             Directory.CreateDirectory(staging);
@@ -205,10 +209,18 @@ internal static partial class JavaRuntimeService
                 throw new InvalidDataException($"Missing or invalid SHA-256 checksum for Java {major} archive.");
 
             var normalizedSha256 = expectedSha256!.Replace("-", "").Trim().ToLowerInvariant();
-            var temp = Path.Combine(staging, "adoptium.zip");
+            if (File.Exists(temp))
+            {
+                try { File.Delete(temp); }
+                catch (IOException ex) { LauncherLog.Warn($"Failed to remove stale Java archive '{temp}': {ex.Message}"); }
+            }
+
             log?.Invoke($"Downloading Java {major} from Adoptium...");
+            preservePartialDownload = true;
             await ResilientDownloadService.DownloadFileAsync(new[] { link }, temp, normalizedSha256,
                 ct: cancellationToken, progress: progress).ConfigureAwait(false);
+            preservePartialDownload = false;
+
             log?.Invoke($"Extracting Java {major}...");
             var installed = await InstallArchiveAsync(temp, major, javaDir, cancellationToken).ConfigureAwait(false);
             if (!string.IsNullOrEmpty(releaseName) && !string.IsNullOrEmpty(comparableVer))
@@ -221,13 +233,18 @@ internal static partial class JavaRuntimeService
         }
         catch (Exception ex)
         {
+            if (ex is InvalidDataException)
+                preservePartialDownload = false;
+            else if (preservePartialDownload && !File.Exists(temp + ".part"))
+                preservePartialDownload = false;
             log?.Invoke($"Failed to download Java {major}: {ex.Message}");
             return null;
         }
         finally
         {
             gate.Release();
-            CleanupStaging(staging);
+            if (!preservePartialDownload)
+                CleanupStaging(staging);
         }
     }
 
@@ -290,7 +307,7 @@ internal static partial class JavaRuntimeService
             {
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 cts.CancelAfter(TimeSpan.FromSeconds(5));
-                var json = await LaunchService.SharedHttp.GetStringAsync(url, cts.Token).ConfigureAwait(false);
+                var json = await LaunchService.GetStringSafeAsync(url, cts.Token).ConfigureAwait(false);
                 using var doc = JsonDocument.Parse(json);
                 foreach (var release in doc.RootElement.EnumerateArray())
                 {
@@ -419,12 +436,9 @@ internal static partial class JavaRuntimeService
     {
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get,
-                $"https://api.github.com/repos/adoptium/temurin{major}-binaries/releases?per_page=40");
-            req.Headers.UserAgent.ParseAdd("Zenith-Launcher");
-            using var resp = await LaunchService.SharedHttp.SendAsync(req, cancellationToken).ConfigureAwait(false);
-            resp.EnsureSuccessStatusCode();
-            var json = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var json = await LaunchService.GetStringSafeAsync(
+                $"https://api.github.com/repos/adoptium/temurin{major}-binaries/releases?per_page=40",
+                cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             foreach (var release in doc.RootElement.EnumerateArray())
             {
@@ -470,7 +484,7 @@ internal static partial class JavaRuntimeService
                 string? sha = null;
                 try
                 {
-                    var txt = await LaunchService.SharedHttp.GetStringAsync(shaUrl, cancellationToken).ConfigureAwait(false);
+                    var txt = await LaunchService.GetStringSafeAsync(shaUrl, cancellationToken).ConfigureAwait(false);
                     var parts = txt.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                     if (parts.Length > 0)
                         sha = parts[0].Trim();

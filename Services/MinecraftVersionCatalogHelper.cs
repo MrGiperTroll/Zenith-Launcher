@@ -31,7 +31,7 @@ public static class MinecraftVersionCatalogHelper
             var path = new MinecraftPath(ZenithPaths.AppDataDir);
             var launcher = new MinecraftLauncher(path);
             var versions = await LaunchService.WithManifestRetryAsync(
-                () => launcher.GetAllVersionsAsync().AsTask(),
+                () => launcher.GetAllVersionsAsync(cancellationToken).AsTask(),
                 cancellationToken).ConfigureAwait(false);
 
             foreach (var v in versions)

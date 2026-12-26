@@ -1,7 +1,9 @@
 using System;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Text.RegularExpressions;
+using CmlLib.Core.Rules;
 using CmlLib.Core.Version;
 
 namespace ZenithLauncher.Services.Launch;
@@ -14,9 +16,13 @@ namespace ZenithLauncher.Services.Launch;
 internal static class NativesExtractor
 {
     internal const string VersionMarkerFile = ".zenith_natives_version";
+    private const long MaxSingleNativeBytes = 64L * 1024 * 1024;
+    private const long MaxTotalNativesBytes = 256L * 1024 * 1024;
+    private const long RatioCheckThresholdBytes = 1024L * 1024;
+    private const double MaxCompressionRatio = 200.0;
 
     private static readonly Regex UnsupportedArchRegex = new(
-        @"(?:^|[-_./\\])(?:arm64|aarch64|i[3-6]86|win32|x86(?![_-]64))(?=$|[-_./\\])",
+        @"(?:^|[-_./\\])(?:arm64|aarch64|i[3-6]86|win32|32|x86(?![_-]64))(?=$|[-_./\\])",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     internal static bool IsWindowsX64NativeToken(string? value)
@@ -47,12 +53,17 @@ internal static class NativesExtractor
             Directory.CreateDirectory(nativesDir);
             var isLegacyVersion = JavaVersionHelper.InferRequiredJavaMajor(gameVersion) <= 8;
             var markerPath = Path.Combine(nativesDir, VersionMarkerFile);
+            var librariesDir = Path.Combine(zenithRoot, "libraries");
+            var librariesRootWithSep = Path.TrimEndingDirectorySeparator(Path.GetFullPath(librariesDir)) + Path.DirectorySeparatorChar;
+            bool extractionFailed = false;
+            long totalExtractedBytes = 0;
 
             // Wipe stale DLLs whenever the instance switches to a different version ID (e.g. LWJGL version bump).
             var previousVersion = ReadMarker(markerPath);
             if (!string.Equals(previousVersion, targetVersion, StringComparison.Ordinal))
             {
-                CleanExistingDlls(nativesDir);
+                if (!CleanExistingDlls(nativesDir))
+                    extractionFailed = true;
             }
 
             // 1. Copy from existing versions/.../natives directories if available
@@ -77,67 +88,92 @@ internal static class NativesExtractor
                     if (!File.Exists(dest) || new FileInfo(dest).Length == 0)
                     {
                         try { File.Copy(dll, dest, overwrite: true); }
-                        catch (Exception ex) { LauncherLog.Error($"Failed to copy native library {dll}", ex); }
+                        catch (Exception ex)
+                        {
+                            extractionFailed = true;
+                            LauncherLog.Error($"Failed to copy native library {dll}", ex);
+                        }
                     }
                 }
             }
 
-            // 2. Extract from version libraries classifiers and artifacts (Windows x64 only)
-            if (version.Libraries != null)
+            // 2. Extract from inherited version libraries matching current Windows x64 rules
+            var rulesEvaluator = new RulesEvaluator();
+            var currentOs = LauncherOSRule.Current;
+            var rulesContext = new RulesEvaluatorContext(currentOs);
+            var inheritedLibraries = version.ConcatInheritedCollection(static v => v.Libraries)
+                .Where(static lib => lib != null)
+                .ToList();
+
+            foreach (var lib in inheritedLibraries)
             {
-                foreach (var lib in version.Libraries)
+                if (lib.Rules is { Count: > 0 } && !rulesEvaluator.Match(lib.Rules, rulesContext))
+                    continue;
+
+                if (lib.Classifiers != null)
                 {
-                    if (lib.Classifiers != null)
+                    foreach (var kv in lib.Classifiers)
                     {
-                        foreach (var kv in lib.Classifiers)
+                        var key = kv.Key ?? "";
+                        var path = kv.Value?.Path;
+                        if (string.IsNullOrEmpty(path)) continue;
+
+                        var matchesClassifier = IsWindowsX64NativeToken(key) &&
+                                                !UnsupportedArchRegex.IsMatch(path);
+                        var matchesPath = (path.Contains("natives-windows", StringComparison.OrdinalIgnoreCase) ||
+                                           path.Contains("natives_windows", StringComparison.OrdinalIgnoreCase)) &&
+                                          IsWindowsX64NativeToken(path);
+
+                        if (matchesClassifier || matchesPath)
                         {
-                            var key = kv.Key ?? "";
-                            var path = kv.Value?.Path;
-                            if (string.IsNullOrEmpty(path)) continue;
-
-                            var matchesClassifier = IsWindowsX64NativeToken(key) &&
-                                                    !UnsupportedArchRegex.IsMatch(path);
-                            var matchesPath = (path.Contains("natives-windows", StringComparison.OrdinalIgnoreCase) ||
-                                               path.Contains("natives_windows", StringComparison.OrdinalIgnoreCase)) &&
-                                              IsWindowsX64NativeToken(path);
-
-                            if (matchesClassifier || matchesPath)
+                            if (TryResolveLibraryPath(librariesRootWithSep, path, out var jarPath) &&
+                                !ExtractDllsFromJar(jarPath, nativesDir, ref totalExtractedBytes))
                             {
-                                var jarPath = Path.Combine(zenithRoot, "libraries", path.Replace('/', Path.DirectorySeparatorChar));
-                                ExtractDllsFromJar(jarPath, nativesDir);
+                                extractionFailed = true;
                             }
                         }
                     }
+                }
 
-                    if (lib.Artifact?.Path != null)
+                var nativeMeta = lib.GetNativeLibrary(currentOs);
+                if (!string.IsNullOrEmpty(nativeMeta?.Path))
+                {
+                    var nativePath = nativeMeta.Path;
+                    var classifierId = lib.GetClassifierId(currentOs);
+                    if ((IsWindowsX64NativeToken(classifierId) || IsWindowsX64NativeToken(nativePath)) &&
+                        !UnsupportedArchRegex.IsMatch(nativePath) &&
+                        TryResolveLibraryPath(librariesRootWithSep, nativePath, out var nativeJarPath) &&
+                        !ExtractDllsFromJar(nativeJarPath, nativesDir, ref totalExtractedBytes))
                     {
-                        var path = lib.Artifact.Path;
-                        if ((path.Contains("natives-windows", StringComparison.OrdinalIgnoreCase) ||
-                             path.Contains("natives_windows", StringComparison.OrdinalIgnoreCase)) &&
-                            IsWindowsX64NativeToken(path))
-                        {
-                            var jarPath = Path.Combine(zenithRoot, "libraries", path.Replace('/', Path.DirectorySeparatorChar));
-                            ExtractDllsFromJar(jarPath, nativesDir);
-                        }
+                        extractionFailed = true;
+                    }
+                }
+
+                if (lib.Artifact?.Path != null)
+                {
+                    var path = lib.Artifact.Path;
+                    if ((path.Contains("natives-windows", StringComparison.OrdinalIgnoreCase) ||
+                         path.Contains("natives_windows", StringComparison.OrdinalIgnoreCase)) &&
+                        IsWindowsX64NativeToken(path) &&
+                        TryResolveLibraryPath(librariesRootWithSep, path, out var jarPath) &&
+                        !ExtractDllsFromJar(jarPath, nativesDir, ref totalExtractedBytes))
+                    {
+                        extractionFailed = true;
                     }
                 }
             }
 
-            // 3. Fallback for legacy Minecraft (1.12.2, 1.8.9, 1.7.10, etc.) or missing LWJGL natives:
-            // Search strictly for matching Windows x64 native jars
+            // 3. Only if the version metadata had no libraries at all, avoid scanning unrelated versions globally.
             var hasLwjgl = File.Exists(Path.Combine(nativesDir, "lwjgl64.dll")) || File.Exists(Path.Combine(nativesDir, "lwjgl.dll"));
-            if (!hasLwjgl)
+            if (!hasLwjgl && inheritedLibraries.Count == 0 && Directory.Exists(librariesDir))
             {
-                var librariesDir = Path.Combine(zenithRoot, "libraries");
-                if (Directory.Exists(librariesDir))
+                var pattern = isLegacyVersion ? "*lwjgl-platform*natives-windows*.jar" : "*natives-windows*.jar";
+                foreach (var jar in Directory.EnumerateFiles(librariesDir, pattern, SearchOption.AllDirectories))
                 {
-                    var pattern = isLegacyVersion ? "*lwjgl-platform*natives-windows*.jar" : "*natives-windows*.jar";
-                    foreach (var jar in Directory.EnumerateFiles(librariesDir, pattern, SearchOption.AllDirectories))
-                    {
-                        if (!IsWindowsX64NativeToken(jar))
-                            continue;
-                        ExtractDllsFromJar(jar, nativesDir);
-                    }
+                    if (!IsWindowsX64NativeToken(jar))
+                        continue;
+                    if (!ExtractDllsFromJar(jar, nativesDir, ref totalExtractedBytes))
+                        extractionFailed = true;
                 }
             }
 
@@ -154,7 +190,11 @@ internal static class NativesExtractor
                     var path = Path.Combine(nativesDir, mDll);
                     if (File.Exists(path))
                     {
-                        try { File.Delete(path); } catch { }
+                        try { File.Delete(path); }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            LauncherLog.Warn($"Failed to remove incompatible legacy native '{path}': {ex.Message}");
+                        }
                     }
                 }
 
@@ -171,16 +211,46 @@ internal static class NativesExtractor
                             File.Delete(lwjglPath);
                         }
                     }
-                    catch { }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        LauncherLog.Warn($"Failed to replace LWJGL 3 dll '{lwjglPath}': {ex.Message}");
+                    }
                 }
             }
 
-            WriteMarker(markerPath, targetVersion);
-            log?.Invoke($"Natives verified in: {nativesDir}");
+            if (!extractionFailed)
+            {
+                WriteMarker(markerPath, targetVersion);
+                log?.Invoke($"Natives verified in: {nativesDir}");
+            }
+            else
+            {
+                log?.Invoke($"[WARN] Natives extraction completed with errors in: {nativesDir}");
+            }
         }
         catch (Exception ex)
         {
             log?.Invoke($"[WARN] EnsureNativesExtracted encountered an issue: {ex.Message}");
+        }
+    }
+
+    private static bool TryResolveLibraryPath(string librariesRootWithSep, string relativePath, out string fullPath)
+    {
+        fullPath = string.Empty;
+        try
+        {
+            var candidate = Path.GetFullPath(Path.Combine(librariesRootWithSep, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+            if (!candidate.StartsWith(librariesRootWithSep, StringComparison.OrdinalIgnoreCase))
+            {
+                LauncherLog.Warn($"Rejected native library path escaping libraries root: '{relativePath}'");
+                return false;
+            }
+            fullPath = candidate;
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            return false;
         }
     }
 
@@ -210,8 +280,9 @@ internal static class NativesExtractor
         }
     }
 
-    private static void CleanExistingDlls(string nativesDir)
+    private static bool CleanExistingDlls(string nativesDir)
     {
+        bool allSucceeded = true;
         foreach (var file in Directory.EnumerateFiles(nativesDir, "*.dll", SearchOption.TopDirectoryOnly))
         {
             try
@@ -222,15 +293,19 @@ internal static class NativesExtractor
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                allSucceeded = false;
                 LauncherLog.Warn($"Failed to delete stale native library '{file}': {ex.Message}");
             }
         }
+        return allSucceeded;
     }
 
-    private static void ExtractDllsFromJar(string jarPath, string destDir)
+    private static bool ExtractDllsFromJar(string jarPath, string destDir, ref long totalExtractedBytes)
     {
-        if (!File.Exists(jarPath)) return;
+        if (!File.Exists(jarPath)) return true;
         var destFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destDir)) + Path.DirectorySeparatorChar;
+        var buffer = new byte[81920];
+        bool ok = true;
         try
         {
             using var archive = ZipFile.OpenRead(jarPath);
@@ -238,6 +313,13 @@ internal static class NativesExtractor
             {
                 if (!entry.FullName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
                     continue;
+
+                if (((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000)
+                {
+                    LauncherLog.Warn($"Rejected symlink entry '{entry.FullName}' in native jar '{jarPath}'.");
+                    ok = false;
+                    continue;
+                }
 
                 var fileName = Path.GetFileName(entry.FullName);
                 if (string.IsNullOrWhiteSpace(fileName) ||
@@ -254,12 +336,65 @@ internal static class NativesExtractor
                 if (File.Exists(destFile) && (File.GetAttributes(destFile) & FileAttributes.ReparsePoint) != 0)
                     continue;
 
-                if (!File.Exists(destFile) || new FileInfo(destFile).Length == 0)
+                if (File.Exists(destFile) && new FileInfo(destFile).Length > 0)
+                    continue;
+
+                if (entry.Length > MaxSingleNativeBytes)
                 {
-                    entry.ExtractToFile(destFile, overwrite: true);
+                    LauncherLog.Warn($"Rejected oversized native entry '{entry.FullName}' ({entry.Length} bytes) in '{jarPath}'.");
+                    ok = false;
+                    continue;
+                }
+
+                if (entry.Length > RatioCheckThresholdBytes &&
+                    (entry.CompressedLength <= 0 || (double)entry.Length / entry.CompressedLength > MaxCompressionRatio))
+                {
+                    LauncherLog.Warn($"Rejected high-ratio native entry '{entry.FullName}' in '{jarPath}'.");
+                    ok = false;
+                    continue;
+                }
+
+                bool created = false;
+                try
+                {
+                    using var input = entry.Open();
+                    using var output = new FileStream(destFile, FileMode.Create, FileAccess.Write, FileShare.None, buffer.Length);
+                    created = true;
+                    long entryBytes = 0;
+                    int read;
+                    while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        entryBytes += read;
+                        totalExtractedBytes += read;
+
+                        if (entryBytes > MaxSingleNativeBytes)
+                            throw new InvalidDataException($"Native entry '{entry.FullName}' exceeds {MaxSingleNativeBytes} bytes.");
+                        if (totalExtractedBytes > MaxTotalNativesBytes)
+                            throw new InvalidDataException($"Total extracted natives exceed {MaxTotalNativesBytes} bytes.");
+                        if (entryBytes > RatioCheckThresholdBytes &&
+                            (entry.CompressedLength <= 0 || (double)entryBytes / entry.CompressedLength > MaxCompressionRatio))
+                            throw new InvalidDataException($"Native entry '{entry.FullName}' exceeds compression ratio limit.");
+
+                        output.Write(buffer, 0, read);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    ok = false;
+                    if (created)
+                    {
+                        try { if (File.Exists(destFile)) File.Delete(destFile); }
+                        catch (IOException delEx) { LauncherLog.Warn($"Failed to remove partial native '{destFile}': {delEx.Message}"); }
+                    }
+                    LauncherLog.Error($"Failed to extract native entry '{entry.FullName}' from {jarPath}", ex);
                 }
             }
         }
-        catch (Exception ex) { LauncherLog.Error($"Failed to extract native libraries from {jarPath}", ex); }
+        catch (Exception ex)
+        {
+            LauncherLog.Error($"Failed to extract native libraries from {jarPath}", ex);
+            return false;
+        }
+        return ok;
     }
 }

@@ -133,15 +133,46 @@ internal static partial class JavaRuntimeService
             && JavaVersionHelper.FindSystemJavaPath() is { Length: > 0 } sysJava
             && File.Exists(sysJava))
         {
-            log?.Invoke($"Using system Java: {sysJava}");
-            return sysJava;
+            try
+            {
+                var validatedSystem = ValidateJavaExecutablePath(sysJava, $"System Java path does not exist: {sysJava}");
+                var sysMajor = JavaVersionHelper.GetJavaMajor(validatedSystem);
+                if (sysMajor > 0 && sysMajor != requiredMajor)
+                {
+                    log?.Invoke($"[WARN] System Java '{validatedSystem}' is Java {sysMajor}, but Java {requiredMajor} is required; falling back.");
+                }
+                else
+                {
+                    log?.Invoke($"Using system Java: {validatedSystem}");
+                    return validatedSystem;
+                }
+            }
+            catch (InvalidOperationException ex)
+            {
+                log?.Invoke($"[WARN] Ignoring invalid system Java path: {ex.Message}");
+            }
         }
 
         var configuredSlot = GetConfiguredJavaSlot(config, requiredMajor);
         if (!string.IsNullOrWhiteSpace(configuredSlot) && File.Exists(configuredSlot))
         {
-            log?.Invoke($"Using configured Java {requiredMajor}: {configuredSlot}");
-            return configuredSlot;
+            try
+            {
+                var validatedSlot = ValidateJavaExecutablePath(
+                    configuredSlot,
+                    $"Configured Java {requiredMajor} path does not exist: {configuredSlot}");
+                var slotMajor = JavaVersionHelper.GetJavaMajor(validatedSlot);
+                if (slotMajor > 0 && slotMajor == requiredMajor)
+                {
+                    log?.Invoke($"Using configured Java {requiredMajor}: {validatedSlot}");
+                    return validatedSlot;
+                }
+                log?.Invoke($"[WARN] Ignoring configured Java {requiredMajor} slot '{validatedSlot}' (detected major: {(slotMajor > 0 ? slotMajor.ToString() : "unknown")}).");
+            }
+            catch (InvalidOperationException ex)
+            {
+                log?.Invoke($"[WARN] Ignoring invalid configured Java {requiredMajor} slot: {ex.Message}");
+            }
         }
 
         return null;
@@ -154,7 +185,16 @@ internal static partial class JavaRuntimeService
             : JavaVersionHelper.InferRequiredJavaMajor(instanceVersion);
         var slot = GetConfiguredJavaSlot(LauncherConfigData.Load(), major);
         if (!string.IsNullOrWhiteSpace(slot) && File.Exists(slot))
-            return slot;
+        {
+            try
+            {
+                return ValidateJavaExecutablePath(slot, $"Configured Java {major} path does not exist: {slot}");
+            }
+            catch (InvalidOperationException ex)
+            {
+                LauncherLog.Warn($"Ignoring invalid configured Java {major} slot for display: {ex.Message}");
+            }
+        }
         return await FindLocalJavaAsync(major, ZenithPaths.AppDataDir).ConfigureAwait(false);
     }
 
@@ -362,11 +402,19 @@ internal static partial class JavaRuntimeService
         {
             foreach (var dir in Directory.GetDirectories(javaDir, pattern, SearchOption.TopDirectoryOnly))
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (!JavaVersionHelper.IsValidJavaHome(dir)) continue;
+
                 var javaw = Path.Combine(dir, "bin", "javaw.exe");
-                if (File.Exists(javaw) && !candidates.Contains(javaw)) candidates.Add(javaw);
                 var javaExe = Path.Combine(dir, "bin", "java.exe");
-                if (File.Exists(javaExe) && !candidates.Contains(javaExe)) candidates.Add(javaExe);
+                var preferred = File.Exists(javaw) ? javaw : (File.Exists(javaExe) ? javaExe : null);
+                if (preferred == null || candidates.Contains(preferred)) continue;
+
+                var peMajor = JavaVersionHelper.GetJavaMajor(preferred);
+                if (peMajor > 0 && peMajor != major) continue;
+
+                if (await CheckJavaVersionAsync(preferred, major, cancellationToken).ConfigureAwait(false))
+                    candidates.Add(preferred);
             }
         }
 
@@ -435,7 +483,19 @@ internal static partial class JavaRuntimeService
 
     private static async Task<bool> CheckJavaVersionAsync(string javaPath, int requiredMajor, CancellationToken cancellationToken = default)
     {
-        var output = await RunProcessOutputWithTimeoutAsync(javaPath, "-version", readStandardError: true, timeoutMs: 3000, cancellationToken).ConfigureAwait(false);
+        var probePath = javaPath;
+        if (probePath.EndsWith("javaw.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            var dir = Path.GetDirectoryName(probePath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                var consoleExe = Path.Combine(dir, "java.exe");
+                if (File.Exists(consoleExe))
+                    probePath = consoleExe;
+            }
+        }
+
+        var output = await RunProcessOutputWithTimeoutAsync(probePath, "-version", readStandardError: true, timeoutMs: 3000, cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrEmpty(output)) return false;
 
         var m = Regex.Match(output, "version \"([^\"]+)\"");

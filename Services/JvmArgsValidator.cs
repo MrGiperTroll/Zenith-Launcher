@@ -57,7 +57,7 @@ public static class JvmArgsValidator
         var incompatible = new List<string>();
         var tokensToRemove = new HashSet<int>();
 
-        if (javaMajor >= 17)
+        if (javaMajor >= 14)
         {
             for (int i = 0; i < tokens.Count; i++)
             {
@@ -140,5 +140,45 @@ public static class JvmArgsValidator
             result.Add(preserveSyntax ? args[start..i] : value.ToString());
         }
         return result;
+    }
+
+    /// <summary>
+    /// Compensates for CmlLib's KeyValueArgument.Escape, which wraps whitespace-containing
+    /// tokens in quotes without doubling trailing backslashes and replaces '"' with '\"'
+    /// without doubling preceding backslashes.
+    /// </summary>
+    internal static string PrepareTokenForCmlLib(string token)
+    {
+        if (string.IsNullOrEmpty(token))
+            return token;
+
+        bool hasWhitespace = token.Any(char.IsWhiteSpace);
+        bool needsQuoteEscape = token.Contains("\\\"", StringComparison.Ordinal);
+        bool needsTrailingEscape = hasWhitespace && token[^1] == '\\';
+        if (!needsQuoteEscape && !needsTrailingEscape)
+            return token;
+
+        var sb = new StringBuilder(token.Length + 4);
+        int i = 0;
+        while (i < token.Length)
+        {
+            if (token[i] == '\\')
+            {
+                int slashStart = i;
+                while (i < token.Length && token[i] == '\\') i++;
+                int slashes = i - slashStart;
+                bool beforeQuote = i < token.Length && token[i] == '"';
+                bool trailingBeforeWrap = needsTrailingEscape && i == token.Length;
+                if (beforeQuote || trailingBeforeWrap)
+                    sb.Append('\\', slashes * 2);
+                else
+                    sb.Append('\\', slashes);
+            }
+            else
+            {
+                sb.Append(token[i++]);
+            }
+        }
+        return sb.ToString();
     }
 }

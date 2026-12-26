@@ -45,11 +45,14 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
                 if (ReferenceEquals(game.Process, process)) return game.Exit.Task;
         return null;
     }
-    private static readonly ConcurrentDictionary<string, SemaphoreSlim> InstallLocks = new();
-    private static readonly HttpClientHandler HttpHandler = new()
-    {
-        AllowAutoRedirect = true,
-    };
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> InstallLocks = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Regex SensitiveCommandLineArgRegex = new(
+        @"(--(?:accessToken|session|clientId|xuid)(?:=|\s+))(?:""[^""]*""|'[^']*'|\S+)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly SocketsHttpHandler HttpHandler = NetworkUrlSafety.CreateSafeSocketsHttpHandler(
+        allowLoopbackProvider: () => false,
+        pooledConnectionLifetime: TimeSpan.FromMinutes(2));
 
     internal static readonly HttpClient SharedHttp = new(HttpHandler)
     {
@@ -60,6 +63,22 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
     {
         SharedHttp.DefaultRequestHeaders.UserAgent.ParseAdd("ZenithLauncher");
         SharedHttp.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("*/*"));
+    }
+
+    internal static async Task<string> GetStringSafeAsync(string url, CancellationToken cancellationToken = default)
+    {
+        if (!NetworkUrlSafety.IsSafePublicHttpsUrl(url, out var uri, allowLoopback: false) || uri == null)
+            throw new InvalidOperationException($"Blocked unsafe URL: '{url}'.");
+
+        using var response = await NetworkUrlSafety.SendWithHttpsRedirectsAsync(
+            SharedHttp,
+            uri,
+            allowLoopback: false,
+            NetworkUrlSafety.DefaultMaxRedirects,
+            HttpCompletionOption.ResponseContentRead,
+            cancellationToken).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
     }
 
     // CmlLib rewrites <root>\version_manifest_v2.json on every InstallAsync /
@@ -166,74 +185,88 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
         string basePath = !string.IsNullOrWhiteSpace(instance.Path)
             ? instance.Path
             : EnsureChildPath(instancesRoot, instance.Id, "Instance path escapes instances directory.");
-        EnsureInstanceDirectories(basePath);
 
-        var logsDir = Path.GetFullPath(Path.Combine(zenithRoot, "logs"));
-        Directory.CreateDirectory(logsDir);
-        var logFilePath = EnsureChildPath(logsDir, $"instance_{instance.Id}.log", "Instance log path escapes logs directory.");
-        LaunchLogWriter.SafeWrite(logFilePath, $"--- Launching {instance.Name} ({instance.LoaderType} {instance.Version}) ---\n");
-
-        var mcPath = new MinecraftPath(zenithRoot) { BasePath = basePath };
-        var launcher = CreateTrackedLauncher(mcPath);
-
-        EmitLauncherLine($"Preparing {instance.Name} ({instance.LoaderType} {instance.Version})...");
-
-        var (targetVersion, version) = await InstallVersionAndLoaderAsync(
-            instance, config, zenithRoot, launcher, logFilePath, cancellationToken).ConfigureAwait(false);
-
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var nativesDir = Path.Combine(basePath, "natives");
-        Directory.CreateDirectory(nativesDir);
-
-        var launchOption = new MLaunchOption
-        {
-            Path = mcPath,
-            StartVersion = version,
-            Session = CreateSession(account),
-            MaximumRamMb = instance.RamMb ?? ResolveDefaultRamMb(config, instance.Version),
-            ScreenWidth = instance.GameWidth ?? (config?.GameWidth > 0 ? config.GameWidth : 1280),
-            ScreenHeight = instance.GameHeight ?? (config?.GameHeight > 0 ? config.GameHeight : 720),
-            FullScreen = instance.IsFullscreen ?? (config?.IsFullscreen ?? false),
-            NativesDirectory = nativesDir
-        };
-
-        var jvmArgs = BuildConfiguredJvmArgs(instance, account, config, extraJvmArgs);
-
-        if (account.Type == AccountType.ElyBy)
-        {
-            await PrepareElyByAuthlibAsync(zenithRoot, jvmArgs, cancellationToken).ConfigureAwait(false);
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var requiredJava = ResolveRequiredJavaMajor(instance, version);
-        launchOption.JavaPath = await JavaRuntimeService.ResolveLaunchJavaAsync(
-            instance, config, requiredJava, zenithRoot, msg => EmitLauncherLine(msg), cancellationToken).ConfigureAwait(false);
-
-        var actualJavaMajor = JavaVersionHelper.GetJavaMajor(launchOption.JavaPath);
-        var targetJavaMajor = actualJavaMajor > 0 ? actualJavaMajor : requiredJava;
-
-        ApplyJava4ShellMitigationIfNeeded(launchOption.JavaPath, jvmArgs);
-
-        var safeArgs = GetSafeJvmArgs(targetJavaMajor);
-        launchOption.JvmArgumentOverrides = BuildFinalJvmArgumentOverrides(version, jvmArgs, safeArgs, targetJavaMajor);
-
-        cancellationToken.ThrowIfCancellationRequested();
-
-        NativesExtractor.EnsureNativesExtracted(version, zenithRoot, nativesDir, targetVersion, instance.Version, msg => EmitLauncherLine(msg));
-
-        cancellationToken.ThrowIfCancellationRequested();
-        var process = await launcher.BuildProcessAsync(targetVersion, launchOption, cancellationToken).ConfigureAwait(false);
-
+        IDisposable? usage = null;
+        Process? process = null;
+        bool ownershipTransferred = false;
         try
         {
+            usage = _instanceService.BeginProfileUse(instance);
+            EnsureInstanceDirectories(basePath);
+
+            var logsDir = Path.GetFullPath(Path.Combine(zenithRoot, "logs"));
+            Directory.CreateDirectory(logsDir);
+            var logFilePath = EnsureChildPath(logsDir, $"instance_{instance.Id}.log", "Instance log path escapes logs directory.");
+            LaunchLogWriter.SafeWrite(logFilePath, $"--- Launching {instance.Name} ({instance.LoaderType} {instance.Version}) ---\n");
+
+            var mcPath = new MinecraftPath(zenithRoot) { BasePath = basePath };
+            var launcher = CreateTrackedLauncher(mcPath);
+
+            EmitLauncherLine($"Preparing {instance.Name} ({instance.LoaderType} {instance.Version})...");
+
+            var (targetVersion, version) = await InstallVersionAndLoaderAsync(
+                instance, config, zenithRoot, launcher, logFilePath, cancellationToken).ConfigureAwait(false);
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var nativesDir = Path.Combine(basePath, "natives");
+            Directory.CreateDirectory(nativesDir);
+
+            var launchOption = new MLaunchOption
+            {
+                Path = mcPath,
+                StartVersion = version,
+                Session = CreateSession(account),
+                MaximumRamMb = instance.RamMb ?? ResolveDefaultRamMb(config, instance.Version),
+                ScreenWidth = instance.GameWidth ?? (config?.GameWidth > 0 ? config.GameWidth : 1280),
+                ScreenHeight = instance.GameHeight ?? (config?.GameHeight > 0 ? config.GameHeight : 720),
+                FullScreen = instance.IsFullscreen ?? (config?.IsFullscreen ?? false),
+                NativesDirectory = nativesDir
+            };
+
+            var jvmArgs = BuildConfiguredJvmArgs(instance, account, config, extraJvmArgs);
+
+            if (account.Type == AccountType.ElyBy)
+            {
+                await PrepareElyByAuthlibAsync(zenithRoot, jvmArgs, cancellationToken).ConfigureAwait(false);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var requiredJava = ResolveRequiredJavaMajor(instance, version);
+            launchOption.JavaPath = await JavaRuntimeService.ResolveLaunchJavaAsync(
+                instance, config, requiredJava, zenithRoot, msg => EmitLauncherLine(msg), cancellationToken).ConfigureAwait(false);
+
+            var actualJavaMajor = JavaVersionHelper.GetJavaMajor(launchOption.JavaPath);
+            var targetJavaMajor = actualJavaMajor > 0 ? actualJavaMajor : requiredJava;
+
+            ApplyJava4ShellMitigationIfNeeded(launchOption.JavaPath, jvmArgs);
+
+            var safeArgs = GetSafeJvmArgs(targetJavaMajor);
+            launchOption.JvmArgumentOverrides = BuildFinalJvmArgumentOverrides(version, jvmArgs, safeArgs, targetJavaMajor);
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            NativesExtractor.EnsureNativesExtracted(version, zenithRoot, nativesDir, targetVersion, instance.Version, msg => EmitLauncherLine(msg));
+
+            cancellationToken.ThrowIfCancellationRequested();
+            process = await launcher.BuildProcessAsync(targetVersion, launchOption, cancellationToken).ConfigureAwait(false);
+
             ApplyPluginOverrides(process, extraGameArgs, envVars);
             LogCommandLine(process, logFilePath);
-        }
-        catch { process.Dispose(); throw; }
 
-        return StartMonitoredGameProcess(instance, account, process, logFilePath, cancellationToken);
+            ownershipTransferred = true;
+            return StartMonitoredGameProcess(instance, account, process, logFilePath, cancellationToken, usage);
+        }
+        catch
+        {
+            if (!ownershipTransferred)
+            {
+                process?.Dispose();
+                usage?.Dispose();
+            }
+            throw;
+        }
     }
 
     private MinecraftLauncher CreateTrackedLauncher(MinecraftPath mcPath)
@@ -289,44 +322,69 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
         string logFilePath,
         CancellationToken cancellationToken)
     {
-        // Serialize install of the same Minecraft version to avoid file conflicts
-        // when launching multiple instances of the same version in parallel.
-        var installLock = InstallLocks.GetOrAdd($"{instance.Version}:{instance.LoaderType}:{instance.LoaderVersion}", _ => new SemaphoreSlim(1, 1));
-        await installLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        // Serialize base vanilla install per version and loader install per (version, loaderType)
+        // case-insensitively so parallel launches do not collide on shared files.
+        var vanillaLock = InstallLocks.GetOrAdd($"vanilla:{instance.Version}", static _ => new SemaphoreSlim(1, 1));
         try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            await WithManifestRetryAsync(() => launcher.InstallAsync(instance.Version, cancellationToken).AsTask(), cancellationToken).ConfigureAwait(false);
-            var targetVersion = instance.Version;
+            await vanillaLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await WithManifestRetryAsync(() => launcher.InstallAsync(instance.Version, cancellationToken).AsTask(), cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                vanillaLock.Release();
+            }
 
+            var targetVersion = instance.Version;
             cancellationToken.ThrowIfCancellationRequested();
+
             if (!instance.LoaderType.Equals("Vanilla", StringComparison.OrdinalIgnoreCase))
             {
-                var reqJavaForInstaller = JavaVersionHelper.InferRequiredJavaMajor(instance.Version);
-                Action<string> log = msg => EmitLauncherLine(msg);
-                var javaExeToUse = await ResolveInstallerJavaExecutableAsync(
-                    instance, config, reqJavaForInstaller, zenithRoot, log, cancellationToken).ConfigureAwait(false);
+                var loaderLock = InstallLocks.GetOrAdd($"loader:{instance.Version}:{instance.LoaderType}", static _ => new SemaphoreSlim(1, 1));
+                await loaderLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    Action<string> log = msg => EmitLauncherLine(msg);
+                    cancellationToken.ThrowIfCancellationRequested();
 
-                cancellationToken.ThrowIfCancellationRequested();
-                if (instance.LoaderType.Equals("Forge", StringComparison.OrdinalIgnoreCase))
-                {
-                    targetVersion = await ModLoaderInstaller.InstallForgeAsync(instance, zenithRoot, javaExeToUse, log, cancellationToken).ConfigureAwait(false);
+                    if (instance.LoaderType.Equals("Fabric", StringComparison.OrdinalIgnoreCase))
+                    {
+                        targetVersion = await ModLoaderInstaller.InstallFabricAsync(instance, zenithRoot, log, cancellationToken).ConfigureAwait(false);
+                    }
+                    else if (instance.LoaderType.Equals("Quilt", StringComparison.OrdinalIgnoreCase))
+                    {
+                        targetVersion = await ModLoaderInstaller.InstallQuiltAsync(instance, zenithRoot, log, cancellationToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        var vanillaVersion = await WithManifestRetryAsync(
+                            () => launcher.GetVersionAsync(instance.Version, cancellationToken).AsTask(),
+                            cancellationToken).ConfigureAwait(false);
+                        var reqJavaForInstaller = ResolveRequiredJavaMajor(instance, vanillaVersion);
+                        var javaExeToUse = await ResolveInstallerJavaExecutableAsync(
+                            instance, config, reqJavaForInstaller, zenithRoot, log, cancellationToken).ConfigureAwait(false);
+
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (instance.LoaderType.Equals("Forge", StringComparison.OrdinalIgnoreCase))
+                        {
+                            targetVersion = await ModLoaderInstaller.InstallForgeAsync(instance, zenithRoot, javaExeToUse, log, cancellationToken).ConfigureAwait(false);
+                        }
+                        else if (instance.LoaderType.Equals("NeoForge", StringComparison.OrdinalIgnoreCase))
+                        {
+                            targetVersion = await ModLoaderInstaller.InstallNeoForgeAsync(instance, zenithRoot, javaExeToUse, log, cancellationToken).ConfigureAwait(false);
+                        }
+                        else if (instance.LoaderType.Equals("OptiFine", StringComparison.OrdinalIgnoreCase))
+                        {
+                            targetVersion = await ModLoaderInstaller.InstallOptiFineAsync(instance, zenithRoot, javaExeToUse, log, cancellationToken).ConfigureAwait(false);
+                        }
+                    }
                 }
-                else if (instance.LoaderType.Equals("Fabric", StringComparison.OrdinalIgnoreCase))
+                finally
                 {
-                    targetVersion = await ModLoaderInstaller.InstallFabricAsync(instance, zenithRoot, log, cancellationToken).ConfigureAwait(false);
-                }
-                else if (instance.LoaderType.Equals("NeoForge", StringComparison.OrdinalIgnoreCase))
-                {
-                    targetVersion = await ModLoaderInstaller.InstallNeoForgeAsync(instance, zenithRoot, javaExeToUse, log, cancellationToken).ConfigureAwait(false);
-                }
-                else if (instance.LoaderType.Equals("Quilt", StringComparison.OrdinalIgnoreCase))
-                {
-                    targetVersion = await ModLoaderInstaller.InstallQuiltAsync(instance, zenithRoot, log, cancellationToken).ConfigureAwait(false);
-                }
-                else if (instance.LoaderType.Equals("OptiFine", StringComparison.OrdinalIgnoreCase))
-                {
-                    targetVersion = await ModLoaderInstaller.InstallOptiFineAsync(instance, zenithRoot, javaExeToUse, log, cancellationToken).ConfigureAwait(false);
+                    loaderLock.Release();
                 }
             }
 
@@ -348,10 +406,6 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
             EmitLauncherLine($"[FATAL] Stack trace: {ex}");
             LaunchLogWriter.SafeAppend(logFilePath, $"[FATAL] Loader installation failed: {ex}\n");
             throw;
-        }
-        finally
-        {
-            installLock.Release();
         }
     }
 
@@ -385,8 +439,7 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
     private void LogCommandLine(Process process, string logFilePath)
     {
         var fullCommandLine = $"\"{process.StartInfo.FileName}\" {process.StartInfo.Arguments}";
-        var safeCommandLine = Regex.Replace(
-            fullCommandLine, @"--accessToken\s+\S+", "--accessToken [REDACTED]");
+        var safeCommandLine = SensitiveCommandLineArgRegex.Replace(fullCommandLine, "$1[REDACTED]");
         EmitLauncherLine("[DEBUG] Full command line:");
         EmitLauncherLine($"[DEBUG] {safeCommandLine}");
         LaunchLogWriter.SafeAppend(logFilePath, $"[DEBUG] Full command line:\n[DEBUG] {safeCommandLine}\n");
@@ -397,7 +450,8 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
         AccountModel account,
         Process process,
         string logFilePath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IDisposable? existingUsage = null)
     {
         process.StartInfo.UseShellExecute = false;
         process.StartInfo.RedirectStandardOutput = true;
@@ -425,10 +479,10 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
         process.ErrorDataReceived += (_, e) => Receive("stderr", e.Data);
 
         var startedAt = DateTime.UtcNow;
-        IDisposable? usage = null;
+        IDisposable? usage = existingUsage;
         try
         {
-            usage = _instanceService.BeginProfileUse(instance);
+            usage ??= _instanceService.BeginProfileUse(instance);
             lock (_processGate)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -447,11 +501,11 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
             Dispatcher.UIThread.Post(() =>
             {
                 instance.HasLaunchedInCurrentSession = true;
+                instance.LastPlayed = startedAt;
                 lock (_processGate)
                     if (_runningProcesses.GetValueOrDefault(instance.Id) == game) instance.IsRunning = true;
+                _ = SaveInstanceSafeAsync(instance);
             });
-            instance.LastPlayed = startedAt;
-            _ = _instanceService.SaveInstanceAsync(instance);
             GameLaunched?.Invoke(instance, account.Type.ToString());
             return process;
         }
@@ -465,6 +519,18 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
         {
             // Observe only after registration and launch notifications, even on partial startup.
             _ = ObserveExitAsync(game, instance, startedAt, logFilePath, usage);
+        }
+    }
+
+    private async Task SaveInstanceSafeAsync(InstanceModel instance)
+    {
+        try
+        {
+            await _instanceService.SaveInstanceAsync(instance).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Error($"Failed to save instance metadata for '{instance.Name}'", ex);
         }
     }
 
@@ -485,18 +551,18 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
                 if (_runningProcesses.GetValueOrDefault(instance.Id) == game)
                     _runningProcesses.Remove(instance.Id);
             }
+            int code = process.ExitCode;
+            var seconds = (long)(DateTime.UtcNow - start).TotalSeconds;
             Dispatcher.UIThread.Post(() =>
             {
                 lock (_processGate)
                     if (!_runningProcesses.ContainsKey(instance.Id)) instance.IsRunning = false;
+                if (seconds > 0)
+                {
+                    instance.PlaytimeSeconds += seconds;
+                    _ = SaveInstanceSafeAsync(instance);
+                }
             });
-            int code = process.ExitCode;
-            var seconds = (long)(DateTime.UtcNow - start).TotalSeconds;
-            if (seconds > 0)
-            {
-                instance.PlaytimeSeconds += seconds;
-                _ = _instanceService.SaveInstanceAsync(instance);
-            }
             LaunchLogWriter.SafeAppend(logFilePath, $"[DEBUG] Process exited with code {code}\n");
             LaunchLogWriter.FlushQueue(logFilePath);
             SessionEnded?.Invoke(instance, game.SessionId, code, game.Tail.ToArray());

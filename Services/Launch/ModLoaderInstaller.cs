@@ -22,6 +22,11 @@ namespace ZenithLauncher.Services.Launch;
 internal static class ModLoaderInstaller
 {
     private static readonly Regex SafeArtifactTokenRegex = new(@"^[A-Za-z0-9._+-]{1,64}$", RegexOptions.Compiled);
+    private static readonly object ProfilesJsonGate = new();
+    private const long MaxWrapperJarBytes = 16L * 1024 * 1024;
+    private const int MaxLaunchJsonBytes = 2 * 1024 * 1024;
+    private const long RatioCheckThresholdBytes = 1024L * 1024;
+    private const double MaxZipCompressionRatio = 200.0;
 
     private static readonly HashSet<string> ReservedWindowsNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -74,7 +79,7 @@ internal static class ModLoaderInstaller
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                var raw = await LaunchService.SharedHttp.GetStringAsync(url, cancellationToken).ConfigureAwait(false);
+                var raw = await LaunchService.GetStringSafeAsync(url, cancellationToken).ConfigureAwait(false);
                 var token = raw.Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
                 if (token != null && token.Length == expectedLen && token.All(Uri.IsHexDigit))
                     return (algo, token);
@@ -106,6 +111,75 @@ internal static class ModLoaderInstaller
         return string.Equals(Convert.ToHexString(digest), expectedHex.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
+    private static void EnsureLauncherProfilesJson(string zenithRoot)
+    {
+        var profilesJsonPath = Path.Combine(zenithRoot, "launcher_profiles.json");
+        lock (ProfilesJsonGate)
+        {
+            if (!File.Exists(profilesJsonPath))
+                AtomicFileWriter.WriteAllText(profilesJsonPath, "{\n  \"profiles\": {}\n}");
+        }
+    }
+
+    private static async Task DownloadVerifiedInstallerAsync(
+        string[] mirrors,
+        string destPath,
+        string algorithm,
+        string expectedDigest,
+        string label,
+        CancellationToken cancellationToken)
+    {
+        if (string.Equals(algorithm, "SHA256", StringComparison.OrdinalIgnoreCase))
+        {
+            await ResilientDownloadService.DownloadFileAsync(
+                mirrors, destPath, sha256Hex: expectedDigest, ct: cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        Exception? lastError = null;
+        foreach (var mirror in mirrors)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                await ResilientDownloadService.DownloadFileAsync(
+                    [mirror], destPath, ct: cancellationToken, maxRounds: 2).ConfigureAwait(false);
+
+                if (VerifyFileDigest(destPath, expectedDigest, algorithm))
+                    return;
+
+                lastError = new InvalidDataException($"{label} {algorithm} checksum mismatch from {mirror}.");
+                LauncherLog.Warn(lastError.Message);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                lastError = ex;
+                LauncherLog.Warn($"{label} download mirror failed ({mirror}): {ex.Message}");
+            }
+
+            TryDeleteFile(destPath);
+            TryDeleteFile(destPath + ".part");
+            TryDeleteFile(destPath + ".part.validator");
+        }
+
+        throw lastError ?? new InvalidDataException($"{label} {algorithm} checksum verification failed across all mirrors.");
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (IOException ex) { LauncherLog.Warn($"Failed to delete temporary file '{path}': {ex.Message}"); }
+        catch (UnauthorizedAccessException ex) { LauncherLog.Warn($"Failed to delete temporary file '{path}': {ex.Message}"); }
+    }
+
     public static async Task<string> InstallForgeAsync(
         InstanceModel instance,
         string zenithRoot,
@@ -129,11 +203,11 @@ internal static class ModLoaderInstaller
                 "https://files.minecraftforge.net/net/minecraftforge/forge/maven-metadata.json",
                 "https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/maven-metadata.json",
                 "https://mirror.sjtu.edu.cn/bmclapi/net/minecraftforge/forge/maven-metadata.json",
-                "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.json",
+                "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml",
                 $"https://bmclapi2.bangbang93.com/forge/minecraft/{instance.Version}"
             };
 
-            var forgeListRes = await WebFallback.GetStringFirstAsync(candidates).WaitAsync(cancellationToken).ConfigureAwait(false);
+            var forgeListRes = await WebFallback.GetStringFirstAsync(candidates, cancellationToken).ConfigureAwait(false);
             if (forgeListRes is null)
                 throw new Exception($"Failed to fetch Forge version list for {instance.Version} (all mirrors failed).");
 
@@ -149,8 +223,7 @@ internal static class ModLoaderInstaller
         var targetJson = EnsureSubPath(zenithRoot, "versions", targetVersion, $"{targetVersion}.json");
         if (!File.Exists(targetJson))
         {
-            var profilesJsonPath = Path.Combine(zenithRoot, "launcher_profiles.json");
-            if (!File.Exists(profilesJsonPath)) File.WriteAllText(profilesJsonPath, "{\n  \"profiles\": {}\n}");
+            EnsureLauncherProfilesJson(zenithRoot);
 
             log?.Invoke($"Downloading Forge installer {forgeVer}...");
             var tempDir = CreateTempInstallerDir();
@@ -163,19 +236,13 @@ internal static class ModLoaderInstaller
                     ("SHA1", $"https://files.minecraftforge.net/maven/net/minecraftforge/forge/{forgeFullVer}/forge-{forgeFullVer}-installer.jar.sha1", 40)
                 ], cancellationToken).ConfigureAwait(false);
 
-                await ResilientDownloadService.DownloadFileAsync(new[]
-                {
+                await DownloadVerifiedInstallerAsync(
+                [
                     $"https://maven.minecraftforge.net/net/minecraftforge/forge/{forgeFullVer}/forge-{forgeFullVer}-installer.jar",
                     $"https://files.minecraftforge.net/maven/net/minecraftforge/forge/{forgeFullVer}/forge-{forgeFullVer}-installer.jar",
                     $"https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/{forgeFullVer}/forge-{forgeFullVer}-installer.jar",
                     $"https://mirror.sjtu.edu.cn/bmclapi/net/minecraftforge/forge/{forgeFullVer}/forge-{forgeFullVer}-installer.jar"
-                }, tempInstaller, ct: cancellationToken).ConfigureAwait(false);
-
-                if (!VerifyFileDigest(tempInstaller, expectedDigest, algo))
-                {
-                    try { File.Delete(tempInstaller); } catch { }
-                    throw new InvalidDataException($"Forge installer {algo} checksum mismatch for {forgeFullVer}.");
-                }
+                ], tempInstaller, algo, expectedDigest, $"Forge installer {forgeFullVer}", cancellationToken).ConfigureAwait(false);
 
                 // Legacy Forge installers (1.7.10, 1.8.9, pre-2851 1.12.2) use install_profile.json v1
                 // and do not support headless --installClient; extract universal jar + versionInfo directly.
@@ -262,8 +329,11 @@ internal static class ModLoaderInstaller
         else
         {
             var neoRes = await WebFallback.GetStringFirstAsync(
-                "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge",
-                "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml").WaitAsync(cancellationToken).ConfigureAwait(false)
+                [
+                    "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge",
+                    "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml"
+                ],
+                cancellationToken).ConfigureAwait(false)
               ?? throw new Exception("Failed to fetch NeoForge versions (all mirrors failed).");
 
             matchedVer = ResolveNeoForgeBuildFromList(neoRes, instance.Version)
@@ -275,8 +345,7 @@ internal static class ModLoaderInstaller
         var targetJson = EnsureSubPath(zenithRoot, "versions", targetVersion, $"{targetVersion}.json");
         if (!File.Exists(targetJson))
         {
-            var profilesJsonPath = Path.Combine(zenithRoot, "launcher_profiles.json");
-            if (!File.Exists(profilesJsonPath)) File.WriteAllText(profilesJsonPath, "{\n  \"profiles\": {}\n}");
+            EnsureLauncherProfilesJson(zenithRoot);
 
             log?.Invoke($"Downloading NeoForge installer {matchedVer}...");
             var tempDir = CreateTempInstallerDir();
@@ -290,18 +359,12 @@ internal static class ModLoaderInstaller
                     ("SHA1", $"https://maven.neoforged.net/releases/net/neoforged/neoforge/{matchedVer}/neoforge-{matchedVer}-installer.jar.sha1", 40)
                 ], cancellationToken).ConfigureAwait(false);
 
-                await ResilientDownloadService.DownloadFileAsync(new[]
-                {
+                await DownloadVerifiedInstallerAsync(
+                [
                     $"https://maven.neoforged.net/releases/net/neoforged/neoforge/{matchedVer}/neoforge-{matchedVer}-installer.jar",
                     $"https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/{matchedVer}/neoforge-{matchedVer}-installer.jar",
                     $"https://mirror.sjtu.edu.cn/bmclapi/net/neoforged/neoforge/{matchedVer}/neoforge-{matchedVer}-installer.jar"
-                }, tempInstaller, ct: cancellationToken).ConfigureAwait(false);
-
-                if (!VerifyFileDigest(tempInstaller, expectedDigest, algo))
-                {
-                    try { File.Delete(tempInstaller); } catch { }
-                    throw new InvalidDataException($"NeoForge installer {algo} checksum mismatch for {matchedVer}.");
-                }
+                ], tempInstaller, algo, expectedDigest, $"NeoForge installer {matchedVer}", cancellationToken).ConfigureAwait(false);
 
                 log?.Invoke("Running NeoForge Installer...");
                 await JavaRuntimeService.RunJavaInstallerAsync(
@@ -342,8 +405,11 @@ internal static class ModLoaderInstaller
         else
         {
             var legacyList = await WebFallback.GetStringFirstAsync(
-                "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/forge",
-                "https://maven.neoforged.net/releases/net/neoforged/forge/maven-metadata.xml").WaitAsync(cancellationToken).ConfigureAwait(false)
+                [
+                    "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/forge",
+                    "https://maven.neoforged.net/releases/net/neoforged/forge/maven-metadata.xml"
+                ],
+                cancellationToken).ConfigureAwait(false)
               ?? throw new Exception("Failed to fetch NeoForge 1.20.1 versions (all mirrors failed).");
 
             forgeVer = ResolveNeoForge1201BuildFromList(legacyList)
@@ -356,8 +422,7 @@ internal static class ModLoaderInstaller
         var targetJson = EnsureSubPath(zenithRoot, "versions", targetVersion, $"{targetVersion}.json");
         if (!File.Exists(targetJson))
         {
-            var profilesJsonPath = Path.Combine(zenithRoot, "launcher_profiles.json");
-            if (!File.Exists(profilesJsonPath)) File.WriteAllText(profilesJsonPath, "{\n  \"profiles\": {}\n}");
+            EnsureLauncherProfilesJson(zenithRoot);
 
             log?.Invoke($"Downloading NeoForge 1.20.1 installer {fullVer}...");
             var tempDir = CreateTempInstallerDir();
@@ -371,17 +436,11 @@ internal static class ModLoaderInstaller
                     ("SHA1", $"https://maven.neoforged.net/releases/net/neoforged/forge/{fullVer}/forge-{fullVer}-installer.jar.sha1", 40)
                 ], cancellationToken).ConfigureAwait(false);
 
-                await ResilientDownloadService.DownloadFileAsync(new[]
-                {
+                await DownloadVerifiedInstallerAsync(
+                [
                     $"https://maven.neoforged.net/releases/net/neoforged/forge/{fullVer}/forge-{fullVer}-installer.jar",
                     $"https://bmclapi2.bangbang93.com/maven/net/neoforged/forge/{fullVer}/forge-{fullVer}-installer.jar"
-                }, tempInstaller, ct: cancellationToken).ConfigureAwait(false);
-
-                if (!VerifyFileDigest(tempInstaller, expectedDigest, algo))
-                {
-                    try { File.Delete(tempInstaller); } catch { }
-                    throw new InvalidDataException($"NeoForge 1.20.1 installer {algo} checksum mismatch for {fullVer}.");
-                }
+                ], tempInstaller, algo, expectedDigest, $"NeoForge 1.20.1 installer {fullVer}", cancellationToken).ConfigureAwait(false);
 
                 log?.Invoke("Running NeoForge 1.20.1 Installer...");
                 await JavaRuntimeService.RunJavaInstallerAsync(
@@ -443,24 +502,7 @@ internal static class ModLoaderInstaller
         ValidateArtifactToken(instance.Version, "Minecraft version");
         log?.Invoke("Fetching OptiFine metadata...");
 
-        string type, patch;
-        if (!string.IsNullOrEmpty(instance.LoaderVersion) && instance.LoaderVersion != "Latest (Auto)")
-        {
-            var parts = instance.LoaderVersion.Split('_', 2);
-            if (parts.Length == 2)
-            {
-                type = parts[0];
-                patch = parts[1];
-            }
-            else
-            {
-                (type, patch) = await FetchLatestOptiFineBuildAsync(instance.Version, cancellationToken).ConfigureAwait(false);
-            }
-        }
-        else
-        {
-            (type, patch) = await FetchLatestOptiFineBuildAsync(instance.Version, cancellationToken).ConfigureAwait(false);
-        }
+        var (type, patch) = await ResolveOptiFineBuildAsync(instance.Version, instance.LoaderVersion, cancellationToken).ConfigureAwait(false);
 
         ValidateArtifactToken(type, "OptiFine type");
         ValidateArtifactToken(patch, "OptiFine patch");
@@ -499,6 +541,11 @@ internal static class ModLoaderInstaller
                 Directory.CreateDirectory(ofLibDir);
                 var destOptifineJar = EnsureSubPath(ofLibDir, $"OptiFine-{ofEdition}.jar");
 
+                const string optiFineTrustWarning =
+                    "[WARN] OptiFine is downloaded from BMCLAPI without an official upstream SHA-256 digest before executing optifine.Patcher.";
+                log?.Invoke(optiFineTrustWarning);
+                LauncherLog.Warn(optiFineTrustWarning);
+
                 log?.Invoke("Patching Minecraft with OptiFine (headless)...");
                 await JavaRuntimeService.RunJavaInstallerAsync(
                     javaExe,
@@ -506,7 +553,7 @@ internal static class ModLoaderInstaller
                     log,
                     cancellationToken: cancellationToken).ConfigureAwait(false);
 
-                string wrapperVersion = "2.3";
+                string? extractedWrapperVersion = null;
                 string? versionJson = null;
 
                 using (var archive = ZipFile.OpenRead(tempInstaller))
@@ -516,7 +563,7 @@ internal static class ModLoaderInstaller
                         if (entry.Name.StartsWith("launchwrapper-of-", StringComparison.Ordinal) &&
                             entry.Name.EndsWith(".jar", StringComparison.Ordinal))
                         {
-                            wrapperVersion = entry.Name["launchwrapper-of-".Length..^4];
+                            var wrapperVersion = entry.Name["launchwrapper-of-".Length..^4];
                             ValidateArtifactToken(wrapperVersion, "OptiFine launchwrapper version");
                             var wrapperDir = EnsureSubPath(mavenLibDir, "optifine", "launchwrapper-of", wrapperVersion);
                             Directory.CreateDirectory(wrapperDir);
@@ -524,36 +571,30 @@ internal static class ModLoaderInstaller
                             if (File.Exists(wrapperPath) && File.GetAttributes(wrapperPath).HasFlag(FileAttributes.ReparsePoint))
                                 throw new InvalidDataException($"OptiFine wrapper destination is a reparse point: '{wrapperPath}'.");
                             if (!File.Exists(wrapperPath))
-                                entry.ExtractToFile(wrapperPath, false);
+                                ExtractZipEntryBounded(entry, wrapperPath, MaxWrapperJarBytes);
+                            extractedWrapperVersion = wrapperVersion;
                         }
                         else if (entry.Name == "launch.json")
                         {
-                            using var stream = entry.Open();
-                            using var reader = new StreamReader(stream);
-                            versionJson = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+                            var launchBytes = ReadZipEntryBounded(entry, MaxLaunchJsonBytes)
+                                ?? throw new InvalidDataException($"OptiFine launch.json exceeds maximum allowed size ({MaxLaunchJsonBytes} bytes).");
+                            versionJson = Encoding.UTF8.GetString(launchBytes);
+                            if (versionJson.Length > 0 && versionJson[0] == '\uFEFF')
+                                versionJson = versionJson[1..];
                         }
                     }
                 }
 
                 if (string.IsNullOrEmpty(versionJson))
                 {
-                    var profileObj = new JsonObject
-                    {
-                        ["id"] = targetVersion,
-                        ["inheritsFrom"] = instance.Version,
-                        ["type"] = "release",
-                        ["mainClass"] = "net.minecraft.launchwrapper.Launch",
-                        ["arguments"] = new JsonObject
-                        {
-                            ["game"] = new JsonArray("--tweakClass", "optifine.OptiFineTweaker")
-                        },
-                        ["libraries"] = new JsonArray
-                        {
-                            new JsonObject { ["name"] = $"optifine:OptiFine:{ofEdition}" },
-                            new JsonObject { ["name"] = $"optifine:launchwrapper-of:{wrapperVersion}" }
-                        }
-                    };
-                    versionJson = profileObj.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+                    var vanillaJsonPath = EnsureSubPath(zenithRoot, "versions", instance.Version, $"{instance.Version}.json");
+                    versionJson = BuildOptiFineFallbackJson(
+                        targetVersion,
+                        instance.Version,
+                        ofEdition,
+                        extractedWrapperVersion,
+                        vanillaJsonPath,
+                        log);
                 }
 
                 await File.WriteAllTextAsync(targetJson, versionJson, cancellationToken).ConfigureAwait(false);
@@ -571,15 +612,113 @@ internal static class ModLoaderInstaller
         return targetVersion;
     }
 
+    internal static string BuildOptiFineFallbackJson(
+        string targetVersion,
+        string gameVersion,
+        string ofEdition,
+        string? extractedWrapperVersion,
+        string vanillaJsonPath,
+        Action<string>? log = null)
+    {
+        string? parentMinecraftArguments = null;
+        bool parentHasLaunchWrapper = false;
+
+        if (File.Exists(vanillaJsonPath))
+        {
+            using var parentDoc = JsonDocument.Parse(File.ReadAllText(vanillaJsonPath));
+            var root = parentDoc.RootElement;
+            if (root.TryGetProperty("minecraftArguments", out var mcArgsEl) &&
+                mcArgsEl.ValueKind == JsonValueKind.String)
+            {
+                var argsStr = mcArgsEl.GetString();
+                if (!string.IsNullOrWhiteSpace(argsStr))
+                    parentMinecraftArguments = argsStr.Trim();
+            }
+
+            if (root.TryGetProperty("libraries", out var libsEl) && libsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var lib in libsEl.EnumerateArray())
+                {
+                    if (lib.TryGetProperty("name", out var nameEl) &&
+                        nameEl.ValueKind == JsonValueKind.String &&
+                        nameEl.GetString() is { } libName &&
+                        libName.StartsWith("net.minecraft:launchwrapper:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        parentHasLaunchWrapper = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        var libraries = new JsonArray
+        {
+            new JsonObject { ["name"] = $"optifine:OptiFine:{ofEdition}" }
+        };
+
+        if (!string.IsNullOrEmpty(extractedWrapperVersion))
+        {
+            libraries.Add(new JsonObject { ["name"] = $"optifine:launchwrapper-of:{extractedWrapperVersion}" });
+        }
+        else if (!parentHasLaunchWrapper)
+        {
+            const string missingWrapperWarn =
+                "[WARN] OptiFine installer did not contain launchwrapper-of and parent vanilla JSON does not declare net.minecraft:launchwrapper.";
+            log?.Invoke(missingWrapperWarn);
+            LauncherLog.Warn(missingWrapperWarn);
+        }
+
+        var profileObj = new JsonObject
+        {
+            ["id"] = targetVersion,
+            ["inheritsFrom"] = gameVersion,
+            ["type"] = "release",
+            ["mainClass"] = "net.minecraft.launchwrapper.Launch"
+        };
+
+        if (parentMinecraftArguments != null)
+        {
+            var combinedArgs = parentMinecraftArguments.Contains("optifine.OptiFineTweaker", StringComparison.OrdinalIgnoreCase)
+                ? parentMinecraftArguments
+                : $"{parentMinecraftArguments} --tweakClass optifine.OptiFineTweaker";
+            profileObj["minecraftArguments"] = combinedArgs;
+        }
+        else
+        {
+            profileObj["arguments"] = new JsonObject
+            {
+                ["game"] = new JsonArray("--tweakClass", "optifine.OptiFineTweaker")
+            };
+        }
+
+        profileObj["libraries"] = libraries;
+        return profileObj.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
     private static string ParseFirstLoaderVersion(string metaRes, string loaderName, string gameVersion)
     {
         using var doc = JsonDocument.Parse(metaRes);
-        if (doc.RootElement.GetArrayLength() == 0)
+        var root = doc.RootElement;
+        if (root.GetArrayLength() == 0)
             throw new Exception($"No {loaderName} versions available for " + gameVersion);
-        var loaderVer = doc.RootElement[0].GetProperty("loader").GetProperty("version").GetString();
-        if (string.IsNullOrEmpty(loaderVer))
-            throw new Exception($"Failed to resolve {loaderName} loader version.");
-        return loaderVer;
+
+        string? firstVersion = null;
+        foreach (var entry in root.EnumerateArray())
+        {
+            if (!entry.TryGetProperty("loader", out var loader) ||
+                !loader.TryGetProperty("version", out var verEl))
+                continue;
+
+            var version = verEl.GetString();
+            if (string.IsNullOrEmpty(version))
+                continue;
+
+            firstVersion ??= version;
+            if (loader.TryGetProperty("stable", out var stableEl) && stableEl.ValueKind == JsonValueKind.True)
+                return version;
+        }
+
+        return firstVersion ?? throw new Exception($"Failed to resolve {loaderName} loader version.");
     }
 
     private static async Task<string> WriteProfileAndInstallAsync(string zenithRoot, string targetVersion, string profileJson, CancellationToken cancellationToken)
@@ -593,19 +732,74 @@ internal static class ModLoaderInstaller
         return targetVersion;
     }
 
-    private static async Task<(string Type, string Patch)> FetchLatestOptiFineBuildAsync(string gameVersion, CancellationToken cancellationToken)
+    internal static (string Type, string Patch)? MatchOptiFineBuildFromList(string json, string? requestedLoaderVersion)
     {
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() == 0)
+            return null;
+
+        var wantLatest = string.IsNullOrWhiteSpace(requestedLoaderVersion) ||
+                         string.Equals(requestedLoaderVersion, "Latest (Auto)", StringComparison.OrdinalIgnoreCase);
+
+        foreach (var el in doc.RootElement.EnumerateArray())
+        {
+            if (!el.TryGetProperty("type", out var typeEl) || !el.TryGetProperty("patch", out var patchEl))
+                continue;
+            var type = typeEl.GetString();
+            var patch = patchEl.GetString();
+            if (string.IsNullOrWhiteSpace(type) || string.IsNullOrWhiteSpace(patch))
+                continue;
+
+            if (wantLatest)
+                return (type, patch);
+
+            if (string.Equals($"{type}_{patch}", requestedLoaderVersion, StringComparison.OrdinalIgnoreCase))
+                return (type, patch);
+        }
+
+        return null;
+    }
+
+    private static async Task<(string Type, string Patch)> ResolveOptiFineBuildAsync(
+        string gameVersion,
+        string? requestedLoaderVersion,
+        CancellationToken cancellationToken)
+    {
+        var wantLatest = string.IsNullOrWhiteSpace(requestedLoaderVersion) ||
+                         string.Equals(requestedLoaderVersion, "Latest (Auto)", StringComparison.OrdinalIgnoreCase);
+
         var ofRes = await WebFallback.GetStringFirstAsync(
-            $"https://bmclapi2.bangbang93.com/optifine/{gameVersion}",
-            $"https://bmclapi.bangbang93.com/optifine/{gameVersion}").WaitAsync(cancellationToken).ConfigureAwait(false);
+            [
+                $"https://bmclapi2.bangbang93.com/optifine/{gameVersion}",
+                $"https://bmclapi.bangbang93.com/optifine/{gameVersion}"
+            ],
+            cancellationToken).ConfigureAwait(false);
+
+        if (ofRes != null)
+        {
+            try
+            {
+                var matched = MatchOptiFineBuildFromList(ofRes, requestedLoaderVersion);
+                if (matched != null)
+                    return matched.Value;
+            }
+            catch (JsonException ex)
+            {
+                LauncherLog.Warn($"Failed to parse OptiFine builds list for {gameVersion}: {ex.Message}");
+            }
+        }
+
+        if (!wantLatest && !string.IsNullOrWhiteSpace(requestedLoaderVersion))
+        {
+            var lastUnderscore = requestedLoaderVersion.LastIndexOf('_');
+            if (lastUnderscore > 0 && lastUnderscore < requestedLoaderVersion.Length - 1)
+                return (requestedLoaderVersion[..lastUnderscore], requestedLoaderVersion[(lastUnderscore + 1)..]);
+        }
+
         if (ofRes is null)
             throw new Exception("Failed to fetch OptiFine versions for " + gameVersion);
-        using var doc = JsonDocument.Parse(ofRes);
-        if (doc.RootElement.GetArrayLength() == 0)
-            throw new Exception("No OptiFine versions available for " + gameVersion);
-        var type = doc.RootElement[0].GetProperty("type").GetString()!;
-        var patch = doc.RootElement[0].GetProperty("patch").GetString()!;
-        return (type, patch);
+
+        throw new Exception("No OptiFine versions available for " + gameVersion);
     }
 
     internal static string? ResolveForgeBuildFromList(string json, string gameVersion)
@@ -613,6 +807,25 @@ internal static class ModLoaderInstaller
         var prefix = gameVersion + "-";
         try
         {
+            var trimmed = json.TrimStart();
+            if (trimmed.StartsWith('<'))
+            {
+                var xmlVersions = ModLoaderService.ParseMavenVersionList(json);
+                if (xmlVersions is { Count: > 0 })
+                {
+                    var xmlBuilds = xmlVersions
+                        .Where(s => s.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && !s.Contains("installer") && !s.Contains("universal"))
+                        .Select(s => s[prefix.Length..])
+                        .ToList();
+                    if (xmlBuilds.Count > 0)
+                    {
+                        xmlBuilds.Sort((a, b) => ModLoaderService.CompareBuildTokens(b, a));
+                        return xmlBuilds[0];
+                    }
+                }
+                return null;
+            }
+
             using var doc = JsonDocument.Parse(json);
 
             if (doc.RootElement.ValueKind == JsonValueKind.Object &&
@@ -817,21 +1030,70 @@ internal static class ModLoaderInstaller
         return segments.ToArray();
     }
 
+    private static bool IsZipSymlink(ZipArchiveEntry entry) =>
+        ((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000;
+
+    private static void ExtractZipEntryBounded(ZipArchiveEntry entry, string destPath, long maxBytes)
+    {
+        if (IsZipSymlink(entry))
+            throw new InvalidDataException($"Rejected symlink zip entry '{entry.FullName}'.");
+        if (entry.Length > maxBytes)
+            throw new InvalidDataException($"Zip entry '{entry.FullName}' exceeds maximum allowed size ({entry.Length} > {maxBytes}).");
+        if (entry.Length > RatioCheckThresholdBytes &&
+            (entry.CompressedLength <= 0 || (double)entry.Length / entry.CompressedLength > MaxZipCompressionRatio))
+            throw new InvalidDataException($"Zip entry '{entry.FullName}' exceeds maximum compression ratio.");
+
+        var tmpPath = destPath + $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using (var input = entry.Open())
+            using (var output = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920))
+            {
+                var buffer = new byte[81920];
+                long total = 0;
+                int read;
+                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    total += read;
+                    if (total > maxBytes)
+                        throw new InvalidDataException($"Zip entry '{entry.FullName}' exceeds maximum allowed size ({maxBytes} bytes).");
+                    if (total > RatioCheckThresholdBytes &&
+                        (entry.CompressedLength <= 0 || (double)total / entry.CompressedLength > MaxZipCompressionRatio))
+                        throw new InvalidDataException($"Zip entry '{entry.FullName}' exceeds maximum compression ratio.");
+                    output.Write(buffer, 0, read);
+                }
+            }
+            File.Move(tmpPath, destPath, overwrite: false);
+        }
+        finally
+        {
+            TryDeleteFile(tmpPath);
+        }
+    }
+
     private static byte[]? ReadZipEntryBounded(ZipArchiveEntry entry, int maxBytes)
     {
+        if (IsZipSymlink(entry))
+            throw new InvalidDataException($"Rejected symlink zip entry '{entry.FullName}'.");
         if (entry.Length > maxBytes)
             return null;
+        if (entry.Length > RatioCheckThresholdBytes &&
+            (entry.CompressedLength <= 0 || (double)entry.Length / entry.CompressedLength > MaxZipCompressionRatio))
+            throw new InvalidDataException($"Zip entry '{entry.FullName}' exceeds maximum compression ratio.");
 
         using var s = entry.Open();
         using var ms = new MemoryStream();
         var buffer = new byte[8192];
-        int total = 0;
+        long total = 0;
         int read;
         while ((read = s.Read(buffer, 0, buffer.Length)) > 0)
         {
             total += read;
             if (total > maxBytes)
                 return null;
+            if (total > RatioCheckThresholdBytes &&
+                (entry.CompressedLength <= 0 || (double)total / entry.CompressedLength > MaxZipCompressionRatio))
+                throw new InvalidDataException($"Zip entry '{entry.FullName}' exceeds maximum compression ratio.");
             ms.Write(buffer, 0, read);
         }
         return ms.ToArray();
@@ -859,47 +1121,49 @@ internal static class ModLoaderInstaller
         if (versions is null || versions.Count == 0) return null;
 
         var target = ModLoaderService.ParseNeoForgeTarget(gameVersion);
-        if (target != null)
-        {
-            var prefix = $"{target.Value.Major}.{target.Value.Minor}.";
-            var matching = versions.Where(v => v.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (matching.Count > 0)
-            {
-                matching.Sort((a, b) => ModLoaderService.CompareBuildTokens(b, a));
-                return matching[0];
-            }
-        }
+        if (target == null)
+            return null;
 
-        var legacyPrefix = (gameVersion.StartsWith("1.") ? gameVersion[2..] : gameVersion) + ".";
-        var legacyMatching = versions.Where(v => v.StartsWith(legacyPrefix, StringComparison.OrdinalIgnoreCase) || v.StartsWith(gameVersion, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (legacyMatching.Count > 0)
-        {
-            legacyMatching.Sort((a, b) => ModLoaderService.CompareBuildTokens(b, a));
-            return legacyMatching[0];
-        }
+        var prefix = ModLoaderService.GetNeoForgeVersionPrefix(target.Value);
+        var matching = versions.Where(v => v.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matching.Count == 0)
+            return null;
 
-        return null;
+        matching.Sort((a, b) => ModLoaderService.CompareBuildTokens(b, a));
+        return matching[0];
     }
 
     private static Task<string?> FetchFabricProfileJsonAsync(string gameVersion, string loaderVer, CancellationToken cancellationToken = default) =>
         WebFallback.GetStringFirstAsync(
-            $"https://meta.fabricmc.net/v2/versions/loader/{gameVersion}/{loaderVer}/profile/json",
-            $"https://bmclapi2.bangbang93.com/fabric-meta/v2/versions/loader/{gameVersion}/{loaderVer}/profile/json").WaitAsync(cancellationToken);
+            [
+                $"https://meta.fabricmc.net/v2/versions/loader/{gameVersion}/{loaderVer}/profile/json",
+                $"https://bmclapi2.bangbang93.com/fabric-meta/v2/versions/loader/{gameVersion}/{loaderVer}/profile/json"
+            ],
+            cancellationToken);
 
     private static Task<string?> FetchFabricLoaderListAsync(string gameVersion, CancellationToken cancellationToken = default) =>
         WebFallback.GetStringFirstAsync(
-            $"https://meta.fabricmc.net/v2/versions/loader/{gameVersion}",
-            $"https://bmclapi2.bangbang93.com/fabric-meta/v2/versions/loader/{gameVersion}").WaitAsync(cancellationToken);
+            [
+                $"https://meta.fabricmc.net/v2/versions/loader/{gameVersion}",
+                $"https://bmclapi2.bangbang93.com/fabric-meta/v2/versions/loader/{gameVersion}"
+            ],
+            cancellationToken);
 
     private static Task<string?> FetchQuiltProfileJsonAsync(string gameVersion, string loaderVer, CancellationToken cancellationToken = default) =>
         WebFallback.GetStringFirstAsync(
-            $"https://meta.quiltmc.org/v3/versions/loader/{gameVersion}/{loaderVer}/profile/json",
-            $"https://meta.quiltmc.org/v2/versions/loader/{gameVersion}/{loaderVer}/profile/json",
-            $"https://bmclapi2.bangbang93.com/quilt-meta/v3/versions/loader/{gameVersion}/{loaderVer}/profile/json").WaitAsync(cancellationToken);
+            [
+                $"https://meta.quiltmc.org/v3/versions/loader/{gameVersion}/{loaderVer}/profile/json",
+                $"https://meta.quiltmc.org/v2/versions/loader/{gameVersion}/{loaderVer}/profile/json",
+                $"https://bmclapi2.bangbang93.com/quilt-meta/v3/versions/loader/{gameVersion}/{loaderVer}/profile/json"
+            ],
+            cancellationToken);
 
     private static Task<string?> FetchQuiltLoaderListAsync(string gameVersion, CancellationToken cancellationToken = default) =>
         WebFallback.GetStringFirstAsync(
-            $"https://meta.quiltmc.org/v3/versions/loader/{gameVersion}",
-            $"https://meta.quiltmc.org/v2/versions/loader/{gameVersion}",
-            $"https://bmclapi2.bangbang93.com/quilt-meta/v3/versions/loader/{gameVersion}").WaitAsync(cancellationToken);
+            [
+                $"https://meta.quiltmc.org/v3/versions/loader/{gameVersion}",
+                $"https://meta.quiltmc.org/v2/versions/loader/{gameVersion}",
+                $"https://bmclapi2.bangbang93.com/quilt-meta/v3/versions/loader/{gameVersion}"
+            ],
+            cancellationToken);
 }

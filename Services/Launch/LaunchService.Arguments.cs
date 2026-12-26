@@ -137,7 +137,7 @@ public partial class LaunchService
         string[] modernOnlyPrefixes,
         HashSet<string>? seenFlags)
     {
-        if (javaMajor >= 17)
+        if (javaMajor >= 14)
         {
             if (obsoleteOnModern.Any(o => val.StartsWith(o, StringComparison.OrdinalIgnoreCase)) ||
                 val.StartsWith("-XX:PermSize=", StringComparison.OrdinalIgnoreCase) ||
@@ -151,15 +151,6 @@ public partial class LaunchService
             if (modernOnlyPrefixes.Any(p => val.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
             {
                 return true;
-            }
-
-            if (javaMajor <= 8)
-            {
-                if (val.Equals("-XX:+DisableExplicitGC", StringComparison.OrdinalIgnoreCase) ||
-                    val.Equals("-XX:+UnlockExperimentalVMOptions", StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
             }
         }
 
@@ -241,14 +232,14 @@ public partial class LaunchService
         if (!string.IsNullOrWhiteSpace(instance.JvmArgs))
         {
             var args = JvmArgsValidator.SplitArgs(instance.JvmArgs)
-                .Select(a => new MArgument(a))
+                .Select(a => new MArgument(JvmArgsValidator.PrepareTokenForCmlLib(a)))
                 .ToArray();
             jvmArgs.AddRange(args);
         }
         else if (config != null && !string.IsNullOrWhiteSpace(config.JvmArgs))
         {
             var args = JvmArgsValidator.SplitArgs(config.JvmArgs)
-                .Select(a => new MArgument(a))
+                .Select(a => new MArgument(JvmArgsValidator.PrepareTokenForCmlLib(a)))
                 .ToArray();
             jvmArgs.AddRange(args);
         }
@@ -258,7 +249,7 @@ public partial class LaunchService
             foreach (var pluginArg in extraJvmArgs)
             {
                 if (!string.IsNullOrWhiteSpace(pluginArg))
-                    jvmArgs.Add(new MArgument(pluginArg.Trim()));
+                    jvmArgs.Add(new MArgument(JvmArgsValidator.PrepareTokenForCmlLib(pluginArg.Trim())));
             }
         }
 
@@ -294,6 +285,13 @@ public partial class LaunchService
         }
     }
 
+    private static bool IsExplicitGcSelector(string value)
+    {
+        var trimmed = value.Trim();
+        return trimmed.StartsWith("-XX:+Use", StringComparison.OrdinalIgnoreCase) &&
+               trimmed.EndsWith("GC", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static MArgument[] BuildFinalJvmArgumentOverrides(
         IVersion version,
         List<MArgument> jvmArgs,
@@ -304,12 +302,59 @@ public partial class LaunchService
             .Where(a => a.Values == null || a.Values.All(v => !v.Contains("sun-misc-unsafe-memory-access")))
             .ToList();
 
-        var combinedJvmArgs = versionJvmArgs
-            .Concat(jvmArgs)
-            .Concat(safeArgs);
+        var sanitizedBase = SanitizeJvmArgs(versionJvmArgs.Concat(jvmArgs), targetJavaMajor).ToList();
+        bool hasExplicitGc = sanitizedBase
+            .SelectMany(a => a.Values ?? Array.Empty<string>())
+            .Any(v => v != null && IsExplicitGcSelector(v));
 
-        return SanitizeJvmArgs(combinedJvmArgs, targetJavaMajor).ToArray();
+        var effectiveSafeArgs = hasExplicitGc
+            ? safeArgs.Where(a => a.Values == null || a.Values.All(v =>
+                !string.Equals(v, "-XX:+UseG1GC", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(v, "-XX:MaxGCPauseMillis=50", StringComparison.OrdinalIgnoreCase)))
+            : safeArgs;
+
+        return SanitizeJvmArgs(sanitizedBase.Concat(effectiveSafeArgs), targetJavaMajor).ToArray();
     }
+
+    private static readonly HashSet<string> SensitiveEnvVars = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "JAVA_TOOL_OPTIONS",
+        "_JAVA_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "OPENJ9_JAVA_OPTIONS",
+        "IBM_JAVA_OPTIONS",
+        "LD_PRELOAD",
+        "LD_AUDIT",
+        "LD_LIBRARY_PATH",
+        "DYLD_INSERT_LIBRARIES",
+        "DYLD_LIBRARY_PATH",
+        "PATH",
+        "PATHEXT",
+        "PATH_EXT",
+        "COMSPEC",
+        "WINDIR",
+        "SYSTEMROOT",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "USERPROFILE",
+        "HOME",
+        "JAVA_HOME",
+        "JRE_HOME",
+        "JDK_HOME",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "COR_ENABLE_PROFILING",
+        "COR_PROFILER",
+        "CORECLR_ENABLE_PROFILING",
+        "CORECLR_PROFILER",
+        "DOTNET_STARTUP_HOOKS",
+        "CLASSPATH",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY"
+    };
 
     private static void ApplyPluginOverrides(
         Process process,
@@ -332,6 +377,11 @@ public partial class LaunchService
                 var key = envKey?.Trim();
                 if (string.IsNullOrWhiteSpace(key) || key.Contains('=') || key.Any(c => c < 0x20 || c == 0x7F))
                     continue;
+                if (SensitiveEnvVars.Contains(key))
+                {
+                    LauncherLog.Warn($"Blocked sensitive environment variable override '{key}'.");
+                    continue;
+                }
                 if (envVal != null && envVal.Contains('\0'))
                     continue;
                 process.StartInfo.Environment[key] = envVal ?? string.Empty;
@@ -467,7 +517,7 @@ public partial class LaunchService
             try
             {
                 LauncherLog.Info($"Fetching authlib-injector metadata: {metaUrl}");
-                var json = await SharedHttp.GetStringAsync(metaUrl, cancellationToken).ConfigureAwait(false);
+                var json = await GetStringSafeAsync(metaUrl, cancellationToken).ConfigureAwait(false);
 
                 if (!TryParseAuthlibMetadata(json, out var dlUrl, out var sha256Hex))
                 {

@@ -92,13 +92,15 @@ public class ModLoaderService
         "https://bmclapi.bangbang93.com/optifine/{0}"
     };
 
-    // ---- Cached databases (with TTL so new versions appear and dead caches heal) ----
+    // ---- Cached databases (immutable snapshots swapped atomically with TTL) ----
 
-    private readonly List<(HashSet<string> Set, DateTime FetchedAt)> _fabricVersions = new();
-    private readonly List<(HashSet<string> Set, DateTime FetchedAt)> _quiltVersions = new();
-    private readonly List<(HashSet<string> Set, DateTime FetchedAt)> _forgeVersions = new();
-    private readonly List<(HashSet<string> Set, DateTime FetchedAt)> _neoForgeVersions = new();
-    private readonly List<(HashSet<string> Set, DateTime FetchedAt)> _optiFineVersions = new();
+    private sealed record CacheSnapshot(HashSet<string> Set, DateTime FetchedAt);
+
+    private volatile CacheSnapshot? _fabricVersions;
+    private volatile CacheSnapshot? _quiltVersions;
+    private volatile CacheSnapshot? _forgeVersions;
+    private volatile CacheSnapshot? _neoForgeVersions;
+    private volatile CacheSnapshot? _optiFineVersions;
 
     private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(6);
 
@@ -109,8 +111,8 @@ public class ModLoaderService
 
     private static void Log(string message) => Diagnostic?.Invoke(message);
 
-    private static bool IsCacheFresh(List<(HashSet<string> Set, DateTime FetchedAt)> cache)
-        => cache.Count > 0 && DateTime.UtcNow - cache[0].FetchedAt < CacheTtl;
+    private static bool IsCacheFresh(CacheSnapshot? cache)
+        => cache != null && DateTime.UtcNow - cache.FetchedAt < CacheTtl;
 
     /// <summary>
     /// Fetches all loader databases in parallel using multi-mirror failover.
@@ -133,11 +135,12 @@ public class ModLoaderService
 
         await Task.WhenAll(fabricTask, quiltTask, forgeTask, neoForgeTask, optiFineTask);
 
-        if (fabricTask.Result.Count > 0) { _fabricVersions.Clear(); _fabricVersions.Add((fabricTask.Result, DateTime.UtcNow)); }
-        if (quiltTask.Result.Count > 0) { _quiltVersions.Clear(); _quiltVersions.Add((quiltTask.Result, DateTime.UtcNow)); }
-        if (forgeTask.Result.Count > 0) { _forgeVersions.Clear(); _forgeVersions.Add((forgeTask.Result, DateTime.UtcNow)); }
-        if (neoForgeTask.Result.Count > 0) { _neoForgeVersions.Clear(); _neoForgeVersions.Add((neoForgeTask.Result, DateTime.UtcNow)); }
-        if (optiFineTask.Result.Count > 0) { _optiFineVersions.Clear(); _optiFineVersions.Add((optiFineTask.Result, DateTime.UtcNow)); }
+        var now = DateTime.UtcNow;
+        if (fabricTask.Result.Count > 0) _fabricVersions = new CacheSnapshot(fabricTask.Result, now);
+        if (quiltTask.Result.Count > 0) _quiltVersions = new CacheSnapshot(quiltTask.Result, now);
+        if (forgeTask.Result.Count > 0) _forgeVersions = new CacheSnapshot(forgeTask.Result, now);
+        if (neoForgeTask.Result.Count > 0) _neoForgeVersions = new CacheSnapshot(neoForgeTask.Result, now);
+        if (optiFineTask.Result.Count > 0) _optiFineVersions = new CacheSnapshot(optiFineTask.Result, now);
     }
 
     /// <summary>All loader types shown in the Create Profile dropdown, in display order.
@@ -180,7 +183,7 @@ public class ModLoaderService
     /// </summary>
     public HashSet<string>? GetCachedSupportedVersions(string loaderType)
     {
-        List<(HashSet<string> Set, DateTime FetchedAt)>? cache = loaderType switch
+        CacheSnapshot? cache = loaderType switch
         {
             "Fabric" => _fabricVersions,
             "Quilt" => _quiltVersions,
@@ -189,7 +192,7 @@ public class ModLoaderService
             "OptiFine" => _optiFineVersions,
             _ => null
         };
-        return cache is { Count: > 0 } ? cache[0].Set : null;
+        return cache?.Set;
     }
 
     private static (int Major, int Minor, int Patch) ParseGameVersion(string version)
@@ -229,7 +232,10 @@ public class ModLoaderService
     // ================= Helpers =================
 
     /// <summary>Tries each mirror until one returns parseable, non-empty data.</summary>
-    private static async Task<List<string>?> TryFetchAsync(IEnumerable<string> urls, Func<string, List<string>?> parse)
+    private static async Task<List<string>?> TryFetchAsync(
+        IEnumerable<string> urls,
+        Func<string, List<string>?> parse,
+        int minEntries = MinAcceptableEntries)
     {
         foreach (var url in urls)
         {
@@ -240,13 +246,13 @@ public class ModLoaderService
             try
             {
                 var parsed = parse(res);
-                if (parsed is { Count: > 0 } && IsAcceptable(parsed))
+                if (parsed is { Count: > 0 } && parsed.Count >= minEntries)
                 {
                     Log($"LoaderDB parsed {parsed.Count} entries from {url}");
                     return parsed;
                 }
                 if (parsed is { Count: > 0 })
-                    Log($"LoaderDB {url} returned {parsed.Count} entries (< {MinAcceptableEntries}) — skipping mirror");
+                    Log($"LoaderDB {url} returned {parsed.Count} entries (< {minEntries}) — skipping mirror");
             }
             catch
             {
@@ -255,8 +261,6 @@ public class ModLoaderService
         }
         return null;
     }
-
-    private static bool IsAcceptable(List<string> parsed) => parsed.Count >= MinAcceptableEntries;
 
     private static List<string>? ParseJsonArrayValues(string json, Func<JsonElement, string?> pick)
     {
@@ -372,7 +376,7 @@ public class ModLoaderService
                 urls.Add($"{h}/v2/versions/loader/{gameVersion}");
             }
         }
-        var list = await TryFetchAsync(urls, parse).ConfigureAwait(false);
+        var list = await TryFetchAsync(urls, parse, minEntries: 1).ConfigureAwait(false);
         return FinalizeBuilds(list ?? new List<string>());
     }
 
@@ -477,11 +481,10 @@ public class ModLoaderService
     private async Task<List<string>> FetchForgeBuildsAsync(string gameVersion)
     {
         // Primary: filter the full metadata; fallback: official promotions, then per-game mirrors.
-        var buildList = await TryFetchAsync(ForgeMetadataHosts, json => ParseForgeBuilds(json, gameVersion)).ConfigureAwait(false);
+        var buildList = await TryFetchAsync(ForgeMetadataHosts, json => ParseForgeBuilds(json, gameVersion), minEntries: 1).ConfigureAwait(false);
         if (buildList is { Count: > 0 }) return FinalizeBuilds(buildList);
 
-        // promotions_slim.json yields at most 2 entries, below MinAcceptableEntries -
-        // fetched with a dedicated loop instead of TryFetchAsync's acceptance gate.
+        // promotions_slim.json yields at most 2 entries - fetched directly with minEntries=1 semantics.
         foreach (var url in ForgePromotionsHosts)
         {
             var res = await WebFallback.GetStringFirstAsync(url).ConfigureAwait(false);
@@ -496,7 +499,7 @@ public class ModLoaderService
         }
 
         var perGameUrls = ForgePerGameHosts.Select(h => string.Format(h, gameVersion)).ToArray();
-        var mirrorList = await TryFetchAsync(perGameUrls, json => ParseForgeBuilds(json, gameVersion)).ConfigureAwait(false);
+        var mirrorList = await TryFetchAsync(perGameUrls, json => ParseForgeBuilds(json, gameVersion), minEntries: 1).ConfigureAwait(false);
         if (mirrorList is { Count: > 0 }) return FinalizeBuilds(mirrorList);
         return FinalizeBuilds(new List<string>());
     }
@@ -612,11 +615,20 @@ public class ModLoaderService
                     int.TryParse(parts[0], out var major) && major > 0 &&
                     int.TryParse(parts[1], out var minor))
                 {
-                    // NeoForge 20.x -> MC 1.20.x; 21.x -> MC 1.21.x; >= 26 -> MC 26.x
-                    var mc = major >= 26
-                        ? (minor == 0 ? $"{major}" : $"{major}.{minor}")
-                        : (minor == 0 ? $"1.{major}" : $"1.{major}.{minor}");
-                    if (major >= 20) set.Add(mc);
+                    // NeoForge 20.x -> MC 1.20.x; 21.x -> MC 1.21.x; >= 26 -> MC 26.minor[.hotfix]
+                    if (major >= 26)
+                    {
+                        var hotfix = parts.Length >= 4 && int.TryParse(parts[2], out var hf) ? hf : 0;
+                        var mc = hotfix > 0
+                            ? $"{major}.{minor}.{hotfix}"
+                            : (minor == 0 ? $"{major}" : $"{major}.{minor}");
+                        set.Add(mc);
+                    }
+                    else if (major >= 20)
+                    {
+                        var mc = minor == 0 ? $"1.{major}" : $"1.{major}.{minor}";
+                        set.Add(mc);
+                    }
                 }
             }
         }
@@ -631,7 +643,7 @@ public class ModLoaderService
         var builds = new List<string>();
         if (gameVersion.Equals("1.20.1", StringComparison.OrdinalIgnoreCase))
         {
-            var rawLegacy = await TryFetchAsync(NeoForge1201ListHosts, ParseMavenVersionList).ConfigureAwait(false);
+            var rawLegacy = await TryFetchAsync(NeoForge1201ListHosts, ParseMavenVersionList, minEntries: 1).ConfigureAwait(false);
             if (rawLegacy is { Count: > 0 })
             {
                 const string prefix = "1.20.1-";
@@ -647,11 +659,11 @@ public class ModLoaderService
         var target = ParseNeoForgeTarget(gameVersion);
         if (target != null)
         {
-            var raw = await TryFetchAsync(NeoForgeListHosts, ParseMavenVersionList).ConfigureAwait(false);
+            var raw = await TryFetchAsync(NeoForgeListHosts, ParseMavenVersionList, minEntries: 1).ConfigureAwait(false);
             if (raw is { Count: > 0 })
             {
-                // Exact major.minor match: MC 1.21 → 21.0.x, MC 1.21.4 → 21.4.x, MC 26.1 → 26.1.x
-                var prefix = $"{target.Value.Major}.{target.Value.Minor}.";
+                // MC 1.21 -> 21.0.x, MC 1.21.4 -> 21.4.x, MC 26.1 -> 26.1.0.x, MC 26.1.1 -> 26.1.1.x
+                var prefix = GetNeoForgeVersionPrefix(target.Value);
                 foreach (var s in raw)
                     if (s.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                         builds.Add(s);
@@ -660,23 +672,31 @@ public class ModLoaderService
         return FinalizeBuilds(builds);
     }
 
-    /// <summary>MC "1.21" → NeoForge (21,0); "1.21.4" → (21,4); "26.1" → (26,1).</summary>
-    public static (int Major, int Minor)? ParseNeoForgeTarget(string gameVersion)
+    /// <summary>MC "1.21" -> (21,0,null); "1.21.4" -> (21,4,null); "26.1" -> (26,1,0); "26.1.1" -> (26,1,1).</summary>
+    public static (int Major, int Minor, int? Hotfix)? ParseNeoForgeTarget(string gameVersion)
     {
         var parts = gameVersion.Split('.');
         if (parts.Length == 0) return null;
         if (parts[0] == "1" && parts.Length >= 2 && int.TryParse(parts[1], out var major))
         {
             var minor = parts.Length >= 3 && int.TryParse(parts[2], out var m) ? m : 0;
-            return (major, minor);
+            return (major, minor, null);
         }
         if (int.TryParse(parts[0], out var directMajor) && directMajor >= 20)
         {
             var minor = parts.Length >= 2 && int.TryParse(parts[1], out var m) ? m : 0;
-            return (directMajor, minor);
+            int? hotfix = directMajor >= 26
+                ? (parts.Length >= 3 && int.TryParse(parts[2], out var hf) ? hf : 0)
+                : null;
+            return (directMajor, minor, hotfix);
         }
         return null;
     }
+
+    public static string GetNeoForgeVersionPrefix((int Major, int Minor, int? Hotfix) target) =>
+        target.Hotfix.HasValue
+            ? $"{target.Major}.{target.Minor}.{target.Hotfix.Value}."
+            : $"{target.Major}.{target.Minor}.";
 
     private async Task<HashSet<string>> FetchOptiFineDatabaseAsync()
     {
@@ -691,7 +711,7 @@ public class ModLoaderService
     private async Task<List<string>> FetchOptiFineBuildsAsync(string gameVersion)
     {
         var urls = OptiFinePerGameHosts.Select(h => string.Format(h, gameVersion)).ToArray();
-        var list = await TryFetchAsync(urls, ParseOptiFineBuilds).ConfigureAwait(false);
+        var list = await TryFetchAsync(urls, ParseOptiFineBuilds, minEntries: 1).ConfigureAwait(false);
         return FinalizeBuilds(list ?? new List<string>());
     }
 
@@ -717,39 +737,106 @@ public class ModLoaderService
         return cleaned;
     }
 
+    private static readonly System.Text.RegularExpressions.Regex PreReleaseRegex = new(
+        @"[-_.](alpha|beta|rc|pre)(.*)$",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private readonly record struct BuildToken(bool IsNumber, long Number, string Text);
+
     public static int CompareBuildTokens(string x, string y)
     {
-        var tx = TokenizeNumeric(x);
-        var ty = TokenizeNumeric(y);
-        for (var i = 0; i < Math.Max(tx.Count, ty.Count); i++)
+        var (xBase, xPreRank, xPreTail) = SplitPreRelease(x);
+        var (yBase, yPreRank, yPreTail) = SplitPreRelease(y);
+
+        var baseCmp = CompareAlphanumericTokens(xBase, yBase);
+        if (baseCmp != 0) return baseCmp;
+
+        if (xPreRank != yPreRank) return xPreRank.CompareTo(yPreRank);
+
+        if (xPreRank < 3)
         {
-            var vx = i < tx.Count ? tx[i] : -1;
-            var vy = i < ty.Count ? ty[i] : -1;
-            if (vx != vy) return vx.CompareTo(vy);
+            var preCmp = CompareAlphanumericTokens(xPreTail, yPreTail);
+            if (preCmp != 0) return preCmp;
         }
+
         return string.CompareOrdinal(x, y);
     }
 
-    /// <summary>Splits a build id into numeric runs: "47.3.10" → [47,3,10], "HD_U_I7" → [7].</summary>
-    private static List<long> TokenizeNumeric(string s)
+    private static (string BasePart, int PreRank, string PreTail) SplitPreRelease(string s)
     {
-        var tokens = new List<long>();
-        long current = 0;
-        var inRun = false;
-        foreach (var ch in s)
+        var m = PreReleaseRegex.Match(s);
+        if (!m.Success)
+            return (s, 3, string.Empty);
+
+        var rank = m.Groups[1].Value.ToLowerInvariant() switch
         {
-            if (char.IsDigit(ch))
+            "alpha" => 0,
+            "beta" => 1,
+            "rc" or "pre" => 2,
+            _ => 3
+        };
+        return (s[..m.Index], rank, m.Groups[1].Value + m.Groups[2].Value);
+    }
+
+    private static int CompareAlphanumericTokens(string x, string y)
+    {
+        var tx = TokenizeBuild(x);
+        var ty = TokenizeBuild(y);
+        for (var i = 0; i < Math.Max(tx.Count, ty.Count); i++)
+        {
+            if (i >= tx.Count) return -1;
+            if (i >= ty.Count) return 1;
+
+            var a = tx[i];
+            var b = ty[i];
+            if (a.IsNumber && b.IsNumber)
             {
-                current = inRun ? Math.Min(current * 10 + (ch - '0'), 999_999_999L) : (ch - '0');
-                inRun = true;
+                if (a.Number != b.Number) return a.Number.CompareTo(b.Number);
             }
-            else if (inRun)
+            else if (a.IsNumber != b.IsNumber)
             {
-                tokens.Add(current);
-                inRun = false;
+                return a.IsNumber ? 1 : -1;
+            }
+            else
+            {
+                var cmp = StringComparer.OrdinalIgnoreCase.Compare(a.Text, b.Text);
+                if (cmp != 0) return cmp;
+                cmp = string.CompareOrdinal(a.Text, b.Text);
+                if (cmp != 0) return cmp;
             }
         }
-        if (inRun) tokens.Add(current);
+        return 0;
+    }
+
+    /// <summary>Splits a build id into alternating numeric and letter runs: "HD_U_I6" -> [HD,U,I,6], "47.3.10" -> [47,3,10].</summary>
+    private static List<BuildToken> TokenizeBuild(string s)
+    {
+        var tokens = new List<BuildToken>();
+        var i = 0;
+        while (i < s.Length)
+        {
+            if (char.IsDigit(s[i]))
+            {
+                long value = 0;
+                while (i < s.Length && char.IsDigit(s[i]))
+                {
+                    value = Math.Min(value * 10 + (s[i] - '0'), 999_999_999L);
+                    i++;
+                }
+                tokens.Add(new BuildToken(true, value, string.Empty));
+            }
+            else if (char.IsLetter(s[i]))
+            {
+                var start = i;
+                while (i < s.Length && char.IsLetter(s[i]))
+                    i++;
+                tokens.Add(new BuildToken(false, 0, s[start..i]));
+            }
+            else
+            {
+                i++;
+            }
+        }
         return tokens;
     }
 }

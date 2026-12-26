@@ -272,7 +272,11 @@ public partial class LaunchViewModel : ViewModelBase
     public void StopInstance(InstanceModel? inst)
     {
         if (inst == null) return;
-        if (_launchCtsMap.TryRemove(inst.Id, out var owner)) owner.Cancel();
+        if (_launchCtsMap.TryRemove(inst.Id, out var owner))
+        {
+            try { owner.Cancel(); }
+            catch (ObjectDisposedException) { /* CTS disposed concurrently as launch exited. */ }
+        }
         _launchService.KillProcess(inst.Id);
         inst.IsLaunching = false;
         inst.IsRunning = false;

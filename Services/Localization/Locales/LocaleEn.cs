@@ -500,6 +500,8 @@ internal static class LocaleEn
         ["fl_update_all_done"] = "Updated {0} files",
         ["fl_update_all_partial"] = "Updated {0} files ({1} failed)",
         ["fl_update_failed"] = "Update failed: {0}",
+        ["fl_update_single_deps"] = "Updated {0} to {1} (+{2} required deps)",
+        ["fl_update_missing_deps"] = "Updated {0}, missing required deps: {1}",
         ["vc_btn_change_version"] = "Change Version",
         ["vc_btn_change"] = "Change",
         ["vc_settings_title"] = "Game Version & Loader",

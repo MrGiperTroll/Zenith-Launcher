@@ -457,6 +457,8 @@ internal static class LocaleFr
         ["fl_update_all_done"] = "{0} fichiers mis à jour",
         ["fl_update_all_partial"] = "{0} fichiers mis à jour ({1} échecs)",
         ["fl_update_failed"] = "Échec de la mise à jour : {0}",
+        ["fl_update_single_deps"] = "{0} mis à jour vers {1} (+{2} dép. requises)",
+        ["fl_update_missing_deps"] = "{0} mis à jour, dépendances requises manquantes : {1}",
         ["vc_btn_change_version"] = "Changer de version",
         ["vc_btn_change"] = "Modifier",
         ["vc_settings_title"] = "Version du jeu et chargeur",

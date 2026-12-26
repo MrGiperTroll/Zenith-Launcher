@@ -21,6 +21,7 @@ public partial class FileListViewModel
 {
     private InstanceModel? _updateInstance;
     private string? _updateContentType;
+    private string _updateWorld = string.Empty;
     private ContentUpdateService? _contentUpdateService;
     private Action<string, string>? _showToast;
     private readonly Dictionary<string, ContentUpdateCandidate> _pendingUpdatesByPath = new(StringComparer.OrdinalIgnoreCase);
@@ -28,10 +29,10 @@ public partial class FileListViewModel
 
     /// <summary>
     /// True when this section is configured for Modrinth/CurseForge content updates
-    /// (mods, resource packs, and shader packs).
+    /// (mods, resource packs, shader packs, and datapacks).
     /// </summary>
     public bool SupportsContentUpdates =>
-        _updateInstance != null && _updateContentType is "mod" or "resourcepack" or "shader";
+        _updateInstance != null && _updateContentType is "mod" or "resourcepack" or "shader" or "datapack";
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CheckUpdatesCommand))]
@@ -67,13 +68,15 @@ public partial class FileListViewModel
         InstanceModel instance,
         string contentType,
         ContentUpdateService? contentUpdateService = null,
-        Action<string, string>? showToast = null)
+        Action<string, string>? showToast = null,
+        string world = "")
     {
         ArgumentNullException.ThrowIfNull(instance);
 
         var normalized = NormalizeUpdateContentType(contentType);
         _updateInstance = normalized != null ? instance : null;
         _updateContentType = normalized;
+        _updateWorld = world ?? string.Empty;
         _contentUpdateService = normalized != null ? (contentUpdateService ?? new ContentUpdateService()) : null;
         _showToast = showToast;
         _pendingUpdatesByPath.Clear();
@@ -97,6 +100,7 @@ public partial class FileListViewModel
             "mod" or "mods" => "mod",
             "resourcepack" or "resourcepacks" => "resourcepack",
             "shader" or "shaders" or "shaderpack" or "shaderpacks" => "shader",
+            "datapack" or "datapacks" or "data pack" or "data packs" => "datapack",
             _ => null
         };
     }
@@ -142,7 +146,8 @@ public partial class FileListViewModel
             var candidates = await _contentUpdateService.CheckUpdatesAsync(
                 _updateInstance,
                 _updateContentType,
-                cancellationToken: token);
+                cancellationToken: token,
+                world: _updateWorld);
 
             token.ThrowIfCancellationRequested();
 
@@ -197,16 +202,32 @@ public partial class FileListViewModel
                 _updateInstance,
                 _updateContentType,
                 candidate,
-                cancellationToken);
+                cancellationToken,
+                _updateWorld);
 
             if (result.Success)
             {
                 _pendingUpdatesByPath.Remove(NormalizePathKey(candidate.CurrentFilePath));
                 entry.AvailableUpdate = null;
                 await RefreshAsync();
-                _showToast?.Invoke(
-                    string.Format(L10n.T("fl_update_single_done"), entry.Title, candidate.LatestVersionNumber),
-                    "success");
+                if (result.MissingDependencies is { Count: > 0 })
+                {
+                    _showToast?.Invoke(
+                        string.Format(L10n.T("fl_update_missing_deps"), entry.Title, string.Join(", ", result.MissingDependencies)),
+                        "warning");
+                }
+                else if (result.InstalledDependencies is { Count: > 0 })
+                {
+                    _showToast?.Invoke(
+                        string.Format(L10n.T("fl_update_single_deps"), entry.Title, candidate.LatestVersionNumber, result.InstalledDependencies.Count),
+                        "success");
+                }
+                else
+                {
+                    _showToast?.Invoke(
+                        string.Format(L10n.T("fl_update_single_done"), entry.Title, candidate.LatestVersionNumber),
+                        "success");
+                }
             }
             else
             {
@@ -267,10 +288,12 @@ public partial class FileListViewModel
                 _updateContentType,
                 candidates,
                 progress,
-                cancellationToken);
+                cancellationToken,
+                _updateWorld);
 
             var succeededCount = 0;
             var failedCount = 0;
+            var missingDeps = new List<string>();
             for (var i = 0; i < results.Count; i++)
             {
                 var result = results[i];
@@ -280,6 +303,8 @@ public partial class FileListViewModel
                     succeededCount++;
                     if (!string.IsNullOrWhiteSpace(candidatePath))
                         _pendingUpdatesByPath.Remove(NormalizePathKey(candidatePath));
+                    if (result.MissingDependencies is { Count: > 0 })
+                        missingDeps.AddRange(result.MissingDependencies);
                 }
                 else
                 {
@@ -290,8 +315,10 @@ public partial class FileListViewModel
 
             await RefreshAsync();
 
-            if (failedCount == 0)
+            if (failedCount == 0 && missingDeps.Count == 0)
                 _showToast?.Invoke(string.Format(L10n.T("fl_update_all_done"), succeededCount), "success");
+            else if (failedCount == 0)
+                _showToast?.Invoke(string.Format(L10n.T("fl_update_missing_deps"), succeededCount, string.Join(", ", missingDeps.Distinct())), "warning");
             else
                 _showToast?.Invoke(string.Format(L10n.T("fl_update_all_partial"), succeededCount, failedCount), "warning");
         }

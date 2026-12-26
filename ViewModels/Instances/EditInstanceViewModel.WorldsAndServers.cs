@@ -6,7 +6,9 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ZenithLauncher.Models;
+using ZenithLauncher.Models.Catalog;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Catalog;
 using ZenithLauncher.Services.Instances;
 
 namespace ZenithLauncher.ViewModels;
@@ -29,12 +31,44 @@ public partial class EditInstanceViewModel
     public bool HasEmptyDataPacks => !string.IsNullOrWhiteSpace(SelectedWorld) && DataPacks.Count == 0;
     public bool HasDataPacks => !string.IsNullOrWhiteSpace(SelectedWorld) && DataPacks.Count > 0;
 
+    private readonly System.Collections.Generic.Dictionary<string, ContentUpdateCandidate> _pendingDataPackUpdates = new(StringComparer.OrdinalIgnoreCase);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasDataPackUpdates))]
+    [NotifyPropertyChangedFor(nameof(DataPackUpdateAllText))]
+    private bool _isCheckingDataPackUpdates;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasDataPackUpdates))]
+    [NotifyPropertyChangedFor(nameof(DataPackUpdateAllText))]
+    private bool _isUpdatingDataPacks;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasDataPackUpdates))]
+    [NotifyPropertyChangedFor(nameof(DataPackUpdateAllText))]
+    private int _availableDataPackUpdatesCount;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DataPackUpdateAllText))]
+    private string? _dataPackUpdateProgressText;
+
+    public bool HasDataPackUpdates => !string.IsNullOrWhiteSpace(SelectedWorld) && (AvailableDataPackUpdatesCount > 0 || IsUpdatingDataPacks);
+
+    public string DataPackUpdateAllText =>
+        IsUpdatingDataPacks && !string.IsNullOrWhiteSpace(DataPackUpdateProgressText)
+            ? DataPackUpdateProgressText
+            : string.Format(L10n.T("fl_update_all"), AvailableDataPackUpdatesCount);
+
+    internal ContentUpdateService? DataPackUpdateServiceOverride { get; set; }
+
     private void NotifyDataPackStates()
     {
         OnPropertyChanged(nameof(HasNoWorlds));
         OnPropertyChanged(nameof(HasNoSelectedWorld));
         OnPropertyChanged(nameof(HasEmptyDataPacks));
         OnPropertyChanged(nameof(HasDataPacks));
+        OnPropertyChanged(nameof(HasDataPackUpdates));
+        OnPropertyChanged(nameof(DataPackUpdateAllText));
     }
 
     [ObservableProperty]
@@ -48,6 +82,8 @@ public partial class EditInstanceViewModel
         var matching = AvailableWorldEntries.FirstOrDefault(w => string.Equals(w.Name, value, StringComparison.OrdinalIgnoreCase));
         if (!ReferenceEquals(SelectedWorldEntry, matching))
             SelectedWorldEntry = matching;
+        _pendingDataPackUpdates.Clear();
+        AvailableDataPackUpdatesCount = 0;
         RefreshDataPacks();
         NotifyDataPackStates();
         UpdateActiveContentWatchers();
@@ -102,7 +138,164 @@ public partial class EditInstanceViewModel
     {
         DataPacks.Clear();
         if (InstanceWorldContent.ReadPacks(Instance.Path, SelectedWorld, DataPacks.Add))
+        {
+            ReapplyPendingDataPackUpdates();
             NotifyDataPackStates();
+        }
+        else
+        {
+            ReapplyPendingDataPackUpdates();
+        }
+    }
+
+    private void ReapplyPendingDataPackUpdates()
+    {
+        var count = 0;
+        foreach (var entry in DataPacks)
+        {
+            if (!string.IsNullOrWhiteSpace(entry.FullPath) &&
+                _pendingDataPackUpdates.TryGetValue(entry.FullPath, out var candidate))
+            {
+                entry.AvailableUpdate = candidate;
+                count++;
+            }
+            else if (entry.AvailableUpdate != null)
+            {
+                entry.AvailableUpdate = null;
+            }
+        }
+        AvailableDataPackUpdatesCount = count;
+    }
+
+    [RelayCommand]
+    public async Task CheckDataPackUpdatesAsync()
+    {
+        if (IsCheckingDataPackUpdates || IsUpdatingDataPacks || string.IsNullOrWhiteSpace(SelectedWorld))
+            return;
+
+        IsCheckingDataPackUpdates = true;
+        try
+        {
+            var svc = DataPackUpdateServiceOverride ?? new ContentUpdateService();
+            var candidates = await svc.CheckUpdatesAsync(
+                Instance,
+                "datapack",
+                world: SelectedWorld);
+
+            _pendingDataPackUpdates.Clear();
+            foreach (var c in candidates)
+            {
+                if (!string.IsNullOrWhiteSpace(c.CurrentFilePath))
+                    _pendingDataPackUpdates[c.CurrentFilePath] = c;
+            }
+            ReapplyPendingDataPackUpdates();
+
+            if (AvailableDataPackUpdatesCount == 0)
+                _host.ShowToast(L10n.T("fl_updates_none"));
+            else
+                _host.ShowToast(string.Format(L10n.T("fl_updates_found"), AvailableDataPackUpdatesCount));
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Error($"[DataPackUpdates] Failed checking updates for world '{SelectedWorld}'", ex);
+            _host.ShowToast(string.Format(L10n.T("fl_updates_check_failed"), ex.Message));
+        }
+        finally
+        {
+            IsCheckingDataPackUpdates = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task UpdateDataPackAsync(InstanceFileEntry? entry)
+    {
+        if (entry?.AvailableUpdate == null || entry.IsUpdating || IsUpdatingDataPacks || string.IsNullOrWhiteSpace(SelectedWorld))
+            return;
+
+        var candidate = entry.AvailableUpdate;
+        entry.IsUpdating = true;
+        try
+        {
+            var svc = DataPackUpdateServiceOverride ?? new ContentUpdateService();
+            var result = await svc.ApplyUpdateAsync(Instance, "datapack", candidate, world: SelectedWorld);
+            if (result.Success)
+            {
+                _pendingDataPackUpdates.Remove(candidate.CurrentFilePath);
+                entry.AvailableUpdate = null;
+                RefreshDataPacks();
+                _host.ShowToast(string.Format(L10n.T("fl_update_single_done"), entry.Title, candidate.LatestVersionNumber));
+            }
+            else
+            {
+                _host.ShowToast(string.Format(L10n.T("fl_update_failed"), result.Error ?? "Unknown error"));
+            }
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Error($"[DataPackUpdates] Failed updating datapack '{entry.Name}'", ex);
+            _host.ShowToast(string.Format(L10n.T("fl_update_failed"), ex.Message));
+        }
+        finally
+        {
+            entry.IsUpdating = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task UpdateAllDataPacksAsync()
+    {
+        if (IsCheckingDataPackUpdates || IsUpdatingDataPacks || string.IsNullOrWhiteSpace(SelectedWorld))
+            return;
+
+        var outdated = DataPacks.Where(d => d.AvailableUpdate != null).ToList();
+        if (outdated.Count == 0)
+            return;
+
+        var candidates = outdated.Select(d => d.AvailableUpdate!).ToList();
+        IsUpdatingDataPacks = true;
+        DataPackUpdateProgressText = string.Format(L10n.T("fl_updating_progress"), 0, candidates.Count);
+        foreach (var entry in outdated)
+            entry.IsUpdating = true;
+
+        try
+        {
+            var svc = DataPackUpdateServiceOverride ?? new ContentUpdateService();
+            var progress = new Progress<ContentUpdateProgress>(p =>
+            {
+                DataPackUpdateProgressText = string.Format(L10n.T("fl_updating_progress"), p.Completed, p.Total);
+            });
+            var results = await svc.ApplyUpdatesAsync(Instance, "datapack", candidates, progress, world: SelectedWorld);
+            int ok = 0, failed = 0;
+            for (int i = 0; i < results.Count; i++)
+            {
+                if (results[i].Success)
+                {
+                    ok++;
+                    _pendingDataPackUpdates.Remove(candidates[i].CurrentFilePath);
+                }
+                else
+                {
+                    failed++;
+                }
+            }
+            RefreshDataPacks();
+            if (failed == 0)
+                _host.ShowToast(string.Format(L10n.T("fl_update_all_done"), ok));
+            else
+                _host.ShowToast(string.Format(L10n.T("fl_update_all_partial"), ok, failed));
+        }
+        catch (Exception ex)
+        {
+            LauncherLog.Error($"[DataPackUpdates] Failed batch update for world '{SelectedWorld}'", ex);
+            _host.ShowToast(string.Format(L10n.T("fl_update_failed"), ex.Message));
+        }
+        finally
+        {
+            foreach (var entry in DataPacks)
+                entry.IsUpdating = false;
+            DataPackUpdateProgressText = null;
+            IsUpdatingDataPacks = false;
+        }
     }
 
     public void RefreshServers()

@@ -457,6 +457,8 @@ internal static class LocaleTr
         ["fl_update_all_done"] = "{0} dosya güncellendi",
         ["fl_update_all_partial"] = "{0} dosya güncellendi ({1} başarısız)",
         ["fl_update_failed"] = "Güncelleme başarısız: {0}",
+        ["fl_update_single_deps"] = "{0} → {1} güncellendi (+{2} gerekli bağ.)",
+        ["fl_update_missing_deps"] = "{0} güncellendi, eksik gerekli bağımlılıklar: {1}",
         ["vc_btn_change_version"] = "Sürümü değiştir",
         ["vc_btn_change"] = "Değiştir",
         ["vc_settings_title"] = "Oyun sürümü ve yükleyici",

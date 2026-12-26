@@ -15,8 +15,8 @@ using ZenithLauncher.Models.Catalog;
 namespace ZenithLauncher.Services.Catalog;
 
 /// <summary>
-/// Checks for updates to installed mods, resource packs, and shaders via Modrinth batch SHA-512 API
-/// (with CurseForge registry fallback) and applies verified atomic updates with off-tree backups.
+/// Checks for updates to installed mods, resource packs, shaders, and datapacks via Modrinth batch SHA-512 API
+/// (with CurseForge registry and Murmur2 fingerprint fallback) and applies verified atomic updates with off-tree backups.
 /// </summary>
 public sealed class ContentUpdateService
 {
@@ -31,6 +31,10 @@ public sealed class ContentUpdateService
     private readonly HttpClient _httpClient;
     private readonly string? _curseForgeApiKey;
     private readonly string _modrinthEndpoint;
+
+    internal Func<IReadOnlyList<uint>, CancellationToken, Task<Dictionary<uint, (long ProjectId, long FileId, string FileName)>>>? CurseForgeFingerprintMatcher { get; set; }
+    internal Func<string, CancellationToken, Task<List<ModrinthProjectVersion>>>? CurseForgeVersionsProvider { get; set; }
+    internal Func<ContentSource, ModrinthDependency, string, string, CancellationToken, Task<ModrinthVersionDownload?>>? DependencyResolver { get; set; }
 
     public ContentUpdateService(string? curseForgeApiKey = null)
         : this(SharedHttpClient, curseForgeApiKey, ModrinthUpdateEndpoint)
@@ -70,12 +74,16 @@ public sealed class ContentUpdateService
         string contentType,
         IReadOnlyList<string>? filePaths = null,
         CancellationToken cancellationToken = default,
-        bool strict = false)
+        bool strict = false,
+        string world = "")
     {
         ArgumentNullException.ThrowIfNull(instance);
 
         var normalizedType = NormalizeContentType(contentType);
-        var (subfolder, allowedExtensions) = ResolveContentLayout(normalizedType);
+        if (normalizedType == "datapack" && !WindowsPathSafety.IsSinglePathSegment(world))
+            return Array.Empty<ContentUpdateCandidate>();
+
+        var (subfolder, allowedExtensions) = ResolveContentLayout(normalizedType, world);
 
         if (string.IsNullOrWhiteSpace(instance.Path))
             return Array.Empty<ContentUpdateCandidate>();
@@ -137,6 +145,17 @@ public sealed class ContentUpdateService
                 continue;
             }
 
+            var requiredDeps = latest.Dependencies?
+                .Where(d => string.Equals(d.DependencyType, "required", StringComparison.OrdinalIgnoreCase))
+                .Select(d => new ModrinthDependency
+                {
+                    ProjectId = d.ProjectId?.Trim() ?? string.Empty,
+                    VersionId = d.VersionId?.Trim() ?? string.Empty,
+                    DependencyType = "required"
+                })
+                .Where(d => d.ProjectId.Length > 0 || d.VersionId.Length > 0)
+                .ToList();
+
             candidates.Add(new ContentUpdateCandidate(
                 CurrentFilePath: file.FullPath,
                 IsDisabled: file.IsDisabled,
@@ -147,10 +166,13 @@ public sealed class ContentUpdateService
                 DownloadUrl: primary.Url.Trim(),
                 NewFileName: primary.FileName.Trim(),
                 ExpectedSha512: remoteSha512,
-                Source: "Modrinth"));
+                Source: "Modrinth",
+                RequiredDependencies: requiredDeps is { Count: > 0 } ? requiredDeps : null));
         }
 
-        // CurseForge fallback for unmatched files that have a CurseForge ProjectId in ContentInstalledRegistry
+        // CurseForge fallback for unmatched files:
+        // 1) Known entries in ContentInstalledRegistry
+        // 2) Manual .jar/.zip files matched via Murmur2 fingerprint batch API
         var unmatched = scannedFiles.Where(f => !matchedPaths.Contains(f.FullPath)).ToList();
         if (unmatched.Count > 0)
         {
@@ -158,7 +180,14 @@ public sealed class ContentUpdateService
             if (registry.Count > 0)
             {
                 await CheckCurseForgeRegistryUpdatesAsync(
-                    instance, normalizedType, unmatched, registry, candidates, cancellationToken, strict).ConfigureAwait(false);
+                    instance, normalizedType, world, unmatched, registry, matchedPaths, candidates, cancellationToken, strict).ConfigureAwait(false);
+            }
+
+            var stillUnmatched = unmatched.Where(f => !matchedPaths.Contains(f.FullPath)).ToList();
+            if (stillUnmatched.Count > 0)
+            {
+                await CheckCurseForgeFingerprintUpdatesAsync(
+                    instance, normalizedType, stillUnmatched, candidates, cancellationToken, strict).ConfigureAwait(false);
             }
         }
 
@@ -169,7 +198,8 @@ public sealed class ContentUpdateService
         InstanceModel instance,
         string contentType,
         ContentUpdateCandidate candidate,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string world = "")
     {
         ArgumentNullException.ThrowIfNull(instance);
         ArgumentNullException.ThrowIfNull(candidate);
@@ -183,7 +213,10 @@ public sealed class ContentUpdateService
         }
 
         var normalizedType = NormalizeContentType(contentType);
-        var (subfolder, _) = ResolveContentLayout(normalizedType);
+        if (normalizedType == "datapack" && !WindowsPathSafety.IsSinglePathSegment(world))
+            return new ContentUpdateApplyResult(false, null, null, "Invalid world name for datapack update.");
+
+        var (subfolder, _) = ResolveContentLayout(normalizedType, world);
 
         var sanitizedNewName = SanitizeFileName(StripDisabledSuffix(candidate.NewFileName));
         if (sanitizedNewName == null)
@@ -259,12 +292,34 @@ public sealed class ContentUpdateService
             moves.Add((tmpPath, destPath));
             cancellationToken.ThrowIfCancellationRequested();
 
+            var source = string.Equals(candidate.Source, "CurseForge", StringComparison.OrdinalIgnoreCase)
+                ? ContentSource.CurseForge
+                : ContentSource.Modrinth;
             if (!string.IsNullOrWhiteSpace(candidate.ProjectId))
-                ContentInstalledRegistry.MarkInstalled(instanceRoot, candidate.ProjectId, sanitizedNewName,
-                    string.Equals(candidate.Source, "CurseForge", StringComparison.OrdinalIgnoreCase) ? ContentSource.CurseForge : ContentSource.Modrinth);
+                ContentInstalledRegistry.MarkInstalled(
+                    instanceRoot,
+                    candidate.ProjectId,
+                    sanitizedNewName,
+                    source,
+                    normalizedType == "datapack" ? world : "");
 
             instance.Operations?.Complete(operation);
-            return new ContentUpdateApplyResult(true, destPath, moves.Count > 1 ? moves[0].To : null, null);
+
+            IReadOnlyList<string>? installedDeps = null;
+            IReadOnlyList<string>? missingDeps = null;
+            if (normalizedType == "mod" && candidate.RequiredDependencies is { Count: > 0 })
+            {
+                (installedDeps, missingDeps) = await InstallMissingRequiredDependenciesAsync(
+                    instance, instanceRoot, source, candidate, cancellationToken).ConfigureAwait(false);
+            }
+
+            return new ContentUpdateApplyResult(
+                true,
+                destPath,
+                moves.Count > 1 ? moves[0].To : null,
+                null,
+                installedDeps,
+                missingDeps);
         }
         catch (OperationCanceledException)
         {
@@ -288,7 +343,8 @@ public sealed class ContentUpdateService
         string contentType,
         IReadOnlyList<ContentUpdateCandidate> candidates,
         IProgress<ContentUpdateProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string world = "")
     {
         ArgumentNullException.ThrowIfNull(instance);
         ArgumentNullException.ThrowIfNull(candidates);
@@ -302,7 +358,7 @@ public sealed class ContentUpdateService
             var item = candidates[i];
             progress?.Report(new ContentUpdateProgress(i, total, item.NewFileName, "Updating"));
 
-            var res = await ApplyUpdateAsync(instance, contentType, item, cancellationToken).ConfigureAwait(false);
+            var res = await ApplyUpdateAsync(instance, contentType, item, cancellationToken, world).ConfigureAwait(false);
             results.Add(res);
 
             progress?.Report(new ContentUpdateProgress(
@@ -372,15 +428,37 @@ public sealed class ContentUpdateService
     private async Task CheckCurseForgeRegistryUpdatesAsync(
         InstanceModel instance,
         string normalizedType,
+        string world,
         List<ScannedContentFile> unmatched,
         Dictionary<string, string> registry,
+        HashSet<string> matchedPaths,
         List<ContentUpdateCandidate> candidates,
         CancellationToken cancellationToken, bool strict)
     {
+        var worldPrefix = normalizedType == "datapack" && !string.IsNullOrWhiteSpace(world)
+            ? $"world:{Uri.EscapeDataString(world)}:"
+            : null;
         var fileToProjectId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (projectId, savedFile) in registry)
+        foreach (var (rawKey, savedFile) in registry)
         {
-            if (TryExtractCurseForgeId(projectId, out _) && !string.IsNullOrWhiteSpace(savedFile))
+            if (string.IsNullOrWhiteSpace(savedFile))
+                continue;
+
+            string projectId;
+            if (worldPrefix != null)
+            {
+                if (!rawKey.StartsWith(worldPrefix, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                projectId = rawKey[worldPrefix.Length..];
+            }
+            else
+            {
+                if (rawKey.StartsWith("world:", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                projectId = rawKey;
+            }
+
+            if (TryExtractCurseForgeId(projectId, out _))
                 fileToProjectId[StripDisabledSuffix(savedFile)] = projectId;
         }
 
@@ -397,57 +475,11 @@ public sealed class ContentUpdateService
 
             try
             {
-                var versions = await CurseForgeApiService.GetProjectVersionsAsync(numericId, _curseForgeApiKey, cancellationToken)
-                    .ConfigureAwait(false);
-                if (versions.Count == 0)
-                    continue;
-
-                var compatible = versions.Where(v =>
-                {
-                    if (!string.IsNullOrWhiteSpace(instance.Version) &&
-                        v.GameVersions is { Length: > 0 } &&
-                        !v.GameVersions.Any(gv => string.Equals(gv, instance.Version, StringComparison.OrdinalIgnoreCase)))
-                    {
-                        return false;
-                    }
-
-                    if (normalizedType == "mod" &&
-                        !string.IsNullOrWhiteSpace(instance.LoaderType) &&
-                        !instance.LoaderType.Equals("Vanilla", StringComparison.OrdinalIgnoreCase) &&
-                        v.Loaders is { Length: > 0 } &&
-                        !v.Loaders.Any(l => string.Equals(l, instance.LoaderType, StringComparison.OrdinalIgnoreCase)))
-                    {
-                        return false;
-                    }
-
-                    var f = v.Files.FirstOrDefault(x => x.IsPrimary) ?? v.Files.FirstOrDefault();
-                    return f != null && IsHttpsUrl(f.Url) && !string.IsNullOrWhiteSpace(f.Filename);
-                })
-                .OrderByDescending(v => v.DatePublished)
-                .FirstOrDefault();
-
-                if (compatible == null)
-                    continue;
-
-                var primaryFile = compatible.Files.FirstOrDefault(x => x.IsPrimary) ?? compatible.Files.FirstOrDefault();
-                if (primaryFile == null)
-                    continue;
-
-                if (string.Equals(primaryFile.Filename, file.EffectiveFileName, StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                candidates.Add(new ContentUpdateCandidate(
-                    CurrentFilePath: file.FullPath,
-                    IsDisabled: file.IsDisabled,
-                    ProjectId: rawProjectId,
-                    VersionId: compatible.Id,
-                    CurrentVersionName: file.EffectiveFileName,
-                    LatestVersionNumber: !string.IsNullOrWhiteSpace(compatible.VersionNumber) ? compatible.VersionNumber : compatible.Name,
-                    DownloadUrl: primaryFile.Url.Trim(),
-                    NewFileName: primaryFile.Filename.Trim(),
-                    ExpectedSha512: null,
-                    Source: "CurseForge",
-                    ExpectedSha1: primaryFile.Sha1));
+                var candidate = await FindCurseForgeUpdateCandidateAsync(
+                    instance, normalizedType, file, rawProjectId, numericId, currentFileId: null, cancellationToken).ConfigureAwait(false);
+                matchedPaths.Add(file.FullPath);
+                if (candidate != null)
+                    candidates.Add(candidate);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -458,6 +490,300 @@ public sealed class ContentUpdateService
                 if (strict) throw;
                 LauncherLog.Warn($"[ContentUpdate] CurseForge check failed for project '{rawProjectId}': {ex.Message}");
             }
+        }
+    }
+
+    private async Task CheckCurseForgeFingerprintUpdatesAsync(
+        InstanceModel instance,
+        string normalizedType,
+        List<ScannedContentFile> unmatched,
+        List<ContentUpdateCandidate> candidates,
+        CancellationToken cancellationToken,
+        bool strict)
+    {
+        var eligible = unmatched
+            .Where(f => Path.GetExtension(f.EffectiveFileName) is var ext &&
+                        (ext.Equals(".jar", StringComparison.OrdinalIgnoreCase) ||
+                         ext.Equals(".zip", StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        if (eligible.Count == 0)
+            return;
+
+        var fpToFiles = await Task.Run(() =>
+        {
+            var map = new Dictionary<uint, List<ScannedContentFile>>();
+            foreach (var file in eligible)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    var fp = CurseForgeApiService.ComputeMurmur2Fingerprint(file.FullPath);
+                    if (fp == 0) continue;
+                    if (!map.TryGetValue(fp, out var bucket))
+                    {
+                        bucket = new List<ScannedContentFile>();
+                        map[fp] = bucket;
+                    }
+                    bucket.Add(file);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    if (strict) throw;
+                    LauncherLog.Warn($"[ContentUpdate] Failed computing Murmur2 for '{file.FullPath}': {ex.Message}");
+                }
+            }
+            return map;
+        }, cancellationToken).ConfigureAwait(false);
+
+        if (fpToFiles.Count == 0)
+            return;
+
+        Dictionary<uint, (long ProjectId, long FileId, string FileName)> matches;
+        try
+        {
+            var matcher = CurseForgeFingerprintMatcher;
+            matches = matcher != null
+                ? await matcher(fpToFiles.Keys.ToList(), cancellationToken).ConfigureAwait(false)
+                : await CurseForgeApiService.MatchFingerprintsAsync(fpToFiles.Keys, _curseForgeApiKey, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            if (strict) throw;
+            LauncherLog.Warn($"[ContentUpdate] CurseForge fingerprint batch failed: {ex.Message}");
+            return;
+        }
+
+        if (matches.Count == 0)
+            return;
+
+        foreach (var (fp, match) in matches)
+        {
+            if (match.ProjectId <= 0 || !fpToFiles.TryGetValue(fp, out var files))
+                continue;
+
+            var numericId = match.ProjectId.ToString();
+            var rawProjectId = $"cf-{numericId}";
+            foreach (var file in files)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    var candidate = await FindCurseForgeUpdateCandidateAsync(
+                        instance, normalizedType, file, rawProjectId, numericId, match.FileId.ToString(), cancellationToken).ConfigureAwait(false);
+                    if (candidate != null)
+                        candidates.Add(candidate);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    if (strict) throw;
+                    LauncherLog.Warn($"[ContentUpdate] CurseForge fingerprint update check failed for '{rawProjectId}': {ex.Message}");
+                }
+            }
+        }
+    }
+
+    private async Task<ContentUpdateCandidate?> FindCurseForgeUpdateCandidateAsync(
+        InstanceModel instance,
+        string normalizedType,
+        ScannedContentFile file,
+        string rawProjectId,
+        string numericId,
+        string? currentFileId,
+        CancellationToken cancellationToken)
+    {
+        var versions = CurseForgeVersionsProvider != null
+            ? await CurseForgeVersionsProvider(numericId, cancellationToken).ConfigureAwait(false)
+            : await CurseForgeApiService.GetProjectVersionsAsync(numericId, _curseForgeApiKey, cancellationToken).ConfigureAwait(false);
+        if (versions.Count == 0)
+            return null;
+
+        var compatible = versions.Where(v =>
+        {
+            if (!string.IsNullOrWhiteSpace(instance.Version) &&
+                v.GameVersions is { Length: > 0 } &&
+                !v.GameVersions.Any(gv => string.Equals(gv, instance.Version, StringComparison.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+
+            if (normalizedType == "mod" &&
+                !string.IsNullOrWhiteSpace(instance.LoaderType) &&
+                !instance.LoaderType.Equals("Vanilla", StringComparison.OrdinalIgnoreCase) &&
+                v.Loaders is { Length: > 0 } &&
+                !v.Loaders.Any(l => string.Equals(l, instance.LoaderType, StringComparison.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+
+            var f = v.Files.FirstOrDefault(x => x.IsPrimary) ?? v.Files.FirstOrDefault();
+            return f != null && IsHttpsUrl(f.Url) && !string.IsNullOrWhiteSpace(f.Filename);
+        })
+        .OrderByDescending(v => v.DatePublished)
+        .FirstOrDefault();
+
+        if (compatible == null)
+            return null;
+
+        if (!string.IsNullOrWhiteSpace(currentFileId) &&
+            string.Equals(compatible.Id, currentFileId, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var primaryFile = compatible.Files.FirstOrDefault(x => x.IsPrimary) ?? compatible.Files.FirstOrDefault();
+        if (primaryFile == null)
+            return null;
+
+        if (string.Equals(primaryFile.Filename, file.EffectiveFileName, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var requiredDeps = compatible.Dependencies
+            .Where(d => string.Equals(d.DependencyType, "required", StringComparison.OrdinalIgnoreCase) &&
+                        (!string.IsNullOrWhiteSpace(d.ProjectId) || !string.IsNullOrWhiteSpace(d.VersionId)))
+            .ToList();
+
+        return new ContentUpdateCandidate(
+            CurrentFilePath: file.FullPath,
+            IsDisabled: file.IsDisabled,
+            ProjectId: rawProjectId,
+            VersionId: compatible.Id,
+            CurrentVersionName: file.EffectiveFileName,
+            LatestVersionNumber: !string.IsNullOrWhiteSpace(compatible.VersionNumber) ? compatible.VersionNumber : compatible.Name,
+            DownloadUrl: primaryFile.Url.Trim(),
+            NewFileName: primaryFile.Filename.Trim(),
+            ExpectedSha512: null,
+            Source: "CurseForge",
+            ExpectedSha1: primaryFile.Sha1,
+            RequiredDependencies: requiredDeps.Count > 0 ? requiredDeps : null);
+    }
+
+    private async Task<(IReadOnlyList<string>? Installed, IReadOnlyList<string>? Missing)> InstallMissingRequiredDependenciesAsync(
+        InstanceModel instance,
+        string instanceRoot,
+        ContentSource source,
+        ContentUpdateCandidate candidate,
+        CancellationToken cancellationToken)
+    {
+        var deps = candidate.RequiredDependencies;
+        if (deps == null || deps.Count == 0)
+            return (null, null);
+
+        var game = instance.Version?.Trim() ?? string.Empty;
+        var loaders = ResolveModrinthLoaders("mod", instance.LoaderType).ToArray();
+        var installed = new List<string>();
+        var missing = new List<string>();
+        var selfId = candidate.ProjectId ?? string.Empty;
+        if (selfId.StartsWith("cf-", StringComparison.OrdinalIgnoreCase))
+            selfId = selfId[3..];
+
+        Task<ModrinthVersionDownload?> ResolveDepAsync(ModrinthDependency dep, CancellationToken ct)
+        {
+            if (DependencyResolver != null)
+                return DependencyResolver(source, dep, game, loaders.FirstOrDefault() ?? "", ct);
+            return source == ContentSource.CurseForge
+                ? CurseForgeApiService.GetCompatibleModAsync(dep.ProjectId, game, loaders.FirstOrDefault() ?? "", _curseForgeApiKey, ct)
+                : ModrinthApiService.GetLatestVersionAsync(dep.ProjectId, game, loaders, ct, string.IsNullOrWhiteSpace(dep.VersionId) ? null : dep.VersionId);
+        }
+
+        Task<bool> DownloadDepAsync(ModrinthVersionDownload dl, string path, CancellationToken ct) =>
+            DownloadFileForDependencyAsync(dl.FileUrl, path, ct);
+
+        foreach (var dep in deps)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var depId = dep.ProjectId?.Trim() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(depId) && !string.IsNullOrWhiteSpace(dep.VersionId) && source == ContentSource.Modrinth)
+            {
+                try
+                {
+                    depId = await ModrinthApiService.ResolveVersionProjectAsync(dep.VersionId, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch { depId = string.Empty; }
+            }
+
+            if (string.IsNullOrWhiteSpace(depId))
+            {
+                missing.Add(dep.VersionId ?? "unknown");
+                continue;
+            }
+
+            var depNumeric = depId.StartsWith("cf-", StringComparison.OrdinalIgnoreCase) ? depId[3..] : depId;
+            if (string.Equals(depNumeric, selfId, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (ContentInstalledRegistry.HasMod(instanceRoot, depId, source))
+                continue;
+
+            var normalizedDep = new ModrinthDependency
+            {
+                ProjectId = depId,
+                VersionId = dep.VersionId ?? string.Empty,
+                DependencyType = "required"
+            };
+
+            ModrinthVersionDownload? resolved;
+            try
+            {
+                resolved = await ResolveDepAsync(normalizedDep, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                LauncherLog.Warn($"[ContentUpdate] Failed resolving required dependency '{depId}': {ex.Message}");
+                missing.Add(depId);
+                continue;
+            }
+
+            if (resolved == null)
+            {
+                missing.Add(depId);
+                continue;
+            }
+
+            var res = await RequiredModInstaller.InstallAsync(
+                instanceRoot,
+                source,
+                depId,
+                resolved,
+                game,
+                loaders,
+                ResolveDepAsync,
+                DownloadDepAsync,
+                cancellationToken,
+                instance).ConfigureAwait(false);
+
+            if (res.Status == ModInstallStatus.Installed)
+                installed.Add(res.Published?.FileName ?? depId);
+            else if (res.Status == ModInstallStatus.Cancelled)
+                cancellationToken.ThrowIfCancellationRequested();
+            else
+                missing.Add(depId);
+        }
+
+        return (installed.Count > 0 ? installed : null, missing.Count > 0 ? missing : null);
+    }
+
+    private async Task<bool> DownloadFileForDependencyAsync(string url, string destinationPath, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await DownloadToFileAsync(url, destinationPath, cancellationToken).ConfigureAwait(false);
+            return File.Exists(destinationPath) && new FileInfo(destinationPath).Length > 0;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            LauncherLog.Warn($"[ContentUpdate] Dependency download failed for '{url}': {ex.Message}");
+            return false;
         }
     }
 
@@ -639,16 +965,18 @@ public sealed class ContentUpdateService
         {
             "resourcepack" or "resourcepacks" or "resource packs" => "resourcepack",
             "shader" or "shaders" or "shaderpack" or "shaderpacks" or "shader packs" => "shader",
+            "datapack" or "datapacks" or "data pack" or "data packs" => "datapack",
             _ => "mod"
         };
     }
 
-    private static (string Subfolder, string[] AllowedExtensions) ResolveContentLayout(string normalizedType)
+    private static (string Subfolder, string[] AllowedExtensions) ResolveContentLayout(string normalizedType, string world = "")
     {
         return normalizedType switch
         {
             "resourcepack" => ("resourcepacks", new[] { ".zip", ".rar", ".7z" }),
             "shader" => ("shaderpacks", new[] { ".zip", ".rar", ".7z" }),
+            "datapack" => (Path.Combine("saves", world, "datapacks"), new[] { ".zip" }),
             _ => ("mods", new[] { ".jar" })
         };
     }
@@ -660,6 +988,9 @@ public sealed class ContentUpdateService
 
         if (normalizedType == "shader")
             return new List<string> { "iris", "optifine" };
+
+        if (normalizedType == "datapack")
+            return new List<string> { "datapack" };
 
         var ldr = instanceLoader?.Trim().ToLowerInvariant() ?? "";
         if (string.IsNullOrWhiteSpace(ldr) || ldr == "vanilla")

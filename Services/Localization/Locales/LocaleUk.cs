@@ -464,6 +464,8 @@ internal static class LocaleUk
         ["fl_update_all_done"] = "Оновлено файлів: {0}",
         ["fl_update_all_partial"] = "Оновлено файлів: {0} (помилок: {1})",
         ["fl_update_failed"] = "Не вдалося оновити: {0}",
+        ["fl_update_single_deps"] = "Оновлено {0} до {1} (+{2} обов'язк. зал.)",
+        ["fl_update_missing_deps"] = "Оновлено {0}, відсутні обов'язкові залежності: {1}",
         ["vc_btn_change_version"] = "Змінити версію",
         ["vc_btn_change"] = "Змінити",
         ["vc_settings_title"] = "Версія та завантажувач",

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
+using ZenithLauncher.Services;
 
 namespace ZenithLauncher.Models.Catalog;
 
@@ -14,7 +15,8 @@ public sealed record ContentUpdateCandidate(
     string NewFileName,
     string? ExpectedSha512,
     string Source,
-    string? ExpectedSha1 = null);
+    string? ExpectedSha1 = null,
+    IReadOnlyList<ModrinthDependency>? RequiredDependencies = null);
 
 public sealed record ContentUpdateProgress(
     int Completed,
@@ -26,7 +28,9 @@ public sealed record ContentUpdateApplyResult(
     bool Success,
     string? NewFilePath,
     string? BackupFilePath,
-    string? Error);
+    string? Error,
+    IReadOnlyList<string>? InstalledDependencies = null,
+    IReadOnlyList<string>? MissingDependencies = null);
 
 public sealed class ModrinthVersionFilesUpdateRequest
 {
@@ -59,6 +63,21 @@ public sealed class ModrinthVersionUpdateDto
 
     [JsonPropertyName("files")]
     public List<ModrinthVersionFileDto> Files { get; set; } = new();
+
+    [JsonPropertyName("dependencies")]
+    public List<ModrinthDependencyDto>? Dependencies { get; set; }
+}
+
+public sealed class ModrinthDependencyDto
+{
+    [JsonPropertyName("version_id")]
+    public string? VersionId { get; set; }
+
+    [JsonPropertyName("project_id")]
+    public string? ProjectId { get; set; }
+
+    [JsonPropertyName("dependency_type")]
+    public string? DependencyType { get; set; }
 }
 
 public sealed class ModrinthVersionFileDto

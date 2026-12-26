@@ -493,6 +493,8 @@ internal static class LocaleRu
         ["fl_update_all_done"] = "Обновлено файлов: {0}",
         ["fl_update_all_partial"] = "Обновлено файлов: {0} (ошибок: {1})",
         ["fl_update_failed"] = "Не удалось обновить: {0}",
+        ["fl_update_single_deps"] = "Обновлено {0} до {1} (+{2} обязат. зав.)",
+        ["fl_update_missing_deps"] = "Обновлено {0}, не найдены обязательные зависимости: {1}",
         ["vc_btn_change_version"] = "Изменить версию",
         ["vc_btn_change"] = "Изменить",
         ["vc_settings_title"] = "Версия и загрузчик",

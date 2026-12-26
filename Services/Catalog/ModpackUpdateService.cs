@@ -22,7 +22,9 @@ public sealed record ModpackUpdateInfo(
     string FileName,
     string DownloadUrl,
     ContentSource Source,
-    DateTime DatePublished);
+    DateTime DatePublished,
+    string? ExpectedSha512 = null,
+    string? ExpectedSha1 = null);
 
 public sealed record ModpackUpdateResult(
     bool Success,
@@ -215,7 +217,9 @@ public static class ModpackUpdateService
             primary.Filename,
             primary.Url,
             instance.ModpackSource!.Value,
-            latest.DatePublished);
+            latest.DatePublished,
+            primary.Sha512,
+            primary.Sha1);
     }
 
     internal static bool IsDowngradeVersion(string? candidateVer, string? currentVer)
@@ -271,10 +275,7 @@ public static class ModpackUpdateService
     }
 
     private static bool IsHttpsUrl(string? url) =>
-        !string.IsNullOrWhiteSpace(url) &&
-        Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) &&
-        string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
-        string.IsNullOrEmpty(uri.UserInfo);
+        NetworkUrlSafety.IsSafePublicHttpsUrl(url, out _, allowLoopback: false);
 
     private static string SanitizeArchiveFileName(string? fileName)
     {
@@ -307,6 +308,15 @@ public static class ModpackUpdateService
         {
             status?.Invoke(string.Format(L10n.T("mp_downloading"), update.FileName));
             await ResilientDownloadService.DownloadFileAsync([update.DownloadUrl], zipPath, ct: ct, maxRounds: 2).ConfigureAwait(false);
+            if (!CatalogDownloadHelper.VerifyExpectedDigest(zipPath, update.ExpectedSha512, update.ExpectedSha1))
+            {
+                try { File.Delete(zipPath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    LauncherLog.Warn($"[ModpackUpdate] Failed removing unverified archive '{zipPath}': {ex.Message}");
+                }
+                return new ModpackUpdateResult(false, instance.ModpackVersion, 0, 0, Error: $"Checksum verification failed for '{update.FileName}'.");
+            }
             ZipHelper.SafeExtractZip(zipPath, extractDir, overwriteFiles: true);
             return await ApplyExtractedArchiveAsync(instanceService, instance, extractDir, stagedDir, update.VersionName, curseForgeApiKey, status, ct).ConfigureAwait(false);
         }

@@ -25,8 +25,14 @@ public static class ResilientDownloadService
 {
     private const int MaxRedirects = 5;
     private const long MaxDownloadBytes = 2L * 1024 * 1024 * 1024; // 2 GB
+    internal static bool AllowLoopbackForTests { get; set; } = false;
 
-    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false })
+    private static readonly HttpClient Http = new(
+        NetworkUrlSafety.CreateSafeSocketsHttpHandler(
+            allowLoopbackProvider: () => AllowLoopbackForTests,
+            decompression: DecompressionMethods.None,
+            useCookies: false,
+            pooledConnectionLifetime: TimeSpan.FromMinutes(2)))
     {
         Timeout = TimeSpan.FromMinutes(10),
     };
@@ -97,36 +103,49 @@ public static class ResilientDownloadService
         throw lastError ?? new InvalidOperationException("Download failed for an unknown reason.");
     }
 
-    private static Uri ValidateDownloadUri(string rawUrl, bool wasHttps)
+    private static Uri ValidateInitialDownloadUri(string rawUrl)
     {
-        if (string.IsNullOrWhiteSpace(rawUrl) || !Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri))
-            throw new HttpRequestException($"Invalid download URL: '{rawUrl}'.");
-        if (!string.IsNullOrEmpty(uri.UserInfo))
-            throw new HttpRequestException($"Download URL must not contain credentials: '{uri.Host}'.");
+        if (NetworkUrlSafety.IsSafePublicHttpsUrl(rawUrl, out var httpsUri, allowLoopback: false) && httpsUri != null)
+            return httpsUri;
 
-        var isHttps = string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
-        var isLoopbackHttp = !wasHttps &&
-            string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
-            uri.IsLoopback;
+        if (AllowLoopbackForTests &&
+            NetworkUrlSafety.IsSafePublicHttpOrHttpsUrl(rawUrl, out var testUri, allowLoopback: true) &&
+            testUri != null &&
+            NetworkUrlSafety.IsLoopbackHost(testUri))
+        {
+            return testUri;
+        }
 
-        if (!isHttps && !isLoopbackHttp)
-            throw new HttpRequestException(wasHttps
-                ? "Blocked HTTPS-to-HTTP downgrade or unsupported redirect scheme."
-                : "Only https:// download URLs (or loopback http://) are allowed.");
-
-        return uri;
+        throw new HttpRequestException($"Blocked unsafe download URL: '{rawUrl}'. Only public https:// URLs are allowed.");
     }
 
-    private static bool IsRedirectStatus(HttpStatusCode statusCode) =>
-        statusCode is HttpStatusCode.MovedPermanently
-            or HttpStatusCode.Found
-            or HttpStatusCode.SeeOther
-            or HttpStatusCode.TemporaryRedirect
-            or HttpStatusCode.PermanentRedirect;
+    private static Uri ValidateRedirectUri(Uri initialUri, Uri currentUri, Uri nextUri, bool wasHttps)
+    {
+        try
+        {
+            NetworkUrlSafety.ValidateRedirectTarget(
+                initialUri,
+                currentUri,
+                nextUri,
+                requireHttps: wasHttps || !AllowLoopbackForTests,
+                allowLoopback: AllowLoopbackForTests);
+            if (!string.Equals(nextUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+                !NetworkUrlSafety.IsLoopbackHost(nextUri))
+            {
+                throw new HttpRequestException("Blocked non-HTTPS redirect target.");
+            }
+            return nextUri;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException)
+        {
+            throw new HttpRequestException(ex.Message, ex);
+        }
+    }
 
     private static async Task DownloadOneAsync(HttpClient http, string url, string partPath, CancellationToken ct, IProgress<double>? progress, bool restart = false)
     {
-        var currentUri = ValidateDownloadUri(url, wasHttps: false);
+        var initialUri = ValidateInitialDownloadUri(url);
+        var currentUri = initialUri;
         var wasHttps = string.Equals(currentUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
 
         long existing = !restart && File.Exists(partPath) ? new FileInfo(partPath).Length : 0;
@@ -158,13 +177,13 @@ public static class ResilientDownloadService
                 }
 
                 response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-                if (response.RequestMessage?.RequestUri is { } finalReqUri)
+                if (response.RequestMessage?.RequestUri is { } finalReqUri && finalReqUri != currentUri)
                 {
-                    ValidateDownloadUri(finalReqUri.AbsoluteUri, wasHttps);
+                    ValidateRedirectUri(initialUri, currentUri, finalReqUri, wasHttps);
                     wasHttps |= string.Equals(finalReqUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
                 }
 
-                if (IsRedirectStatus(response.StatusCode))
+                if (NetworkUrlSafety.IsRedirectStatus(response.StatusCode))
                 {
                     var location = response.Headers.Location;
                     response.Dispose();
@@ -174,7 +193,7 @@ public static class ResilientDownloadService
                     if (hop >= MaxRedirects)
                         throw new HttpRequestException("Too many download redirects.");
                     var nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
-                    currentUri = ValidateDownloadUri(nextUri.AbsoluteUri, wasHttps);
+                    currentUri = ValidateRedirectUri(initialUri, currentUri, nextUri, wasHttps);
                     wasHttps |= string.Equals(currentUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
                     continue;
                 }
@@ -197,7 +216,18 @@ public static class ResilientDownloadService
             if (resume && (existing == 0 || range?.From != existing || range.Unit != "bytes" || range.To == null || range.Length == null ||
                 range.To != range.Length - 1 ||
                 tag == null || tag.IsWeak || resumeTag == null || !resumeTag.Equals(tag)))
+            {
+                TryDeleteFile(partPath);
+                TryDeleteFile(validatorPath);
+                if (!restart)
+                {
+                    response.Dispose();
+                    response = null;
+                    await DownloadOneAsync(http, url, partPath, ct, progress, restart: true).ConfigureAwait(false);
+                    return;
+                }
                 throw new HttpRequestException("Unexpected range or entity tag");
+            }
             if (!resume && response.StatusCode != HttpStatusCode.OK)
                 throw new HttpRequestException("Unexpected download status");
             if (!resume) existing = 0;

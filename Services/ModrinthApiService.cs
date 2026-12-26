@@ -42,7 +42,7 @@ public sealed class ModrinthDependency
     internal ModrinthVersionDownload WithFileName(string name) => new()
     {
         Id = Id, Name = Name, VersionNumber = VersionNumber, FileName = name, FileUrl = FileUrl,
-        FileSize = FileSize, Sha512 = Sha512, Sha1 = Sha1, GameVersions = GameVersions, Loaders = Loaders, Dependencies = Dependencies
+        FileSize = FileSize, Sha512 = Sha512, Sha1 = Sha1, Sha256 = Sha256, GameVersions = GameVersions, Loaders = Loaders, Dependencies = Dependencies
     };
     public string Id { get; init; } = "";
     public string Name { get; init; } = "";
@@ -52,6 +52,7 @@ public sealed class ModrinthDependency
     public long FileSize { get; init; }
     public string? Sha512 { get; init; }
     public string? Sha1 { get; init; }
+    public string? Sha256 { get; init; }
     public string[] GameVersions { get; init; } = Array.Empty<string>();
     public string[] Loaders { get; init; } = Array.Empty<string>();
     public List<ModrinthDependency> Dependencies { get; init; } = new();
@@ -62,16 +63,24 @@ public static class ModrinthApiService
 {
     private const string ApiBase = "https://api.modrinth.com/v2";
 
-    private static readonly SocketsHttpHandler HttpHandler = new()
+    private static SocketsHttpHandler CreateSafeHandler(
+        DecompressionMethods decompression,
+        TimeSpan pooledLifetime,
+        TimeSpan idleTimeout,
+        int maxConnections)
     {
-        AllowAutoRedirect = false,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(1),
-        PooledConnectionIdleTimeout = TimeSpan.FromSeconds(15),
-        MaxConnectionsPerServer = 6,
-        AutomaticDecompression = System.Net.DecompressionMethods.All
-    };
+        var handler = NetworkUrlSafety.CreateSafeSocketsHttpHandler(
+            allowLoopbackProvider: () => false,
+            decompression: decompression,
+            useCookies: false,
+            pooledConnectionLifetime: pooledLifetime);
+        handler.PooledConnectionIdleTimeout = idleTimeout;
+        handler.MaxConnectionsPerServer = maxConnections;
+        return handler;
+    }
 
-    private static readonly HttpClient Http = new(HttpHandler)
+    private static readonly HttpClient Http = new(
+        CreateSafeHandler(DecompressionMethods.All, TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(15), 6))
     {
         Timeout = TimeSpan.FromSeconds(45),
         DefaultRequestHeaders =
@@ -81,17 +90,21 @@ public static class ModrinthApiService
         }
     };
 
+    private static readonly HttpClient DownloadHttp = new(
+        CreateSafeHandler(DecompressionMethods.None, TimeSpan.FromMinutes(2), TimeSpan.FromSeconds(30), 6))
+    {
+        Timeout = TimeSpan.FromMinutes(5),
+        DefaultRequestHeaders =
+        {
+            { "User-Agent", "ZenithLauncher/1.0 (ZenithMGT)" }
+        }
+    };
+
     private const int MaxIconRedirects = 5;
     private const int MaxIconBytes = 8 * 1024 * 1024;
 
-    private static readonly HttpClient IconHttp = new(new SocketsHttpHandler
-    {
-        AllowAutoRedirect = false,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-        PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30),
-        MaxConnectionsPerServer = 8,
-        AutomaticDecompression = System.Net.DecompressionMethods.All
-    })
+    private static readonly HttpClient IconHttp = new(
+        CreateSafeHandler(DecompressionMethods.None, TimeSpan.FromMinutes(2), TimeSpan.FromSeconds(30), 8))
     {
         Timeout = TimeSpan.FromSeconds(15),
         DefaultRequestHeaders =
@@ -420,22 +433,18 @@ public static class ModrinthApiService
 
     public static async Task<byte[]?> DownloadAsync(string url, CancellationToken token = default)
     {
-        if (!IsSafePublicHttpsUrl(url, out var uri) || uri == null)
+        if (!IsSafePublicHttpsUrl(url, out var initialUri) || initialUri == null)
             return null;
         try
         {
-            var currentUri = uri;
+            var currentUri = initialUri;
             HttpResponseMessage? response = null;
             try
             {
                 for (int hop = 0; ; hop++)
                 {
-                    response = await Http.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-                    if (response.StatusCode is System.Net.HttpStatusCode.MovedPermanently
-                        or System.Net.HttpStatusCode.Found
-                        or System.Net.HttpStatusCode.SeeOther
-                        or System.Net.HttpStatusCode.TemporaryRedirect
-                        or System.Net.HttpStatusCode.PermanentRedirect)
+                    response = await DownloadHttp.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+                    if (NetworkUrlSafety.IsRedirectStatus(response.StatusCode))
                     {
                         var loc = response.Headers.Location;
                         response.Dispose();
@@ -443,9 +452,15 @@ public static class ModrinthApiService
                         if (loc == null || hop >= MaxIconRedirects)
                             return null;
                         var nextUri = loc.IsAbsoluteUri ? loc : new Uri(currentUri, loc);
-                        if (!IsSafePublicHttpsUrl(nextUri.AbsoluteUri, out var safeNext) || safeNext == null)
+                        try
+                        {
+                            NetworkUrlSafety.ValidateRedirectTarget(initialUri, currentUri, nextUri, requireHttps: true, allowLoopback: false);
+                        }
+                        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException)
+                        {
                             return null;
-                        currentUri = safeNext;
+                        }
+                        currentUri = nextUri;
                         continue;
                     }
                     break;
@@ -525,78 +540,24 @@ public static class ModrinthApiService
         }
     }
 
-    internal static bool IsSafePublicHttpsUrl(string? url, out Uri? uri)
-    {
-        uri = null;
-        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var parsed))
-            return false;
-        if (!string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-            !string.IsNullOrEmpty(parsed.UserInfo))
-            return false;
-
-        var host = parsed.DnsSafeHost;
-        if (string.IsNullOrWhiteSpace(host) ||
-            host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
-            host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
-            host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
-            host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        if (IPAddress.TryParse(host, out var ip))
-        {
-            if (ip.IsIPv4MappedToIPv6)
-                ip = ip.MapToIPv4();
-
-            if (IPAddress.IsLoopback(ip) ||
-                ip.Equals(IPAddress.Any) ||
-                ip.Equals(IPAddress.IPv6Any) ||
-                ip.Equals(IPAddress.Broadcast) ||
-                ip.IsIPv6LinkLocal ||
-                ip.IsIPv6SiteLocal ||
-                ip.IsIPv6Multicast)
-                return false;
-
-            var bytes = ip.GetAddressBytes();
-            if (bytes.Length == 4)
-            {
-                if (bytes[0] == 0 ||
-                    bytes[0] == 10 ||
-                    bytes[0] == 127 ||
-                    (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127) ||
-                    (bytes[0] == 169 && bytes[1] == 254) ||
-                    (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
-                    (bytes[0] == 192 && bytes[1] == 168) ||
-                    bytes[0] >= 224)
-                    return false;
-            }
-            else if (bytes.Length == 16 && (bytes[0] & 0xFE) == 0xFC)
-            {
-                return false; // fc00::/7 unique local IPv6
-            }
-        }
-
-        uri = parsed;
-        return true;
-    }
+    internal static bool IsSafePublicHttpsUrl(string? url, out Uri? uri) =>
+        NetworkUrlSafety.IsSafePublicHttpsUrl(url, out uri, allowLoopback: false);
 
     private static async Task<byte[]?> FetchAndCacheIconAsync(string url)
     {
-        if (!IsSafePublicHttpsUrl(url, out var currentUri) || currentUri == null)
+        if (!IsSafePublicHttpsUrl(url, out var initialUri) || initialUri == null)
             return null;
 
         try
         {
+            var currentUri = initialUri;
             HttpResponseMessage? response = null;
             try
             {
                 for (var hop = 0; ; hop++)
                 {
                     response = await IconHttp.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
-                    if (response.StatusCode is HttpStatusCode.MovedPermanently
-                        or HttpStatusCode.Found
-                        or HttpStatusCode.SeeOther
-                        or HttpStatusCode.TemporaryRedirect
-                        or HttpStatusCode.PermanentRedirect)
+                    if (NetworkUrlSafety.IsRedirectStatus(response.StatusCode))
                     {
                         var location = response.Headers.Location;
                         response.Dispose();
@@ -604,8 +565,15 @@ public static class ModrinthApiService
                         if (location == null || hop >= MaxIconRedirects)
                             return null;
                         var nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
-                        if (!IsSafePublicHttpsUrl(nextUri.AbsoluteUri, out currentUri) || currentUri == null)
+                        try
+                        {
+                            NetworkUrlSafety.ValidateRedirectTarget(initialUri, currentUri, nextUri, requireHttps: true, allowLoopback: false);
+                        }
+                        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException)
+                        {
                             return null;
+                        }
+                        currentUri = nextUri;
                         continue;
                     }
                     break;

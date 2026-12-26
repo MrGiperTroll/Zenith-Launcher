@@ -17,7 +17,9 @@ public sealed record AddVersionOption(
     string[] GameVersions,
     string[] Loaders,
     bool IsAuto = false,
-    IReadOnlyList<ModrinthDependency>? Dependencies = null)
+    IReadOnlyList<ModrinthDependency>? Dependencies = null,
+    string? Sha512 = null,
+    string? Sha1 = null)
 {
     public bool HasSubtitle => !string.IsNullOrWhiteSpace(Subtitle);
 }

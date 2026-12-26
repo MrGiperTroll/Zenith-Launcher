@@ -106,6 +106,14 @@ public static class ModConflictAudit
         }
         foreach (var kv in unknown.Where(kv => kv.Value.Count > 1))
         {
+            var baseNames = kv.Value.Select(f =>
+            {
+                var n = Path.GetFileName(f);
+                return n.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase) ? n[..^".disabled".Length] : n;
+            }).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (baseNames.Count == 1 && pairedStems.Contains(baseNames[0]))
+                continue;
+
             // Only flag when the files are actually identical copies/snapshots.
             var sizes = kv.Value.Select(f => { try { return new FileInfo(f).Length; } catch { return -1L; } }).ToList();
             if (sizes.Distinct().Count() == 1)

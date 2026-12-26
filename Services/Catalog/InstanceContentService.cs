@@ -55,14 +55,15 @@ public static class InstanceContentService
                     cleanGvs,
                     Array.Empty<string>(),
                     IsAuto: false,
-                    Dependencies: f.Dependencies));
+                    Dependencies: f.Dependencies,
+                    Sha1: f.Sha1));
             }
         }
         else
         {
             var versions = project.Source == ContentSource.Plugin
                 ? await (providers ?? throw new OperationCanceledException()).VersionsAsync(project, ct)
-                : await ModrinthApiService.GetProjectVersionsAsync(project.ProjectId);
+                : await ModrinthApiService.GetProjectVersionsAsync(project.ProjectId, cancellationToken: ct);
             ct.ThrowIfCancellationRequested();
             foreach (var v in versions.Take(30))
             {
@@ -91,7 +92,9 @@ public static class InstanceContentService
                     cleanGvs,
                     cleanLoaders,
                     IsAuto: false,
-                    Dependencies: v.Dependencies));
+                    Dependencies: v.Dependencies,
+                    Sha512: pf.Sha512,
+                    Sha1: pf.Sha1));
             }
         }
         return fetched;
@@ -247,6 +250,8 @@ public static class InstanceContentService
     {
         string fileUrl;
         string fileName;
+        string? expectedSha512 = null;
+        string? expectedSha1 = null;
 
         if (selectedAddVersion is { IsAuto: false } picked &&
             !string.IsNullOrWhiteSpace(picked.FileUrl) &&
@@ -254,6 +259,8 @@ public static class InstanceContentService
         {
             fileUrl = picked.FileUrl;
             fileName = picked.FileName;
+            expectedSha512 = picked.Sha512;
+            expectedSha1 = picked.Sha1;
         }
         else if (project.Source == ContentSource.CurseForge)
         {
@@ -265,6 +272,7 @@ public static class InstanceContentService
 
             fileUrl = fileInfo.DownloadUrl;
             fileName = fileInfo.FileName;
+            expectedSha1 = fileInfo.Sha1;
         }
         else
         {
@@ -273,8 +281,9 @@ public static class InstanceContentService
             var loaders = includeLoaderFilter ? CatalogMergeHelper.MapLoaders(instance.LoaderType) : Array.Empty<string>();
             var versions = await ModrinthApiService.GetProjectVersionsAsync(
                 project.ProjectId,
-                loaders.Length > 0 ? loaders : null,
-                !string.IsNullOrWhiteSpace(mcVer) ? new[] { mcVer } : null);
+                gameVersions: !string.IsNullOrWhiteSpace(mcVer) ? new[] { mcVer } : null,
+                loaders: loaders.Length > 0 ? loaders : null,
+                cancellationToken: ct);
             ct.ThrowIfCancellationRequested();
 
             var targetVer = SelectCompatibleModrinthVersion(versions, mcVer, instance.LoaderType, includeLoaderFilter);
@@ -287,27 +296,61 @@ public static class InstanceContentService
 
             fileUrl = primaryFile.Url;
             fileName = primaryFile.Filename;
+            expectedSha512 = primaryFile.Sha512;
+            expectedSha1 = primaryFile.Sha1;
         }
 
+        var safeFileName = CatalogDownloadHelper.SanitizeFileName(fileName);
+        if (string.IsNullOrWhiteSpace(safeFileName) || !WindowsPathSafety.IsSinglePathSegment(safeFileName))
+            throw new InvalidDataException($"Invalid target file name: '{fileName}'");
+        fileName = safeFileName;
+
         var destPath = resolveDestPath(fileName);
+        var resolvedName = Path.GetFileName(destPath);
+        if (string.IsNullOrWhiteSpace(destPath) || string.IsNullOrWhiteSpace(resolvedName) || !WindowsPathSafety.IsSinglePathSegment(resolvedName))
+            throw new InvalidDataException($"Invalid target path: '{destPath}'");
+
         var dir = Path.GetDirectoryName(destPath);
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
 
+        var verifyHash = !string.IsNullOrWhiteSpace(expectedSha512) || !string.IsNullOrWhiteSpace(expectedSha1);
+        var downloadTarget = verifyHash
+            ? Path.Combine(dir ?? string.Empty, $".{resolvedName}.{Guid.NewGuid():N}.tmp")
+            : destPath;
         try
         {
             if (downloads != null)
             {
-                if (!await downloads.DownloadAsync([fileUrl], destPath, fileName, null, setStatus, ct))
+                if (!await downloads.DownloadAsync([fileUrl], downloadTarget, fileName, null, setStatus, ct))
                     throw new IOException(string.Format(L10n.T("cb_download_failed"), fileName));
             }
-            else await ResilientDownloadService.DownloadFileAsync([fileUrl], destPath, ct: ct,
+            else await ResilientDownloadService.DownloadFileAsync([fileUrl], downloadTarget, ct: ct,
                 progress: CatalogDownloadHelper.CreateDownloadProgress(fileName, setStatus, ct), maxRounds: 2);
+
+            if (verifyHash)
+            {
+                if (!File.Exists(downloadTarget) || new FileInfo(downloadTarget).Length == 0 ||
+                    !CatalogDownloadHelper.VerifyExpectedDigest(downloadTarget, expectedSha512, expectedSha1))
+                    throw new InvalidDataException($"Hash verification failed for '{fileName}'.");
+                File.Move(downloadTarget, destPath, overwrite: true);
+            }
         }
         catch (OperationCanceledException)
         {
-            try { if (File.Exists(destPath + ".part")) File.Delete(destPath + ".part"); } catch { }
+            try { if (File.Exists(downloadTarget + ".part")) File.Delete(downloadTarget + ".part"); } catch { }
             throw;
+        }
+        finally
+        {
+            if (verifyHash && File.Exists(downloadTarget))
+            {
+                try { File.Delete(downloadTarget); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    LauncherLog.Warn($"[Catalog] Failed cleaning temp file '{downloadTarget}': {ex.Message}");
+                }
+            }
         }
 
         if (!File.Exists(destPath) || new FileInfo(destPath).Length == 0)
@@ -357,7 +400,7 @@ public static class InstanceContentService
         {
             "resourcepack" => "resourcepacks",
             "shader" => "shaderpacks",
-            "datapack" => Path.Combine("saves", "datapacks"),
+            "datapack" => throw new InvalidOperationException(L10n.T("cb_select_world_first")),
             "world" => "saves",
             _ => "mods"
         };

@@ -107,6 +107,29 @@ public static class ModpackInstallerService
         CancellationToken token = default) =>
         InstallModrinthMrpackAsync(CatalogFirstPageCache.Snapshot(project), indexPath, extractDir, instanceService, fallbackGameVersion, setStatus, installedVersion, token);
 
+    private const long MaxManifestBytes = 16L * 1024 * 1024;
+
+    private static async Task<string> ReadJsonFileBoundedAsync(string path, CancellationToken token)
+    {
+        var fi = new FileInfo(path);
+        if (!fi.Exists)
+            throw new FileNotFoundException($"Modpack manifest not found: '{path}'", path);
+        if (fi.Length > MaxManifestBytes)
+            throw new InvalidDataException($"Modpack manifest exceeds maximum allowed size ({MaxManifestBytes} bytes).");
+
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true);
+        using var ms = new MemoryStream();
+        var buffer = new byte[65536];
+        int read;
+        while ((read = await stream.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+        {
+            if (ms.Length + read > MaxManifestBytes)
+                throw new InvalidDataException($"Modpack manifest exceeds maximum allowed size ({MaxManifestBytes} bytes).");
+            ms.Write(buffer, 0, read);
+        }
+        return System.Text.Encoding.UTF8.GetString(ms.ToArray());
+    }
+
     internal static async Task<InstanceModel?> InstallModrinthMrpackAsync(
         CatalogHit project,
         string indexPath,
@@ -117,7 +140,7 @@ public static class ModpackInstallerService
         string installedVersion = "",
         CancellationToken token = default)
     {
-        var jsonText = await File.ReadAllTextAsync(indexPath, token);
+        var jsonText = await ReadJsonFileBoundedAsync(indexPath, token);
         using var doc = JsonDocument.Parse(jsonText);
         var root = doc.RootElement;
 
@@ -192,11 +215,11 @@ public static class ModpackInstallerService
         var baseDir = Path.GetDirectoryName(indexPath) ?? extractDir;
         var overridesDir = Path.Combine(baseDir, "overrides");
         if (Directory.Exists(overridesDir))
-            CopyDirectoryRecursive(overridesDir, inst.Path, token);
+            CopyDirectoryRecursiveCore(overridesDir, inst.Path, inst.Path, skipProtected: true, token);
 
         var clientOverridesDir = Path.Combine(baseDir, "client-overrides");
         if (Directory.Exists(clientOverridesDir))
-            CopyDirectoryRecursive(clientOverridesDir, inst.Path, token);
+            CopyDirectoryRecursiveCore(clientOverridesDir, inst.Path, inst.Path, skipProtected: true, token);
 
         var downloadedMr = await RequiredPackFiles.ModrinthAsync(root, inst.Path, token, setStatus, packName: packName);
         var trackedMr = ModpackUpdateService.EnumerateRelativeFiles(inst.Path).Concat(downloadedMr);
@@ -226,7 +249,7 @@ public static class ModpackInstallerService
         string installedVersion = "",
         CancellationToken token = default)
     {
-        var manifestJson = await File.ReadAllTextAsync(manifestPath, token);
+        var manifestJson = await ReadJsonFileBoundedAsync(manifestPath, token);
         using var manifestDoc = JsonDocument.Parse(manifestJson);
         var manifest = manifestDoc.RootElement;
 
@@ -341,7 +364,7 @@ public static class ModpackInstallerService
             overridesDir = RequiredPackFiles.Under(baseDir, ovProp.GetString()!);
 
         if (Directory.Exists(overridesDir))
-            CopyDirectoryRecursive(overridesDir, inst.Path, token);
+            CopyDirectoryRecursiveCore(overridesDir, inst.Path, inst.Path, skipProtected: true, token);
 
         var downloadedCf = await RequiredPackFiles.CurseForgeAsync(manifest, inst.Path, getCurseForgeApiKey?.Invoke(), token, setStatus, packName: packName);
         var trackedCf = ModpackUpdateService.EnumerateRelativeFiles(inst.Path).Concat(downloadedCf);
@@ -357,7 +380,15 @@ public static class ModpackInstallerService
         "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
     };
 
-    public static void CopyDirectoryRecursive(string sourceDir, string destDir, CancellationToken token = default)
+    public static void CopyDirectoryRecursive(string sourceDir, string destDir, CancellationToken token = default) =>
+        CopyDirectoryRecursiveCore(sourceDir, destDir, destDir, skipProtected: false, token);
+
+    private static void CopyDirectoryRecursiveCore(
+        string sourceDir,
+        string destDir,
+        string rootDestDir,
+        bool skipProtected,
+        CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (File.GetAttributes(sourceDir).HasFlag(FileAttributes.ReparsePoint)) throw new IOException(sourceDir);
@@ -370,7 +401,10 @@ public static class ModpackInstallerService
             var fileName = Path.GetFileName(file);
             if (!IsSafeEntryName(fileName))
                 continue;
-            File.Copy(file, Path.Combine(destDir, fileName), true);
+            var destFile = Path.Combine(destDir, fileName);
+            if (skipProtected && ModpackUpdateService.IsProtectedRelativePath(Path.GetRelativePath(rootDestDir, destFile)))
+                continue;
+            File.Copy(file, destFile, true);
         }
         foreach (var dir in Directory.GetDirectories(sourceDir))
         {
@@ -380,7 +414,10 @@ public static class ModpackInstallerService
             var dirName = Path.GetFileName(dir);
             if (string.Equals(dirName, "__MACOSX", StringComparison.OrdinalIgnoreCase) || !IsSafeEntryName(dirName))
                 continue;
-            CopyDirectoryRecursive(dir, Path.Combine(destDir, dirName), token);
+            var destSub = Path.Combine(destDir, dirName);
+            if (skipProtected && ModpackUpdateService.IsProtectedRelativePath(Path.GetRelativePath(rootDestDir, destSub)))
+                continue;
+            CopyDirectoryRecursiveCore(dir, destSub, rootDestDir, skipProtected, token);
         }
     }
 

@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
@@ -162,16 +164,49 @@ public static class CatalogDownloadHelper
 
     public static string SanitizeFileName(string name)
     {
-        foreach (var c in Path.GetInvalidFileNameChars())
-            name = name.Replace(c, '_');
-        return name;
+        var leaf = Path.GetFileName((name ?? string.Empty).Replace('\\', '/'));
+        if (string.IsNullOrWhiteSpace(leaf) || leaf is "." or "..")
+            return string.Empty;
+        return WindowsPathSafety.SanitizeSegment(leaf, string.Empty);
     }
 
-    public static string SanitizeFolderName(string name, string fallback = "WorldMap")
+    public static string SanitizeFolderName(string name, string fallback = "WorldMap") =>
+        WindowsPathSafety.SanitizeSegment(name, fallback);
+
+    internal static bool VerifyExpectedDigest(
+        string path,
+        string? expectedSha512,
+        string? expectedSha1,
+        string? expectedSha256 = null)
     {
-        var invalid = Path.GetInvalidFileNameChars();
-        var clean = new string(Array.ConvertAll(name.ToCharArray(), c => Array.IndexOf(invalid, c) >= 0 ? '_' : c)).Trim();
-        return string.IsNullOrWhiteSpace(clean) ? fallback : clean;
+        if (!string.IsNullOrWhiteSpace(expectedSha512))
+        {
+            var expected = expectedSha512.Trim();
+            if (expected.Length != 128 || !expected.All(char.IsAsciiHexDigit))
+                return false;
+            using var fs = File.OpenRead(path);
+            var actual = Convert.ToHexStringLower(SHA512.HashData(fs));
+            return string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
+        }
+        if (!string.IsNullOrWhiteSpace(expectedSha256))
+        {
+            var expected = expectedSha256.Trim();
+            if (expected.Length != 64 || !expected.All(char.IsAsciiHexDigit))
+                return false;
+            using var fs = File.OpenRead(path);
+            var actual = Convert.ToHexStringLower(SHA256.HashData(fs));
+            return string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
+        }
+        if (!string.IsNullOrWhiteSpace(expectedSha1))
+        {
+            var expected = expectedSha1.Trim();
+            if (expected.Length != 40 || !expected.All(char.IsAsciiHexDigit))
+                return false;
+            using var fs = File.OpenRead(path);
+            var actual = Convert.ToHexStringLower(SHA1.HashData(fs));
+            return string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
+        }
+        return true;
     }
 
     internal static bool IsSafeExternalHttpUrl(string? url) =>

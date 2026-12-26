@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -26,7 +27,12 @@ public sealed class ContentUpdateService
     private const int MaxRedirects = 5;
     private const long MaxContentDownloadBytes = 512L * 1024 * 1024; // 512 MB
 
-    private static readonly HttpClient SharedHttpClient = CreateClient(new HttpClientHandler { AllowAutoRedirect = false });
+    private static readonly HttpClient SharedHttpClient = CreateClient(
+        NetworkUrlSafety.CreateSafeSocketsHttpHandler(
+            allowLoopbackProvider: () => false,
+            decompression: DecompressionMethods.None,
+            useCookies: false,
+            pooledConnectionLifetime: TimeSpan.FromMinutes(2)));
 
     private readonly HttpClient _httpClient;
     private readonly string? _curseForgeApiKey;
@@ -216,13 +222,17 @@ public sealed class ContentUpdateService
         if (normalizedType == "datapack" && !WindowsPathSafety.IsSinglePathSegment(world))
             return new ContentUpdateApplyResult(false, null, null, "Invalid world name for datapack update.");
 
-        var (subfolder, _) = ResolveContentLayout(normalizedType, world);
+        var (subfolder, allowedExtensions) = ResolveContentLayout(normalizedType, world);
 
         var sanitizedNewName = SanitizeFileName(StripDisabledSuffix(candidate.NewFileName));
         if (sanitizedNewName == null)
             return new ContentUpdateApplyResult(false, null, null, "Invalid target file name.");
+        if (!allowedExtensions.Contains(Path.GetExtension(sanitizedNewName), StringComparer.OrdinalIgnoreCase))
+            return new ContentUpdateApplyResult(false, null, null, "Disallowed file extension for content type.");
         var operation = normalizedType == "mod" ? Plugins.PluginOperations.BeginMod(instance, candidate.ProjectId ?? "", sanitizedNewName, true) : null;
-        sanitizedNewName = operation?.Value ?? sanitizedNewName;
+        sanitizedNewName = SanitizeFileName(StripDisabledSuffix(operation?.Value ?? sanitizedNewName));
+        if (sanitizedNewName == null || !allowedExtensions.Contains(Path.GetExtension(sanitizedNewName), StringComparer.OrdinalIgnoreCase))
+            return new ContentUpdateApplyResult(false, null, null, "Invalid target file name.");
 
         var instanceRoot = Path.GetFullPath(instance.Path);
         var targetDir = Path.GetFullPath(Path.Combine(instanceRoot, subfolder));
@@ -806,10 +816,10 @@ public sealed class ContentUpdateService
 
     private async Task DownloadToFileAsync(string url, string destinationPath, CancellationToken cancellationToken)
     {
-        if (!IsHttpsUrl(url))
-            throw new HttpRequestException("Only https:// download URLs are allowed.");
+        if (!NetworkUrlSafety.IsSafePublicHttpsUrl(url, out var initialUri, allowLoopback: false) || initialUri == null)
+            throw new HttpRequestException("Only public https:// download URLs are allowed.");
 
-        var currentUri = new Uri(url, UriKind.Absolute);
+        var currentUri = initialUri;
         HttpResponseMessage? response = null;
         try
         {
@@ -818,17 +828,19 @@ public sealed class ContentUpdateService
                 using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
                 response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                     .ConfigureAwait(false);
-                if (response.RequestMessage?.RequestUri is { } finalReqUri &&
-                    !string.Equals(finalReqUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                if (response.RequestMessage?.RequestUri is { } finalReqUri && finalReqUri != currentUri)
                 {
-                    throw new HttpRequestException("Blocked HTTPS-to-HTTP redirect downgrade.");
+                    try
+                    {
+                        NetworkUrlSafety.ValidateRedirectTarget(initialUri, currentUri, finalReqUri, requireHttps: true, allowLoopback: false);
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException)
+                    {
+                        throw new HttpRequestException(ex.Message, ex);
+                    }
                 }
 
-                if (response.StatusCode is System.Net.HttpStatusCode.MovedPermanently
-                    or System.Net.HttpStatusCode.Found
-                    or System.Net.HttpStatusCode.SeeOther
-                    or System.Net.HttpStatusCode.TemporaryRedirect
-                    or System.Net.HttpStatusCode.PermanentRedirect)
+                if (NetworkUrlSafety.IsRedirectStatus(response.StatusCode))
                 {
                     var location = response.Headers.Location;
                     response.Dispose();
@@ -836,8 +848,14 @@ public sealed class ContentUpdateService
                     if (location == null || hop >= MaxRedirects)
                         throw new HttpRequestException("Redirect missing Location or exceeded redirect limit.");
                     var nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
-                    if (!IsHttpsUrl(nextUri.AbsoluteUri))
-                        throw new HttpRequestException("Blocked HTTPS-to-HTTP downgrade or unsupported redirect scheme.");
+                    try
+                    {
+                        NetworkUrlSafety.ValidateRedirectTarget(initialUri, currentUri, nextUri, requireHttps: true, allowLoopback: false);
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException)
+                    {
+                        throw new HttpRequestException(ex.Message, ex);
+                    }
                     currentUri = nextUri;
                     continue;
                 }
@@ -870,9 +888,7 @@ public sealed class ContentUpdateService
     }
 
     private static bool IsHttpsUrl(string? url) =>
-        !string.IsNullOrWhiteSpace(url) &&
-        Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) &&
-        string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+        NetworkUrlSafety.IsSafePublicHttpsUrl(url, out _, allowLoopback: false);
 
     private static List<ScannedContentFile> ScanAndHashFiles(
         string targetDir,
@@ -934,14 +950,8 @@ public sealed class ContentUpdateService
     {
         Directory.CreateDirectory(backupDir);
         var fileName = Path.GetFileName(sourcePath);
-        var backupPath = Path.Combine(backupDir, fileName);
-        if (File.Exists(backupPath))
-        {
-            var stamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmssfff");
-            var nameOnly = Path.GetFileNameWithoutExtension(fileName);
-            var ext = Path.GetExtension(fileName);
-            backupPath = Path.Combine(backupDir, $"{nameOnly}.{stamp}{ext}");
-        }
+        var stamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmssfff");
+        var backupPath = Path.Combine(backupDir, $"{fileName}.{stamp}.{Guid.NewGuid():N}.bak");
 
         File.Move(sourcePath, backupPath);
         return backupPath;

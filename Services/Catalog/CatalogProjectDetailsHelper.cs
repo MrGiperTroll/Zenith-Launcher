@@ -149,7 +149,8 @@ public static class CatalogProjectDetailsHelper
 
         var memberMap = full.TeamMembers
             .Where(m => !string.IsNullOrWhiteSpace(m.Id) && !string.IsNullOrWhiteSpace(m.Username))
-            .ToDictionary(m => m.Id, m => m.Username);
+            .GroupBy(m => m.Id, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().Username, StringComparer.Ordinal);
 
         foreach (var v in allVersions)
         {

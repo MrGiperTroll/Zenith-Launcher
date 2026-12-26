@@ -94,8 +94,9 @@ public static class ContentMetadataReader
 
     private static void EnrichMod(InstanceFileEntry entry)
     {
-        var path = ResolveDisabled(entry.FullPath);
-        if (path == null || !File.Exists(path)) { FallbackTitle(entry); return; }
+        var path = entry.FullPath;
+        if (string.IsNullOrEmpty(path) || !File.Exists(path)) { FallbackTitle(entry); return; }
+        var displayPath = ResolveDisabled(entry.FullPath) ?? entry.FullPath;
         string? name = null, version = null, description = null, iconPath = null;
 
         try
@@ -107,26 +108,23 @@ public static class ContentMetadataReader
                 var (n, v, d, icon) = ParseFabricModJson(ReadEntryText(fabric) ?? "");
                 name = n; version = v; description = d; iconPath = icon;
             }
-            else
+            else if (FindEntry(zip, "quilt.mod.json") is { } quilt)
             {
-                var toml = FindEntry(zip, "META-INF/mods.toml");
-                if (toml != null)
-                {
-                    var (n, v, d, icon) = ParseNeoForgeToml(ReadEntryText(toml) ?? "");
-                    name = n; version = v; description = d; iconPath = icon;
-                }
-                else
-                {
-                    var mcmod = FindEntry(zip, "mcmod.info");
-                    if (mcmod != null)
-                    {
-                        var (n, v, d, icon) = ParseMcmodInfo(ReadEntryText(mcmod) ?? "");
-                        name = n; version = v; description = d; iconPath = icon;
-                    }
-                }
+                var (n, v, d, icon) = ParseQuiltModJson(ReadEntryText(quilt) ?? "");
+                name = n; version = v; description = d; iconPath = icon;
+            }
+            else if ((FindEntry(zip, "META-INF/neoforge.mods.toml") ?? FindEntry(zip, "META-INF/mods.toml")) is { } toml)
+            {
+                var (n, v, d, icon) = ParseNeoForgeToml(ReadEntryText(toml) ?? "");
+                name = n; version = v; description = d; iconPath = icon;
+            }
+            else if (FindEntry(zip, "mcmod.info") is { } mcmod)
+            {
+                var (n, v, d, icon) = ParseMcmodInfo(ReadEntryText(mcmod) ?? "");
+                name = n; version = v; description = d; iconPath = icon;
             }
 
-            Apply(entry, path, name, version, description);
+            Apply(entry, displayPath, name, version, description);
 
             var iconBytes = iconPath != null ? ExtractEntry(zip, iconPath) : ExtractEntry(zip, "icon.png");
             if (iconBytes == null && iconPath != null)
@@ -139,10 +137,10 @@ public static class ContentMetadataReader
             {
                 var sidecars = new[]
                 {
-                    Path.Combine(ZenithPaths.AppDataDir, "cache", "icons", Path.GetFileNameWithoutExtension(path) + ".png"),
-                    Path.Combine(ZenithPaths.AppDataDir, "cache", "icons", Path.GetFileName(path) + ".png"),
-                    Path.Combine(ZenithPaths.AppDataDir, "cache", "previews", Path.GetFileNameWithoutExtension(path) + ".png"),
-                    Path.Combine(ZenithPaths.AppDataDir, "cache", "previews", Path.GetFileName(path) + ".png")
+                    Path.Combine(ZenithPaths.AppDataDir, "cache", "icons", Path.GetFileNameWithoutExtension(displayPath) + ".png"),
+                    Path.Combine(ZenithPaths.AppDataDir, "cache", "icons", Path.GetFileName(displayPath) + ".png"),
+                    Path.Combine(ZenithPaths.AppDataDir, "cache", "previews", Path.GetFileNameWithoutExtension(displayPath) + ".png"),
+                    Path.Combine(ZenithPaths.AppDataDir, "cache", "previews", Path.GetFileName(displayPath) + ".png")
                 };
                 foreach (var sc in sidecars)
                 {
@@ -160,6 +158,22 @@ public static class ContentMetadataReader
             LauncherLog.Error($"Failed to read mod jar '{path}'", ex);
             FallbackTitle(entry);
         }
+    }
+
+    private static (string? name, string? version, string? description, string? icon) ParseQuiltModJson(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("quilt_loader", out var ql) || ql.ValueKind != JsonValueKind.Object)
+            return (null, null, null, null);
+        string? name = null, description = null, icon = null;
+        if (ql.TryGetProperty("metadata", out var meta) && meta.ValueKind == JsonValueKind.Object)
+        {
+            name = Str(meta, "name");
+            description = Str(meta, "description");
+            icon = Str(meta, "icon");
+        }
+        name ??= Str(ql, "id");
+        return (name, Str(ql, "version"), description, icon);
     }
 
     private static (string? name, string? version, string? description, string? icon) ParseFabricModJson(string json)
@@ -186,33 +200,63 @@ public static class ContentMetadataReader
     {
         var first = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var inMods = false;
-        var triple = false;
+        var seenModsBlock = false;
+        string? multilineDelim = null;
+        string? multilineKey = null;
 
         foreach (var raw in text.Split('\n'))
         {
-            var line = raw.Trim();
-            if (triple)
+            if (multilineDelim != null)
             {
-                if (line.Contains("\"\"\"")) { triple = false; }
-                else first["description"] = first.GetValueOrDefault("description") + line + " ";
+                var closeIdx = raw.IndexOf(multilineDelim, StringComparison.Ordinal);
+                if (closeIdx >= 0)
+                {
+                    if (multilineKey != null)
+                        first[multilineKey] = (first.GetValueOrDefault(multilineKey) + raw[..closeIdx]).Trim();
+                    multilineDelim = null;
+                    multilineKey = null;
+                }
+                else if (multilineKey != null)
+                {
+                    first[multilineKey] = first.GetValueOrDefault(multilineKey) + raw.Trim() + " ";
+                }
                 continue;
             }
-            if (line.StartsWith("[[mods]]", StringComparison.Ordinal)) { inMods = true; continue; }
+
+            var line = raw.Trim();
+            if (line.StartsWith("[[mods]]", StringComparison.Ordinal))
+            {
+                if (seenModsBlock) break;
+                seenModsBlock = true;
+                inMods = true;
+                continue;
+            }
             if (line.StartsWith("[", StringComparison.Ordinal)) { inMods = false; continue; }
             if (!inMods || string.IsNullOrEmpty(line) || line.StartsWith("#", StringComparison.Ordinal)) continue;
 
             var eq = line.IndexOf('=');
             if (eq <= 0) continue;
-            var key = line[..eq].Trim().Trim('"');
+            var key = line[..eq].Trim().Trim('"', '\'');
             var value = line[(eq + 1)..].Trim();
-            if (value.StartsWith("\"\"\"", StringComparison.Ordinal))
+            if (value.StartsWith("\"\"\"", StringComparison.Ordinal) || value.StartsWith("'''", StringComparison.Ordinal))
             {
+                var delim = value[..3];
                 var rest = value[3..];
-                if (rest.Contains("\"\"\"")) value = rest[..rest.IndexOf("\"\"\"", StringComparison.Ordinal)].Trim();
-                else { triple = true; value = rest.Trim(); }
+                var closeIdx = rest.IndexOf(delim, StringComparison.Ordinal);
+                if (closeIdx >= 0)
+                {
+                    first[key] = rest[..closeIdx].Trim();
+                }
+                else
+                {
+                    multilineDelim = delim;
+                    multilineKey = key;
+                    first[key] = rest.Length > 0 ? rest.Trim() + " " : string.Empty;
+                }
+                continue;
             }
+
             first[key] = Unquote(value);
-            if (first.Count > 0 && key.Equals("displayName", StringComparison.OrdinalIgnoreCase)) break;
         }
 
         var name = Pick(first, "displayName", "name", "modId", "modid") ?? "";
@@ -240,8 +284,9 @@ public static class ContentMetadataReader
 
     private static void EnrichPack(InstanceFileEntry entry)
     {
-        var path = ResolveDisabled(entry.FullPath);
+        var path = entry.FullPath;
         if (string.IsNullOrEmpty(path)) return;
+        var displayPath = ResolveDisabled(entry.FullPath) ?? entry.FullPath;
         if (entry.IsDirectory && !Directory.Exists(path)) { FallbackTitle(entry); return; }
         if (!entry.IsDirectory && !File.Exists(path)) { FallbackTitle(entry); return; }
 
@@ -264,10 +309,10 @@ public static class ContentMetadataReader
                     // Strictly cache-based preview in %APPDATA%\.zenith\cache\icons\ by project ID
                     var sidecars = new[]
                     {
-                        Path.Combine(ZenithPaths.AppDataDir, "cache", "icons", Path.GetFileNameWithoutExtension(path) + ".png"),
-                        Path.Combine(ZenithPaths.AppDataDir, "cache", "icons", Path.GetFileName(path) + ".png"),
-                        Path.Combine(ZenithPaths.AppDataDir, "cache", "previews", Path.GetFileNameWithoutExtension(path) + ".png"),
-                        Path.Combine(ZenithPaths.AppDataDir, "cache", "previews", Path.GetFileName(path) + ".png")
+                        Path.Combine(ZenithPaths.AppDataDir, "cache", "icons", Path.GetFileNameWithoutExtension(displayPath) + ".png"),
+                        Path.Combine(ZenithPaths.AppDataDir, "cache", "icons", Path.GetFileName(displayPath) + ".png"),
+                        Path.Combine(ZenithPaths.AppDataDir, "cache", "previews", Path.GetFileNameWithoutExtension(displayPath) + ".png"),
+                        Path.Combine(ZenithPaths.AppDataDir, "cache", "previews", Path.GetFileName(displayPath) + ".png")
                     };
                     foreach (var sc in sidecars)
                     {
@@ -331,9 +376,9 @@ public static class ContentMetadataReader
             {
                 var sidecars = new[]
                 {
-                    Path.Combine(ZenithPaths.AppDataDir, "cache", "icons", Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar)) + ".png"),
-                    Path.Combine(ZenithPaths.AppDataDir, "cache", "previews", Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar)) + ".png"),
-                    Path.Combine(Path.GetDirectoryName(path.TrimEnd(Path.DirectorySeparatorChar))!, Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar)) + ".png")
+                    Path.Combine(ZenithPaths.AppDataDir, "cache", "icons", Path.GetFileName(displayPath.TrimEnd(Path.DirectorySeparatorChar)) + ".png"),
+                    Path.Combine(ZenithPaths.AppDataDir, "cache", "previews", Path.GetFileName(displayPath.TrimEnd(Path.DirectorySeparatorChar)) + ".png"),
+                    Path.Combine(Path.GetDirectoryName(displayPath.TrimEnd(Path.DirectorySeparatorChar))!, Path.GetFileName(displayPath.TrimEnd(Path.DirectorySeparatorChar)) + ".png")
                 };
                 foreach (var sc in sidecars)
                 {
@@ -370,8 +415,8 @@ public static class ContentMetadataReader
             }
         }
 
-        var title = Path.GetFileNameWithoutExtension(path);
-        if (string.IsNullOrEmpty(title)) title = Path.GetFileName(path);
+        var title = Path.GetFileNameWithoutExtension(displayPath);
+        if (string.IsNullOrEmpty(title)) title = Path.GetFileName(displayPath);
         entry.Title = title;
         entry.Subtitle = entry.Kind switch
         {
@@ -409,7 +454,7 @@ public static class ContentMetadataReader
 
     private static void EnrichWorld(InstanceFileEntry entry)
     {
-        var path = ResolveDisabled(entry.FullPath);
+        var path = entry.FullPath;
         if (string.IsNullOrEmpty(path) || !Directory.Exists(path)) { FallbackTitle(entry); return; }
 
         var levelDat = Path.Combine(path, "level.dat");
@@ -461,7 +506,7 @@ public static class ContentMetadataReader
 
     private static void EnrichScreenshot(InstanceFileEntry entry)
     {
-        var path = ResolveDisabled(entry.FullPath);
+        var path = entry.FullPath;
         if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
         try
         {

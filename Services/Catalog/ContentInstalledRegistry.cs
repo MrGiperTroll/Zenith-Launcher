@@ -195,6 +195,18 @@ public static class ContentInstalledRegistry
         return map.ContainsKey(Lookup(map, project, source, ""));
     }
 
+    internal static string? FindTrackedModFile(string root, string projectId, ContentSource source)
+    {
+        lock (Gate)
+        {
+            var map = LoadMap(root);
+            var key = Lookup(map, projectId, source, "");
+            if (!map.TryGetValue(key, out var saved) || !WindowsPathSafety.IsSinglePathSegment(saved))
+                return null;
+            return saved;
+        }
+    }
+
     internal static bool DeleteArtifact(string instancePath, ContentType contentType, string selectedWorld, CatalogHit project,
         PluginApi.PluginOperation? operation = null)
     {

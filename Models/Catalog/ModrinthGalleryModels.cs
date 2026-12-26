@@ -57,8 +57,8 @@ public partial class ModrinthGalleryItem : ObservableObject, IDisposable
                     using var codec = SKCodec.Create(stream);
                     if (codec != null && codec.FrameCount > 1)
                     {
-                        int targetW = Math.Min(420, codec.Info.Width);
-                        int targetH = Math.Max(1, (int)((double)codec.Info.Height * targetW / Math.Max(1, codec.Info.Width)));
+                        int targetW = Math.Clamp(codec.Info.Width, 1, 420);
+                        int targetH = Math.Clamp((int)((double)codec.Info.Height * targetW / Math.Max(1, codec.Info.Width)), 1, 2048);
                         var info = new SKImageInfo(targetW, targetH, SKColorType.Bgra8888, SKAlphaType.Premul);
                         using var skBmp = new SKBitmap(info);
                         var frames = new List<(Bitmap bitmap, int durationMs)>();
@@ -102,42 +102,46 @@ public partial class ModrinthGalleryItem : ObservableObject, IDisposable
 
                         if (frames.Count > 0)
                         {
-                            Dispatcher.UIThread.Post(() =>
-                            {
-                                if (_disposed) return;
-                                Image = frames[0].bitmap;
-                                OnPropertyChanged(nameof(HasImage));
-                            });
-
-                            try { _animCts?.Cancel(); _animCts?.Dispose(); } catch { }
                             var cts = new CancellationTokenSource();
-                            _animCts = cts;
+                            var prevCts = Interlocked.Exchange(ref _animCts, cts);
+                            try { prevCts?.Cancel(); prevCts?.Dispose(); } catch { }
                             if (_disposed)
                             {
-                                cts.Cancel();
-                                cts.Dispose();
+                                Interlocked.CompareExchange(ref _animCts, null, cts);
+                                try { cts.Cancel(); cts.Dispose(); } catch { }
+                                foreach (var f in frames) { try { f.bitmap.Dispose(); } catch { } }
                                 return;
                             }
+
+                            var animToken = cts.Token;
+                            var firstFrame = frames[0].bitmap;
+                            Dispatcher.UIThread.Post(() =>
+                            {
+                                if (_disposed || animToken.IsCancellationRequested || !ReferenceEquals(Volatile.Read(ref _animCts), cts)) return;
+                                Image = firstFrame;
+                                OnPropertyChanged(nameof(HasImage));
+                            });
 
                             _ = Task.Run(async () =>
                             {
                                 int idx = 0;
-                                while (!_disposed && !cts.Token.IsCancellationRequested && frames.Count > 1)
+                                while (!_disposed && !animToken.IsCancellationRequested && ReferenceEquals(Volatile.Read(ref _animCts), cts) && frames.Count > 1)
                                 {
                                     try
                                     {
-                                        await Task.Delay(frames[idx].durationMs, cts.Token);
-                                        if (_disposed || cts.Token.IsCancellationRequested) break;
+                                        await Task.Delay(frames[idx].durationMs, animToken);
+                                        if (_disposed || animToken.IsCancellationRequested || !ReferenceEquals(Volatile.Read(ref _animCts), cts)) break;
                                         idx = (idx + 1) % frames.Count;
                                         var f = frames[idx].bitmap;
                                         Dispatcher.UIThread.Post(() =>
                                         {
-                                            if (!_disposed) Image = f;
+                                            if (_disposed || animToken.IsCancellationRequested || !ReferenceEquals(Volatile.Read(ref _animCts), cts)) return;
+                                            Image = f;
                                         });
                                     }
                                     catch { break; }
                                 }
-                            }, cts.Token);
+                            }, animToken);
                             return;
                         }
                     }
@@ -182,13 +186,13 @@ public partial class ModrinthGalleryItem : ObservableObject, IDisposable
 
     public void StopAnimation()
     {
-        try { _animCts?.Cancel(); } catch { }
+        try { Volatile.Read(ref _animCts)?.Cancel(); } catch { }
     }
 
     public void UnloadImage()
     {
-        try { _animCts?.Cancel(); _animCts?.Dispose(); } catch { }
-        _animCts = null;
+        var prevCts = Interlocked.Exchange(ref _animCts, null);
+        try { prevCts?.Cancel(); prevCts?.Dispose(); } catch { }
 
         void ReleaseBitmaps()
         {
@@ -221,8 +225,8 @@ public partial class ModrinthGalleryItem : ObservableObject, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        try { _animCts?.Cancel(); _animCts?.Dispose(); } catch { }
-        _animCts = null;
+        var prevCts = Interlocked.Exchange(ref _animCts, null);
+        try { prevCts?.Cancel(); prevCts?.Dispose(); } catch { }
         var currentImage = Image;
         Image = null;
         bool currentWasInFrames = false;

@@ -43,7 +43,7 @@ internal static class ProviderInstall
         var selected = new ModrinthVersionDownload
         {
             Id = version.Id, VersionNumber = version.VersionNumber, FileName = file.Filename, FileUrl = file.Url,
-            GameVersions = version.GameVersions, Loaders = version.Loaders
+            Sha256 = file.Sha256, GameVersions = version.GameVersions, Loaders = version.Loaders
         };
         var (result, _, message) = await CatalogInstallCoordinator.InstallModGraphCoreAsync(project, target, selected,
             null, status, linked.Token, downloadOverride: (_, path, ct) =>

@@ -234,26 +234,41 @@ public static class ModVersionConstraintEvaluator
             return true;
 
         if (p.StartsWith(">=", StringComparison.Ordinal))
-            return CompareVersions(actual, p[2..]) >= 0;
+        {
+            var target = p[2..].Trim();
+            return TryParseWildcardBounds(target, out var wLow, out _, out _)
+                ? CompareVersions(actual, wLow) >= 0
+                : CompareVersions(actual, target) >= 0;
+        }
         if (p.StartsWith("<=", StringComparison.Ordinal))
-            return CompareVersions(actual, p[2..]) <= 0;
+        {
+            var target = p[2..].Trim();
+            return TryParseWildcardBounds(target, out _, out var wHigh, out _)
+                ? CompareVersions(actual, wHigh) < 0
+                : CompareVersions(actual, target) <= 0;
+        }
         if (p.StartsWith('>') || p.StartsWith('<') || p.StartsWith('='))
         {
             char op = p[0];
-            var target = p[1..];
-            int cmp = CompareVersions(actual, target);
-            return op switch
+            var target = p[1..].Trim();
+            if (op == '=')
+                return EvaluateWildcardOrExact(actual, target);
+            if (TryParseWildcardBounds(target, out var wLow, out var wHigh, out _))
             {
-                '>' => cmp > 0,
-                '<' => cmp < 0,
-                '=' => EvaluateWildcardOrExact(actual, target),
-                _ => false
-            };
+                return op == '>'
+                    ? CompareVersions(actual, wHigh) >= 0
+                    : CompareVersions(actual, wLow) < 0;
+            }
+            int cmp = CompareVersions(actual, target);
+            return op == '>' ? cmp > 0 : cmp < 0;
         }
 
         if (p.StartsWith('~'))
         {
             var targetRaw = p[1..].Trim();
+            if (TryParseWildcardBounds(targetRaw, out var wLow, out var wHigh, out _))
+                return CompareVersions(actual, wLow) >= 0 && CompareVersions(actual, wHigh) < 0;
+
             var target = ParseSemVer(targetRaw);
             if (target.IsSnapshotOrOpaque)
                 return string.Equals(actual.Trim(), targetRaw, StringComparison.OrdinalIgnoreCase);
@@ -267,22 +282,70 @@ public static class ModVersionConstraintEvaluator
         if (p.StartsWith('^'))
         {
             var targetRaw = p[1..].Trim();
-            var target = ParseSemVer(targetRaw);
+            string effectiveTarget = targetRaw;
+            bool isWildcard = TryParseWildcardBounds(targetRaw, out var wLow, out _, out int partCount);
+            if (isWildcard)
+                effectiveTarget = wLow;
+
+            var target = ParseSemVer(effectiveTarget);
             if (target.IsSnapshotOrOpaque)
                 return string.Equals(actual.Trim(), targetRaw, StringComparison.OrdinalIgnoreCase);
+
+            if (partCount <= 0)
+                partCount = target.PartCount;
 
             string upper;
             if (target.Major > 0)
                 upper = $"{target.Major + 1}.0.0";
-            else if (target.Minor > 0 || target.PartCount >= 2)
+            else if (partCount >= 2 && (target.Minor > 0 || isWildcard))
                 upper = $"0.{target.Minor + 1}.0";
+            else if (partCount == 1)
+                upper = "1.0.0";
             else
                 upper = $"0.0.{target.Patch + 1}";
 
-            return CompareVersions(actual, targetRaw) >= 0 && CompareVersions(actual, upper) < 0;
+            return CompareVersions(actual, effectiveTarget) >= 0 && CompareVersions(actual, upper) < 0;
         }
 
         return EvaluateWildcardOrExact(actual, p);
+    }
+
+    private static bool TryParseWildcardBounds(string raw, out string lower, out string upperExclusive, out int prefixPartCount)
+    {
+        lower = string.Empty;
+        upperExclusive = string.Empty;
+        prefixPartCount = 0;
+
+        var trim = raw.Trim();
+        if (trim.StartsWith('v') || trim.StartsWith('V'))
+            trim = trim[1..];
+
+        bool hadWildcard = false;
+        while (trim.EndsWith(".x", StringComparison.OrdinalIgnoreCase) ||
+               trim.EndsWith(".*", StringComparison.OrdinalIgnoreCase))
+        {
+            hadWildcard = true;
+            trim = trim[..^2];
+        }
+        if (!hadWildcard || trim.Length == 0)
+            return false;
+
+        var parsed = ParseSemVer(trim);
+        if (parsed.IsSnapshotOrOpaque)
+            return false;
+
+        prefixPartCount = parsed.PartCount;
+        if (parsed.PartCount <= 1)
+        {
+            lower = $"{parsed.Major}.0.0";
+            upperExclusive = $"{parsed.Major + 1}.0.0";
+        }
+        else
+        {
+            lower = $"{parsed.Major}.{parsed.Minor}.0";
+            upperExclusive = $"{parsed.Major}.{parsed.Minor + 1}.0";
+        }
+        return true;
     }
 
     private static bool EvaluateWildcardOrExact(string actual, string pattern)

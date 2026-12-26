@@ -183,6 +183,9 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
         var effectiveType = string.IsNullOrWhiteSpace(project.ProjectType) ? fallback : project.ProjectType;
         var resolvedType = CatalogProjectLookup.ResolveTargetContentType(effectiveType);
 
+        if (world == null && resolvedType == ContentType.DataPack)
+            throw new InvalidOperationException(L10n.T("cb_select_world_first"));
+
         if (world == null && resolvedType == ContentType.World)
         {
             var savesDir = ContentType.World.InstallFolder(instance.Path);
@@ -235,6 +238,8 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
                     VersionNumber = picked.Label,
                     FileName = picked.FileName,
                     FileUrl = picked.FileUrl,
+                    Sha512 = picked.Sha512,
+                    Sha1 = picked.Sha1,
                     GameVersions = picked.GameVersions,
                     Loaders = picked.Loaders,
                     Dependencies = picked.Dependencies?.ToList() ?? new()
@@ -242,7 +247,7 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
             }
 
             if (downloads != null) downloadModOverride ??= (file, path, token) =>
-                downloads.DownloadAsync([file.FileUrl], path, file.FileName, null, status, token);
+                downloads.DownloadAsync([file.FileUrl], path, file.FileName, file.Sha256, status, token);
             var (result, resolvedVersion, message) = await CatalogInstallCoordinator.InstallModGraphCoreAsync(
                 project, instance, selectedDownload, apiKey, status, ct, resolveModOverride, downloadModOverride);
             if (result.Status != ModInstallStatus.Installed || resolvedVersion == null)
@@ -258,7 +263,14 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
         var includeLoader = world == null && effectiveType is "mod" or "modpack";
         Directory.CreateDirectory(targetFolder);
         var (_, dest) = await InstanceContentService.DownloadProjectArtifactToFileAsync(
-            project, instance, includeLoader, version, apiKey, status, name => Path.Combine(targetFolder, CatalogDownloadHelper.SanitizeFileName(name)), ct, downloads);
+            project, instance, includeLoader, version, apiKey, status,
+            name =>
+            {
+                var safe = CatalogDownloadHelper.SanitizeFileName(name);
+                if (string.IsNullOrWhiteSpace(safe) || !WindowsPathSafety.IsSinglePathSegment(safe))
+                    throw new InvalidDataException($"Invalid target file name: '{name}'");
+                return Path.Combine(targetFolder, safe);
+            }, ct, downloads);
         ContentInstalledRegistry.MarkInstalled(instance.Path, project.ProjectId, Path.GetFileName(dest), project.Source, world ?? "");
         TrackInstalledFile(targetFolder, project.ProjectId, Path.GetFileName(dest));
         if (world == null)

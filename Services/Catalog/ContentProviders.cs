@@ -96,8 +96,10 @@ internal sealed class ContentProviders
         }
     }
 
-    private static string HttpUrl(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
-        uri.Scheme is "http" or "https" ? uri.AbsoluteUri : "";
+    private static string HttpUrl(string url) =>
+        NetworkUrlSafety.IsSafePublicHttpsUrl(url, out var uri, allowLoopback: false) && uri != null
+            ? uri.AbsoluteUri
+            : "";
 
     internal async Task<List<ModrinthProjectVersion>> VersionsAsync(CatalogHit hit, CancellationToken token)
     {

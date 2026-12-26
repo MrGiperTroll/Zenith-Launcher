@@ -31,7 +31,8 @@ internal static class CatalogProjectLookup
         var versions = await ModrinthApiService.GetProjectVersionsAsync(projectId, cancellationToken: token);
         var memberMap = full.TeamMembers?
             .Where(m => !string.IsNullOrWhiteSpace(m.Id) && !string.IsNullOrWhiteSpace(m.Username))
-            .ToDictionary(m => m.Id, m => m.Username) ?? new Dictionary<string, string>();
+            .GroupBy(m => m.Id, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().Username, StringComparer.Ordinal) ?? new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var v in versions)
         {
             v.AuthorName = !string.IsNullOrWhiteSpace(v.AuthorId) && memberMap.TryGetValue(v.AuthorId, out var uname)

@@ -16,6 +16,12 @@ public sealed record ModDependencyRequirement(
     bool IsMandatory,
     string? TargetLoader = null);
 
+public sealed record ModMinecraftRange(
+    string Range,
+    bool IsMaven,
+    bool IsExact = false,
+    string? TargetLoader = null);
+
 public sealed class ModDetailedMetadata
 {
     public string ModId { get; init; } = string.Empty;
@@ -23,6 +29,7 @@ public sealed class ModDetailedMetadata
     public string? Version { get; init; }
     public IReadOnlyList<string> DetectedLoaders { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> MinecraftVersionRanges { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<ModMinecraftRange> TypedMinecraftVersionRanges { get; init; } = Array.Empty<ModMinecraftRange>();
     public string? LoaderDependencyRange { get; init; }
     public IReadOnlyList<ModDependencyRequirement> Dependencies { get; init; } = Array.Empty<ModDependencyRequirement>();
     public IReadOnlyList<string> Provides { get; init; } = Array.Empty<string>();
@@ -233,6 +240,7 @@ public static class ModMetaReader
             Version = version,
             DetectedLoaders = new[] { "Fabric" },
             MinecraftVersionRanges = mcRanges,
+            TypedMinecraftVersionRanges = mcRanges.Select(r => new ModMinecraftRange(r, IsMaven: false, TargetLoader: "Fabric")).ToList(),
             LoaderDependencyRange = loaderRange,
             Dependencies = deps,
             Provides = provides,
@@ -338,6 +346,7 @@ public static class ModMetaReader
             Version = version,
             DetectedLoaders = new[] { "Quilt" },
             MinecraftVersionRanges = mcRanges,
+            TypedMinecraftVersionRanges = mcRanges.Select(r => new ModMinecraftRange(r, IsMaven: false, TargetLoader: "Quilt")).ToList(),
             LoaderDependencyRange = loaderRange,
             Dependencies = deps,
             Provides = provides,
@@ -413,13 +422,19 @@ public static class ModMetaReader
             }
             else if (cleanId == "neoforge")
             {
-                hasNeoForgeDep = true;
-                loaderRange = range;
+                if (mandatory)
+                {
+                    hasNeoForgeDep = true;
+                    loaderRange = range;
+                }
             }
             else if (cleanId == "forge")
             {
-                hasForgeDep = true;
-                loaderRange = range;
+                if (mandatory)
+                {
+                    hasForgeDep = true;
+                    loaderRange = range;
+                }
             }
             else
             {
@@ -433,9 +448,18 @@ public static class ModMetaReader
             curDepMandatory = null;
         }
 
+        string? multilineDelim = null;
         foreach (var raw in text.Split('\n'))
         {
-            var line = StripTomlComment(raw).Trim();
+            if (multilineDelim != null)
+            {
+                var closeIdx = raw.IndexOf(multilineDelim, StringComparison.Ordinal);
+                if (closeIdx >= 0)
+                    multilineDelim = null;
+                continue;
+            }
+
+            var line = StripTomlCommentAndDetectMultiline(raw, out multilineDelim).Trim();
             if (line.Length == 0)
                 continue;
 
@@ -599,6 +623,7 @@ public static class ModMetaReader
             Version = resolvedVer,
             DetectedLoaders = distinctLoaders,
             MinecraftVersionRanges = mcRanges,
+            TypedMinecraftVersionRanges = mcRanges.Select(r => new ModMinecraftRange(r, IsMaven: true, TargetLoader: depTargetLoader)).ToList(),
             LoaderDependencyRange = loaderRange ?? loaderVersion,
             Dependencies = deps,
             Provides = provides,
@@ -627,13 +652,27 @@ public static class ModMetaReader
             var version = e.TryGetProperty("version", out var vEl) && vEl.ValueKind == JsonValueKind.String ? vEl.GetString() : null;
             var mcVersion = e.TryGetProperty("mcversion", out var mcEl) && mcEl.ValueKind == JsonValueKind.String ? mcEl.GetString() : null;
 
+            var mcRanges = string.IsNullOrWhiteSpace(mcVersion) ? Array.Empty<string>() : new[] { mcVersion.Trim() };
+            var typedMcRanges = Array.Empty<ModMinecraftRange>();
+            if (!string.IsNullOrWhiteSpace(mcVersion))
+            {
+                var trimmedMc = mcVersion.Trim();
+                if (!trimmedMc.Contains("${", StringComparison.Ordinal))
+                {
+                    var isBracketed = trimmedMc.StartsWith('[') || trimmedMc.StartsWith('(');
+                    var rangeExpr = isBracketed ? trimmedMc : $"[{trimmedMc}]";
+                    typedMcRanges = new[] { new ModMinecraftRange(rangeExpr, IsMaven: true, IsExact: !isBracketed, TargetLoader: "Forge") };
+                }
+            }
+
             metadata = new ModDetailedMetadata
             {
                 ModId = modId,
                 Name = name,
                 Version = version,
                 DetectedLoaders = new[] { "Forge" },
-                MinecraftVersionRanges = string.IsNullOrWhiteSpace(mcVersion) ? Array.Empty<string>() : new[] { mcVersion.Trim() },
+                MinecraftVersionRanges = mcRanges,
+                TypedMinecraftVersionRanges = typedMcRanges,
                 BytecodeJavaMajor = bytecodeJava
             };
             return true;
@@ -715,14 +754,27 @@ public static class ModMetaReader
         return match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
     }
 
-    private static string StripTomlComment(string raw)
+    private static string StripTomlCommentAndDetectMultiline(string raw, out string? openedMultilineDelim)
     {
+        openedMultilineDelim = null;
         char quoteChar = '\0';
         for (int i = 0; i < raw.Length; i++)
         {
             char c = raw[i];
             if (quoteChar == '\0')
             {
+                if ((c == '"' || c == '\'') && i + 2 < raw.Length && raw[i + 1] == c && raw[i + 2] == c)
+                {
+                    var delim = c == '"' ? "\"\"\"" : "'''";
+                    var closeIdx = raw.IndexOf(delim, i + 3, StringComparison.Ordinal);
+                    if (closeIdx < 0)
+                    {
+                        openedMultilineDelim = delim;
+                        return raw[..i];
+                    }
+                    i = closeIdx + 2;
+                    continue;
+                }
                 if (c is '"' or '\'')
                     quoteChar = c;
                 else if (c == '#')
@@ -736,27 +788,56 @@ public static class ModMetaReader
         return raw;
     }
 
+    private static string StripTomlComment(string raw) => StripTomlCommentAndDetectMultiline(raw, out _);
+
     private static int? TryReadJarClassJavaMajor(ZipArchive zip)
     {
-        var entry = zip.Entries.FirstOrDefault(e => e.FullName.EndsWith(".class", StringComparison.OrdinalIgnoreCase));
-        if (entry == null)
-            return null;
+        const int maxSampledClasses = 32;
+        int sampled = 0;
+        int? maxJavaMajor = null;
+        Span<byte> header = stackalloc byte[8];
 
-        try
+        foreach (var entry in zip.Entries)
         {
-            using var stream = entry.Open();
-            Span<byte> header = stackalloc byte[8];
-            if (stream.Read(header) == 8 &&
-                header[0] == 0xCA && header[1] == 0xFE && header[2] == 0xBA && header[3] == 0xBE)
-            {
-                int classMajor = (header[6] << 8) | header[7];
-                if (classMajor >= 45)
-                    return classMajor - 44;
-            }
-        }
-        catch { /* ignore unreadable class entry */ }
+            var name = entry.FullName;
+            if (!name.EndsWith(".class", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (name.StartsWith("META-INF/versions/", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (name.Equals("module-info.class", StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith("/module-info.class", StringComparison.OrdinalIgnoreCase))
+                continue;
 
-        return null;
+            try
+            {
+                using var stream = entry.Open();
+                int offset = 0;
+                while (offset < header.Length)
+                {
+                    int read = stream.Read(header[offset..]);
+                    if (read <= 0) break;
+                    offset += read;
+                }
+
+                if (offset == 8 &&
+                    header[0] == 0xCA && header[1] == 0xFE && header[2] == 0xBA && header[3] == 0xBE)
+                {
+                    int classMajor = (header[6] << 8) | header[7];
+                    if (classMajor >= 45)
+                    {
+                        int javaMajor = classMajor - 44;
+                        if (maxJavaMajor == null || javaMajor > maxJavaMajor.Value)
+                            maxJavaMajor = javaMajor;
+                    }
+                    sampled++;
+                    if (sampled >= maxSampledClasses)
+                        break;
+                }
+            }
+            catch { /* ignore unreadable class entry */ }
+        }
+
+        return maxJavaMajor;
     }
 
     private static List<string> ReadFabricNestedJarPaths(JsonElement root)
@@ -802,6 +883,7 @@ public static class ModMetaReader
         var primary = items[0];
         var loaders = new List<string>();
         var mcRanges = new List<string>();
+        var typedMcRanges = new List<ModMinecraftRange>();
         var deps = new List<ModDependencyRequirement>();
         var provides = new List<string>();
         var providedVersions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -836,6 +918,12 @@ public static class ModMetaReader
                     mcRanges.Add(r);
             }
 
+            foreach (var tr in item.TypedMinecraftVersionRanges)
+            {
+                if (!typedMcRanges.Contains(tr))
+                    typedMcRanges.Add(tr);
+            }
+
             deps.AddRange(item.Dependencies);
 
             if (!string.IsNullOrWhiteSpace(item.ModId) &&
@@ -867,6 +955,7 @@ public static class ModMetaReader
             Version = version,
             DetectedLoaders = loaders,
             MinecraftVersionRanges = mcRanges,
+            TypedMinecraftVersionRanges = typedMcRanges,
             LoaderDependencyRange = loaderRange,
             Dependencies = deps,
             Provides = provides,
@@ -994,6 +1083,8 @@ public static class ModMetaReader
     {
         const int maxNestedJars = 256;
         const long maxNestedJarBytes = 16L * 1024 * 1024;
+        const long maxTotalNestedBytes = 64L * 1024 * 1024;
+        long totalDecompressedBytes = 0;
 
         var seenProvides = new HashSet<string>(provides, StringComparer.OrdinalIgnoreCase);
         var nestedEntries = new List<ZipArchiveEntry>();
@@ -1022,6 +1113,8 @@ public static class ModMetaReader
 
         foreach (var jarEntry in nestedEntries.Take(maxNestedJars))
         {
+            if (totalDecompressedBytes >= maxTotalNestedBytes)
+                break;
             if (jarEntry.Length <= 0 || jarEntry.Length > maxNestedJarBytes)
                 continue;
 
@@ -1053,6 +1146,12 @@ public static class ModMetaReader
                         int read = rawStream.Read(rented, totalRead, rented.Length - totalRead);
                         if (read <= 0)
                             break;
+                        totalDecompressedBytes += read;
+                        if (totalDecompressedBytes > maxTotalNestedBytes)
+                        {
+                            totalRead = -1;
+                            break;
+                        }
                         totalRead += read;
                     }
                 }

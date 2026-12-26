@@ -93,19 +93,31 @@ internal static class RequiredModInstaller
                 token.ThrowIfCancellationRequested();
                 if (!ok || !File.Exists(path) || new FileInfo(path).Length == 0)
                     return new(ModInstallStatus.DownloadFailed, current);
-                if (!VerifyExpectedDigest(path, plan[i].Version.Sha512, plan[i].Version.Sha1))
+                if (!VerifyExpectedDigest(path, plan[i].Version.Sha512, plan[i].Version.Sha1, plan[i].Version.Sha256))
                     return new(ModInstallStatus.DownloadFailed, current);
                 if (plan[i].Version.FileName.EndsWith(".jar", StringComparison.OrdinalIgnoreCase) &&
-                    (!string.IsNullOrWhiteSpace(plan[i].Version.Sha512) || !string.IsNullOrWhiteSpace(plan[i].Version.Sha1)) &&
                     !HasZipMagic(path))
                     return new(ModInstallStatus.DownloadFailed, current);
             }
             var mods = Directory.CreateDirectory(Path.Combine(root, "mods")).FullName;
             var journal = new Stack<(string From, string To)>();
+            var backedUp = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             void Move(string from, string to)
             {
                 File.Move(from, to);
                 journal.Push((from, to));
+            }
+            void BackupIfPresent(string candidate)
+            {
+                if (!WindowsPathSafety.IsDirectChildOf(candidate, mods) ||
+                    !File.Exists(candidate) ||
+                    !backedUp.Add(candidate))
+                    return;
+
+                Directory.CreateDirectory(backupsDir);
+                var backupTarget = Path.Combine(backupsDir, $"{Path.GetFileName(candidate)}.{DateTime.UtcNow:yyyyMMddHHmmssfff}.{Guid.NewGuid():N}.bak");
+                Move(candidate, backupTarget);
+                backupPaths.Add(backupTarget);
             }
             try
             {
@@ -113,14 +125,22 @@ internal static class RequiredModInstaller
                 {
                     token.ThrowIfCancellationRequested();
                     current = plan[i].Id;
-                    var destination = Path.Combine(mods, plan[i].Version.FileName);
-                    if (File.Exists(destination))
+                    var priorName = ContentInstalledRegistry.FindTrackedModFile(root, current, source);
+                    if (priorName != null)
                     {
-                        Directory.CreateDirectory(backupsDir);
-                        var backupTarget = Path.Combine(backupsDir, $"{plan[i].Version.FileName}.{DateTime.UtcNow:yyyyMMddHHmmssfff}.{Guid.NewGuid():N}.bak");
-                        Move(destination, backupTarget);
-                        backupPaths.Add(backupTarget);
+                        var basePrior = priorName.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase)
+                            ? priorName[..^".disabled".Length]
+                            : priorName;
+                        if (WindowsPathSafety.IsSinglePathSegment(basePrior))
+                        {
+                            var priorPath = Path.Combine(mods, basePrior);
+                            BackupIfPresent(priorPath);
+                            BackupIfPresent(priorPath + ".disabled");
+                        }
                     }
+
+                    var destination = Path.Combine(mods, plan[i].Version.FileName);
+                    BackupIfPresent(destination);
                     Move(Path.Combine(staging, i.ToString()), destination);
                 }
                 token.ThrowIfCancellationRequested();
@@ -169,20 +189,6 @@ internal static class RequiredModInstaller
                ((header[2] == 3 && header[3] == 4) || (header[2] == 5 && header[3] == 6) || (header[2] == 7 && header[3] == 8));
     }
 
-    private static bool VerifyExpectedDigest(string path, string? expectedSha512, string? expectedSha1)
-    {
-        if (!string.IsNullOrWhiteSpace(expectedSha512))
-        {
-            using var fs = File.OpenRead(path);
-            var actual = Convert.ToHexStringLower(System.Security.Cryptography.SHA512.HashData(fs));
-            return string.Equals(actual, expectedSha512.Trim(), StringComparison.OrdinalIgnoreCase);
-        }
-        if (!string.IsNullOrWhiteSpace(expectedSha1))
-        {
-            using var fs = File.OpenRead(path);
-            var actual = Convert.ToHexStringLower(System.Security.Cryptography.SHA1.HashData(fs));
-            return string.Equals(actual, expectedSha1.Trim(), StringComparison.OrdinalIgnoreCase);
-        }
-        return true;
-    }
+    private static bool VerifyExpectedDigest(string path, string? expectedSha512, string? expectedSha1, string? expectedSha256 = null) =>
+        CatalogDownloadHelper.VerifyExpectedDigest(path, expectedSha512, expectedSha1, expectedSha256);
 }

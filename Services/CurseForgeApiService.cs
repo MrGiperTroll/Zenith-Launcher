@@ -20,6 +20,7 @@ public static class CurseForgeApiService
     private const long MaxDownloadBytes = 256L * 1024 * 1024;
     private const int MaxMemoryCacheEntries = 256;
     private static readonly TimeSpan MemoryCacheTtl = TimeSpan.FromMinutes(5);
+    internal static bool AllowLoopbackForTests { get; set; } = false;
 
     private sealed record CacheEntry<T>(T Value, DateTimeOffset ExpiresAtUtc);
 
@@ -71,18 +72,33 @@ public static class CurseForgeApiService
         cache[key] = new CacheEntry<T>(value, now.Add(MemoryCacheTtl));
     }
 
-    private static readonly SocketsHttpHandler HttpHandler = new()
+    private static SocketsHttpHandler CreateSafeHandler(
+        Func<bool> allowLoopbackProvider,
+        System.Net.DecompressionMethods decompression,
+        TimeSpan pooledLifetime,
+        TimeSpan idleTimeout,
+        int maxConnections)
     {
-        AllowAutoRedirect = false,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(1),
-        PooledConnectionIdleTimeout = TimeSpan.FromSeconds(15),
-        MaxConnectionsPerServer = 8,
-        AutomaticDecompression = System.Net.DecompressionMethods.All
-    };
+        var handler = NetworkUrlSafety.CreateSafeSocketsHttpHandler(
+            allowLoopbackProvider: allowLoopbackProvider,
+            decompression: decompression,
+            useCookies: false,
+            pooledConnectionLifetime: pooledLifetime);
+        handler.PooledConnectionIdleTimeout = idleTimeout;
+        handler.MaxConnectionsPerServer = maxConnections;
+        return handler;
+    }
 
-    private static readonly HttpClient Http = new(HttpHandler)
+    private static readonly HttpClient Http = new(
+        CreateSafeHandler(() => AllowLoopbackForTests, System.Net.DecompressionMethods.All, TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(15), 8))
     {
         Timeout = TimeSpan.FromSeconds(45)
+    };
+
+    private static readonly HttpClient DownloadHttp = new(
+        CreateSafeHandler(() => false, System.Net.DecompressionMethods.None, TimeSpan.FromMinutes(2), TimeSpan.FromSeconds(30), 6))
+    {
+        Timeout = TimeSpan.FromMinutes(5)
     };
 
     // Standard CurseForge Minecraft GameId
@@ -161,14 +177,31 @@ public static class CurseForgeApiService
     private static async Task<HttpResponseMessage> SendSafeAsync(
         HttpRequestMessage request,
         HttpCompletionOption completionOption,
-        CancellationToken token)
+        CancellationToken token,
+        HttpClient? client = null,
+        bool requireHttpsOnly = false,
+        bool? allowLoopbackOverride = null)
     {
-        var currentUri = request.RequestUri
+        var httpClient = client ?? Http;
+        var allowLoopback = allowLoopbackOverride ?? AllowLoopbackForTests;
+        var initialUri = request.RequestUri
             ?? throw new InvalidOperationException("Request URI is missing.");
+        var initialIsHttps = string.Equals(initialUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+        if (requireHttpsOnly)
+        {
+            if (!NetworkUrlSafety.IsSafePublicHttpsUrl(initialUri.AbsoluteUri, out _, allowLoopback: allowLoopback))
+                throw new HttpRequestException($"Blocked unsafe download URL: '{initialUri}'.");
+        }
+        else if (!NetworkUrlSafety.IsSafePublicHttpOrHttpsUrl(initialUri.AbsoluteUri, out _, allowLoopback: allowLoopback))
+        {
+            throw new HttpRequestException($"Blocked unsafe CurseForge URL: '{initialUri}'.");
+        }
+
+        var currentUri = initialUri;
         var method = request.Method;
         var hasApiKey = request.Headers.TryGetValues("x-api-key", out var keyVals);
         var apiKey = hasApiKey ? keyVals?.FirstOrDefault() : null;
-        var wasHttps = string.Equals(currentUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+        var wasHttps = initialIsHttps;
 
         byte[]? bodyBytes = null;
         MediaTypeHeaderValue? bodyContentType = null;
@@ -185,7 +218,7 @@ public static class CurseForgeApiService
             {
                 if (!wasHttps && request.Headers.Contains("x-api-key"))
                     request.Headers.Remove("x-api-key");
-                response = await Http.SendAsync(request, completionOption, token).ConfigureAwait(false);
+                response = await httpClient.SendAsync(request, completionOption, token).ConfigureAwait(false);
             }
             else
             {
@@ -202,14 +235,10 @@ public static class CurseForgeApiService
                     if (bodyContentType != null)
                         nextReq.Content.Headers.ContentType = bodyContentType;
                 }
-                response = await Http.SendAsync(nextReq, completionOption, token).ConfigureAwait(false);
+                response = await httpClient.SendAsync(nextReq, completionOption, token).ConfigureAwait(false);
             }
 
-            if (response.StatusCode is System.Net.HttpStatusCode.MovedPermanently
-                or System.Net.HttpStatusCode.Found
-                or System.Net.HttpStatusCode.SeeOther
-                or System.Net.HttpStatusCode.TemporaryRedirect
-                or System.Net.HttpStatusCode.PermanentRedirect)
+            if (NetworkUrlSafety.IsRedirectStatus(response.StatusCode))
             {
                 var location = response.Headers.Location;
                 var status = response.StatusCode;
@@ -218,13 +247,21 @@ public static class CurseForgeApiService
                     throw new HttpRequestException("CurseForge request redirect missing Location or exceeded redirect limit.");
 
                 var nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
-                var nextIsHttps = string.Equals(nextUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
-                if (wasHttps && !nextIsHttps)
-                    throw new HttpRequestException("Blocked HTTPS-to-HTTP redirect downgrade.");
-                if (!nextIsHttps && !string.Equals(nextUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
-                    throw new HttpRequestException("Unsupported redirect URL scheme.");
+                try
+                {
+                    NetworkUrlSafety.ValidateRedirectTarget(
+                        initialUri,
+                        currentUri,
+                        nextUri,
+                        requireHttps: requireHttpsOnly || wasHttps,
+                        allowLoopback: allowLoopback);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException)
+                {
+                    throw new HttpRequestException(ex.Message, ex);
+                }
 
-                if (!string.Equals(nextUri.GetLeftPart(UriPartial.Authority), currentUri.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase))
+                if (!NetworkUrlSafety.IsSameOrigin(nextUri, currentUri))
                     apiKey = null; // Never forward x-api-key across origins (scheme/host/port).
 
                 if (status is System.Net.HttpStatusCode.MovedPermanently
@@ -236,7 +273,7 @@ public static class CurseForgeApiService
                     bodyContentType = null;
                 }
 
-                wasHttps |= nextIsHttps;
+                wasHttps |= string.Equals(nextUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
                 currentUri = nextUri;
                 continue;
             }
@@ -477,10 +514,16 @@ public static class CurseForgeApiService
     private static List<ModrinthDependency> RequiredDependencies(JsonElement file)
     {
         var result = new List<ModrinthDependency>();
-        if (!file.TryGetProperty("dependencies", out var entries)) return result;
+        if (!file.TryGetProperty("dependencies", out var entries) || entries.ValueKind != JsonValueKind.Array)
+            return result;
         foreach (var entry in entries.EnumerateArray())
         {
-            if (entry.GetProperty("relationType").GetInt32() != 3) continue;
+            if (entry.ValueKind != JsonValueKind.Object) continue;
+            if (!entry.TryGetProperty("relationType", out var rt) ||
+                rt.ValueKind != JsonValueKind.Number ||
+                !rt.TryGetInt32(out var relationType) ||
+                relationType != 3)
+                continue;
             result.Add(new ModrinthDependency
             {
                 ProjectId = entry.TryGetProperty("modId", out var id) ? id.ToString() : "",
@@ -644,6 +687,7 @@ public static class CurseForgeApiService
                         fileLen,
                         gvs.ToArray())
                     {
+                        Sha1 = ExtractSha1Hash(f),
                         Dependencies = RequiredDependencies(f)
                     });
                 }
@@ -922,40 +966,73 @@ public static class CurseForgeApiService
     public static async Task<List<ModrinthProjectVersion>> GetProjectVersionsAsync(
         string projectId,
         string? apiKey = null,
-        CancellationToken token = default)
+        CancellationToken token = default,
+        string? gameVersion = null,
+        string? loader = null)
     {
         if (string.IsNullOrWhiteSpace(projectId)) return new();
 
-        var cacheKey = BuildCacheKey(projectId);
+        var gvFilter = !string.IsNullOrWhiteSpace(gameVersion) && !gameVersion.Equals("All versions", StringComparison.OrdinalIgnoreCase)
+            ? gameVersion.Trim()
+            : null;
+        var modLoaderType = 0;
+        if (!string.IsNullOrWhiteSpace(loader) && !loader.Equals("Any loader", StringComparison.OrdinalIgnoreCase))
+        {
+            modLoaderType = loader.Trim().ToLowerInvariant() switch
+            {
+                "forge" => 1,
+                "cauldron" => 2,
+                "liteloader" => 3,
+                "fabric" => 4,
+                "quilt" => 5,
+                "neoforge" or "neoforged" => 6,
+                _ => 0
+            };
+        }
+
+        var cacheKey = gvFilter == null && modLoaderType == 0
+            ? BuildCacheKey(projectId)
+            : $"{BuildCacheKey(projectId)}|{gvFilter ?? ""}|{modLoaderType}";
         if (CanUseMemoryCache(apiKey) && TryGetCached(ProjectVersionsCache, cacheKey, out var cached))
             return new List<ModrinthProjectVersion>(cached);
 
-        var path = $"mods/{Uri.EscapeDataString(projectId.Trim())}/files?pageSize=50";
-        using var request = CreateRequest(HttpMethod.Get, path, apiKey);
-        using var response = await SendSafeAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode) return new();
-
-        await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
-
+        const int pageSize = 50;
+        const int maxPages = 5;
         var list = new List<ModrinthProjectVersion>();
-        if (doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
+        for (int page = 0; page < maxPages; page++)
         {
+            var path = $"mods/{Uri.EscapeDataString(projectId.Trim())}/files?pageSize={pageSize}&index={page * pageSize}";
+            if (gvFilter != null)
+                path += $"&gameVersion={Uri.EscapeDataString(gvFilter)}";
+            if (modLoaderType > 0)
+                path += $"&modLoaderType={modLoaderType}";
+
+            using var request = CreateRequest(HttpMethod.Get, path, apiKey);
+            using var response = await SendSafeAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) break;
+
+            await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
+            if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+                break;
+
+            int pageCount = 0;
             foreach (var f in data.EnumerateArray())
             {
-                var fileId = f.TryGetProperty("id", out var fid) ? fid.GetInt64() : 0;
-                var fileName = f.TryGetProperty("fileName", out var fn) ? fn.GetString() ?? "" : "";
-                var displayName = f.TryGetProperty("displayName", out var dn) ? dn.GetString() ?? fileName : fileName;
-                var dlUrl = f.TryGetProperty("downloadUrl", out var du) ? du.GetString() ?? "" : "";
+                pageCount++;
+                var fileId = f.TryGetProperty("id", out var fid) && fid.ValueKind == JsonValueKind.Number && fid.TryGetInt64(out var parsedId) ? parsedId : 0;
+                var fileName = f.TryGetProperty("fileName", out var fn) && fn.ValueKind == JsonValueKind.String ? fn.GetString() ?? "" : "";
+                var displayName = f.TryGetProperty("displayName", out var dn) && dn.ValueKind == JsonValueKind.String ? dn.GetString() ?? fileName : fileName;
+                var dlUrl = f.TryGetProperty("downloadUrl", out var du) && du.ValueKind == JsonValueKind.String ? du.GetString() ?? "" : "";
                 if (string.IsNullOrWhiteSpace(dlUrl) && fileId > 0 && !string.IsNullOrWhiteSpace(fileName))
                 {
                     dlUrl = $"https://edge.forgecdn.net/files/{fileId / 1000}/{fileId % 1000}/{Uri.EscapeDataString(fileName)}";
                 }
-                var fileLength = f.TryGetProperty("fileLength", out var fl) ? fl.GetInt64() : 0;
-                var downloads = f.TryGetProperty("downloadCount", out var dc) ? dc.GetInt64() : 0;
-                var relType = f.TryGetProperty("releaseType", out var rt) ? rt.GetInt32() : 1;
+                var fileLength = f.TryGetProperty("fileLength", out var fl) && fl.ValueKind == JsonValueKind.Number && fl.TryGetInt64(out var parsedLen) ? parsedLen : 0;
+                var downloads = f.TryGetProperty("downloadCount", out var dc) && dc.ValueKind == JsonValueKind.Number && dc.TryGetInt64(out var parsedDc) ? parsedDc : 0;
+                var relType = f.TryGetProperty("releaseType", out var rt) && rt.ValueKind == JsonValueKind.Number && rt.TryGetInt32(out var parsedRt) ? parsedRt : 1;
                 var verType = relType switch { 1 => "release", 2 => "beta", 3 => "alpha", _ => "release" };
-                var fileDateStr = f.TryGetProperty("fileDate", out var fd) ? fd.GetString() ?? "" : "";
+                var fileDateStr = f.TryGetProperty("fileDate", out var fd) && fd.ValueKind == JsonValueKind.String ? fd.GetString() ?? "" : "";
                 _ = DateTime.TryParse(fileDateStr, out var publishedDate);
 
                 var gameVers = new List<string>();
@@ -964,7 +1041,7 @@ public static class CurseForgeApiService
                 {
                     foreach (var gv in gvArr.EnumerateArray())
                     {
-                        var s = gv.GetString();
+                        var s = gv.ValueKind == JsonValueKind.String ? gv.GetString() : null;
                         if (string.IsNullOrWhiteSpace(s)) continue;
                         if (s.Equals("Client", StringComparison.OrdinalIgnoreCase) || s.Equals("Server", StringComparison.OrdinalIgnoreCase)) continue;
                         if (s.Equals("Forge", StringComparison.OrdinalIgnoreCase) ||
@@ -1010,6 +1087,8 @@ public static class CurseForgeApiService
                     Files = files
                 });
             }
+
+            if (pageCount < pageSize) break;
         }
         if (CanUseMemoryCache(apiKey) && list.Count > 0)
             SetCached(ProjectVersionsCache, cacheKey, new List<ModrinthProjectVersion>(list));
@@ -1018,15 +1097,17 @@ public static class CurseForgeApiService
 
     public static async Task<byte[]?> DownloadAsync(string url, CancellationToken token = default)
     {
-        if (string.IsNullOrWhiteSpace(url) ||
-            !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
-            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-        {
+        if (!NetworkUrlSafety.IsSafePublicHttpsUrl(url, out var uri, allowLoopback: false) || uri == null)
             return null;
-        }
 
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        using var response = await SendSafeAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+        using var response = await SendSafeAsync(
+            request,
+            HttpCompletionOption.ResponseHeadersRead,
+            token,
+            client: DownloadHttp,
+            requireHttpsOnly: true,
+            allowLoopbackOverride: false).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode) return null;
 
         var contentLength = response.Content.Headers.ContentLength;
@@ -1208,5 +1289,6 @@ public record CurseForgeProjectFileOption(
     long FileLength,
     string[] GameVersions)
 {
+    public string? Sha1 { get; init; }
     public List<ModrinthDependency> Dependencies { get; init; } = new();
 }

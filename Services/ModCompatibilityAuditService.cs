@@ -182,10 +182,9 @@ public static class ModCompatibilityAuditService
                 continue;
             }
 
-            if (m.MinecraftVersionRanges.Count > 0 &&
-                !string.IsNullOrEmpty(gameVer) &&
-                !ModVersionConstraintEvaluator.IsMinecraftSatisfied(gameVer, m.MinecraftVersionRanges, m.DetectedLoaders))
+            if (!string.IsNullOrEmpty(gameVer) && !IsMetadataMinecraftSatisfied(gameVer, m, loader))
             {
+                var applicableRanges = GetApplicableMinecraftRangeLabels(m, loader);
                 incompatibleFiles.Add(e.FileName);
                 issues.Add(new ModCompatibilityIssue
                 {
@@ -194,9 +193,9 @@ public static class ModCompatibilityAuditService
                     ModName = displayName,
                     InstalledVersion = m.Version ?? string.Empty,
                     Kind = CompatibilityIssueKind.IncompatibleMinecraftVersion,
-                    Reason = $"Mod '{displayName}' requires Minecraft {string.Join(" | ", m.MinecraftVersionRanges)}, profile has {gameVer}.",
+                    Reason = $"Mod '{displayName}' requires Minecraft {string.Join(" | ", applicableRanges)}, profile has {gameVer}.",
                     DetectedLoaders = m.DetectedLoaders,
-                    ExpectedMinecraftRanges = m.MinecraftVersionRanges
+                    ExpectedMinecraftRanges = applicableRanges
                 });
                 continue;
             }
@@ -206,8 +205,15 @@ public static class ModCompatibilityAuditService
                 if (!installedVersions.TryGetValue(conflict.ModId, out var installedConfVers))
                     continue;
 
+                bool useMavenForConflict = !string.IsNullOrWhiteSpace(conflict.TargetLoader)
+                    ? conflict.TargetLoader.Equals("Forge", StringComparison.OrdinalIgnoreCase) ||
+                      conflict.TargetLoader.Equals("NeoForge", StringComparison.OrdinalIgnoreCase)
+                    : m.DetectedLoaders.Any(l => l.Equals("Forge", StringComparison.OrdinalIgnoreCase) ||
+                                                 l.Equals("NeoForge", StringComparison.OrdinalIgnoreCase));
                 var matchedConfVer = installedConfVers.FirstOrDefault(v =>
-                    ModVersionConstraintEvaluator.IsFabricRangeSatisfied(v, conflict.VersionRange));
+                    useMavenForConflict
+                        ? ModVersionConstraintEvaluator.IsMavenRangeSatisfied(v, conflict.VersionRange)
+                        : ModVersionConstraintEvaluator.IsFabricRangeSatisfied(v, conflict.VersionRange));
                 if (matchedConfVer == null)
                     continue;
 
@@ -261,7 +267,7 @@ public static class ModCompatibilityAuditService
                     bool anySatisfies = installedDepVers.Any(v =>
                         string.IsNullOrWhiteSpace(v) ||
                         v.Contains("${", StringComparison.Ordinal) ||
-                        IsDependencyRangeSatisfied(v, dep.VersionRange, m.DetectedLoaders, gameVer));
+                        IsDependencyRangeSatisfied(v, dep.VersionRange, dep.TargetLoader, m.DetectedLoaders, gameVer));
 
                     if (!anySatisfies)
                     {
@@ -353,14 +359,65 @@ public static class ModCompatibilityAuditService
     private static bool IsDependencyApplicableToLoader(string? targetLoader, string instanceLoader) =>
         string.IsNullOrWhiteSpace(targetLoader) || IsLoaderCompatible(instanceLoader, new[] { targetLoader });
 
+    private static bool IsMetadataMinecraftSatisfied(string gameVer, ModDetailedMetadata metadata, string? instanceLoader)
+    {
+        if (metadata.TypedMinecraftVersionRanges.Count > 0)
+        {
+            var applicable = string.IsNullOrWhiteSpace(instanceLoader)
+                ? metadata.TypedMinecraftVersionRanges
+                : metadata.TypedMinecraftVersionRanges.Where(r => IsDependencyApplicableToLoader(r.TargetLoader, instanceLoader)).ToList();
+            if (applicable.Count == 0)
+                return true;
+
+            foreach (var entry in applicable)
+            {
+                var trimmed = entry.Range?.Trim() ?? string.Empty;
+                if (trimmed.Length == 0 || trimmed == "*" || trimmed.Contains("${", StringComparison.Ordinal))
+                    return true;
+                bool matched = entry.IsMaven
+                    ? ModVersionConstraintEvaluator.IsMavenRangeSatisfied(gameVer, trimmed)
+                    : ModVersionConstraintEvaluator.IsFabricRangeSatisfied(gameVer, trimmed);
+                if (matched)
+                    return true;
+            }
+            return false;
+        }
+
+        return metadata.MinecraftVersionRanges.Count == 0 ||
+               ModVersionConstraintEvaluator.IsMinecraftSatisfied(gameVer, metadata.MinecraftVersionRanges, metadata.DetectedLoaders);
+    }
+
+    private static IReadOnlyList<string> GetApplicableMinecraftRangeLabels(ModDetailedMetadata metadata, string instanceLoader)
+    {
+        if (metadata.TypedMinecraftVersionRanges.Count > 0)
+        {
+            var applicable = metadata.TypedMinecraftVersionRanges
+                .Where(r => IsDependencyApplicableToLoader(r.TargetLoader, instanceLoader))
+                .Select(r => r.Range)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (applicable.Count > 0)
+                return applicable;
+        }
+        return metadata.MinecraftVersionRanges;
+    }
+
     private static bool IsPlatformDependency(string modId) =>
         PlatformDependencyIds.Any(p => p.Equals(modId, StringComparison.OrdinalIgnoreCase));
 
-    private static bool IsDependencyRangeSatisfied(string installedVer, string rangeSpec, IReadOnlyList<string> loaders, string? gameVer = null)
+    private static bool IsDependencyRangeSatisfied(
+        string installedVer,
+        string rangeSpec,
+        string? targetLoader,
+        IReadOnlyList<string> loaders,
+        string? gameVer = null)
     {
-        bool preferMaven = loaders.Any(l =>
-            l.Equals("Forge", StringComparison.OrdinalIgnoreCase) ||
-            l.Equals("NeoForge", StringComparison.OrdinalIgnoreCase));
+        bool preferMaven = !string.IsNullOrWhiteSpace(targetLoader)
+            ? targetLoader.Equals("Forge", StringComparison.OrdinalIgnoreCase) ||
+              targetLoader.Equals("NeoForge", StringComparison.OrdinalIgnoreCase)
+            : loaders.Any(l =>
+                l.Equals("Forge", StringComparison.OrdinalIgnoreCase) ||
+                l.Equals("NeoForge", StringComparison.OrdinalIgnoreCase));
 
         bool Check(string candidate) => preferMaven
             ? ModVersionConstraintEvaluator.IsMavenRangeSatisfied(candidate, rangeSpec)
@@ -442,10 +499,7 @@ public static class ModCompatibilityAuditService
 
         foreach (var cand in candidates)
         {
-            int hits = knownMc.Count(e => ModVersionConstraintEvaluator.IsMinecraftSatisfied(
-                cand,
-                e.Metadata.MinecraftVersionRanges,
-                e.Metadata.DetectedLoaders));
+            int hits = knownMc.Count(e => IsMetadataMinecraftSatisfied(cand, e.Metadata, instanceLoader: null));
 
             if (string.Equals(cand, currentVersion, StringComparison.OrdinalIgnoreCase))
                 currentMatches = hits;

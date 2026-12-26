@@ -18,29 +18,71 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
     Func<string, string, IReadOnlyList<string>, CancellationToken, Task<ModrinthVersionDownload?>>? resolveModrinthLatest = null)
 {
     private readonly ICatalogDownloadService _downloads = downloads ?? new CatalogDownloadService();
-    private Task<bool> StreamDownloadAsync(
+    private async Task<bool> StreamDownloadAsync(
         IReadOnlyList<string> urls,
         string destPath,
         string displayName,
         CancellationToken ct,
-        int maxRounds = 2) =>
-        _downloads.DownloadAsync(urls, destPath, displayName, null, status, ct, maxRounds);
+        int maxRounds = 2,
+        string? sha512 = null,
+        string? sha1 = null,
+        string? sha256 = null)
+    {
+        var verifyHash = !string.IsNullOrWhiteSpace(sha512) || !string.IsNullOrWhiteSpace(sha1);
+        var dir = Path.GetDirectoryName(destPath);
+        var downloadTarget = verifyHash
+            ? Path.Combine(dir ?? string.Empty, $".{Path.GetFileName(destPath)}.{Guid.NewGuid():N}.tmp")
+            : destPath;
+        try
+        {
+            var ok = await _downloads.DownloadAsync(urls, downloadTarget, displayName, sha256, status, ct, maxRounds);
+            if (!ok || !verifyHash)
+                return ok;
+            if (!File.Exists(downloadTarget) || new FileInfo(downloadTarget).Length == 0 ||
+                !CatalogDownloadHelper.VerifyExpectedDigest(downloadTarget, sha512, sha1))
+            {
+                LauncherLog.Warn($"[Catalog] Hash verification failed for '{displayName}'.");
+                return false;
+            }
+            File.Move(downloadTarget, destPath, overwrite: true);
+            return true;
+        }
+        finally
+        {
+            if (verifyHash && File.Exists(downloadTarget))
+            {
+                try { File.Delete(downloadTarget); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    LauncherLog.Warn($"[Catalog] Failed cleaning temp download '{downloadTarget}': {ex.Message}");
+                }
+            }
+        }
+    }
 
     private async Task DownloadAndInstallModpackArchiveAsync(
         CatalogHit project,
         string downloadUrl,
         string fileName,
         string installedVersion,
-        CancellationToken token, string? sha256 = null)
+        CancellationToken token,
+        string? sha256 = null,
+        string? sha512 = null,
+        string? sha1 = null)
     {
+        var safeFileName = CatalogDownloadHelper.SanitizeFileName(fileName);
+        if (string.IsNullOrWhiteSpace(safeFileName) || !WindowsPathSafety.IsSinglePathSegment(safeFileName))
+            throw new InvalidDataException($"Invalid modpack file name: '{fileName}'");
+
         var tempDir = Path.Combine(Path.GetTempPath(), $"zenith_modpack_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
-        var zipPath = Path.Combine(tempDir, Path.GetFileName(fileName));
+        var zipPath = Path.Combine(tempDir, safeFileName);
 
         bool zipDownloaded;
         try
         {
-            zipDownloaded = await _downloads.DownloadAsync([downloadUrl], zipPath, fileName, sha256, status, token);
+            zipDownloaded = await StreamDownloadAsync([downloadUrl], zipPath, safeFileName, token,
+                sha512: sha512, sha1: sha1, sha256: sha256);
         }
         catch
         {
@@ -75,6 +117,9 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
 
     internal async Task InstallAsync(CatalogHit project, ModrinthProjectVersion? selected, CancellationToken token)
     {
+        // Capture selected profile synchronously before the first await so switching profiles mid-download cannot retarget the install.
+        var targetInstance = instances.GetSelectedInstance();
+
         if (project.Source == ContentSource.Plugin)
         {
             if (providers == null) throw new OperationCanceledException();
@@ -84,23 +129,30 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
                 using var linked = providers.Link(project, token);
                 var pack = await ProviderInstall.ResolveAsync(providers, project, selected?.Id, selectedVersion(), null, linked.Token);
                 var file = pack.Files.Single();
-                await DownloadAndInstallModpackArchiveAsync(project, file.Url, file.Filename, pack.VersionNumber, linked.Token, file.Sha256);
+                await DownloadAndInstallModpackArchiveAsync(project, file.Url, file.Filename, pack.VersionNumber, linked.Token,
+                    sha256: file.Sha256, sha512: file.Sha512, sha1: file.Sha1);
             }
-            else if (instances.GetSelectedInstance() is { } target)
+            else if (targetInstance != null)
             {
-                var mod = await ProviderInstall.ModAsync(providers, _downloads, project, target, selected?.Id, status, token);
+                var mod = await ProviderInstall.ModAsync(providers, _downloads, project, targetInstance, selected?.Id, status, token);
                 installed(new(CatalogDestination.SelectedProfile, mod.VersionNumber));
             }
             else status(L10n.T("mp_select_profile_first"));
             return;
         }
+
+        if (!IsModpackProject(project) && IsDataPackProject(project))
+        {
+            status(L10n.T("cb_select_world_first"));
+            return;
+        }
+
         if (selected != null)
         {
             var file = PrimaryFile(selected);
             if (file == null) return;
             if (IsWorldProject(project))
             {
-                var targetInstance = instances.GetSelectedInstance();
                 if (targetInstance == null)
                 {
                     status(L10n.T("mp_select_profile_first"));
@@ -116,12 +168,14 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
                     CatalogDestination.SelectedProfile,
                     selected.VersionNumber,
                     string.Format(L10n.T("mp_installed_to"), project.Title, targetInstance.Name),
-                    token);
+                    token,
+                    sha512: file.Sha512,
+                    sha1: file.Sha1,
+                    sha256: file.Sha256);
                 return;
             }
             if (!IsModpackProject(project) && IsModProject(project))
             {
-                var targetInstance = instances.GetSelectedInstance();
                 if (targetInstance == null)
                 {
                     status(L10n.T("mp_select_profile_first"));
@@ -133,6 +187,9 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
                     VersionNumber = selected.VersionNumber,
                     FileName = file.Filename,
                     FileUrl = file.Url,
+                    Sha512 = file.Sha512,
+                    Sha1 = file.Sha1,
+                    Sha256 = file.Sha256,
                     GameVersions = selected.GameVersions,
                     Loaders = selected.Loaders,
                     Dependencies = selected.Dependencies
@@ -140,7 +197,8 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
                 await InstallModGraphAsync(project, targetInstance, download, token, CatalogDestination.SelectedProfile);
                 return;
             }
-            await InstallVersionAsync(project, file.Url, file.Filename, selected.VersionNumber, token);
+            await InstallVersionAsync(project, targetInstance, file.Url, file.Filename, selected.VersionNumber, token,
+                sha512: file.Sha512, sha1: file.Sha1, sha256: file.Sha256);
             return;
         }
         if (project.Source == ContentSource.CurseForge)
@@ -150,7 +208,7 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
 
             if (IsWorldProject(project))
             {
-                await InstallCurseForgeWorldAsync(project, apiKey, token);
+                await InstallCurseForgeWorldAsync(project, targetInstance, apiKey, token);
                 return;
             }
             if (IsModpackProject(project))
@@ -171,17 +229,17 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
                     ? fileInfo.DisplayName
                     : (fileInfo.FileId > 0 ? fileInfo.FileId.ToString() : fileInfo.FileName);
                 status(string.Format(L10n.T("mp_downloading"), fileInfo.FileName));
-                await DownloadAndInstallModpackArchiveAsync(project, fileInfo.DownloadUrl, fileInfo.FileName, installedVer, token);
+                await DownloadAndInstallModpackArchiveAsync(project, fileInfo.DownloadUrl, fileInfo.FileName, installedVer, token,
+                    sha1: fileInfo.Sha1);
                 return;
             }
 
-            await InstallCurseForgeContentToSelectedAsync(project, apiKey, token);
+            await InstallCurseForgeContentToSelectedAsync(project, targetInstance, apiKey, token);
             return;
         }
 
         if (IsWorldProject(project))
         {
-            var targetInstance = instances.GetSelectedInstance();
             if (targetInstance == null)
             {
                 status(L10n.T("mp_select_profile_first"));
@@ -203,13 +261,15 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
                 CatalogDestination.SelectedProfile,
                 worldVersion.VersionNumber,
                 string.Format(L10n.T("mp_installed_to"), project.Title, targetInstance.Name),
-                token);
+                token,
+                sha512: worldVersion.Sha512,
+                sha1: worldVersion.Sha1,
+                sha256: worldVersion.Sha256);
             return;
         }
 
         if (!IsModpackProject(project) && IsModProject(project))
         {
-            var targetInstance = instances.GetSelectedInstance();
             if (targetInstance == null)
             {
                 status(L10n.T("mp_select_profile_first"));
@@ -226,7 +286,8 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             return;
         }
         if (!string.IsNullOrWhiteSpace(version.FileUrl))
-            await InstallVersionAsync(project, version.FileUrl, version.FileName, version.VersionNumber, token);
+            await InstallVersionAsync(project, targetInstance, version.FileUrl, version.FileName, version.VersionNumber, token,
+                sha512: version.Sha512, sha1: version.Sha1, sha256: version.Sha256);
     }
 
     private Task<ModrinthVersionDownload?> ResolveModrinthLatestAsync(string projectId, string gameVersion, IReadOnlyList<string> loaders, CancellationToken token) =>
@@ -246,19 +307,32 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
     private bool IsModProject(CatalogHit project) =>
         CatalogProjectLookup.ResolveTargetContentType(ResolveProjectType(project)) == ContentType.Mod;
 
+    private bool IsDataPackProject(CatalogHit project) =>
+        CatalogProjectLookup.ResolveTargetContentType(ResolveProjectType(project)) == ContentType.DataPack;
+
     private static ModrinthVersionFile? PrimaryFile(ModrinthProjectVersion version)
     {
         var file = version.Files.FirstOrDefault(f => f.IsPrimary) ?? version.Files.FirstOrDefault();
         return string.IsNullOrWhiteSpace(file?.Url) ? null : file;
     }
 
-    private Task InstallVersionAsync(CatalogHit project, string url, string name, string version, CancellationToken token)
+    private Task InstallVersionAsync(
+        CatalogHit project,
+        InstanceModel? targetInstance,
+        string url,
+        string name,
+        string version,
+        CancellationToken token,
+        string? sha512 = null,
+        string? sha1 = null,
+        string? sha256 = null)
     {
         started();
         status(L10n.T("mi_installing"));
         return IsModpackProject(project)
-            ? DownloadAndInstallModpackArchiveAsync(project, url, name, version, token)
-            : InstallContentFileToSelectedAsync(project, url, name, version, cacheIcon: false, token);
+            ? DownloadAndInstallModpackArchiveAsync(project, url, name, version, token, sha256: sha256, sha512: sha512, sha1: sha1)
+            : InstallContentFileToSelectedAsync(project, targetInstance, url, name, version, cacheIcon: false, token,
+                sha512: sha512, sha1: sha1, sha256: sha256);
     }
 
     internal static async Task<string> ExtractWorldArchiveAsync(
@@ -321,14 +395,18 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         CatalogDestination destination,
         string? installedVersion,
         string successMessage,
-        CancellationToken token)
+        CancellationToken token,
+        string? sha512 = null,
+        string? sha1 = null,
+        string? sha256 = null)
     {
         var savesDir = Path.Combine(target.Path, "saves");
         var safeFileName = SanitizeTempFileName(fileName, "map.zip");
         var tempZip = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}_{safeFileName}");
         try
         {
-            var downloaded = await StreamDownloadAsync(new[] { downloadUrl }, tempZip, safeFileName, token);
+            var downloaded = await StreamDownloadAsync(new[] { downloadUrl }, tempZip, safeFileName, token,
+                sha512: sha512, sha1: sha1, sha256: sha256);
             if (token.IsCancellationRequested || !downloaded)
             {
                 if (!token.IsCancellationRequested)
@@ -360,8 +438,13 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         }
     }
 
-    private async Task InstallCurseForgeWorldAsync(CatalogHit project, string apiKey, CancellationToken token)
+    private async Task InstallCurseForgeWorldAsync(CatalogHit project, InstanceModel? targetInstance, string apiKey, CancellationToken token)
     {
+        if (targetInstance == null)
+        {
+            status(L10n.T("mp_select_profile_first"));
+            return;
+        }
         status(L10n.T("cb_fetching_map"));
         var fileInfo = await CurseForgeApiService.GetLatestMapFileAsync(project.ProjectId, selectedVersion(), apiKey, token);
         if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
@@ -370,12 +453,6 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             return;
         }
         status(L10n.T("mp_downloading_map"));
-        var targetInstance = instances.GetSelectedInstance();
-        if (targetInstance == null)
-        {
-            status(L10n.T("mp_select_profile_first"));
-            return;
-        }
         await DownloadAndExtractWorldAsync(
             project,
             targetInstance,
@@ -384,7 +461,8 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             CatalogDestination.SelectedProfile,
             null,
             string.Format(L10n.T("mp_installed_to"), project.Title, targetInstance.Name),
-            token);
+            token,
+            sha1: fileInfo.Sha1);
     }
 
     internal static string SanitizeTempFileName(string? fileName, string fallback = "download.bin")
@@ -393,17 +471,20 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         if (string.IsNullOrWhiteSpace(leaf) || leaf is "." or "..")
             return fallback;
 
-        var invalid = Path.GetInvalidFileNameChars();
-        var cleaned = new string(leaf.Select(c => Array.IndexOf(invalid, c) >= 0 ? '_' : c).ToArray()).Trim();
-        return string.IsNullOrWhiteSpace(cleaned) || cleaned is "." or ".." ? fallback : cleaned;
+        return WindowsPathSafety.SanitizeSegment(leaf, fallback);
     }
 
-    private async Task InstallCurseForgeContentToSelectedAsync(CatalogHit project, string apiKey, CancellationToken token)
+    private async Task InstallCurseForgeContentToSelectedAsync(CatalogHit project, InstanceModel? targetInstance, string apiKey, CancellationToken token)
     {
-        var targetInstance = instances.GetSelectedInstance();
         if (targetInstance == null)
         {
             status(L10n.T("mp_select_profile_first"));
+            return;
+        }
+
+        if (IsDataPackProject(project))
+        {
+            status(L10n.T("cb_select_world_first"));
             return;
         }
 
@@ -429,34 +510,44 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             ? fileInfo.DisplayName
             : (fileInfo.FileId > 0 ? fileInfo.FileId.ToString() : fileInfo.FileName);
         status(string.Format(L10n.T("mp_downloading"), fileInfo.FileName));
-        await InstallContentFileToSelectedAsync(project, fileInfo.DownloadUrl, fileInfo.FileName, cfVersion, cacheIcon: true, token);
+        await InstallContentFileToSelectedAsync(project, targetInstance, fileInfo.DownloadUrl, fileInfo.FileName, cfVersion, cacheIcon: true, token,
+            sha1: fileInfo.Sha1);
     }
 
     private async Task InstallContentFileToSelectedAsync(
         CatalogHit project,
+        InstanceModel? targetInstance,
         string downloadUrl,
         string fileName,
         string? version,
         bool cacheIcon,
-        CancellationToken token)
+        CancellationToken token,
+        string? sha512 = null,
+        string? sha1 = null,
+        string? sha256 = null)
     {
-        var targetInstance = instances.GetSelectedInstance();
         if (targetInstance == null)
         {
             status(L10n.T("mp_select_profile_first"));
             return;
         }
+        if (IsDataPackProject(project))
+        {
+            status(L10n.T("cb_select_world_first"));
+            return;
+        }
         var targetDir = InstanceContentService.ResolveProjectTargetDir(targetInstance, project.ProjectType, projectType());
         var sanitizedFileName = CatalogDownloadHelper.SanitizeFileName(fileName);
-        if (string.IsNullOrWhiteSpace(sanitizedFileName) || sanitizedFileName is "." or "..")
+        if (string.IsNullOrWhiteSpace(sanitizedFileName) || !WindowsPathSafety.IsSinglePathSegment(sanitizedFileName))
             throw new InvalidDataException($"Invalid target file name: '{fileName}'");
         var operation = Path.GetFileName(targetDir) == "mods" ? Plugins.PluginOperations.BeginMod(targetInstance, project.ProjectId, sanitizedFileName) : null;
         fileName = CatalogDownloadHelper.SanitizeFileName(operation?.Value ?? sanitizedFileName);
-        if (string.IsNullOrWhiteSpace(fileName) || fileName is "." or "..")
+        if (string.IsNullOrWhiteSpace(fileName) || !WindowsPathSafety.IsSinglePathSegment(fileName))
             throw new InvalidDataException($"Invalid target file name: '{fileName}'");
         Directory.CreateDirectory(targetDir);
         var destPath = Path.Combine(targetDir, fileName);
-        var downloaded = await StreamDownloadAsync(new[] { downloadUrl }, destPath, fileName, token);
+        var downloaded = await StreamDownloadAsync(new[] { downloadUrl }, destPath, fileName, token,
+            sha512: sha512, sha1: sha1, sha256: sha256);
         if (token.IsCancellationRequested) return;
         if (!downloaded)
         {
@@ -506,12 +597,14 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             var download = new ModrinthVersionDownload
             {
                 Id = selected.Id, VersionNumber = selected.VersionNumber, FileName = file.Filename, FileUrl = file.Url,
+                Sha512 = file.Sha512, Sha1 = file.Sha1, Sha256 = file.Sha256,
                 GameVersions = selected.GameVersions, Loaders = selected.Loaders, Dependencies = selected.Dependencies
             };
             if (itemType == ContentType.Mod)
                 await InstallModGraphAsync(project, target, download, token);
             else if (itemType == ContentType.World)
-                await DownloadAndExtractWorldAsync(project, target, file.Url, file.Filename, CatalogDestination.TargetWorld, selected.VersionNumber, string.Format(L10n.T("cb_installed_worlds"), project.Title), token);
+                await DownloadAndExtractWorldAsync(project, target, file.Url, file.Filename, CatalogDestination.TargetWorld, selected.VersionNumber, string.Format(L10n.T("cb_installed_worlds"), project.Title), token,
+                    sha512: file.Sha512, sha1: file.Sha1, sha256: file.Sha256);
             else
                 await InstallTargetFileAsync(project, target, itemType, world, download, false, token);
             return;
@@ -549,7 +642,10 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
                 CatalogDestination.TargetWorld,
                 worldVersion.VersionNumber,
                 string.Format(L10n.T("cb_installed_worlds"), project.Title),
-                token);
+                token,
+                sha512: worldVersion.Sha512,
+                sha1: worldVersion.Sha1,
+                sha256: worldVersion.Sha256);
             return;
         }
 
@@ -579,10 +675,13 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         var targetFolder = itemType.InstallFolder(target.Path, world);
         Directory.CreateDirectory(targetFolder);
         var fileName = CatalogDownloadHelper.SanitizeFileName(version.FileName);
+        if (string.IsNullOrWhiteSpace(fileName) || !WindowsPathSafety.IsSinglePathSegment(fileName))
+            throw new InvalidDataException($"Invalid target file name: '{version.FileName}'");
         var dest = Path.Combine(targetFolder, fileName);
 
-        if (announce) status(string.Format(L10n.T("mp_downloading"), version.FileName));
-        var downloaded = await StreamDownloadAsync(new[] { version.FileUrl }, dest, version.FileName, token);
+        if (announce) status(string.Format(L10n.T("mp_downloading"), fileName));
+        var downloaded = await StreamDownloadAsync(new[] { version.FileUrl }, dest, fileName, token,
+            sha512: version.Sha512, sha1: version.Sha1, sha256: version.Sha256);
         if (token.IsCancellationRequested) return;
         if (!downloaded)
         {
@@ -625,7 +724,8 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             CatalogDestination.TargetWorld,
             null,
             string.Format(L10n.T("cb_installed_worlds"), project.Title),
-            token);
+            token,
+            sha1: fileInfo.Sha1);
     }
 
     private async Task InstallCurseForgeContentToTargetAsync(
@@ -650,9 +750,13 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         status(L10n.T("mi_installing"));
         var targetDir = itemType.InstallFolder(target.Path, world);
         Directory.CreateDirectory(targetDir);
-        var destPath = Path.Combine(targetDir, CatalogDownloadHelper.SanitizeFileName(fileInfo.FileName));
+        var safeFileName = CatalogDownloadHelper.SanitizeFileName(fileInfo.FileName);
+        if (string.IsNullOrWhiteSpace(safeFileName) || !WindowsPathSafety.IsSinglePathSegment(safeFileName))
+            throw new InvalidDataException($"Invalid target file name: '{fileInfo.FileName}'");
+        var destPath = Path.Combine(targetDir, safeFileName);
 
-        var downloaded = await StreamDownloadAsync(new[] { fileInfo.DownloadUrl }, destPath, fileInfo.FileName, token);
+        var downloaded = await StreamDownloadAsync(new[] { fileInfo.DownloadUrl }, destPath, safeFileName, token,
+            sha1: fileInfo.Sha1);
         if (token.IsCancellationRequested || !downloaded)
         {
             if (!token.IsCancellationRequested)
@@ -691,7 +795,7 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         Task<bool> Download(ModrinthVersionDownload file, string path, CancellationToken ct) =>
             downloadOverride != null
                 ? downloadOverride(file, path, ct)
-                : CatalogDownloadHelper.StreamDownloadAsync([file.FileUrl], path, file.FileName, sha256Hex: null, status, ct, maxRounds: 2);
+                : CatalogDownloadHelper.StreamDownloadAsync([file.FileUrl], path, file.FileName, sha256Hex: file.Sha256, status, ct, maxRounds: 2);
 
         status(string.Format(L10n.T("cb_resolving_for"), project.Title));
         var version = selected ?? await Resolve(new ModrinthDependency { ProjectId = project.ProjectId }, token);
@@ -722,7 +826,8 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         DiscordPresenceService.SetInstallingContent(project.Title);
         var (result, version, message) = await InstallModGraphCoreAsync(
             project, target, selected, getApiKey, status, token,
-            downloadOverride: (file, path, ct) => StreamDownloadAsync([file.FileUrl], path, file.FileName, ct));
+            downloadOverride: (file, path, ct) => StreamDownloadAsync([file.FileUrl], path, file.FileName, ct,
+                sha512: file.Sha512, sha1: file.Sha1, sha256: file.Sha256));
         if (result.Status != ModInstallStatus.Installed) return;
         installed(new(destination, version!.VersionNumber, message));
     }

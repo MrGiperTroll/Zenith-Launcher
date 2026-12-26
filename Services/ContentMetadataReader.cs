@@ -288,12 +288,12 @@ public static class ContentMetadataReader
             foreach (var iconName in new[] { "pack.png", "icon.png", "preview.png", "thumb.png" })
             {
                 var png = Path.Combine(path, iconName);
-                if (File.Exists(png)) { try { packPng = File.ReadAllBytes(png); break; } catch { } }
+                if (File.Exists(png)) { try { packPng = ReadFileBounded(png, MaxIconBytes); if (packPng != null) break; } catch { } }
                 // case-insensitive fallback
                 try
                 {
                     var files = Directory.GetFiles(path, iconName, SearchOption.TopDirectoryOnly);
-                    if (files.Length > 0) { packPng = File.ReadAllBytes(files[0]); break; }
+                    if (files.Length > 0) { packPng = ReadFileBounded(files[0], MaxIconBytes); if (packPng != null) break; }
                 }
                 catch { }
             }
@@ -307,8 +307,8 @@ public static class ContentMetadataReader
                         if (Path.GetFileName(f).Equals("pack.png", StringComparison.OrdinalIgnoreCase) ||
                             Path.GetFileName(f).Equals("icon.png", StringComparison.OrdinalIgnoreCase))
                         {
-                            packPng = File.ReadAllBytes(f);
-                            break;
+                            packPng = ReadFileBounded(f, MaxIconBytes);
+                            if (packPng != null) break;
                         }
                     }
                 }
@@ -321,10 +321,8 @@ public static class ContentMetadataReader
                 {
                     foreach (var f in Directory.GetFiles(path, "*.png"))
                     {
-                        var info = new FileInfo(f);
-                        if (info.Length > 5 * 1024 * 1024) continue;
-                        packPng = File.ReadAllBytes(f);
-                        break;
+                        packPng = ReadFileBounded(f, 5 * 1024 * 1024);
+                        if (packPng != null) break;
                     }
                 }
                 catch { }
@@ -341,12 +339,20 @@ public static class ContentMetadataReader
                 {
                     if (File.Exists(sc))
                     {
-                        try { packPng = File.ReadAllBytes(sc); if (packPng != null) break; } catch { }
+                        try { packPng = ReadFileBounded(sc, MaxIconBytes); if (packPng != null) break; } catch { }
                     }
                 }
             }
             var mcmeta = Path.Combine(path, "pack.mcmeta");
-            if (File.Exists(mcmeta)) { try { ParsePackMcmeta(File.ReadAllBytes(mcmeta), out description, out packFormat); } catch { } }
+            if (File.Exists(mcmeta))
+            {
+                try
+                {
+                    var mcmetaBytes = ReadFileBounded(mcmeta, MaxMetadataBytes);
+                    if (mcmetaBytes != null) ParsePackMcmeta(mcmetaBytes, out description, out packFormat);
+                }
+                catch { }
+            }
             else
             {
                 // case-insensitive mcmeta
@@ -354,7 +360,11 @@ public static class ContentMetadataReader
                 {
                     foreach (var f in Directory.GetFiles(path))
                         if (Path.GetFileName(f).Equals("pack.mcmeta", StringComparison.OrdinalIgnoreCase))
-                        { ParsePackMcmeta(File.ReadAllBytes(f), out description, out packFormat); break; }
+                        {
+                            var mcmetaBytes = ReadFileBounded(f, MaxMetadataBytes);
+                            if (mcmetaBytes != null) ParsePackMcmeta(mcmetaBytes, out description, out packFormat);
+                            break;
+                        }
                 }
                 catch { }
             }
@@ -438,7 +448,12 @@ public static class ContentMetadataReader
         var iconPath = Path.Combine(path, "icon.png");
         if (File.Exists(iconPath))
         {
-            try { entry.SetPreview(File.ReadAllBytes(iconPath), 64, allowDirectory: true); } catch { }
+            try
+            {
+                var iconBytes = ReadFileBounded(iconPath, MaxIconBytes);
+                if (iconBytes != null) entry.SetPreview(iconBytes, 64, allowDirectory: true);
+            }
+            catch { }
         }
     }
 

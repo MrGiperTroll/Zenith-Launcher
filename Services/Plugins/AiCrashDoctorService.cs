@@ -94,7 +94,24 @@ public sealed partial class AiCrashDoctorService : IDisposable
     /// </summary>
     internal static bool DisableDefaultNetworkForTests { get; set; }
 
+    private static readonly HttpClient SharedHttp = CreateSharedHttpClient();
+
+    private static HttpClient CreateSharedHttpClient()
+    {
+        var client = new HttpClient(new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+        })
+        {
+            Timeout = Timeout.InfiniteTimeSpan
+        };
+        client.DefaultRequestHeaders.UserAgent.Clear();
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Minecraft-Crash-Helper/1.0");
+        return client;
+    }
+
     private readonly HttpClient _httpClient;
+    private readonly bool _ownsHttpClient;
     private readonly string _baseUrl;
     private readonly TimeSpan _statusCacheDuration;
     private readonly TimeSpan _statusTimeout;
@@ -165,12 +182,21 @@ public sealed partial class AiCrashDoctorService : IDisposable
         _diagnoseTimeout = requestTimeout ?? DefaultDiagnoseTimeout;
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
 
-        _httpClient = handler != null
-            ? new HttpClient(handler, disposeHandler: true)
-            : new HttpClient();
-        _httpClient.Timeout = Timeout.InfiniteTimeSpan;
-        _httpClient.DefaultRequestHeaders.UserAgent.Clear();
-        _httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Minecraft-Crash-Helper/1.0");
+        if (handler != null)
+        {
+            _httpClient = new HttpClient(handler, disposeHandler: true)
+            {
+                Timeout = Timeout.InfiniteTimeSpan
+            };
+            _httpClient.DefaultRequestHeaders.UserAgent.Clear();
+            _httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Minecraft-Crash-Helper/1.0");
+            _ownsHttpClient = true;
+        }
+        else
+        {
+            _httpClient = SharedHttp;
+            _ownsHttpClient = false;
+        }
     }
 
     /// <summary>
@@ -703,7 +729,8 @@ public sealed partial class AiCrashDoctorService : IDisposable
         if (_disposed)
             return;
         _disposed = true;
-        _httpClient.Dispose();
+        if (_ownsHttpClient)
+            _httpClient.Dispose();
         _statusGate.Dispose();
     }
 

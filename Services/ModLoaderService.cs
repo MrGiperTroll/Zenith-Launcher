@@ -63,11 +63,15 @@ public class ModLoaderService
         "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml"
     };
 
-    // NeoForge purged the 1.20.1 era (20.1.x) from every reachable mirror, but 1.20.1
-    // is the most heavily modded Minecraft version. Keep the community-standard last
-    // 1.20.1 build pinned so NeoForge stays selectable and installable there.
+    // NeoForge published Minecraft 1.20.1 builds under net/neoforged/forge (1.20.1-47.1.x)
+    // before moving 1.20.2+ to net/neoforged/neoforge (20.2.x+).
+    private static readonly string[] NeoForge1201ListHosts =
+    {
+        "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/forge",
+        "https://maven.neoforged.net/releases/net/neoforged/forge/maven-metadata.xml"
+    };
+
     private static readonly string[] NeoForgeLegacyGameVersions = { "1.20.1" };
-    private static readonly string[] NeoForgeLegacyBuilds = { "20.1.63" };
 
     private static readonly string[] NeoForgeDefaultGameVersions =
     {
@@ -625,6 +629,21 @@ public class ModLoaderService
     private async Task<List<string>> FetchNeoForgeBuildsAsync(string gameVersion)
     {
         var builds = new List<string>();
+        if (gameVersion.Equals("1.20.1", StringComparison.OrdinalIgnoreCase))
+        {
+            var rawLegacy = await TryFetchAsync(NeoForge1201ListHosts, ParseMavenVersionList).ConfigureAwait(false);
+            if (rawLegacy is { Count: > 0 })
+            {
+                const string prefix = "1.20.1-";
+                foreach (var s in rawLegacy)
+                {
+                    if (s.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                        builds.Add(s[prefix.Length..]);
+                }
+            }
+            return FinalizeBuilds(builds);
+        }
+
         var target = ParseNeoForgeTarget(gameVersion);
         if (target != null)
         {
@@ -638,9 +657,6 @@ public class ModLoaderService
                         builds.Add(s);
             }
         }
-        // Purged era fallback (e.g. NeoForge 1.20.1 → 20.1.63).
-        if (builds.Count == 0 && gameVersion.Equals("1.20.1", StringComparison.OrdinalIgnoreCase))
-            builds.AddRange(NeoForgeLegacyBuilds);
         return FinalizeBuilds(builds);
     }
 

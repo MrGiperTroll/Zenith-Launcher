@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -142,7 +143,8 @@ internal static class ModLoaderInstaller
 
         ValidateArtifactToken(forgeVer, "Forge version");
         var forgeFullVer = $"{instance.Version}-{forgeVer}";
-        var targetVersion = $"{instance.Version}-forge-{forgeVer}";
+        var targetVersion = FindExistingForgeVersionId(zenithRoot, instance.Version, forgeVer)
+                            ?? $"{instance.Version}-forge-{forgeVer}";
 
         var targetJson = EnsureSubPath(zenithRoot, "versions", targetVersion, $"{targetVersion}.json");
         if (!File.Exists(targetJson))
@@ -175,12 +177,22 @@ internal static class ModLoaderInstaller
                     throw new InvalidDataException($"Forge installer {algo} checksum mismatch for {forgeFullVer}.");
                 }
 
-                log?.Invoke("Installing Forge...");
-                await JavaRuntimeService.RunJavaInstallerAsync(
-                    javaExe,
-                    ["-jar", tempInstaller, "--installClient", zenithRoot],
-                    log,
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                // Legacy Forge installers (1.7.10, 1.8.9, pre-2851 1.12.2) use install_profile.json v1
+                // and do not support headless --installClient; extract universal jar + versionInfo directly.
+                if (TryInstallLegacyForgeInstaller(tempInstaller, zenithRoot, log, out var legacyVersionId) &&
+                    !string.IsNullOrWhiteSpace(legacyVersionId))
+                {
+                    targetVersion = legacyVersionId;
+                }
+                else
+                {
+                    log?.Invoke("Installing Forge...");
+                    await JavaRuntimeService.RunJavaInstallerAsync(
+                        javaExe,
+                        ["-jar", tempInstaller, "--installClient", zenithRoot],
+                        log,
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
+                }
             }
             finally
             {
@@ -235,6 +247,13 @@ internal static class ModLoaderInstaller
         ValidateArtifactToken(instance.Version, "Minecraft version");
         log?.Invoke("Checking NeoForge version info...");
 
+        // NeoForge for Minecraft 1.20.1 was published under net/neoforged/forge (1.20.1-47.1.x),
+        // while net/neoforged/neoforge starts at 20.2.x (Minecraft 1.20.2+).
+        if (instance.Version.Equals("1.20.1", StringComparison.OrdinalIgnoreCase))
+        {
+            return await InstallNeoForge1201Async(instance, zenithRoot, javaExe, log, cancellationToken).ConfigureAwait(false);
+        }
+
         string matchedVer;
         if (!string.IsNullOrEmpty(instance.LoaderVersion) && instance.LoaderVersion != "Latest (Auto)")
         {
@@ -244,7 +263,7 @@ internal static class ModLoaderInstaller
         {
             var neoRes = await WebFallback.GetStringFirstAsync(
                 "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge",
-                "https://maven.neoforged.net/api/maven/versions/net/neoforged/neoforge").WaitAsync(cancellationToken).ConfigureAwait(false)
+                "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml").WaitAsync(cancellationToken).ConfigureAwait(false)
               ?? throw new Exception("Failed to fetch NeoForge versions (all mirrors failed).");
 
             matchedVer = ResolveNeoForgeBuildFromList(neoRes, instance.Version)
@@ -285,6 +304,86 @@ internal static class ModLoaderInstaller
                 }
 
                 log?.Invoke("Running NeoForge Installer...");
+                await JavaRuntimeService.RunJavaInstallerAsync(
+                    javaExe,
+                    ["-jar", tempInstaller, "--installClient", zenithRoot],
+                    log,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        log?.Invoke($"Validating {targetVersion} files...");
+        var launcher = new MinecraftLauncher(new MinecraftPath(zenithRoot) { BasePath = zenithRoot });
+        await LaunchService.WithManifestRetryAsync(() => launcher.InstallAsync(targetVersion, cancellationToken).AsTask(), cancellationToken).ConfigureAwait(false);
+        return targetVersion;
+    }
+
+    private static async Task<string> InstallNeoForge1201Async(
+        InstanceModel instance,
+        string zenithRoot,
+        string javaExe,
+        Action<string>? log,
+        CancellationToken cancellationToken)
+    {
+        string forgeVer;
+        if (!string.IsNullOrEmpty(instance.LoaderVersion) &&
+            instance.LoaderVersion != "Latest (Auto)" &&
+            !string.Equals(instance.LoaderVersion, "20.1.63", StringComparison.OrdinalIgnoreCase))
+        {
+            forgeVer = instance.LoaderVersion.StartsWith("1.20.1-", StringComparison.OrdinalIgnoreCase)
+                ? instance.LoaderVersion["1.20.1-".Length..]
+                : instance.LoaderVersion;
+        }
+        else
+        {
+            var legacyList = await WebFallback.GetStringFirstAsync(
+                "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/forge",
+                "https://maven.neoforged.net/releases/net/neoforged/forge/maven-metadata.xml").WaitAsync(cancellationToken).ConfigureAwait(false)
+              ?? throw new Exception("Failed to fetch NeoForge 1.20.1 versions (all mirrors failed).");
+
+            forgeVer = ResolveNeoForge1201BuildFromList(legacyList)
+                       ?? throw new Exception("No matching NeoForge version found for Minecraft 1.20.1.");
+        }
+
+        ValidateArtifactToken(forgeVer, "NeoForge 1.20.1 version");
+        var fullVer = $"1.20.1-{forgeVer}";
+        var targetVersion = $"1.20.1-forge-{forgeVer}";
+        var targetJson = EnsureSubPath(zenithRoot, "versions", targetVersion, $"{targetVersion}.json");
+        if (!File.Exists(targetJson))
+        {
+            var profilesJsonPath = Path.Combine(zenithRoot, "launcher_profiles.json");
+            if (!File.Exists(profilesJsonPath)) File.WriteAllText(profilesJsonPath, "{\n  \"profiles\": {}\n}");
+
+            log?.Invoke($"Downloading NeoForge 1.20.1 installer {fullVer}...");
+            var tempDir = CreateTempInstallerDir();
+            var tempInstaller = Path.Combine(tempDir, $"forge-{fullVer}-installer.jar");
+            try
+            {
+                var (algo, expectedDigest) = await FetchOfficialChecksumAsync(
+                [
+                    ("SHA256", $"https://maven.neoforged.net/releases/net/neoforged/forge/{fullVer}/forge-{fullVer}-installer.jar.sha256", 64),
+                    ("SHA512", $"https://maven.neoforged.net/releases/net/neoforged/forge/{fullVer}/forge-{fullVer}-installer.jar.sha512", 128),
+                    ("SHA1", $"https://maven.neoforged.net/releases/net/neoforged/forge/{fullVer}/forge-{fullVer}-installer.jar.sha1", 40)
+                ], cancellationToken).ConfigureAwait(false);
+
+                await ResilientDownloadService.DownloadFileAsync(new[]
+                {
+                    $"https://maven.neoforged.net/releases/net/neoforged/forge/{fullVer}/forge-{fullVer}-installer.jar",
+                    $"https://bmclapi2.bangbang93.com/maven/net/neoforged/forge/{fullVer}/forge-{fullVer}-installer.jar"
+                }, tempInstaller, ct: cancellationToken).ConfigureAwait(false);
+
+                if (!VerifyFileDigest(tempInstaller, expectedDigest, algo))
+                {
+                    try { File.Delete(tempInstaller); } catch { }
+                    throw new InvalidDataException($"NeoForge 1.20.1 installer {algo} checksum mismatch for {fullVer}.");
+                }
+
+                log?.Invoke("Running NeoForge 1.20.1 Installer...");
                 await JavaRuntimeService.RunJavaInstallerAsync(
                     javaExe,
                     ["-jar", tempInstaller, "--installClient", zenithRoot],
@@ -580,7 +679,181 @@ internal static class ModLoaderInstaller
         return null;
     }
 
-    private static string? ResolveNeoForgeBuildFromList(string text, string gameVersion)
+    internal static string? FindExistingForgeVersionId(string zenithRoot, string gameVersion, string forgeVer)
+    {
+        var candidates = new[]
+        {
+            $"{gameVersion}-forge-{forgeVer}",
+            $"{gameVersion}-Forge{forgeVer}",
+            $"{gameVersion}-forge{gameVersion}-{forgeVer}"
+        };
+
+        foreach (var id in candidates)
+        {
+            try
+            {
+                var jsonPath = EnsureSubPath(zenithRoot, "versions", id, $"{id}.json");
+                if (File.Exists(jsonPath))
+                    return id;
+            }
+            catch (InvalidDataException)
+            {
+                continue;
+            }
+        }
+        return null;
+    }
+
+    internal static bool TryInstallLegacyForgeInstaller(
+        string installerJarPath,
+        string zenithRoot,
+        Action<string>? log,
+        out string? installedVersionId)
+    {
+        installedVersionId = null;
+        if (!File.Exists(installerJarPath))
+            return false;
+
+        using var archive = ZipFile.OpenRead(installerJarPath);
+        var profileEntry = archive.GetEntry("install_profile.json");
+        if (profileEntry == null)
+            return false;
+
+        var profileBytes = ReadZipEntryBounded(profileEntry, 2 * 1024 * 1024);
+        if (profileBytes == null)
+            return false;
+
+        var profileText = Encoding.UTF8.GetString(profileBytes);
+        if (profileText.Length > 0 && profileText[0] == '\uFEFF')
+            profileText = profileText[1..];
+
+        using var doc = JsonDocument.Parse(profileText);
+        var root = doc.RootElement;
+        if (!root.TryGetProperty("install", out var installEl) || installEl.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("versionInfo", out var versionInfoEl) || versionInfoEl.ValueKind != JsonValueKind.Object)
+        {
+            // Modern Forge installer (spec >= 1, processors pipeline) — run Java installer instead.
+            return false;
+        }
+
+        var coord = installEl.TryGetProperty("path", out var pathEl) ? pathEl.GetString() : null;
+        var filePath = installEl.TryGetProperty("filePath", out var fpEl) ? fpEl.GetString() : null;
+        var versionId = versionInfoEl.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
+
+        if (string.IsNullOrWhiteSpace(coord) || string.IsNullOrWhiteSpace(filePath) || string.IsNullOrWhiteSpace(versionId))
+            throw new InvalidDataException("Legacy Forge install_profile.json is missing required fields.");
+
+        ValidateArtifactToken(versionId, "Legacy Forge version ID");
+        if (filePath.Contains('/') || filePath.Contains('\\') || filePath.Contains("..", StringComparison.Ordinal))
+            throw new InvalidDataException($"Invalid legacy Forge embedded file path: '{filePath}'.");
+
+        var universalEntry = archive.GetEntry(filePath)
+            ?? throw new InvalidDataException($"Legacy Forge universal jar '{filePath}' not found in installer.");
+
+        var libSegments = ResolveMavenCoordinateSegments(coord);
+        var libDestPath = EnsureSubPath(zenithRoot, ["libraries", .. libSegments]);
+        Directory.CreateDirectory(Path.GetDirectoryName(libDestPath)!);
+
+        log?.Invoke($"Installing legacy Forge {versionId} directly from install_profile.json...");
+        var libBytes = ReadZipEntryBounded(universalEntry, 64 * 1024 * 1024)
+            ?? throw new InvalidDataException($"Legacy Forge universal jar '{filePath}' exceeds size limit.");
+
+        var tmpLib = libDestPath + $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllBytes(tmpLib, libBytes);
+            File.Move(tmpLib, libDestPath, overwrite: true);
+        }
+        finally
+        {
+            try { if (File.Exists(tmpLib)) File.Delete(tmpLib); } catch { }
+        }
+
+        var versionJsonPath = EnsureSubPath(zenithRoot, "versions", versionId, $"{versionId}.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(versionJsonPath)!);
+        var tmpJson = versionJsonPath + $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(tmpJson, versionInfoEl.GetRawText(), new UTF8Encoding(false));
+            File.Move(tmpJson, versionJsonPath, overwrite: true);
+        }
+        finally
+        {
+            try { if (File.Exists(tmpJson)) File.Delete(tmpJson); } catch { }
+        }
+
+        installedVersionId = versionId;
+        return true;
+    }
+
+    private static string[] ResolveMavenCoordinateSegments(string coordinate)
+    {
+        var parts = coordinate.Split(':');
+        if (parts.Length is < 3 or > 4)
+            throw new InvalidDataException($"Invalid Maven coordinate: '{coordinate}'.");
+
+        var group = parts[0];
+        var artifact = parts[1];
+        var version = parts[2];
+        var classifier = parts.Length == 4 ? parts[3] : null;
+
+        ValidateArtifactToken(artifact, "Maven artifact");
+        ValidateArtifactToken(version, "Maven version");
+        if (classifier != null) ValidateArtifactToken(classifier, "Maven classifier");
+
+        var groupSegments = group.Split('.');
+        foreach (var seg in groupSegments)
+            ValidateArtifactToken(seg, "Maven group segment");
+
+        var jarName = classifier == null
+            ? $"{artifact}-{version}.jar"
+            : $"{artifact}-{version}-{classifier}.jar";
+
+        var segments = new List<string>(groupSegments.Length + 3);
+        segments.AddRange(groupSegments);
+        segments.Add(artifact);
+        segments.Add(version);
+        segments.Add(jarName);
+        return segments.ToArray();
+    }
+
+    private static byte[]? ReadZipEntryBounded(ZipArchiveEntry entry, int maxBytes)
+    {
+        if (entry.Length > maxBytes)
+            return null;
+
+        using var s = entry.Open();
+        using var ms = new MemoryStream();
+        var buffer = new byte[8192];
+        int total = 0;
+        int read;
+        while ((read = s.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            total += read;
+            if (total > maxBytes)
+                return null;
+            ms.Write(buffer, 0, read);
+        }
+        return ms.ToArray();
+    }
+
+    internal static string? ResolveNeoForge1201BuildFromList(string text)
+    {
+        var versions = ModLoaderService.ParseMavenVersionList(text);
+        if (versions is null || versions.Count == 0) return null;
+
+        const string prefix = "1.20.1-";
+        var matching = versions
+            .Where(v => v.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            .Select(v => v[prefix.Length..])
+            .ToList();
+        if (matching.Count == 0) return null;
+
+        matching.Sort((a, b) => ModLoaderService.CompareBuildTokens(b, a));
+        return matching[0];
+    }
+
+    internal static string? ResolveNeoForgeBuildFromList(string text, string gameVersion)
     {
         var versions = ModLoaderService.ParseMavenVersionList(text);
         if (versions is null || versions.Count == 0) return null;
@@ -605,8 +878,6 @@ internal static class ModLoaderInstaller
             return legacyMatching[0];
         }
 
-        if (gameVersion.Equals("1.20.1", StringComparison.OrdinalIgnoreCase))
-            return "20.1.63";
         return null;
     }
 

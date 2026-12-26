@@ -60,9 +60,8 @@ public sealed class AuditDataRootAndStateTests
             ZenithPaths.AppDataDirOverride = null;
             Environment.SetEnvironmentVariable("ZENITH_APPDATA_DIR", null);
             ZenithPaths.DataRootPointerPathOverride = pointer;
-            ZenithPaths.ResetConfiguredDataRootCacheForTests();
-
             ZenithPaths.SaveConfiguredDataRoot(rootA);
+            ZenithPaths.ResetConfiguredDataRootCacheForTests();
             Assert.Equal(rootA, ZenithPaths.AppDataDir);
             Assert.Equal(rootA, ZenithPaths.ReadConfiguredDataRoot());
 

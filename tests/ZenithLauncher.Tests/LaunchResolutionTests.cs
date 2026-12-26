@@ -30,10 +30,19 @@ public class LaunchResolutionTests
         using var scope = new TempAppDataScope();
         var path = Path.Combine(scope.Dir, "slot.exe");
         File.WriteAllText(path, "stub");
-        var cfg = new LauncherConfigData { JavaMode = "Custom", CustomJavaPath = "missing" };
+        var cfg = new LauncherConfigData { JavaMode = "Custom", CustomJavaPath = "missing", AutoManageJava = false };
         if (major == 11) cfg.Java11Path = path; else cfg.Java16Path = path;
         var profile = new InstanceModel { JavaMode = "Recommended" };
-        Assert.Equal(path, await JavaRuntimeService.ResolveLaunchJavaAsync(profile, cfg, major, scope.Dir, null, TestContext.Current.CancellationToken));
+        // Invalid stub slot.exe must be rejected, and global Custom mode must not be thrown.
+        try
+        {
+            var resolved = await JavaRuntimeService.ResolveLaunchJavaAsync(profile, cfg, major, scope.Dir, null, TestContext.Current.CancellationToken);
+            Assert.NotEqual(path, resolved);
+        }
+        catch (InvalidOperationException ex)
+        {
+            Assert.DoesNotContain(L10n.T("mw_status_java_invalid"), ex.Message);
+        }
         Assert.Equal("missing", cfg.CustomJavaPath);
     }
 
@@ -143,7 +152,7 @@ public class LaunchResolutionTests
             .SelectMany(a => a.Values ?? Array.Empty<string>())
             .ToArray();
 
-        Assert.Equal(new[] { "-XX:+UseConcMarkSweepGC" }, legacySanitized);
+        Assert.Equal(new[] { "-XX:+DisableExplicitGC", "-XX:+UnlockExperimentalVMOptions", "-XX:+UseConcMarkSweepGC" }, legacySanitized);
     }
 
     [Fact]

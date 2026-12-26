@@ -165,7 +165,7 @@ public class PluginV3ExchangeTests
         var selected = new ModrinthVersionDownload { FileUrl = "https://example.org/file", FileName = "old.jar" };
         Task<(ModInstallResult Result, ModrinthVersionDownload? Version, string Message)> Install() =>
             CatalogInstallCoordinator.InstallModGraphCoreAsync(hit, profile, selected, null, _ => { }, default,
-                downloadOverride: (_, path, _) => { File.WriteAllText(path, "test"); return Task.FromResult(true); });
+                downloadOverride: (_, path, _) => { File.WriteAllBytes(path, [0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]); return Task.FromResult(true); });
         Assert.Equal(ModInstallStatus.Installed, (await Install()).Result.Status);
         Assert.True(File.Exists(Path.Combine(profile.Path, "mods", "new.jar")));
         hooks.Before(ModUpdate, e => e.Cancel = true);

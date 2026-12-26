@@ -171,7 +171,7 @@ public sealed class ReleaseAuditRegressionTests
             downloadModOverride: (file, dest, _) =>
             {
                 downloaded.Add(file.FileName);
-                File.WriteAllText(dest, file.FileName);
+                File.WriteAllBytes(dest, [0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]);
                 return Task.FromResult(true);
             });
 

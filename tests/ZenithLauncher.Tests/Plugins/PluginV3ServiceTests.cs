@@ -16,6 +16,8 @@ namespace ZenithLauncher.Tests.Plugins;
 
 public class PluginV3ServiceTests
 {
+    private static readonly byte[] FakeModJarBytes = [0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00];
+
     [AvaloniaFact]
     public async Task ManagedReloadDisableAndFailedInitializationRemoveAllRegistrations()
     {
@@ -178,7 +180,7 @@ public class PluginV3ServiceTests
             return Task.FromResult<IReadOnlyList<PluginContentVersion>>([
                 new("bad", "0", "../bad.jar", "https://example.test/", [], []),
                 new("v1", "1", pack ? "demo.mrpack" : "demo.jar", "https://example.test/" + projectId,
-                    ["1.21"], ["fabric"], pack ? null : Convert.ToHexString(SHA256.HashData("mod"u8))) ]);
+                    ["1.21"], ["fabric"], pack ? null : Convert.ToHexString(SHA256.HashData(FakeModJarBytes))) ]);
         }
     }
 
@@ -227,7 +229,7 @@ public class PluginV3ServiceTests
             writer.Write("""{"name":"TestPack","dependencies":{"minecraft":"1.21","fabric-loader":"0.15"},"files":[]}""");
         using var http = new HttpClient(new ContentIntegrityTests.Handler(req => new(HttpStatusCode.OK)
         {
-            Content = new ByteArrayContent(req.RequestUri!.AbsolutePath.Contains("modpack") ? archive.ToArray() : "mod"u8.ToArray())
+            Content = new ByteArrayContent(req.RequestUri!.AbsolutePath.Contains("modpack") ? archive.ToArray() : FakeModJarBytes)
         }));
         async Task<bool> Download(object?[] args)
         {
@@ -257,7 +259,7 @@ public class PluginV3ServiceTests
         var profiles = new CatalogProfileSession(instances);
         await profiles.InstallAsync(hit, target, "mod", null, null, null, _ => { }, TestContext.Current.CancellationToken,
             providers: browser.Providers, downloads: browser.DownloadService);
-        Assert.Equal("mod", File.ReadAllText(Path.Combine(target.Path, "mods", "demo.jar")));
+        Assert.Equal(FakeModJarBytes, File.ReadAllBytes(Path.Combine(target.Path, "mods", "demo.jar")));
         Assert.True(ContentInstalledRegistry.IsMarkedInstalled(target.Path, ContentType.Mod, "", hit.ProjectId, ContentSource.Plugin));
         Assert.False(ContentInstalledRegistry.IsMarkedInstalled(target.Path, ContentType.Mod, "", hit.ProjectId));
         await profiles.RemoveAndCheckRemainingAsync(hit, target, "mod", null, ["demo.jar"]);

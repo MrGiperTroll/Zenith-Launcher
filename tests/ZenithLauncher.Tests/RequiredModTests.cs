@@ -45,7 +45,7 @@ public class RequiredModTests
             "1.21.4", ["fabric"], (dep, _) => Task.FromResult(deps[dep.ProjectId]), (file, destination, _) =>
             {
                 downloaded.Add(file.FileName);
-                File.WriteAllText(destination, file.FileName);
+                File.WriteAllBytes(destination, [0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]);
                 if (scenario == "cancel") cts.Cancel();
                 return Task.FromResult(scenario != "download" || file.FileName != "b.jar");
             }, cts.Token);

@@ -162,8 +162,17 @@ public class AuditNetworkAndUpdatesTests
             await stream.WriteAsync(body, TestContext.Current.CancellationToken);
         }, TestContext.Current.CancellationToken);
 
-        await ResilientDownloadService.DownloadFileAsync(
-            [$"http://127.0.0.1:{port}/asset.bin"], dest, ct: TestContext.Current.CancellationToken, maxRounds: 1);
+        var prevLoopback = ResilientDownloadService.AllowLoopbackForTests;
+        ResilientDownloadService.AllowLoopbackForTests = true;
+        try
+        {
+            await ResilientDownloadService.DownloadFileAsync(
+                [$"http://127.0.0.1:{port}/asset.bin"], dest, ct: TestContext.Current.CancellationToken, maxRounds: 1);
+        }
+        finally
+        {
+            ResilientDownloadService.AllowLoopbackForTests = prevLoopback;
+        }
         await serverTask;
         Assert.Equal("loopback-ok", await File.ReadAllTextAsync(dest, TestContext.Current.CancellationToken));
     }

@@ -667,6 +667,8 @@ public sealed class ContentUpdateEnhancementsTests
             }
         }, serverCts.Token);
 
+        var prevLoopback = CurseForgeApiService.AllowLoopbackForTests;
+        CurseForgeApiService.AllowLoopbackForTests = true;
         try
         {
             CurseForgeApiService.ApiBaseUrl = prefix.TrimEnd('/');
@@ -698,6 +700,7 @@ public sealed class ContentUpdateEnhancementsTests
             serverCts.Cancel();
             listener.Stop();
             CurseForgeApiService.ApiBaseUrl = previousBase;
+            CurseForgeApiService.AllowLoopbackForTests = prevLoopback;
             CurseForgeApiService.ClearMemoryCache();
             try { await serverTask; } catch { }
         }

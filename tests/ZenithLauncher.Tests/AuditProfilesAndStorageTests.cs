@@ -24,6 +24,7 @@ public class AuditProfilesAndStorageTests
         var bytes = new byte[32];
         byte[] sig = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
         Array.Copy(sig, bytes, sig.Length);
+        bytes[11] = 13; // IHDR chunk length = 13
         bytes[12] = (byte)'I';
         bytes[13] = (byte)'H';
         bytes[14] = (byte)'D';

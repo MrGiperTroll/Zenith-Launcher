@@ -306,6 +306,7 @@ public class AuditImprovementsTests
         var valid = new byte[32];
         byte[] sig = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
         Array.Copy(sig, valid, sig.Length);
+        valid[11] = 13; // IHDR chunk length = 13
         valid[12] = (byte)'I';
         valid[13] = (byte)'H';
         valid[14] = (byte)'D';

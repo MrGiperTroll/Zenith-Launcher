@@ -5,6 +5,14 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.6] - 2026-12-26
+
+### Fixed
+
+- **Windows x64 native library extraction**: Filtered out `arm64`/`aarch64`/`x86`/`win32`/`i686` native JARs so non-x64 binaries can never block x64 DLLs, and cleared stale DLLs from the profile `natives` folder whenever the target Minecraft version changes.
+- **NeoForge on Minecraft 1.20.1**: Removed the dead `20.1.63` fallback and switched 1.20.1 NeoForge discovery and installation to the real `net/neoforged/forge` builds (`1.20.1-47.1.x`) with official checksum verification.
+- **Legacy Forge installation (1.7.10, 1.8.9, early 1.12.2)**: Installed older Forge installers directly from `install_profile.json` (extracting the universal JAR and version profile with path checks) instead of relying on `--installClient`, which older installers do not support. Existing legacy Forge profiles are also reused instead of re-downloading.
+
 ## [1.6.5] - 2026-12-26
 
 ### Fixed

@@ -918,7 +918,7 @@ export default {
 
 		let bodyParams;
 		try {
-			bodyParams = await readJsonBody(request, 4096);
+			bodyParams = await readJsonBody(request, 16384);
 		} catch (e) {
 			return json(400, { error: "invalid_request", detail: e.message });
 		}
@@ -929,7 +929,7 @@ export default {
 			return json(403, { error: "redirect_uri_not_allowed" });
 
 		if (path === "/token") {
-			const code = fieldStr(bodyParams.code, 512);
+			const code = fieldStr(bodyParams.code, 8192);
 			if (!code) return json(400, { error: "invalid_request", detail: "missing or invalid 'code'" });
 			return exchange({
 				grant_type: "authorization_code",
@@ -941,7 +941,7 @@ export default {
 		}
 
 		if (path === "/refresh") {
-			const refreshToken = fieldStr(bodyParams.refresh_token, 2048);
+			const refreshToken = fieldStr(bodyParams.refresh_token, 8192);
 			if (!refreshToken)
 				return json(400, { error: "invalid_request", detail: "missing or invalid 'refresh_token'" });
 			return exchange({

@@ -1093,5 +1093,8 @@ internal static class LocaleEn
         ["acc_skin_name_ph"] = "Skin name",
         ["acc_skin_empty_lib"] = "No saved skins yet. Import a file, URL, or player skin below.",
         ["acc_skin_saved_no_changes"] = "No skin or cape changes.",
+        ["of_mirror_warn_title"] = "OptiFine Mirror Notice",
+        ["of_mirror_warn_body"] = "OptiFine is downloaded from a third-party mirror (BMCLAPI) that does not publish an official SHA-256 checksum. Zenith Launcher runs the downloaded patcher to install it. Continue once and remember this choice?",
+        ["of_mirror_warn_confirm"] = "Continue",
     };
 }

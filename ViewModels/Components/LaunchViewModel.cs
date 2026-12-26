@@ -194,6 +194,93 @@ public partial class LaunchViewModel : ViewModelBase
     [ObservableProperty] private bool _isFullscreen = false;
     [ObservableProperty] private bool _isLockAspectRatio = false;
 
+    [ObservableProperty] private bool _optiFineMirrorWarningAccepted;
+    [ObservableProperty] private bool _isOptiFineConfirmOpen;
+    private TaskCompletionSource<bool>? _optiFineConfirmTcs;
+    internal Func<InstanceModel, CancellationToken, Task<bool>>? ConfirmOptiFineMirrorOverride { get; set; }
+
+    [RelayCommand]
+    public void ConfirmOptiFineMirror()
+    {
+        OptiFineMirrorWarningAccepted = true;
+        IsOptiFineConfirmOpen = false;
+        SaveLauncherConfigRequested?.Invoke();
+        FlushConfigRequested?.Invoke();
+        _optiFineConfirmTcs?.TrySetResult(true);
+    }
+
+    [RelayCommand]
+    public void CancelOptiFineMirror()
+    {
+        IsOptiFineConfirmOpen = false;
+        _optiFineConfirmTcs?.TrySetResult(false);
+    }
+
+    private static bool IsOptiFineAlreadyInstalled(InstanceModel instance)
+    {
+        var versionsDir = Path.Combine(ZenithPaths.AppDataDir, "versions");
+        if (!Directory.Exists(versionsDir) || string.IsNullOrWhiteSpace(instance.Version))
+            return false;
+
+        var prefix = $"{instance.Version}-OptiFine_";
+        if (!string.IsNullOrWhiteSpace(instance.LoaderVersion) &&
+            !string.Equals(instance.LoaderVersion, "Latest (Auto)", StringComparison.OrdinalIgnoreCase))
+        {
+            var exactId = $"{prefix}{instance.LoaderVersion}";
+            return File.Exists(Path.Combine(versionsDir, exactId, $"{exactId}.json"));
+        }
+
+        try
+        {
+            foreach (var dir in Directory.EnumerateDirectories(versionsDir, $"{prefix}*"))
+            {
+                var id = Path.GetFileName(dir);
+                if (File.Exists(Path.Combine(dir, $"{id}.json")))
+                    return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LauncherLog.Warn($"Failed checking installed OptiFine versions: {ex.Message}");
+        }
+        return false;
+    }
+
+    private async Task<bool> EnsureOptiFineMirrorAcceptedAsync(InstanceModel instance, CancellationToken ct)
+    {
+        if (!string.Equals(instance.LoaderType, "OptiFine", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (OptiFineMirrorWarningAccepted || IsOptiFineAlreadyInstalled(instance))
+            return true;
+
+        if (ConfirmOptiFineMirrorOverride != null)
+        {
+            var accepted = await ConfirmOptiFineMirrorOverride(instance, ct);
+            if (accepted)
+            {
+                OptiFineMirrorWarningAccepted = true;
+                SaveLauncherConfigRequested?.Invoke();
+                FlushConfigRequested?.Invoke();
+            }
+            return accepted;
+        }
+
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _optiFineConfirmTcs = tcs;
+        IsOptiFineConfirmOpen = true;
+        try
+        {
+            using var reg = ct.Register(() => tcs.TrySetCanceled(ct));
+            return await tcs.Task.ConfigureAwait(true);
+        }
+        finally
+        {
+            if (ReferenceEquals(_optiFineConfirmTcs, tcs))
+                _optiFineConfirmTcs = null;
+            IsOptiFineConfirmOpen = false;
+        }
+    }
+
     [ObservableProperty] private bool _isElyByErrorOpen = false;
     [ObservableProperty] private string _elyByErrorMessage = "A connection issue occurred while preparing the game. Please verify your internet connection.\n\nRecommendation: Try switching to an Offline account to launch and play without an internet connection.";
 
@@ -338,6 +425,12 @@ public partial class LaunchViewModel : ViewModelBase
             if (string.Equals(javaMode, "Custom", StringComparison.OrdinalIgnoreCase) && !File.Exists(customJava))
             {
                 StatusText = L10n.T("mw_status_java_invalid");
+                return false;
+            }
+
+            if (!await EnsureOptiFineMirrorAcceptedAsync(instance, ct))
+            {
+                StatusText = L10n.T("mw_status_launch_cancelled");
                 return false;
             }
 
@@ -818,6 +911,7 @@ public partial class LaunchViewModel : ViewModelBase
         if (cfg.GameHeight > 0) GameHeight = cfg.GameHeight;
         IsFullscreen = cfg.IsFullscreen;
         if (!string.IsNullOrWhiteSpace(cfg.CustomJavaPath)) CustomJavaPath = cfg.CustomJavaPath;
+        OptiFineMirrorWarningAccepted = cfg.OptiFineMirrorWarningAccepted;
     }
 
     public void ApplyToConfig(LauncherConfigData cfg)
@@ -830,6 +924,7 @@ public partial class LaunchViewModel : ViewModelBase
         cfg.GameHeight = GameHeight;
         cfg.IsFullscreen = IsFullscreen;
         cfg.CustomJavaPath = CustomJavaPath;
+        cfg.OptiFineMirrorWarningAccepted = OptiFineMirrorWarningAccepted;
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]

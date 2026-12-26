@@ -24,6 +24,7 @@
                     <Binding Path="IsThemeDiscardConfirmOpen"/>
                     <Binding Path="ModpacksBrowser.IsDeleteConfirmOpen"/>
                     <Binding Path="IsElyByErrorOpen"/>
+                    <Binding Path="IsOptiFineConfirmOpen"/>
                     <Binding Path="IsJavaInstallerOpen"/>
                 </MultiBinding>
             </controls:DeferredView.Requested>

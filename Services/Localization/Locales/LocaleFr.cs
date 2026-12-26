@@ -1088,5 +1088,8 @@ internal static class LocaleFr
         ["acc_skin_name_ph"] = "Nom du skin",
         ["acc_skin_empty_lib"] = "Aucun skin enregistré. Importez un fichier, une URL ou un pseudo ci-dessous.",
         ["acc_skin_saved_no_changes"] = "Aucune modification de skin ou de cape.",
+        ["of_mirror_warn_title"] = "Avertissement OptiFine",
+        ["of_mirror_warn_body"] = "OptiFine est téléchargé depuis un miroir tiers (BMCLAPI) qui ne publie pas de somme de contrôle SHA-256 officielle. Le lanceur exécute le patcher téléchargé pour l'installer. Continuer et mémoriser ce choix ?",
+        ["of_mirror_warn_confirm"] = "Continuer",
     };
 }

@@ -54,6 +54,9 @@ public partial class MainWindowViewModel
     public bool IsFullscreen { get => Launch.IsFullscreen; set => Launch.IsFullscreen = value; }
     public bool IsLockAspectRatio { get => Launch.IsLockAspectRatio; set => Launch.IsLockAspectRatio = value; }
     public bool IsElyByErrorOpen { get => Launch.IsElyByErrorOpen; set => Launch.IsElyByErrorOpen = value; }
+    public bool IsOptiFineConfirmOpen { get => Launch.IsOptiFineConfirmOpen; set => Launch.IsOptiFineConfirmOpen = value; }
+    public IRelayCommand ConfirmOptiFineMirrorCommand => Launch.ConfirmOptiFineMirrorCommand;
+    public IRelayCommand CancelOptiFineMirrorCommand => Launch.CancelOptiFineMirrorCommand;
     public string ElyByErrorMessage { get => Launch.ElyByErrorMessage; set => Launch.ElyByErrorMessage = value; }
     public string JavaDownloadStatus => Launch.JavaDownloadStatus;
     public int IsJavaDownloading { get => Launch.IsJavaDownloading; set => Launch.IsJavaDownloading = value; }
@@ -560,6 +563,8 @@ public partial class MainWindowViewModel
         IsJavaInstallerOpen = false;
         IsVersionPickerOpen = false;
         IsElyByErrorOpen = false;
+        if (IsOptiFineConfirmOpen)
+            Launch.CancelOptiFineMirror();
         IsDeleteConfirmOpen = false;
         if (IsHardwareAccelConfirmOpen)
             CancelHardwareAccelRestart();

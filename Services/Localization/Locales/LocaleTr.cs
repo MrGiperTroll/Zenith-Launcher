@@ -1088,5 +1088,8 @@ internal static class LocaleTr
         ["acc_skin_name_ph"] = "Skin adı",
         ["acc_skin_empty_lib"] = "Henüz kayıtlı skin yok. Aşağıdan dosya, URL veya oyuncu skini içe aktarın.",
         ["acc_skin_saved_no_changes"] = "Skin veya pelerin değişikliği yok.",
+        ["of_mirror_warn_title"] = "OptiFine Yansı Uyarısı",
+        ["of_mirror_warn_body"] = "OptiFine, resmi SHA-256 sağlama toplamı yayınlamayan üçüncü taraf bir yansıdan (BMCLAPI) indirilir. Başlatıcı, kurulum için indirilen yamayı çalıştırır. Devam edip bu seçimi hatırlamak istiyor musunuz?",
+        ["of_mirror_warn_confirm"] = "Devam et",
     };
 }

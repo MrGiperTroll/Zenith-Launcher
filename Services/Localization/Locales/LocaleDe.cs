@@ -1088,5 +1088,8 @@ internal static class LocaleDe
         ["acc_skin_name_ph"] = "Skin-Name",
         ["acc_skin_empty_lib"] = "Noch keine gespeicherten Skins. Importiere unten eine Datei, URL oder einen Spielernamen.",
         ["acc_skin_saved_no_changes"] = "Keine Änderungen an Skin oder Umhang.",
+        ["of_mirror_warn_title"] = "Hinweis zu OptiFine",
+        ["of_mirror_warn_body"] = "OptiFine wird von einem Drittanbieter-Mirror (BMCLAPI) geladen, der keine offizielle SHA-256-Prüfsumme bereitstellt. Der Launcher führt den geladenen Patcher zur Installation aus. Fortfahren und Entscheidung merken?",
+        ["of_mirror_warn_confirm"] = "Fortfahren",
     };
 }

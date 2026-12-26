@@ -1088,5 +1088,8 @@ internal static class LocaleUk
         ["acc_skin_name_ph"] = "Назва скіна",
         ["acc_skin_empty_lib"] = "Збережених скінів ще немає. Імпортуйте файл, посилання або нік нижче.",
         ["acc_skin_saved_no_changes"] = "Змін скіна чи плаща немає.",
+        ["of_mirror_warn_title"] = "Попередження щодо OptiFine",
+        ["of_mirror_warn_body"] = "OptiFine завантажується зі стороннього дзеркала (BMCLAPI), яке не публікує офіційний SHA-256 хеш. Лаунчер запустить завантажений патчер для встановлення. Продовжити й запам'ятати вибір?",
+        ["of_mirror_warn_confirm"] = "Продовжити",
     };
 }

@@ -1088,5 +1088,8 @@ internal static class LocaleRu
         ["acc_skin_name_ph"] = "Название скина",
         ["acc_skin_empty_lib"] = "Сохранённых скинов пока нет. Импортируйте файл, ссылку или ник ниже.",
         ["acc_skin_saved_no_changes"] = "Изменений скина или плаща нет.",
+        ["of_mirror_warn_title"] = "Предупреждение об OptiFine",
+        ["of_mirror_warn_body"] = "OptiFine скачивается со стороннего зеркала (BMCLAPI), которое не публикует официальный SHA-256 хеш. Лаунчер запустит скачанный патчер для установки. Продолжить и запомнить выбор?",
+        ["of_mirror_warn_confirm"] = "Продолжить",
     };
 }

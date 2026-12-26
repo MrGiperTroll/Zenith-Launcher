@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
-using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -226,7 +224,25 @@ public static class InstanceImportService
         }
         finally
         {
-            try { if (File.Exists(tempArchive)) File.Delete(tempArchive); } catch { }
+            DeleteTempFileBestEffort(tempArchive);
+            DeleteTempFileBestEffort(tempArchive + ".part");
+            DeleteTempFileBestEffort(tempArchive + ".part.validator");
+        }
+    }
+
+    private static void DeleteTempFileBestEffort(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch (IOException ex)
+        {
+            LauncherLog.Warn($"Import temp cleanup failed for '{path}': {ex.Message}");
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            LauncherLog.Warn($"Import temp cleanup failed for '{path}': {ex.Message}");
         }
     }
 
@@ -338,7 +354,7 @@ public static class InstanceImportService
                     var modrinthIndex = Path.Combine(packRoot, "modrinth.index.json");
                     if (File.Exists(modrinthIndex))
                     {
-                        using var index = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(modrinthIndex, ct));
+                        using var index = System.Text.Json.JsonDocument.Parse(ReadBoundedText(modrinthIndex));
                         var downloaded = await RequiredPackFiles.ModrinthAsync(index.RootElement, inst.Path, ct, packName: name);
                         var packVersion = index.RootElement.TryGetProperty("versionId", out var vid) && vid.ValueKind == System.Text.Json.JsonValueKind.String
                             ? vid.GetString() ?? "" : "";
@@ -347,7 +363,7 @@ public static class InstanceImportService
                     }
                     else if (File.Exists(Path.Combine(packRoot, "manifest.json")))
                     {
-                        using var index = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(packRoot, "manifest.json"), ct));
+                        using var index = System.Text.Json.JsonDocument.Parse(ReadBoundedText(Path.Combine(packRoot, "manifest.json")));
                         var downloaded = await RequiredPackFiles.CurseForgeAsync(index.RootElement, inst.Path, curseForgeApiKey, ct, packName: name);
                         var packVersion = index.RootElement.TryGetProperty("version", out var ver) && ver.ValueKind == System.Text.Json.JsonValueKind.String
                             ? ver.GetString() ?? "" : "";
@@ -400,14 +416,11 @@ public static class InstanceImportService
     {
         try
         {
-            if (!string.IsNullOrWhiteSpace(customIconPath) && File.Exists(customIconPath))
+            if (!string.IsNullOrWhiteSpace(customIconPath))
             {
-                var ext = Path.GetExtension(customIconPath);
-                if (string.IsNullOrWhiteSpace(ext)) ext = ".png";
+                var ext = IconGalleryService.ValidateIconSource(customIconPath);
                 var dest = Path.Combine(inst.Path, $"icon{ext}");
-                Directory.CreateDirectory(inst.Path);
-                File.Copy(customIconPath, dest, true);
-                inst.IconPath = dest;
+                inst.IconPath = IconGalleryService.CopyValidatedIcon(customIconPath, dest, inst.Path);
                 return;
             }
 
@@ -416,12 +429,11 @@ public static class InstanceImportService
                 packRoot,
                 Path.GetDirectoryName(sourceDir),
                 extractRoot);
-            if (!string.IsNullOrEmpty(candidate) && !File.GetAttributes(candidate).HasFlag(FileAttributes.ReparsePoint))
+            if (!string.IsNullOrEmpty(candidate))
             {
-                var dest = Path.Combine(inst.Path, Path.GetFileName(candidate));
-                Directory.CreateDirectory(inst.Path);
-                File.Copy(candidate, dest, true);
-                inst.IconPath = dest;
+                var ext = IconGalleryService.ValidateIconSource(candidate);
+                var dest = Path.Combine(inst.Path, $"icon{ext}");
+                inst.IconPath = IconGalleryService.CopyValidatedIcon(candidate, dest, inst.Path);
             }
         }
         catch (Exception ex)
@@ -586,6 +598,12 @@ public static class InstanceImportService
                lower.StartsWith("--upgrade-module-path=", StringComparison.Ordinal) ||
                lower.StartsWith("--patch-module=", StringComparison.Ordinal) ||
                lower.StartsWith("-xlog:", StringComparison.Ordinal) ||
+               lower.StartsWith("-xloggc:", StringComparison.Ordinal) ||
+               lower.Equals("-xrunjdwp", StringComparison.Ordinal) ||
+               lower.StartsWith("-xrunjdwp:", StringComparison.Ordinal) ||
+               lower.StartsWith("-xshare:dump", StringComparison.Ordinal) ||
+               lower.StartsWith("-xx:startflightrecording", StringComparison.Ordinal) ||
+               lower.StartsWith("-xx:flightrecorderoptions", StringComparison.Ordinal) ||
                lower.StartsWith("-xx:onerror=", StringComparison.Ordinal) ||
                lower.StartsWith("-xx:onoutofmemoryerror=", StringComparison.Ordinal) ||
                lower.StartsWith("-xx:flags=", StringComparison.Ordinal) ||
@@ -604,11 +622,16 @@ public static class InstanceImportService
                lower.StartsWith("-djava.library.path=", StringComparison.Ordinal) ||
                lower.StartsWith("-dorg.lwjgl.librarypath=", StringComparison.Ordinal) ||
                lower.StartsWith("-djava.system.class.loader=", StringComparison.Ordinal) ||
+               lower.StartsWith("-djava.ext.dirs", StringComparison.Ordinal) ||
+               lower.StartsWith("-djava.endorsed.dirs", StringComparison.Ordinal) ||
+               lower.StartsWith("-djava.util.logging.config.", StringComparison.Ordinal) ||
                lower.StartsWith("-djavax.net.ssl.truststore", StringComparison.Ordinal) ||
                lower.StartsWith("-djava.security.", StringComparison.Ordinal) ||
                lower.StartsWith("-dfabric.addmods", StringComparison.Ordinal) ||
                lower.StartsWith("-dfabric.modsfolder", StringComparison.Ordinal) ||
                lower.StartsWith("-dlog4j.configurationfile", StringComparison.Ordinal) ||
+               (lower.StartsWith("-dlog4j2.", StringComparison.Ordinal) &&
+                !string.Equals(lower, "-dlog4j2.formatmsgnolookups=true", StringComparison.Ordinal)) ||
                lower.StartsWith("-dorg.apache.logging.log4j.configurationfile", StringComparison.Ordinal) ||
                lower.StartsWith("-djava.rmi.server.codebase", StringComparison.Ordinal) ||
                lower.StartsWith("-dcom.sun.jndi.rmi.object.trusturlcodebase", StringComparison.Ordinal);
@@ -662,59 +685,75 @@ public static class InstanceImportService
 
     private static bool ContainsControlChars(string s) => s.Any(c => c < 0x20 || c == 0x7F);
 
-    internal static bool IsSafeHttpsRemoteUrl(string? url, out Uri uri)
+    internal const int MaxManifestBytes = 8 * 1024 * 1024;
+
+    internal static byte[] ReadBoundedStream(Stream stream, int maxBytes = MaxManifestBytes)
     {
-        uri = null!;
-        if (string.IsNullOrWhiteSpace(url))
-            return false;
-        var trimmed = url.Trim();
-        if (ContainsControlChars(trimmed))
-            return false;
-        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var parsed))
-            return false;
-        if (!string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-            parsed.IsUnc ||
-            !string.IsNullOrEmpty(parsed.UserInfo) ||
-            string.IsNullOrWhiteSpace(parsed.Host))
-            return false;
-
-        var host = parsed.DnsSafeHost.Trim().TrimEnd('.');
-        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
-            host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        if (IPAddress.TryParse(host, out var ip))
+        using var ms = new MemoryStream();
+        var buffer = new byte[65536];
+        long total = 0;
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
         {
-            if (ip.IsIPv4MappedToIPv6)
-                ip = ip.MapToIPv4();
-            if (IPAddress.IsLoopback(ip) || IsPrivateOrReservedIp(ip))
-                return false;
+            total += read;
+            if (total > maxBytes)
+                throw new InvalidDataException($"Manifest exceeds maximum allowed size of {maxBytes} bytes.");
+            ms.Write(buffer, 0, read);
         }
-
-        uri = parsed;
-        return true;
+        return ms.ToArray();
     }
 
-    private static bool IsPrivateOrReservedIp(IPAddress ip)
+    internal static string ReadBoundedText(string path, int maxBytes = MaxManifestBytes)
     {
-        var bytes = ip.GetAddressBytes();
-        if (ip.AddressFamily == AddressFamily.InterNetwork)
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (fs.Length > maxBytes)
+            throw new InvalidDataException($"Manifest '{Path.GetFileName(path)}' exceeds maximum allowed size of {maxBytes} bytes.");
+        var bytes = ReadBoundedStream(fs, maxBytes);
+        using var ms = new MemoryStream(bytes, writable: false);
+        using var sr = new StreamReader(ms, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return sr.ReadToEnd();
+    }
+
+    internal static ZipArchiveEntry? FindManifestEntry(ZipArchive archive, string fileName)
+    {
+        ZipArchiveEntry? wrapperMatch = null;
+        foreach (var entry in archive.Entries)
         {
-            return bytes[0] == 0 ||
-                   bytes[0] == 10 ||
-                   bytes[0] == 127 ||
-                   (bytes[0] == 169 && bytes[1] == 254) ||
-                   (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
-                   (bytes[0] == 192 && bytes[1] == 168);
+            if (string.IsNullOrEmpty(entry.Name))
+                continue;
+            var normalized = entry.FullName.Replace('\\', '/').TrimStart('/');
+            if (normalized.EndsWith('/'))
+                continue;
+
+            var slash = normalized.IndexOf('/');
+            if (slash < 0)
+            {
+                if (normalized.Equals(fileName, StringComparison.OrdinalIgnoreCase))
+                    return entry;
+            }
+            else if (wrapperMatch == null && normalized.IndexOf('/', slash + 1) < 0)
+            {
+                var topFolder = normalized[..slash];
+                var entryName = normalized[(slash + 1)..];
+                if (!topFolder.Equals("__MACOSX", StringComparison.OrdinalIgnoreCase) &&
+                    entryName.Equals(fileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    wrapperMatch = entry;
+                }
+            }
         }
-        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+        return wrapperMatch;
+    }
+
+    internal static bool IsSafeHttpsRemoteUrl(string? url, out Uri uri)
+    {
+        if (NetworkUrlSafety.IsSafePublicHttpsUrl(url, out var parsed, allowLoopback: false) && parsed != null)
         {
-            return ip.Equals(IPAddress.IPv6None) ||
-                   ip.IsIPv6LinkLocal ||
-                   ip.IsIPv6SiteLocal ||
-                   (bytes[0] & 0xFE) == 0xFC;
+            uri = parsed;
+            return true;
         }
-        return true;
+        uri = null!;
+        return false;
     }
 
     private static string UniqueName(IInstanceService svc, string baseName)

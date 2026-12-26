@@ -14,8 +14,8 @@ namespace ZenithLauncher.Services.Instances;
 /// </summary>
 internal static class VanillaAndGenericImporter
 {
-    private static readonly Regex McVersionRegex = new(@"(?:mc|minecraft)[-_]?(1\.\d+(?:\.\d+)?)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex GeneralVersionRegex = new(@"[-_+](1\.\d{2}(?:\.\d+)?)[-_+.]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex McVersionRegex = new(@"(?:mc|minecraft)[-_]?((?:1\.\d+|26\.\d+)(?:\.\d+)?)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex GeneralVersionRegex = new(@"[-_+]((?:1\.\d{2}|26\.\d+)(?:\.\d+)?)[-_+.]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public static FoundInstance ReadArchiveFallback(ZipArchive archive, string zipPath, string name)
     {
@@ -31,7 +31,7 @@ internal static class VanillaAndGenericImporter
         foreach (var entry in archive.Entries)
         {
             var n = entry.FullName.ToLowerInvariant();
-            if (n.Contains("fabric")) loader = "Fabric";
+            if (n.Contains("fabric") && loader == "Vanilla") loader = "Fabric";
             else if (n.Contains("neoforge")) loader = "NeoForge";
             else if (n.Contains("forge") && loader == "Vanilla") loader = "Forge";
             else if (n.Contains("quilt")) loader = "Quilt";
@@ -79,11 +79,13 @@ internal static class VanillaAndGenericImporter
     {
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(jsonPath));
+            using var doc = JsonDocument.Parse(InstanceImportService.ReadBoundedText(jsonPath));
             var root = doc.RootElement;
-            var id = root.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "";
-            var mainClass = root.TryGetProperty("mainClass", out var mcEl) ? mcEl.GetString() ?? "" : "";
-            var inheritsFrom = root.TryGetProperty("inheritsFrom", out var inhEl) ? inhEl.GetString() ?? "" : "";
+            if (root.ValueKind != JsonValueKind.Object)
+                return ("1.20.1", "Vanilla", "");
+            var id = root.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() ?? "" : "";
+            var mainClass = root.TryGetProperty("mainClass", out var mcEl) && mcEl.ValueKind == JsonValueKind.String ? mcEl.GetString() ?? "" : "";
+            var inheritsFrom = root.TryGetProperty("inheritsFrom", out var inhEl) && inhEl.ValueKind == JsonValueKind.String ? inhEl.GetString() ?? "" : "";
 
             var loader = "Vanilla";
             var build = "";
@@ -135,7 +137,7 @@ internal static class VanillaAndGenericImporter
                 var lines = File.ReadLines(logFile).Take(200);
                 foreach (var line in lines)
                 {
-                    if (line.Contains("Fabric", StringComparison.OrdinalIgnoreCase)) loader = "Fabric";
+                    if (line.Contains("Fabric", StringComparison.OrdinalIgnoreCase) && loader == "Vanilla") loader = "Fabric";
                     else if (line.Contains("NeoForge", StringComparison.OrdinalIgnoreCase)) loader = "NeoForge";
                     else if (line.Contains("Forge", StringComparison.OrdinalIgnoreCase) && loader == "Vanilla") loader = "Forge";
 
@@ -158,7 +160,7 @@ internal static class VanillaAndGenericImporter
             foreach (var jar in jarFiles)
             {
                 var name = Path.GetFileName(jar).ToLowerInvariant();
-                if (name.Contains("fabric")) loader = "Fabric";
+                if (name.Contains("fabric") && loader == "Vanilla") loader = "Fabric";
                 else if (name.Contains("neoforge")) loader = "NeoForge";
                 else if (name.Contains("forge") && loader == "Vanilla") loader = "Forge";
                 else if (name.Contains("quilt")) loader = "Quilt";

@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
-using System.Linq;
+using System.Text;
 using System.Text.Json;
 
 namespace ZenithLauncher.Services.Instances;
@@ -16,8 +16,8 @@ internal static class MultiMcPrismImporter
     public static bool TryReadArchive(ZipArchive archive, string zipPath, string initialName, out FoundInstance? result)
     {
         result = null;
-        var mmcEntry = archive.Entries.FirstOrDefault(e => e.Name.Equals("mmc-pack.json", StringComparison.OrdinalIgnoreCase));
-        var cfgEntry = archive.Entries.FirstOrDefault(e => e.Name.Equals("instance.cfg", StringComparison.OrdinalIgnoreCase));
+        var mmcEntry = InstanceImportService.FindManifestEntry(archive, "mmc-pack.json");
+        var cfgEntry = InstanceImportService.FindManifestEntry(archive, "instance.cfg");
         if (mmcEntry == null && cfgEntry == null)
             return false;
 
@@ -29,25 +29,22 @@ internal static class MultiMcPrismImporter
         if (cfgEntry != null)
         {
             using var cfgStream = cfgEntry.Open();
-            using var sr = new StreamReader(cfgStream);
-            foreach (var raw in sr.ReadToEnd().Split('\n'))
-            {
-                var line = raw.Trim();
-                var eq = line.IndexOf('=');
-                if (eq <= 0) continue;
-                var k = line[..eq].Trim();
-                var v = line[(eq + 1)..].Trim();
-                if (k.Equals("name", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(v))
-                    name = v;
-                else if ((k.Equals("IntendedVersion", StringComparison.OrdinalIgnoreCase) || k.Equals("MCVersion", StringComparison.OrdinalIgnoreCase)) && string.IsNullOrEmpty(mcVer))
-                    mcVer = v;
-            }
+            var cfgBytes = InstanceImportService.ReadBoundedStream(cfgStream);
+            var cfgText = Encoding.UTF8.GetString(cfgBytes);
+            var cfg = ParseIniText(cfgText);
+            if (cfg.TryGetValue("name", out var n) && !string.IsNullOrWhiteSpace(n))
+                name = n;
+            if (cfg.TryGetValue("IntendedVersion", out var iv) && !string.IsNullOrWhiteSpace(iv))
+                mcVer = iv;
+            else if (cfg.TryGetValue("MCVersion", out var mv) && !string.IsNullOrWhiteSpace(mv))
+                mcVer = mv;
         }
 
         if (mmcEntry != null)
         {
             using var stream = mmcEntry.Open();
-            using var doc = JsonDocument.Parse(stream);
+            var bytes = InstanceImportService.ReadBoundedStream(stream);
+            using var doc = JsonDocument.Parse(bytes);
             ApplyMmcPackComponents(doc.RootElement, ref mcVer, ref loader, ref build);
         }
 
@@ -70,7 +67,7 @@ internal static class MultiMcPrismImporter
             {
                 try
                 {
-                    using var doc = JsonDocument.Parse(File.ReadAllText(packPath));
+                    using var doc = JsonDocument.Parse(InstanceImportService.ReadBoundedText(packPath));
                     ApplyMmcPackComponents(doc.RootElement, ref mcVersion, ref loaderType, ref loaderBuild);
                 }
                 catch (Exception ex) { LauncherLog.Error("Failed to read mmc-pack.json", ex); }
@@ -85,11 +82,15 @@ internal static class MultiMcPrismImporter
             }
 
             int maxMem = 0;
-            if (cfg.TryGetValue("MaxMemAlloc", out var mm) && int.TryParse(mm, out var parsed) && parsed >= 512)
+            bool allowMemory = !cfg.TryGetValue("OverrideMemory", out var om) || !IsExplicitFalse(om);
+            if (allowMemory && cfg.TryGetValue("MaxMemAlloc", out var mm) && int.TryParse(mm, out var parsed) && parsed >= 512)
                 maxMem = parsed;
             if (cfg.TryGetValue("JavaPath", out var javaPath) && !string.IsNullOrWhiteSpace(javaPath))
                 LauncherLog.Warn($"MultiMcPrismImporter: ignored untrusted JavaPath from '{dir}'.");
-            cfg.TryGetValue("JvmArgs", out var jvmArgs);
+            string? jvmArgs = null;
+            bool allowJvmArgs = !cfg.TryGetValue("OverrideJavaArgs", out var oj) || !IsExplicitFalse(oj);
+            if (allowJvmArgs)
+                cfg.TryGetValue("JvmArgs", out jvmArgs);
 
             return new FoundInstance(name, mcVersion.Trim(), loaderType, (loaderBuild ?? "").Trim(),
                 maxMem, "", (jvmArgs ?? "").Trim(), gameDir);
@@ -97,15 +98,37 @@ internal static class MultiMcPrismImporter
         catch { return null; }
     }
 
+    private static bool IsExplicitFalse(string value)
+    {
+        var trimmed = value.Trim();
+        return trimmed.Equals("false", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.Equals("0", StringComparison.Ordinal);
+    }
+
     private static void ApplyMmcPackComponents(JsonElement root, ref string mcVer, ref string loader, ref string build)
     {
-        if (!root.TryGetProperty("components", out var comps)) return;
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("components", out var comps) ||
+            comps.ValueKind != JsonValueKind.Array)
+            return;
+
+        // Pass 1: resolve net.minecraft first so StripMcPrefix always knows mcVer regardless of array order.
         foreach (var c in comps.EnumerateArray())
         {
-            var uid = c.GetProperty("uid").GetString() ?? "";
-            var ver = c.TryGetProperty("version", out var vEl) ? vEl.GetString() ?? "" : "";
-            if (uid == "net.minecraft" && !string.IsNullOrWhiteSpace(ver)) mcVer = ver;
-            else if (uid == "net.fabricmc.fabric-loader") { loader = "Fabric"; build = ver; }
+            if (c.ValueKind != JsonValueKind.Object) continue;
+            var uid = c.TryGetProperty("uid", out var uidEl) && uidEl.ValueKind == JsonValueKind.String ? uidEl.GetString() ?? "" : "";
+            var ver = c.TryGetProperty("version", out var vEl) && vEl.ValueKind == JsonValueKind.String ? vEl.GetString() ?? "" : "";
+            if (uid == "net.minecraft" && !string.IsNullOrWhiteSpace(ver))
+                mcVer = ver;
+        }
+
+        // Pass 2: resolve loader component.
+        foreach (var c in comps.EnumerateArray())
+        {
+            if (c.ValueKind != JsonValueKind.Object) continue;
+            var uid = c.TryGetProperty("uid", out var uidEl) && uidEl.ValueKind == JsonValueKind.String ? uidEl.GetString() ?? "" : "";
+            var ver = c.TryGetProperty("version", out var vEl) && vEl.ValueKind == JsonValueKind.String ? vEl.GetString() ?? "" : "";
+            if (uid == "net.fabricmc.fabric-loader") { loader = "Fabric"; build = ver; }
             else if (uid == "net.minecraftforge") { loader = "Forge"; build = StripMcPrefix(mcVer, ver); }
             else if (uid == "net.neoforged") { loader = "NeoForge"; build = StripMcPrefix(mcVer, ver); }
             else if (uid == "org.quiltmc.quilt-loader") { loader = "Quilt"; build = ver; }
@@ -122,20 +145,39 @@ internal static class MultiMcPrismImporter
 
     private static Dictionary<string, string> ReadIni(string path)
     {
-        var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            if (!File.Exists(path)) return d;
-            foreach (var raw in File.ReadAllLines(path))
-            {
-                var line = raw.Trim();
-                if (line.Length == 0 || line.StartsWith("#") || line.StartsWith(";")) continue;
-                var eq = line.IndexOf('=');
-                if (eq <= 0) continue;
-                d[line[..eq].Trim()] = line[(eq + 1)..].Trim();
-            }
+            if (!File.Exists(path))
+                return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            return ParseIniText(InstanceImportService.ReadBoundedText(path));
         }
-        catch (Exception ex) { LauncherLog.Error("Failed to read instance.cfg", ex); }
+        catch (Exception ex)
+        {
+            LauncherLog.Error("Failed to read instance.cfg", ex);
+            return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    private static Dictionary<string, string> ParseIniText(string text)
+    {
+        var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var currentSection = string.Empty;
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line.StartsWith('#') || line.StartsWith(';')) continue;
+            if (line.StartsWith('[') && line.EndsWith(']') && line.Length > 2)
+            {
+                currentSection = line[1..^1].Trim();
+                continue;
+            }
+            if (currentSection.Length != 0 && !currentSection.Equals("General", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var eq = line.IndexOf('=');
+            if (eq <= 0) continue;
+            d[line[..eq].Trim()] = line[(eq + 1)..].Trim();
+        }
         return d;
     }
 }

@@ -23,13 +23,6 @@ internal static class RequiredPackFiles
         "instance.json"
     };
 
-    private static readonly HashSet<string> ReservedWindowsNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
-        "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
-    };
-
     internal static string Under(string root, string relative)
     {
         if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative) || relative.Contains(':') || relative.Contains('\0'))
@@ -41,17 +34,28 @@ internal static class RequiredPackFiles
 
         foreach (var seg in segments)
         {
-            if (seg is "." or ".." || seg.EndsWith('.') || seg.EndsWith(' ') || seg.Any(c => c < 0x20))
-                throw new InvalidDataException(L10n.T("mp_invalid_modpack"));
-            var dot = seg.IndexOf('.');
-            var stem = dot >= 0 ? seg[..dot] : seg;
-            if (ReservedWindowsNames.Contains(stem))
+            if (!WindowsPathSafety.IsSinglePathSegment(seg))
                 throw new InvalidDataException(L10n.T("mp_invalid_modpack"));
         }
 
         var path = Path.GetFullPath(Path.Combine(root, relative));
-        if (!path.StartsWith(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        if (!WindowsPathSafety.IsUnderDirectory(path, root))
             throw new InvalidDataException(L10n.T("mp_invalid_modpack"));
+
+        if (Directory.Exists(root))
+        {
+            try
+            {
+                var resolvedRoot = WindowsPathSafety.ResolveFinalPathWithAncestors(root);
+                var resolvedPath = WindowsPathSafety.ResolveFinalPathWithAncestors(path);
+                if (!WindowsPathSafety.IsUnderDirectory(resolvedPath, resolvedRoot))
+                    throw new InvalidDataException(L10n.T("mp_invalid_modpack"));
+            }
+            catch (IOException ex)
+            {
+                throw new InvalidDataException(L10n.T("mp_invalid_modpack"), ex);
+            }
+        }
         return path;
     }
 
@@ -157,7 +161,10 @@ internal static class RequiredPackFiles
                 throw new InvalidDataException(L10n.T("mp_invalid_modpack"));
             if (sha512 == null && sha1 == null)
                 throw new InvalidDataException(L10n.T("mp_invalid_modpack"));
-            plan.Add(new(path, rel, urls, file.TryGetProperty("fileSize", out var size) && size.ValueKind == JsonValueKind.Number ? size.GetInt64() : null, sha512, sha1));
+            var fileSize = file.TryGetProperty("fileSize", out var size) && size.ValueKind == JsonValueKind.Number ? size.GetInt64() : (long?)null;
+            if (fileSize is <= 0)
+                throw new InvalidDataException(L10n.T("mp_invalid_modpack"));
+            plan.Add(new(path, rel, urls, fileSize, sha512, sha1));
         }
         await DownloadAsync(plan, "mp_installing_files_progress", ct, status, allowManualFallback: null);
         return plan.Select(p => p.RelativePath).ToList();
@@ -384,16 +391,41 @@ internal static class RequiredPackFiles
             await gate.WaitAsync(ct);
             try
             {
-                await ResilientDownloadService.DownloadFileAsync(file.Urls, file.Destination, ct: ct, maxRounds: 2);
-                await using var stream = File.OpenRead(file.Destination);
-                if ((file.Size.HasValue && file.Size != stream.Length) || stream.Length == 0)
-                    throw Missing(file.Destination);
-                if (file.Sha512 != null || file.Sha1 != null)
+                Exception? lastMirrorError = null;
+                bool verified = false;
+                foreach (var url in file.Urls)
                 {
-                    var digest = file.Sha512 != null ? await SHA512.HashDataAsync(stream, ct) : await SHA1.HashDataAsync(stream, ct);
-                    if (!Convert.ToHexString(digest).Equals(file.Sha512 ?? file.Sha1, StringComparison.OrdinalIgnoreCase))
-                        throw Missing(file.Destination);
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        await ResilientDownloadService.DownloadFileAsync([url], file.Destination, ct: ct, maxRounds: 2);
+                        await using var stream = File.OpenRead(file.Destination);
+                        if ((file.Size.HasValue && file.Size.Value != stream.Length) || stream.Length == 0)
+                            throw Missing(file.Destination);
+                        if (file.Sha512 != null || file.Sha1 != null)
+                        {
+                            var digest = file.Sha512 != null
+                                ? await SHA512.HashDataAsync(stream, ct)
+                                : await SHA1.HashDataAsync(stream, ct);
+                            if (!Convert.ToHexString(digest).Equals(file.Sha512 ?? file.Sha1, StringComparison.OrdinalIgnoreCase))
+                                throw Missing(file.Destination);
+                        }
+                        verified = true;
+                        break;
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception mirrorEx)
+                    {
+                        lastMirrorError = mirrorEx;
+                        DeleteArtifactTempFiles(file.Destination);
+                        LauncherLog.Warn($"[PackInstall] Mirror failed for '{file.RelativePath}' ({url}): {mirrorEx.Message}");
+                    }
                 }
+                if (!verified)
+                    throw lastMirrorError ?? Missing(file.Destination);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -404,7 +436,7 @@ internal static class RequiredPackFiles
                 LauncherLog.Warn($"[PackInstall] Direct download unavailable for '{file.ManualFallback.FileName}': {ex.Message}");
                 failedDestinations!.Add(file.Destination);
                 failedManual!.Add(file.ManualFallback);
-                try { if (File.Exists(file.Destination)) File.Delete(file.Destination); } catch { }
+                DeleteArtifactTempFiles(file.Destination);
             }
             finally
             {
@@ -419,5 +451,24 @@ internal static class RequiredPackFiles
             return new HashSet<string>(failedDestinations!, StringComparer.OrdinalIgnoreCase);
         }
         return null;
+    }
+
+    private static void DeleteArtifactTempFiles(string destination)
+    {
+        foreach (var candidate in new[] { destination, destination + ".part", destination + ".part.validator" })
+        {
+            try
+            {
+                if (File.Exists(candidate)) File.Delete(candidate);
+            }
+            catch (IOException ex)
+            {
+                LauncherLog.Warn($"[PackInstall] Cleanup failed for '{candidate}': {ex.Message}");
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                LauncherLog.Warn($"[PackInstall] Cleanup failed for '{candidate}': {ex.Message}");
+            }
+        }
     }
 }

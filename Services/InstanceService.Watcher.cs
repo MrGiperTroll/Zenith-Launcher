@@ -245,44 +245,62 @@ public partial class InstanceService
     {
         if (IsWatcherSuppressed()) return;
 
-        bool changed = false;
+        var newLeaf = Path.GetFileName(e.FullPath);
+        if (!string.IsNullOrEmpty(newLeaf) && IsLauncherReservedSubdir(newLeaf))
+            return;
+
+        Models.InstanceModel? renamed;
+        string oldPath = string.Empty;
+        string oldName = string.Empty;
         lock (_lock)
         {
-            var renamed = _instances.FirstOrDefault(i => TryDirectoryEquals(i.Path, e.OldFullPath));
+            renamed = _instances.FirstOrDefault(i => TryDirectoryEquals(i.Path, e.OldFullPath));
 
             if (renamed != null)
             {
                 if (IsBusy(renamed) || !WindowsPathSafety.IsDirectChildOf(e.FullPath, _instancesDir))
                     return;
 
-                var oldPath = renamed.Path;
-                var oldName = renamed.Name;
+                oldPath = renamed.Path;
+                oldName = renamed.Name;
                 renamed.Path = e.FullPath;
                 if (!string.IsNullOrWhiteSpace(e.Name) &&
                     string.Equals(oldName, Path.GetFileName(e.OldFullPath), StringComparison.OrdinalIgnoreCase))
                 {
                     renamed.Name = e.Name;
                 }
-                try
-                {
-                    SaveInstance(renamed);
-                    try { Catalog.ContentInstalledRegistry.MigrateLegacy(oldPath, e.FullPath); }
-                    catch (Exception ex) { LauncherLog.Error("Failed to migrate legacy content registry", ex); }
-                    changed = true;
-                }
-                catch (Exception ex)
-                {
-                    renamed.Path = oldPath;
-                    renamed.Name = oldName;
-                    LauncherLog.Error("Failed to persist external profile rename", ex);
-                }
             }
         }
 
-        if (changed)
-            InstancesChanged?.Invoke();
-        else
-            ScheduleWatcherReload(pruneDeletedUnderInstancesDir: true);
+        if (renamed != null)
+        {
+            bool changed = false;
+            try
+            {
+                SaveInstance(renamed);
+                try { Catalog.ContentInstalledRegistry.MigrateLegacy(oldPath, e.FullPath); }
+                catch (Exception ex) { LauncherLog.Error("Failed to migrate legacy content registry", ex); }
+                changed = true;
+            }
+            catch (Exception ex)
+            {
+                lock (_lock)
+                {
+                    if (TryDirectoryEquals(renamed.Path, e.FullPath))
+                    {
+                        renamed.Path = oldPath;
+                        renamed.Name = oldName;
+                    }
+                }
+                LauncherLog.Error("Failed to persist external profile rename", ex);
+            }
+
+            if (changed)
+                InstancesChanged?.Invoke();
+            return;
+        }
+
+        ScheduleWatcherReload(pruneDeletedUnderInstancesDir: true);
     }
 
     private void ScheduleWatcherReload(bool pruneDeletedUnderInstancesDir = false)

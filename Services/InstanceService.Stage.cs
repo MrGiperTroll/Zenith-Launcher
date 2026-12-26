@@ -101,14 +101,25 @@ public partial class InstanceService
             if (!WindowsPathSafety.IsDirectChildOf(destination, _instancesDir))
                 throw new InvalidDataException($"Staged destination escapes instances directory: '{destination}'");
             var previous = _selectedInstanceId;
+            var originalPath = profile.Path;
+            var originalIconPath = profile.IconPath;
             using var mutation = BeginExternalMutationScope();
             if (profile.IconPath?.StartsWith(stage + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) == true)
                 profile.IconPath = Path.Combine(destination, Path.GetRelativePath(stage, profile.IconPath));
             profile.Path = destination;
-            AtomicFileWriter.WriteAllText(Path.Combine(stage, "instance.json"),
-                JsonSerializer.Serialize(profile, LauncherJsonContext.Default.InstanceModel));
-            token.ThrowIfCancellationRequested();
-            Directory.Move(stage, destination);
+            try
+            {
+                AtomicFileWriter.WriteAllText(Path.Combine(stage, "instance.json"),
+                    JsonSerializer.Serialize(profile, LauncherJsonContext.Default.InstanceModel));
+                token.ThrowIfCancellationRequested();
+                FileRetry.MoveDirectory(stage, destination);
+            }
+            catch
+            {
+                profile.Path = originalPath;
+                profile.IconPath = originalIconPath;
+                throw;
+            }
             try
             {
                 token.ThrowIfCancellationRequested();
@@ -116,11 +127,22 @@ public partial class InstanceService
                 _selectedInstanceId = profile.Id;
                 SaveInstances(requireSuccess: true);
             }
-            catch
+            catch (Exception failure)
             {
                 _instances.Remove(profile);
                 _selectedInstanceId = previous;
-                Directory.Move(destination, stage);
+                profile.Path = originalPath;
+                profile.IconPath = originalIconPath;
+                try
+                {
+                    if (Directory.Exists(destination))
+                        FileRetry.MoveDirectory(destination, stage);
+                }
+                catch (Exception rollback)
+                {
+                    LauncherLog.Error($"Staged profile rollback failed; files remain at '{destination}'", rollback);
+                    throw new AggregateException(failure, rollback);
+                }
                 throw;
             }
         }

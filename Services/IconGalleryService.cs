@@ -71,21 +71,81 @@ public static class IconGalleryService
         return list;
     }
 
+    internal const long MaxIconFileBytes = 10L * 1024 * 1024;
+    private static readonly HashSet<string> AllowedIconExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".ico"
+    };
+
     public static string SaveCustomIcon(string sourcePath)
     {
+        var ext = ValidateIconSource(sourcePath);
         var dir = CustomIconsDir;
-        Directory.CreateDirectory(dir);
-        var ext = Path.GetExtension(sourcePath);
-        if (string.IsNullOrWhiteSpace(ext)) ext = ".png";
-        var fileName = $"{Guid.NewGuid():N}{ext}";
-        var dest = Path.Combine(dir, fileName);
-        File.Copy(sourcePath, dest, true);
-        return dest;
+        var dest = Path.Combine(dir, $"{Guid.NewGuid():N}{ext}");
+        return CopyValidatedIcon(sourcePath, dest, dir);
+    }
+
+    internal static string ValidateIconSource(string sourcePath)
+    {
+        if (string.IsNullOrWhiteSpace(sourcePath) || WindowsPathSafety.HasAlternateDataStream(sourcePath))
+            throw new InvalidDataException("Invalid icon file path.");
+
+        var info = new FileInfo(sourcePath);
+        if (!info.Exists)
+            throw new FileNotFoundException("Icon file was not found.", sourcePath);
+        if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("Refusing to read icon from a reparse point.");
+
+        var ext = info.Extension.ToLowerInvariant();
+        if (!AllowedIconExtensions.Contains(ext))
+            throw new InvalidDataException($"Unsupported icon file extension '{ext}'.");
+        if (info.Length > MaxIconFileBytes)
+            throw new InvalidDataException($"Icon file exceeds maximum allowed size of {MaxIconFileBytes / (1024 * 1024)} MB.");
+
+        return ext;
+    }
+
+    internal static string CopyValidatedIcon(string sourcePath, string destPath, string destDir)
+    {
+        _ = ValidateIconSource(sourcePath);
+        if (string.IsNullOrWhiteSpace(destDir) || WindowsPathSafety.HasAlternateDataStream(destDir))
+            throw new InvalidDataException("Invalid icon destination directory.");
+
+        Directory.CreateDirectory(destDir);
+        if (!WindowsPathSafety.IsDirectChildOf(destPath, destDir))
+            throw new InvalidDataException("Icon destination escapes target directory.");
+
+        var srcNormalized = WindowsPathSafety.NormalizeFullPath(sourcePath);
+        var destNormalized = WindowsPathSafety.NormalizeFullPath(destPath);
+        if (string.Equals(srcNormalized, destNormalized, StringComparison.OrdinalIgnoreCase))
+            return destPath;
+        if (File.Exists(destPath))
+        {
+            var srcResolved = WindowsPathSafety.ResolveFinalPathWithAncestors(srcNormalized);
+            var destResolved = WindowsPathSafety.ResolveFinalPathWithAncestors(destNormalized);
+            if (string.Equals(srcResolved, destResolved, StringComparison.OrdinalIgnoreCase))
+                return destPath;
+        }
+
+        var tempPath = $"{destPath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.Copy(srcNormalized, tempPath, overwrite: false);
+            FileRetry.MoveFile(tempPath, destPath, overwrite: true);
+        }
+        catch
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); }
+            catch (IOException cleanupEx) { LauncherLog.Warn($"Icon temp cleanup failed: {cleanupEx.Message}"); }
+            catch (UnauthorizedAccessException cleanupEx) { LauncherLog.Warn($"Icon temp cleanup failed: {cleanupEx.Message}"); }
+            throw;
+        }
+        return destPath;
     }
 
     private static bool IsImageFile(string path)
     {
-        var ext = Path.GetExtension(path).ToLowerInvariant();
-        return ext is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif" or ".webp";
+        var ext = Path.GetExtension(path);
+        return AllowedIconExtensions.Contains(ext);
     }
 }

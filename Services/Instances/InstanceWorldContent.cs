@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
 using ZenithLauncher.Models;
 
@@ -302,9 +301,7 @@ internal static class InstanceWorldContent
 
     internal static byte[] PatchLevelNameNbt(byte[] data, string newName)
     {
-        var newNameBytes = Encoding.UTF8.GetBytes(newName);
-        if (newNameBytes.Length > ushort.MaxValue)
-            throw new InvalidDataException("World name exceeds NBT string length limit.");
+        var newNameBytes = ServersDatService.EncodeModifiedUtf8(newName);
 
         int pos = 0;
         const int MaxDepth = 64;
@@ -316,7 +313,7 @@ internal static class InstanceWorldContent
         {
             var len = U16();
             if (pos + len > data.Length) throw new EndOfStreamException();
-            var s = Encoding.UTF8.GetString(data, pos, len);
+            var s = ServersDatService.DecodeModifiedUtf8(data.AsSpan(pos, len));
             pos += len;
             return s;
         }

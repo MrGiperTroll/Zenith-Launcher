@@ -17,11 +17,12 @@ internal static class ModrinthPackImporter
     public static bool TryReadArchive(ZipArchive archive, string zipPath, string initialName, out FoundInstance? result)
     {
         result = null;
-        var mrEntry = archive.Entries.FirstOrDefault(e => e.Name.Equals("modrinth.index.json", StringComparison.OrdinalIgnoreCase));
+        var mrEntry = InstanceImportService.FindManifestEntry(archive, "modrinth.index.json");
         if (mrEntry == null) return false;
 
         using var stream = mrEntry.Open();
-        using var doc = JsonDocument.Parse(stream);
+        var bytes = InstanceImportService.ReadBoundedStream(stream);
+        using var doc = JsonDocument.Parse(bytes);
         var (name, mcVer, loader, build) = ParseMetadata(doc.RootElement, initialName);
         result = new FoundInstance(name, mcVer, loader, build, 0, "", "", zipPath);
         return true;
@@ -32,7 +33,9 @@ internal static class ModrinthPackImporter
         try
         {
             var idxPath = Path.Combine(dir, "modrinth.index.json");
-            using var doc = JsonDocument.Parse(File.ReadAllText(idxPath));
+            using var doc = JsonDocument.Parse(InstanceImportService.ReadBoundedText(idxPath));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return null;
             var (name, mcVer, loader, build) = ParseMetadata(doc.RootElement, fallbackName);
 
             var sourceDir = Directory.Exists(Path.Combine(dir, "overrides"))
@@ -46,18 +49,28 @@ internal static class ModrinthPackImporter
 
     private static (string Name, string McVer, string Loader, string Build) ParseMetadata(JsonElement root, string fallbackName)
     {
-        var name = root.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? fallbackName : fallbackName;
+        if (root.ValueKind != JsonValueKind.Object)
+            return (fallbackName, "", "Vanilla", "");
+
+        var name = root.TryGetProperty("name", out var nEl) && nEl.ValueKind == JsonValueKind.String
+            ? nEl.GetString() ?? fallbackName
+            : fallbackName;
         var mcVer = "";
         var loader = "Vanilla";
         var build = "";
 
-        if (root.TryGetProperty("dependencies", out var deps))
+        if (root.TryGetProperty("dependencies", out var deps) && deps.ValueKind == JsonValueKind.Object)
         {
-            if (deps.TryGetProperty("minecraft", out var mcEl)) mcVer = mcEl.GetString() ?? "";
-            if (deps.TryGetProperty("fabric-loader", out var fEl)) { loader = "Fabric"; build = fEl.GetString() ?? ""; }
-            else if (deps.TryGetProperty("forge", out var foEl)) { loader = "Forge"; build = foEl.GetString() ?? ""; }
-            else if (deps.TryGetProperty("neoforge", out var nEl2)) { loader = "NeoForge"; build = nEl2.GetString() ?? ""; }
-            else if (deps.TryGetProperty("quilt-loader", out var qEl)) { loader = "Quilt"; build = qEl.GetString() ?? ""; }
+            if (deps.TryGetProperty("minecraft", out var mcEl) && mcEl.ValueKind == JsonValueKind.String)
+                mcVer = mcEl.GetString() ?? "";
+            if (deps.TryGetProperty("fabric-loader", out var fEl) && fEl.ValueKind == JsonValueKind.String)
+                { loader = "Fabric"; build = fEl.GetString() ?? ""; }
+            else if (deps.TryGetProperty("forge", out var foEl) && foEl.ValueKind == JsonValueKind.String)
+                { loader = "Forge"; build = foEl.GetString() ?? ""; }
+            else if (deps.TryGetProperty("neoforge", out var nEl2) && nEl2.ValueKind == JsonValueKind.String)
+                { loader = "NeoForge"; build = nEl2.GetString() ?? ""; }
+            else if (deps.TryGetProperty("quilt-loader", out var qEl) && qEl.ValueKind == JsonValueKind.String)
+                { loader = "Quilt"; build = qEl.GetString() ?? ""; }
         }
 
         return (name, mcVer, loader, build);

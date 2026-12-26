@@ -11,7 +11,7 @@ public class ServerEntry
     public string Name { get; set; } = "";
     public string Ip { get; set; } = "";
     public byte[] IconBytes { get; set; } = Array.Empty<byte>();
-    public bool AcceptTextures { get; set; }
+    public bool? AcceptTextures { get; set; }
     public bool HideAddress { get; set; }
     public string Motd { get; set; } = "";
     /// <summary>
@@ -117,17 +117,37 @@ public static class ServersDatService
     public static void Write(string path, List<ServerEntry> servers)
     {
         bool useGzip = false;
+        string rootName = "";
+        var unknownRootTags = new List<byte[]>();
         bool replacing = File.Exists(path);
         if (replacing)
         {
-            using var fs = File.OpenRead(path);
-            useGzip = fs.ReadByte() == 0x1F && fs.ReadByte() == 0x8B;
+            var existingInfo = new FileInfo(path);
+            if (existingInfo.Length <= MaxRawNbtFileBytes)
+            {
+                var existingRaw = File.ReadAllBytes(path);
+                useGzip = IsGzipMagic(existingRaw);
+                try
+                {
+                    var existingPayload = useGzip ? DecompressAll(existingRaw) : existingRaw;
+                    TryReadRootEnvelope(existingPayload, out rootName, out unknownRootTags);
+                }
+                catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
+                {
+                    LauncherLog.Warn($"Could not preserve unknown root tags while replacing '{path}': {ex.Message}");
+                }
+            }
+            else
+            {
+                using var fs = File.OpenRead(path);
+                useGzip = fs.ReadByte() == 0x1F && fs.ReadByte() == 0x8B;
+            }
         }
 
         if (servers.Count > 10000) throw new InvalidDataException();
         var out_ = new List<byte>();
         out_.Add(TagCompound);
-        WriteRawString(out_, "");
+        WriteRawString(out_, rootName);
         out_.Add(TagList);
         WriteRawString(out_, "servers");
         out_.Add(TagCompound);
@@ -136,7 +156,8 @@ public static class ServersDatService
         {
             WriteRawTagString(out_, "name", string.IsNullOrWhiteSpace(s.Name) ? "Server" : s.Name);
             WriteRawTagString(out_, "ip", s.Ip ?? "");
-            WriteRawTagByte(out_, "acceptTextures", (byte)(s.AcceptTextures ? 1 : 0));
+            if (s.AcceptTextures.HasValue)
+                WriteRawTagByte(out_, "acceptTextures", (byte)(s.AcceptTextures.Value ? 1 : 0));
             WriteRawTagByte(out_, "hideAddress", (byte)(s.HideAddress ? 1 : 0));
             WriteRawTagByte(out_, "hidden", (byte)(s.HideAddress ? 1 : 0));
             if (s.IconBytes is { Length: > 0 })
@@ -151,6 +172,8 @@ public static class ServersDatService
                 out_.AddRange(raw);
             out_.Add(TagEnd);
         }
+        foreach (var rawRoot in unknownRootTags)
+            out_.AddRange(rawRoot);
         out_.Add(TagEnd);
 
         var bytes = out_.ToArray();
@@ -202,11 +225,116 @@ public static class ServersDatService
         return outMs.ToArray();
     }
 
+    /// <summary>
+    /// Encodes a string using Java Modified UTF-8 (CESU-8): U+0000 encodes as C0 80 and
+    /// supplementary code points (U+10000..U+10FFFF) encode as a 6-byte UTF-16 surrogate pair.
+    /// </summary>
+    internal static byte[] EncodeModifiedUtf8(string s)
+    {
+        if (s is null) throw new ArgumentNullException(nameof(s));
+
+        long byteLen = 0;
+        for (int i = 0; i < s.Length; i++)
+        {
+            char c = s[i];
+            if (c >= 0x0001 && c <= 0x007F)
+                byteLen += 1;
+            else if (c <= 0x07FF)
+                byteLen += 2;
+            else
+                byteLen += 3;
+
+            if (byteLen > MaxNbtStringBytes)
+                throw new InvalidDataException($"NBT string exceeds maximum length of {MaxNbtStringBytes} Modified UTF-8 bytes.");
+        }
+
+        var output = new byte[(int)byteLen];
+        int o = 0;
+        for (int i = 0; i < s.Length; i++)
+        {
+            char c = s[i];
+            if (c >= 0x0001 && c <= 0x007F)
+            {
+                output[o++] = (byte)c;
+            }
+            else if (c <= 0x07FF)
+            {
+                output[o++] = (byte)(0xC0 | ((c >> 6) & 0x1F));
+                output[o++] = (byte)(0x80 | (c & 0x3F));
+            }
+            else
+            {
+                output[o++] = (byte)(0xE0 | ((c >> 12) & 0x0F));
+                output[o++] = (byte)(0x80 | ((c >> 6) & 0x3F));
+                output[o++] = (byte)(0x80 | (c & 0x3F));
+            }
+        }
+        return output;
+    }
+
+    /// <summary>
+    /// Decodes Java Modified UTF-8 (CESU-8), including C0 80 for U+0000 and 6-byte surrogate pairs.
+    /// Also accepts standard 4-byte UTF-8 sequences for backward compatibility with older files.
+    /// </summary>
+    internal static string DecodeModifiedUtf8(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.IsEmpty) return string.Empty;
+        var chars = new char[bytes.Length];
+        int c = 0;
+        int i = 0;
+        while (i < bytes.Length)
+        {
+            byte b1 = bytes[i++];
+            if (b1 < 0x80)
+            {
+                chars[c++] = (char)b1;
+            }
+            else if ((b1 & 0xE0) == 0xC0)
+            {
+                if (i >= bytes.Length)
+                    throw new InvalidDataException("Truncated 2-byte Modified UTF-8 sequence.");
+                byte b2 = bytes[i++];
+                if ((b2 & 0xC0) != 0x80)
+                    throw new InvalidDataException("Invalid 2-byte Modified UTF-8 continuation byte.");
+                chars[c++] = (char)(((b1 & 0x1F) << 6) | (b2 & 0x3F));
+            }
+            else if ((b1 & 0xF0) == 0xE0)
+            {
+                if (i + 1 >= bytes.Length)
+                    throw new InvalidDataException("Truncated 3-byte Modified UTF-8 sequence.");
+                byte b2 = bytes[i++];
+                byte b3 = bytes[i++];
+                if ((b2 & 0xC0) != 0x80 || (b3 & 0xC0) != 0x80)
+                    throw new InvalidDataException("Invalid 3-byte Modified UTF-8 continuation byte.");
+                chars[c++] = (char)(((b1 & 0x0F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F));
+            }
+            else if ((b1 & 0xF8) == 0xF0 && b1 <= 0xF4)
+            {
+                if (i + 2 >= bytes.Length)
+                    throw new InvalidDataException("Truncated 4-byte UTF-8 sequence.");
+                byte b2 = bytes[i++];
+                byte b3 = bytes[i++];
+                byte b4 = bytes[i++];
+                if ((b2 & 0xC0) != 0x80 || (b3 & 0xC0) != 0x80 || (b4 & 0xC0) != 0x80)
+                    throw new InvalidDataException("Invalid 4-byte UTF-8 continuation byte.");
+                int codePoint = ((b1 & 0x07) << 18) | ((b2 & 0x3F) << 12) | ((b3 & 0x3F) << 6) | (b4 & 0x3F);
+                if (codePoint is < 0x10000 or > 0x10FFFF)
+                    throw new InvalidDataException("Out-of-range 4-byte UTF-8 code point.");
+                int adjusted = codePoint - 0x10000;
+                chars[c++] = (char)(0xD800 + (adjusted >> 10));
+                chars[c++] = (char)(0xDC00 + (adjusted & 0x3FF));
+            }
+            else
+            {
+                throw new InvalidDataException($"Invalid Modified UTF-8 lead byte 0x{b1:X2}.");
+            }
+        }
+        return new string(chars, 0, c);
+    }
+
     private static void WriteRawString(List<byte> o, string s)
     {
-        var b = Encoding.UTF8.GetBytes(s);
-        if (b.Length > MaxNbtStringBytes)
-            throw new InvalidDataException($"NBT string exceeds maximum length of {MaxNbtStringBytes} UTF-8 bytes ({b.Length} bytes).");
+        var b = EncodeModifiedUtf8(s);
         o.Add((byte)(b.Length >> 8)); o.Add((byte)b.Length);
         o.AddRange(b);
     }
@@ -243,7 +371,7 @@ public static class ServersDatService
         int U8() => pos < data.Length ? data[pos++] : throw new EndOfStreamException();
         int U16() { var a = U8(); var b = U8(); return (a << 8) | b; }
         int I32() { var a = U8(); var b = U8(); var c = U8(); var d = U8(); return (a << 24) | (b << 16) | (c << 8) | d; }
-        string Str() { var n = U16(); if (pos + n > data.Length) throw new EndOfStreamException(); var s = Encoding.UTF8.GetString(data, pos, n); pos += n; return s; }
+        string Str() { var n = U16(); if (pos + n > data.Length) throw new EndOfStreamException(); var s = DecodeModifiedUtf8(data.AsSpan(pos, n)); pos += n; return s; }
         void SkipBytes(long count)
         {
             if (count < 0 || count > data.Length - pos)
@@ -331,9 +459,9 @@ public static class ServersDatService
                             }
                             else switch (key)
                             {
-                                case "name": entry.Name = ServerText.StripColorCodes(val); break;
+                                case "name": entry.Name = val; break;
                                 case "ip": entry.Ip = val; break;
-                                case "motd": entry.Motd = ServerText.StripColorCodes(val).Trim(); break;
+                                case "motd": entry.Motd = val; break;
                                 case "icon": entry.IconBytes = DecodeIcon(val); break;
                             }
                         }
@@ -365,6 +493,80 @@ public static class ServersDatService
         // Only an explicit empty list represents zero servers in an existing file.
         if (!foundServers || pos != data.Length) throw new InvalidDataException();
         return servers;
+    }
+
+    private static void TryReadRootEnvelope(byte[] data, out string rootName, out List<byte[]> unknownRootTags)
+    {
+        rootName = "";
+        unknownRootTags = new List<byte[]>();
+        int pos = 0;
+        int U8() => pos < data.Length ? data[pos++] : throw new EndOfStreamException();
+        int U16() { var a = U8(); var b = U8(); return (a << 8) | b; }
+        int I32() { var a = U8(); var b = U8(); var c = U8(); var d = U8(); return (a << 24) | (b << 16) | (c << 8) | d; }
+        string Str() { var n = U16(); if (pos + n > data.Length) throw new EndOfStreamException(); var s = DecodeModifiedUtf8(data.AsSpan(pos, n)); pos += n; return s; }
+        void SkipBytes(long count)
+        {
+            if (count < 0 || count > data.Length - pos) throw new EndOfStreamException();
+            pos += (int)count;
+        }
+        void SkipPayload(int id, int depth = 0)
+        {
+            if (depth > MaxNbtDepth) throw new InvalidDataException("NBT nesting depth limit exceeded.");
+            switch (id)
+            {
+                case 1: SkipBytes(1); break;
+                case 2: SkipBytes(2); break;
+                case 3: case 5: SkipBytes(4); break;
+                case 4: case 6: SkipBytes(8); break;
+                case 7:
+                {
+                    var n = I32();
+                    if (n < 0) throw new InvalidDataException("Negative NBT byte array length.");
+                    SkipBytes(n);
+                    break;
+                }
+                case 8: SkipBytes(U16()); break;
+                case 9:
+                {
+                    var et = U8(); var cnt = I32();
+                    if (cnt < 0) throw new InvalidDataException("Negative NBT list length.");
+                    if (et == 0 && cnt > 0) throw new InvalidDataException("Invalid NBT list element type.");
+                    for (var k = 0; k < cnt; k++) SkipPayload(et, depth + 1);
+                    break;
+                }
+                case 10:
+                    while (true) { var t = U8(); if (t == 0) break; Str(); SkipPayload(t, depth + 1); }
+                    break;
+                case 11:
+                {
+                    var n = I32();
+                    if (n < 0) throw new InvalidDataException("Negative NBT int array length.");
+                    SkipBytes((long)n * 4L);
+                    break;
+                }
+                case 12:
+                {
+                    var n = I32();
+                    if (n < 0) throw new InvalidDataException("Negative NBT long array length.");
+                    SkipBytes((long)n * 8L);
+                    break;
+                }
+                default: throw new InvalidDataException($"Unknown NBT tag {id}");
+            }
+        }
+
+        if (U8() != TagCompound) throw new InvalidDataException();
+        rootName = Str();
+        while (true)
+        {
+            var start = pos;
+            var tag = U8();
+            if (tag == TagEnd) break;
+            var name = Str();
+            SkipPayload(tag);
+            if (!string.Equals(name, "servers", StringComparison.Ordinal))
+                unknownRootTags.Add(SubArray(data, start, pos));
+        }
     }
 
     private static byte[] SubArray(byte[] data, int start, int end)
@@ -511,7 +713,7 @@ public static class ServersDatService
                 throw new EndOfStreamException();
             var bytes = new byte[len];
             ReadN(bytes, len);
-            return Encoding.UTF8.GetString(bytes);
+            return DecodeModifiedUtf8(bytes);
         }
 
         private void ReadN(byte[] buffer, int len)

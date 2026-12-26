@@ -83,9 +83,6 @@ public sealed class LogLineItem
             return false;
 
         return line.StartsWith("--- ", StringComparison.Ordinal) ||
-               line.StartsWith("[DEBUG]", StringComparison.Ordinal) ||
-               line.StartsWith("[ERROR]", StringComparison.Ordinal) ||
-               line.StartsWith("[FATAL]", StringComparison.Ordinal) ||
-               line.StartsWith("[CRITICAL", StringComparison.Ordinal);
+               line.StartsWith("[DEBUG]", StringComparison.Ordinal);
     }
 }

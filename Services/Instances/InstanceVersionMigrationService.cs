@@ -309,7 +309,13 @@ public sealed class InstanceVersionMigrationService
                             continue;
 
                         var disabledPath = jarPath + ".disabled";
-                        File.Move(jarPath, disabledPath);
+                        if (File.Exists(disabledPath))
+                        {
+                            var backupDir = Directory.CreateDirectory(Path.Combine(target.Path ?? string.Empty, ".zenith_backups", "mods")).FullName;
+                            var backupPath = Path.Combine(backupDir, $"{Path.GetFileName(disabledPath)}.{Guid.NewGuid():N}.bak");
+                            FileRetry.MoveFile(disabledPath, backupPath, overwrite: false);
+                        }
+                        FileRetry.MoveFile(jarPath, disabledPath, overwrite: false);
                         disabledCount++;
                     }
                 }
@@ -362,6 +368,11 @@ public sealed class InstanceVersionMigrationService
             var fileName = Path.GetFileName(file);
             if (string.Equals(fileName, "instance.json", StringComparison.OrdinalIgnoreCase))
                 continue;
+            if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+            {
+                LauncherLog.Warn($"Instance migration: skipping reparse-point file '{file}'.");
+                continue;
+            }
 
             var destFile = Path.Combine(destRoot, fileName);
             File.Copy(file, destFile, overwrite: true);
@@ -386,6 +397,11 @@ public sealed class InstanceVersionMigrationService
         foreach (var file in Directory.GetFiles(sourceDir))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+            {
+                LauncherLog.Warn($"Instance migration: skipping reparse-point file '{file}'.");
+                continue;
+            }
             var destFile = Path.Combine(destDir, Path.GetFileName(file));
             File.Copy(file, destFile, overwrite: true);
         }
@@ -429,12 +445,20 @@ public sealed class InstanceVersionMigrationService
 
         if (!string.IsNullOrWhiteSpace(source.IconPath))
         {
-            if (!string.IsNullOrWhiteSpace(source.Path) &&
-                source.IconPath.StartsWith(source.Path, StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(source.Path))
             {
-                var relIcon = Path.GetRelativePath(source.Path, source.IconPath);
-                var clonedIcon = Path.Combine(dest.Path, relIcon);
-                dest.IconPath = File.Exists(clonedIcon) ? clonedIcon : null;
+                var sourcePrefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source.Path)) + Path.DirectorySeparatorChar;
+                var fullIcon = Path.GetFullPath(source.IconPath);
+                if (fullIcon.StartsWith(sourcePrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    var relIcon = Path.GetRelativePath(source.Path, fullIcon);
+                    var clonedIcon = Path.Combine(dest.Path, relIcon);
+                    dest.IconPath = File.Exists(clonedIcon) ? clonedIcon : null;
+                }
+                else
+                {
+                    dest.IconPath = source.IconPath;
+                }
             }
             else
             {

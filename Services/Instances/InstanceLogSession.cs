@@ -15,10 +15,16 @@ internal sealed class InstanceLogSession(InstanceModel instance, IList<LogLineIt
     public const int MaxLogBufferLines = IncrementalLogReader.DefaultMaxBufferLines;
 
     private readonly List<LogLineItem> _allLogLines = new();
+    private List<LogLineItem> _javaTailLines = new();
     private long _lastReadByteOffset;
     private string? _lastReadLogPath;
     private bool _lastLogsFullJava;
     private Task? _inFlightRefreshTask;
+    private bool _activeLive;
+    private bool _activeFullJava;
+    private bool _hasPendingRefresh;
+    private bool _pendingLive;
+    private bool _pendingFullJava;
     private volatile bool _stopped;
 
     private bool _hasContent;
@@ -56,7 +62,11 @@ internal sealed class InstanceLogSession(InstanceModel instance, IList<LogLineIt
         }
     }
 
-    public void Stop() => _stopped = true;
+    public void Stop()
+    {
+        _stopped = true;
+        _hasPendingRefresh = false;
+    }
 
     public void Resume() => _stopped = false;
 
@@ -69,9 +79,11 @@ internal sealed class InstanceLogSession(InstanceModel instance, IList<LogLineIt
     public void ResetLogState()
     {
         _allLogLines.Clear();
+        _javaTailLines.Clear();
         visible.Clear();
         _lastReadByteOffset = 0;
         _lastReadLogPath = null;
+        _hasPendingRefresh = false;
         SetContent(false);
     }
 
@@ -80,8 +92,18 @@ internal sealed class InstanceLogSession(InstanceModel instance, IList<LogLineIt
         if (_stopped)
             return Task.CompletedTask;
         if (_inFlightRefreshTask is { IsCompleted: false } existing)
+        {
+            if (live != _activeLive || fullJava != _activeFullJava || _hasPendingRefresh)
+            {
+                _hasPendingRefresh = true;
+                _pendingLive = live;
+                _pendingFullJava = fullJava;
+            }
             return existing;
+        }
 
+        _activeLive = live;
+        _activeFullJava = fullJava;
         var task = RefreshLogsCoreAsync(live, fullJava);
         _inFlightRefreshTask = task;
         return task;
@@ -89,79 +111,115 @@ internal sealed class InstanceLogSession(InstanceModel instance, IList<LogLineIt
 
     private async Task RefreshLogsCoreAsync(bool isLive, bool includeJava)
     {
-        var path = isLive
-            ? LogFilePath
-            : Path.Combine(instance.Path, "logs", "latest.log");
-
-        bool fullJava = includeJava && isLive;
-        bool sourceChanged = !string.Equals(_lastReadLogPath, path, StringComparison.OrdinalIgnoreCase) ||
-                             _lastLogsFullJava != fullJava;
-        if (sourceChanged)
-        {
-            _allLogLines.Clear();
-            visible.Clear();
-            _lastReadByteOffset = 0;
-            _lastReadLogPath = path;
-            _lastLogsFullJava = fullJava;
-        }
-
         try
         {
-            long offsetSnapshot = _lastReadByteOffset;
-            string instPath = instance.Path;
-
-            var (readResult, javaTail) = await Task.Run(() =>
+            while (!_stopped)
             {
-                var incremental = IncrementalLogReader.ReadIncremental(path, offsetSnapshot);
-                List<LogLineItem>? extraJava = null;
-                if (fullJava && (incremental.WasReset || offsetSnapshot == 0 || incremental.AddedLines.Count > 0))
+                _activeLive = isLive;
+                _activeFullJava = includeJava;
+
+                var path = isLive
+                    ? LogFilePath
+                    : Path.Combine(instance.Path, "logs", "latest.log");
+
+                bool fullJava = includeJava && isLive;
+                bool sourceChanged = !string.Equals(_lastReadLogPath, path, StringComparison.OrdinalIgnoreCase) ||
+                                     _lastLogsFullJava != fullJava;
+                if (sourceChanged)
                 {
-                    extraJava = IncrementalLogReader.ReadGameJavaLogTail(instPath);
+                    _allLogLines.Clear();
+                    _javaTailLines.Clear();
+                    visible.Clear();
+                    _lastReadByteOffset = 0;
+                    _lastReadLogPath = path;
+                    _lastLogsFullJava = fullJava;
                 }
-                return (incremental, extraJava);
-            });
 
-            // Abort applying stale results if user switched source while reading
-            if (_stopped || !string.Equals(_lastReadLogPath, path, StringComparison.OrdinalIgnoreCase))
-                return;
+                long offsetSnapshot = _lastReadByteOffset;
+                string instPath = instance.Path;
 
-            if (!readResult.FileExists)
-            {
-                if (_allLogLines.Count > 0 || _hasContent)
-                    ResetLogState();
-                return;
+                var (readResult, javaTail) = await Task.Run(() =>
+                {
+                    var incremental = IncrementalLogReader.ReadIncremental(path, offsetSnapshot);
+                    List<LogLineItem>? extraJava = null;
+                    if (fullJava && (incremental.WasReset || offsetSnapshot == 0 || incremental.AddedLines.Count > 0))
+                    {
+                        extraJava = IncrementalLogReader.ReadGameJavaLogTail(instPath);
+                    }
+                    return (incremental, extraJava);
+                });
+
+                if (_stopped)
+                    return;
+
+                if (_hasPendingRefresh && (_pendingLive != isLive || _pendingFullJava != includeJava))
+                {
+                    isLive = _pendingLive;
+                    includeJava = _pendingFullJava;
+                    _hasPendingRefresh = false;
+                    continue;
+                }
+
+                // Abort applying stale results if user switched source while reading
+                if (!string.Equals(_lastReadLogPath, path, StringComparison.OrdinalIgnoreCase) ||
+                    _lastLogsFullJava != fullJava)
+                {
+                    if (!_hasPendingRefresh)
+                        return;
+                    isLive = _pendingLive;
+                    includeJava = _pendingFullJava;
+                    _hasPendingRefresh = false;
+                    continue;
+                }
+
+                if (!readResult.FileExists)
+                {
+                    if (_allLogLines.Count > 0 || _javaTailLines.Count > 0 || _hasContent)
+                        ResetLogState();
+                }
+                else
+                {
+                    _lastReadByteOffset = readResult.NewByteOffset;
+
+                    if (readResult.WasReset)
+                    {
+                        _allLogLines.Clear();
+                        _javaTailLines.Clear();
+                        visible.Clear();
+                    }
+
+                    bool hasNewLines = readResult.AddedLines.Count > 0 || (fullJava && javaTail != null && javaTail.Count > 0);
+                    if (!hasNewLines && !readResult.WasReset)
+                    {
+                        SetContent(_allLogLines.Count > 0 || _javaTailLines.Count > 0);
+                    }
+                    else
+                    {
+                        if (fullJava && javaTail != null)
+                        {
+                            // Keep latest.log tail in a separate replaceable slice so it never duplicates inside _allLogLines.
+                            AppendLinesToBuffer(readResult.AddedLines, rebuildFiltered: true);
+                            _javaTailLines = javaTail;
+                            RebuildFilteredLogLines();
+                        }
+                        else if (readResult.AddedLines.Count > 0)
+                        {
+                            AppendLinesToBuffer(readResult.AddedLines, rebuildFiltered: false);
+                        }
+
+                        SetContent(_allLogLines.Count > 0 || _javaTailLines.Count > 0);
+                        if (hasNewLines)
+                            LinesAppended?.Invoke();
+                    }
+                }
+
+                if (!_hasPendingRefresh)
+                    break;
+
+                isLive = _pendingLive;
+                includeJava = _pendingFullJava;
+                _hasPendingRefresh = false;
             }
-
-            _lastReadByteOffset = readResult.NewByteOffset;
-
-            if (readResult.WasReset)
-            {
-                _allLogLines.Clear();
-                visible.Clear();
-            }
-
-            bool hasNewLines = readResult.AddedLines.Count > 0 || (javaTail != null && javaTail.Count > 0);
-            if (!hasNewLines && !readResult.WasReset)
-            {
-                SetContent(_allLogLines.Count > 0);
-                return;
-            }
-
-            if (fullJava && javaTail != null && javaTail.Count > 0)
-            {
-                // Full Java mode appends a snapshot tail; merge cleanly and enforce buffer limit
-                AppendLinesToBuffer(readResult.AddedLines, rebuildFiltered: true);
-                AppendLinesToBuffer(javaTail, rebuildFiltered: true);
-                RebuildFilteredLogLines();
-            }
-            else if (readResult.AddedLines.Count > 0)
-            {
-                AppendLinesToBuffer(readResult.AddedLines, rebuildFiltered: false);
-            }
-
-            SetContent(_allLogLines.Count > 0);
-            if (hasNewLines)
-                LinesAppended?.Invoke();
         }
         catch (Exception ex)
         {
@@ -170,6 +228,7 @@ internal sealed class InstanceLogSession(InstanceModel instance, IList<LogLineIt
         finally
         {
             _inFlightRefreshTask = null;
+            _hasPendingRefresh = false;
         }
     }
 
@@ -220,10 +279,12 @@ internal sealed class InstanceLogSession(InstanceModel instance, IList<LogLineIt
     private void RebuildFilteredLogLines()
     {
         visible.Clear();
-        if (_allLogLines.Count == 0)
+        if (_allLogLines.Count == 0 && _javaTailLines.Count == 0)
             return;
 
         AppendMatches(_allLogLines);
+        if (_javaTailLines.Count > 0)
+            AppendMatches(_javaTailLines);
     }
 
     private void AppendMatches(IReadOnlyList<LogLineItem> lines)
@@ -240,6 +301,7 @@ internal sealed class InstanceLogSession(InstanceModel instance, IList<LogLineIt
     public void ClearLogs()
     {
         _allLogLines.Clear();
+        _javaTailLines.Clear();
         visible.Clear();
         SetContent(false);
     }

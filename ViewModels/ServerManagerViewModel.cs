@@ -27,7 +27,7 @@ public partial class ServerManagerViewModel : ViewModelBase, IDisposable
 
     [ObservableProperty] private string _editorIp = "";
 
-    [ObservableProperty] private bool _editorAcceptTextures;
+    [ObservableProperty] private bool? _editorAcceptTextures;
 
     [ObservableProperty] private bool _editorHideAddress;
 
@@ -68,7 +68,7 @@ public partial class ServerManagerViewModel : ViewModelBase, IDisposable
         _editorIconBytes = Array.Empty<byte>();
         EditorName = "";
         EditorIp = "";
-        EditorAcceptTextures = false;
+        EditorAcceptTextures = null;
         EditorHideAddress = false;
         IsEditorOpen = false;
     }
@@ -81,7 +81,7 @@ public partial class ServerManagerViewModel : ViewModelBase, IDisposable
         _editorIconBytes = Array.Empty<byte>();
         EditorName = "";
         EditorIp = "";
-        EditorAcceptTextures = false;
+        EditorAcceptTextures = null;
         EditorHideAddress = false;
         IsEditorOpen = true;
     }

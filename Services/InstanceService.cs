@@ -432,29 +432,39 @@ public partial class InstanceService : IInstanceService, IDisposable
                     var instJsonPath = Path.Combine(dir, "instance.json");
                     InstanceModel? newInst = null;
                     bool invalidDiscoveredId = false;
-                    try
-                    {
-                        using var metadata = JsonDocument.Parse(File.ReadAllText(instJsonPath));
-                        // InstanceModel supplies defaults for absent fields, including a new ID and version.
-                        var root = metadata.RootElement;
-                        if (root.ValueKind != JsonValueKind.Object || !root.EnumerateObject().Any(p =>
-                            p.Name.Equals(nameof(InstanceModel.Version), StringComparison.OrdinalIgnoreCase)))
-                            throw new JsonException();
-                        newInst = root.Deserialize(LauncherJsonContext.Default.InstanceModel);
-                        if (newInst == null || string.IsNullOrWhiteSpace(newInst.Version))
-                            throw new JsonException();
-                        if (!WindowsPathSafety.IsValidInstanceId(newInst.Id))
-                        {
-                            LauncherLog.Warn($"Replacing invalid discovered profile ID '{newInst.Id}' in '{dir}'.");
-                            newInst.Id = Guid.NewGuid().ToString("N");
-                            invalidDiscoveredId = true;
-                        }
-                    }
-                    catch (FileNotFoundException) { /* Plain folders without metadata still support discovery. */ }
-                    catch (Exception ex)
-                    {
-                        LauncherLog.Error($"Failed to read discovered profile metadata: {instJsonPath}", ex);
+                    if (WindowsPathSafety.HasAlternateDataStream(instJsonPath))
                         continue;
+                    if (File.Exists(instJsonPath))
+                    {
+                        try
+                        {
+                            if (File.GetAttributes(instJsonPath).HasFlag(FileAttributes.ReparsePoint))
+                            {
+                                LauncherLog.Error($"Refusing to read reparse-point profile metadata: {instJsonPath}");
+                                continue;
+                            }
+                            using var metadata = JsonDocument.Parse(InstanceImportService.ReadBoundedText(instJsonPath));
+                            // InstanceModel supplies defaults for absent fields, including a new ID and version.
+                            var root = metadata.RootElement;
+                            if (root.ValueKind != JsonValueKind.Object || !root.EnumerateObject().Any(p =>
+                                p.Name.Equals(nameof(InstanceModel.Version), StringComparison.OrdinalIgnoreCase)))
+                                throw new JsonException();
+                            newInst = root.Deserialize(LauncherJsonContext.Default.InstanceModel);
+                            if (newInst == null || string.IsNullOrWhiteSpace(newInst.Version))
+                                throw new JsonException();
+                            if (!WindowsPathSafety.IsValidInstanceId(newInst.Id))
+                            {
+                                LauncherLog.Warn($"Replacing invalid discovered profile ID '{newInst.Id}' in '{dir}'.");
+                                newInst.Id = Guid.NewGuid().ToString("N");
+                                invalidDiscoveredId = true;
+                            }
+                        }
+                        catch (FileNotFoundException) { /* Plain folders without metadata still support discovery. */ }
+                        catch (Exception ex)
+                        {
+                            LauncherLog.Error($"Failed to read discovered profile metadata: {instJsonPath}", ex);
+                            continue;
+                        }
                     }
 
                     if (newInst == null)
@@ -471,7 +481,48 @@ public partial class InstanceService : IInstanceService, IDisposable
                     }
                     else
                     {
-                        var copied = _instances.Any(i => string.Equals(i.Id, newInst.Id, StringComparison.OrdinalIgnoreCase));
+                        var existingById = _instances.FirstOrDefault(i => string.Equals(i.Id, newInst.Id, StringComparison.OrdinalIgnoreCase));
+                        if (existingById != null && !Directory.Exists(existingById.Path))
+                        {
+                            var previousPath = existingById.Path;
+                            var previousIconPath = existingById.IconPath;
+                            var reboundIconPath = previousIconPath;
+                            if (!string.IsNullOrWhiteSpace(previousIconPath) && !string.IsNullOrWhiteSpace(previousPath))
+                            {
+                                try
+                                {
+                                    var prevRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(previousPath)) + Path.DirectorySeparatorChar;
+                                    var fullIcon = Path.GetFullPath(previousIconPath);
+                                    if (fullIcon.StartsWith(prevRoot, StringComparison.OrdinalIgnoreCase))
+                                        reboundIconPath = Path.Combine(dir, fullIcon[prevRoot.Length..]);
+                                }
+                                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+                                {
+                                    LauncherLog.Warn($"Could not remap icon path '{previousIconPath}' while rebinding '{dir}': {ex.Message}");
+                                }
+                            }
+
+                            existingById.Path = dir;
+                            existingById.IconPath = reboundIconPath;
+                            if (string.IsNullOrWhiteSpace(existingById.Name)) existingById.Name = instName;
+                            try
+                            {
+                                AtomicFileWriter.WriteAllText(instJsonPath,
+                                    JsonSerializer.Serialize(existingById, LauncherJsonContext.Default.InstanceModel));
+                            }
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                            {
+                                existingById.Path = previousPath;
+                                existingById.IconPath = previousIconPath;
+                                LauncherLog.Error($"Cannot persist rebound profile in '{dir}'", ex);
+                                continue;
+                            }
+                            indexedPaths.Add(key);
+                            discovered = true;
+                            continue;
+                        }
+
+                        var copied = existingById != null;
                         var moved = !string.Equals(newInst.Path, dir, StringComparison.Ordinal);
                         newInst.Path = dir;
                         if (copied)
@@ -499,6 +550,7 @@ public partial class InstanceService : IInstanceService, IDisposable
                         }
                     }
                     _instances.Add(newInst);
+                    indexedPaths.Add(key);
                     discovered = true;
                 }
                 if (discovered || needsCleanupSave)

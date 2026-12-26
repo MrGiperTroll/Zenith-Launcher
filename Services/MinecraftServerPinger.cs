@@ -1,9 +1,13 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -23,7 +27,8 @@ public sealed class ServerStatusResult
 public static class MinecraftServerPinger
 {
     private const int DefaultPort = 25565;
-    private const int MaxPayload = 64 * 1024;
+    private const int MaxPayload = 2 * 1024 * 1024;
+    private static readonly Regex TranslatePlaceholderRegex = new(@"%(?:(\d+)\$)?s", RegexOptions.Compiled);
 
     internal static (string Host, int Port) ParseHostPort(string hostPort)
     {
@@ -43,7 +48,7 @@ public static class MinecraftServerPinger
                 return (ipv6Host, DefaultPort);
 
             if (remainder[0] == ':' &&
-                int.TryParse(remainder[1..], out var v6Port) &&
+                int.TryParse(remainder[1..], NumberStyles.None, CultureInfo.InvariantCulture, out var v6Port) &&
                 v6Port > 0 && v6Port < 65536)
             {
                 return (ipv6Host, v6Port);
@@ -55,32 +60,58 @@ public static class MinecraftServerPinger
         if (trimmed.Count(c => c == ':') > 1)
             return (trimmed, DefaultPort);
 
-        var host = trimmed;
-        var port = DefaultPort;
-        var idx = trimmed.LastIndexOf(':');
-        if (idx > 0 && int.TryParse(trimmed[(idx + 1)..], out var p) && p > 0 && p < 65536)
+        var idx = trimmed.IndexOf(':');
+        if (idx >= 0)
         {
-            host = trimmed[..idx];
-            port = p;
+            var hostPart = trimmed[..idx].Trim();
+            var portPart = trimmed[(idx + 1)..].Trim();
+            if (hostPart.Length == 0 || portPart.Length == 0)
+                return (string.Empty, DefaultPort);
+
+            if (int.TryParse(portPart, NumberStyles.None, CultureInfo.InvariantCulture, out var p) &&
+                p > 0 && p < 65536)
+            {
+                return (hostPart, p);
+            }
+
+            return (string.Empty, DefaultPort);
         }
-        return (host.Trim(), port);
+
+        return (trimmed, DefaultPort);
     }
 
-    public static async Task<ServerStatusResult?> PingAsync(string hostPort, int timeoutMs = 4000)
+    public static Task<ServerStatusResult?> PingAsync(string hostPort, int timeoutMs = 4000) =>
+        PingCoreAsync(hostPort, timeoutMs, publicOnly: false, allowLoopback: true, CancellationToken.None);
+
+    internal static Task<ServerStatusResult?> PingPublicAsync(
+        string rawAddress,
+        int timeoutMs = 4000,
+        bool allowLoopback = false,
+        CancellationToken ct = default) =>
+        PingCoreAsync(rawAddress, timeoutMs, publicOnly: true, allowLoopback, ct);
+
+    private static async Task<ServerStatusResult?> PingCoreAsync(
+        string hostPort,
+        int timeoutMs,
+        bool publicOnly,
+        bool allowLoopback,
+        CancellationToken outerCt)
     {
         var (host, port) = ParseHostPort(hostPort);
         if (string.IsNullOrWhiteSpace(host)) return null;
 
         var effectiveTimeoutMs = Math.Clamp(timeoutMs <= 0 ? 4000 : timeoutMs, 100, 30000);
-        using var cts = new CancellationTokenSource(effectiveTimeoutMs);
-        var ct = cts.Token;
+        using var timeoutCts = new CancellationTokenSource(effectiveTimeoutMs);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(outerCt, timeoutCts.Token);
+        var ct = linkedCts.Token;
 
         var sw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            using var client = new TcpClient();
-            await client.ConnectAsync(host, port, ct).ConfigureAwait(false);
-            if (!client.Connected) return null;
+            using var client = publicOnly
+                ? await ConnectValidatedTcpClientAsync(host, port, allowLoopback, ct).ConfigureAwait(false)
+                : await ConnectUnrestrictedTcpClientAsync(host, port, ct).ConfigureAwait(false);
+            if (client == null || !client.Connected) return null;
 
             await using var stream = client.GetStream();
 
@@ -121,8 +152,13 @@ public static class MinecraftServerPinger
                 result.LatencyMs = sw.ElapsedMilliseconds;
             return result;
         }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested || outerCt.IsCancellationRequested)
         {
+            return null;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            LauncherLog.Warn($"Blocked server ping to '{hostPort}': {ex.Message}");
             return null;
         }
         catch (Exception ex)
@@ -132,22 +168,90 @@ public static class MinecraftServerPinger
         }
     }
 
+    private static async Task<TcpClient> ConnectUnrestrictedTcpClientAsync(string host, int port, CancellationToken ct)
+    {
+        var client = new TcpClient();
+        try
+        {
+            await client.ConnectAsync(host, port, ct).ConfigureAwait(false);
+            return client;
+        }
+        catch
+        {
+            client.Dispose();
+            throw;
+        }
+    }
+
+    private static async Task<TcpClient?> ConnectValidatedTcpClientAsync(
+        string host,
+        int port,
+        bool allowLoopback,
+        CancellationToken ct)
+    {
+        IPAddress[] addresses = await NetworkUrlSafety
+            .ResolveAndValidateAddressesAsync(host, disallowLoopback: !allowLoopback, ct)
+            .ConfigureAwait(false);
+
+        Exception? lastError = null;
+        foreach (var addr in addresses)
+        {
+            var client = new TcpClient(addr.AddressFamily);
+            try
+            {
+                await client.ConnectAsync(addr, port, ct).ConfigureAwait(false);
+                return client;
+            }
+            catch (OperationCanceledException)
+            {
+                client.Dispose();
+                throw;
+            }
+            catch (Exception ex)
+            {
+                client.Dispose();
+                lastError = ex;
+            }
+        }
+
+        if (lastError != null)
+            throw lastError;
+        return null;
+    }
+
     private static ServerStatusResult? ParseJson(string json)
     {
         try
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return null;
 
             var result = new ServerStatusResult();
             if (root.TryGetProperty("description", out var desc))
                 result.Motd = FlattenChat(desc);
-            if (root.TryGetProperty("version", out var ver) && ver.TryGetProperty("name", out var vn))
-                result.Version = vn.GetString() ?? "";
-            if (root.TryGetProperty("players", out var players))
+            if (root.TryGetProperty("version", out var ver) &&
+                ver.ValueKind == JsonValueKind.Object &&
+                ver.TryGetProperty("name", out var vn) &&
+                vn.ValueKind == JsonValueKind.String)
             {
-                if (players.TryGetProperty("online", out var on)) result.Online = on.GetInt32();
-                if (players.TryGetProperty("max", out var mx)) result.Max = mx.GetInt32();
+                result.Version = vn.GetString() ?? "";
+            }
+            if (root.TryGetProperty("players", out var players) && players.ValueKind == JsonValueKind.Object)
+            {
+                if (players.TryGetProperty("online", out var on) &&
+                    on.ValueKind == JsonValueKind.Number &&
+                    on.TryGetInt32(out var onlineCount))
+                {
+                    result.Online = onlineCount;
+                }
+                if (players.TryGetProperty("max", out var mx) &&
+                    mx.ValueKind == JsonValueKind.Number &&
+                    mx.TryGetInt32(out var maxCount))
+                {
+                    result.Max = maxCount;
+                }
             }
             if (root.TryGetProperty("favicon", out var fav) && fav.ValueKind == JsonValueKind.String)
             {
@@ -155,7 +259,7 @@ public static class MinecraftServerPinger
                 var idx = icon.IndexOf("base64,", StringComparison.OrdinalIgnoreCase);
                 var data = idx >= 0 ? icon[(idx + 7)..] : icon;
                 try { result.IconBytes = Convert.FromBase64String(data); }
-                catch { }
+                catch (FormatException ex) { LauncherLog.Warn($"Ignored invalid server favicon base64: {ex.Message}"); }
             }
             return result;
         }
@@ -184,12 +288,27 @@ public static class MinecraftServerPinger
             case JsonValueKind.Object:
                 if (element.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String)
                     sb.Append(t.GetString());
+                if (element.TryGetProperty("translate", out var tr) && tr.ValueKind == JsonValueKind.String)
+                {
+                    var template = tr.GetString() ?? string.Empty;
+                    if (element.TryGetProperty("with", out var with) && with.ValueKind == JsonValueKind.Array)
+                    {
+                        var args = new List<string>();
+                        foreach (var child in with.EnumerateArray())
+                        {
+                            var argSb = new StringBuilder();
+                            AppendChat(argSb, child);
+                            args.Add(argSb.ToString());
+                        }
+                        sb.Append(FormatTranslateTemplate(template, args));
+                    }
+                    else
+                    {
+                        sb.Append(template);
+                    }
+                }
                 if (element.TryGetProperty("extra", out var extra) && extra.ValueKind == JsonValueKind.Array)
                     foreach (var child in extra.EnumerateArray())
-                        AppendChat(sb, child);
-                if (element.TryGetProperty("translate", out var tr) && tr.ValueKind == JsonValueKind.String
-                    && element.TryGetProperty("with", out var with) && with.ValueKind == JsonValueKind.Array)
-                    foreach (var child in with.EnumerateArray())
                         AppendChat(sb, child);
                 break;
             case JsonValueKind.Array:
@@ -197,6 +316,27 @@ public static class MinecraftServerPinger
                     AppendChat(sb, child);
                 break;
         }
+    }
+
+    private static string FormatTranslateTemplate(string template, IReadOnlyList<string> args)
+    {
+        if (string.IsNullOrEmpty(template) || args.Count == 0)
+            return template;
+
+        int nextArg = 0;
+        return TranslatePlaceholderRegex.Replace(template, match =>
+        {
+            if (match.Groups[1].Success)
+            {
+                if (int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var pos) &&
+                    pos >= 1 && pos <= args.Count)
+                {
+                    return args[pos - 1];
+                }
+                return match.Value;
+            }
+            return nextArg < args.Count ? args[nextArg++] : match.Value;
+        });
     }
 
     private static void WriteVarInt(Stream stream, int value)

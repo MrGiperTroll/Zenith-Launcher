@@ -503,9 +503,15 @@ public static class InstanceExportService
             sw.WriteLine("InstanceType=OneSix");
             sw.WriteLine($"IntendedVersion={SanitizeIniValue(instance.Version)}");
             if (instance.RamMb >= 512)
+            {
+                sw.WriteLine("OverrideMemory=true");
                 sw.WriteLine($"MaxMemAlloc={instance.RamMb}");
+            }
             if (!string.IsNullOrWhiteSpace(instance.JvmArgs))
+            {
+                sw.WriteLine("OverrideJavaArgs=true");
                 sw.WriteLine($"JvmArgs={SanitizeIniValue(instance.JvmArgs)}");
+            }
         }
 
         var comps = new JsonArray
@@ -519,43 +525,27 @@ public static class InstanceExportService
             }
         };
 
+        static JsonObject BuildLoaderComponent(string cachedName, string uid, string? version)
+        {
+            var obj = new JsonObject
+            {
+                ["cachedName"] = cachedName,
+                ["uid"] = uid
+            };
+            if (!string.IsNullOrWhiteSpace(version))
+                obj["version"] = version.Trim();
+            return obj;
+        }
+
         var lType = instance.LoaderType?.ToLowerInvariant();
         if (lType == "fabric")
-        {
-            comps.Add(new JsonObject
-            {
-                ["cachedName"] = "Fabric Loader",
-                ["uid"] = "net.fabricmc.fabric-loader",
-                ["version"] = !string.IsNullOrWhiteSpace(instance.LoaderVersion) ? instance.LoaderVersion : "0.16.9"
-            });
-        }
+            comps.Add(BuildLoaderComponent("Fabric Loader", "net.fabricmc.fabric-loader", instance.LoaderVersion));
         else if (lType == "forge")
-        {
-            comps.Add(new JsonObject
-            {
-                ["cachedName"] = "Forge",
-                ["uid"] = "net.minecraftforge",
-                ["version"] = !string.IsNullOrWhiteSpace(instance.LoaderVersion) ? instance.LoaderVersion : "latest"
-            });
-        }
+            comps.Add(BuildLoaderComponent("Forge", "net.minecraftforge", instance.LoaderVersion));
         else if (lType == "neoforge")
-        {
-            comps.Add(new JsonObject
-            {
-                ["cachedName"] = "NeoForge",
-                ["uid"] = "net.neoforged",
-                ["version"] = !string.IsNullOrWhiteSpace(instance.LoaderVersion) ? instance.LoaderVersion : "latest"
-            });
-        }
+            comps.Add(BuildLoaderComponent("NeoForge", "net.neoforged", instance.LoaderVersion));
         else if (lType == "quilt")
-        {
-            comps.Add(new JsonObject
-            {
-                ["cachedName"] = "Quilt Loader",
-                ["uid"] = "org.quiltmc.quilt-loader",
-                ["version"] = !string.IsNullOrWhiteSpace(instance.LoaderVersion) ? instance.LoaderVersion : "latest"
-            });
-        }
+            comps.Add(BuildLoaderComponent("Quilt Loader", "org.quiltmc.quilt-loader", instance.LoaderVersion));
 
         var packObj = new JsonObject
         {

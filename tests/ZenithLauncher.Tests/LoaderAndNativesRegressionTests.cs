@@ -100,6 +100,35 @@ public sealed class LoaderAndNativesRegressionTests
     }
 
     [Fact]
+    public void BuildForgeCoordinateCandidates_IncludesLegacySuffixesWithoutDuplicating()
+    {
+        Assert.Equal(
+            new[] { "1.8.9-11.15.1.2318", "1.8.9-11.15.1.2318-1.8.9" },
+            ModLoaderInstaller.BuildForgeCoordinateCandidates("1.8.9", "11.15.1.2318"));
+        Assert.Equal(
+            new[] { "1.8.9-11.15.1.2318-1.8.9" },
+            ModLoaderInstaller.BuildForgeCoordinateCandidates("1.8.9", "11.15.1.2318-1.8.9"));
+        Assert.Equal(
+            new[] { "1.9-12.16.1.1938", "1.9-12.16.1.1938-1.9", "1.9-12.16.1.1938-1.9.0" },
+            ModLoaderInstaller.BuildForgeCoordinateCandidates("1.9", "12.16.1.1938"));
+        Assert.Equal(
+            new[] { "1.7.2-10.12.2.1161", "1.7.2-10.12.2.1161-1.7.2", "1.7.2-10.12.2.1161-mc172" },
+            ModLoaderInstaller.BuildForgeCoordinateCandidates("1.7.2", "10.12.2.1161"));
+    }
+
+    [Fact]
+    public void FindExistingForgeVersionId_MatchesLegacySuffixedProfileId()
+    {
+        using var scope = new TempAppDataScope();
+        var legacyId = "1.8.9-forge1.8.9-11.15.1.2318-1.8.9";
+        var dir = Path.Combine(scope.Dir, "versions", legacyId);
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, $"{legacyId}.json"), "{}");
+
+        Assert.Equal(legacyId, ModLoaderInstaller.FindExistingForgeVersionId(scope.Dir, "1.8.9", "11.15.1.2318"));
+    }
+
+    [Fact]
     public void TryInstallLegacyForgeInstaller_ExtractsUniversalJarAndVersionJson()
     {
         using var scope = new TempAppDataScope();

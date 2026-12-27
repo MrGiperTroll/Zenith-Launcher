@@ -96,6 +96,55 @@ internal static class ModLoaderInstaller
         throw new InvalidDataException("Could not fetch an official installer checksum.");
     }
 
+    internal static string[] BuildForgeCoordinateCandidates(string gameVersion, string forgeVer)
+    {
+        var candidates = new List<string>(4) { $"{gameVersion}-{forgeVer}" };
+        if (!forgeVer.EndsWith($"-{gameVersion}", StringComparison.OrdinalIgnoreCase))
+        {
+            candidates.Add($"{gameVersion}-{forgeVer}-{gameVersion}");
+            if (gameVersion.Count(c => c == '.') == 1)
+                candidates.Add($"{gameVersion}-{forgeVer}-{gameVersion}.0");
+            if (string.Equals(gameVersion, "1.7.2", StringComparison.OrdinalIgnoreCase))
+                candidates.Add($"{gameVersion}-{forgeVer}-mc172");
+        }
+        return candidates.ToArray();
+    }
+
+    private static async Task<(string Coordinate, string Algorithm, string HexDigest)> FetchForgeInstallerChecksumAsync(
+        string[] coordinateCandidates,
+        CancellationToken cancellationToken)
+    {
+        foreach (var coord in coordinateCandidates)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            (string Algorithm, string Url, int ExpectedLength)[] sources =
+            [
+                ("SHA1", $"https://maven.minecraftforge.net/net/minecraftforge/forge/{coord}/forge-{coord}-installer.jar.sha1", 40),
+                ("SHA1", $"https://files.minecraftforge.net/maven/net/minecraftforge/forge/{coord}/forge-{coord}-installer.jar.sha1", 40)
+            ];
+            foreach (var (algo, url, expectedLen) in sources)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    var raw = await LaunchService.GetStringSafeAsync(url, cancellationToken).ConfigureAwait(false);
+                    var token = raw.Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
+                    if (token != null && token.Length == expectedLen && token.All(Uri.IsHexDigit))
+                        return (coord, algo, token);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    LauncherLog.Warn($"Checksum fetch failed ({url}): {ex.Message}");
+                }
+            }
+        }
+        throw new InvalidDataException("Could not fetch an official installer checksum.");
+    }
+
     internal static bool VerifyFileDigest(string filePath, string expectedHex, string algorithm)
     {
         if (string.IsNullOrWhiteSpace(expectedHex) || !File.Exists(filePath))
@@ -216,7 +265,6 @@ internal static class ModLoaderInstaller
         }
 
         ValidateArtifactToken(forgeVer, "Forge version");
-        var forgeFullVer = $"{instance.Version}-{forgeVer}";
         var targetVersion = FindExistingForgeVersionId(zenithRoot, instance.Version, forgeVer)
                             ?? $"{instance.Version}-forge-{forgeVer}";
 
@@ -226,23 +274,22 @@ internal static class ModLoaderInstaller
             EnsureLauncherProfilesJson(zenithRoot);
 
             log?.Invoke($"Downloading Forge installer {forgeVer}...");
+            var coordinateCandidates = BuildForgeCoordinateCandidates(instance.Version, forgeVer);
             var tempDir = CreateTempInstallerDir();
-            var tempInstaller = Path.Combine(tempDir, $"forge-{forgeFullVer}-installer.jar");
             try
             {
-                var (algo, expectedDigest) = await FetchOfficialChecksumAsync(
-                [
-                    ("SHA1", $"https://maven.minecraftforge.net/net/minecraftforge/forge/{forgeFullVer}/forge-{forgeFullVer}-installer.jar.sha1", 40),
-                    ("SHA1", $"https://files.minecraftforge.net/maven/net/minecraftforge/forge/{forgeFullVer}/forge-{forgeFullVer}-installer.jar.sha1", 40)
-                ], cancellationToken).ConfigureAwait(false);
+                var (resolvedCoord, algo, expectedDigest) = await FetchForgeInstallerChecksumAsync(
+                    coordinateCandidates, cancellationToken).ConfigureAwait(false);
+                ValidateArtifactToken(resolvedCoord, "Forge artifact coordinate");
+                var tempInstaller = Path.Combine(tempDir, $"forge-{resolvedCoord}-installer.jar");
 
                 await DownloadVerifiedInstallerAsync(
                 [
-                    $"https://maven.minecraftforge.net/net/minecraftforge/forge/{forgeFullVer}/forge-{forgeFullVer}-installer.jar",
-                    $"https://files.minecraftforge.net/maven/net/minecraftforge/forge/{forgeFullVer}/forge-{forgeFullVer}-installer.jar",
-                    $"https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/{forgeFullVer}/forge-{forgeFullVer}-installer.jar",
-                    $"https://mirror.sjtu.edu.cn/bmclapi/net/minecraftforge/forge/{forgeFullVer}/forge-{forgeFullVer}-installer.jar"
-                ], tempInstaller, algo, expectedDigest, $"Forge installer {forgeFullVer}", cancellationToken).ConfigureAwait(false);
+                    $"https://maven.minecraftforge.net/net/minecraftforge/forge/{resolvedCoord}/forge-{resolvedCoord}-installer.jar",
+                    $"https://files.minecraftforge.net/maven/net/minecraftforge/forge/{resolvedCoord}/forge-{resolvedCoord}-installer.jar",
+                    $"https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/{resolvedCoord}/forge-{resolvedCoord}-installer.jar",
+                    $"https://mirror.sjtu.edu.cn/bmclapi/net/minecraftforge/forge/{resolvedCoord}/forge-{resolvedCoord}-installer.jar"
+                ], tempInstaller, algo, expectedDigest, $"Forge installer {resolvedCoord}", cancellationToken).ConfigureAwait(false);
 
                 // Legacy Forge installers (1.7.10, 1.8.9, pre-2851 1.12.2) use install_profile.json v1
                 // and do not support headless --installClient; extract universal jar + versionInfo directly.
@@ -894,24 +941,28 @@ internal static class ModLoaderInstaller
 
     internal static string? FindExistingForgeVersionId(string zenithRoot, string gameVersion, string forgeVer)
     {
-        var candidates = new[]
+        foreach (var coord in BuildForgeCoordinateCandidates(gameVersion, forgeVer))
         {
-            $"{gameVersion}-forge-{forgeVer}",
-            $"{gameVersion}-Forge{forgeVer}",
-            $"{gameVersion}-forge{gameVersion}-{forgeVer}"
-        };
+            var suffix = coord[(gameVersion.Length + 1)..];
+            var candidates = new[]
+            {
+                $"{gameVersion}-forge-{suffix}",
+                $"{gameVersion}-Forge{suffix}",
+                $"{gameVersion}-forge{coord}"
+            };
 
-        foreach (var id in candidates)
-        {
-            try
+            foreach (var id in candidates)
             {
-                var jsonPath = EnsureSubPath(zenithRoot, "versions", id, $"{id}.json");
-                if (File.Exists(jsonPath))
-                    return id;
-            }
-            catch (InvalidDataException)
-            {
-                continue;
+                try
+                {
+                    var jsonPath = EnsureSubPath(zenithRoot, "versions", id, $"{id}.json");
+                    if (File.Exists(jsonPath))
+                        return id;
+                }
+                catch (InvalidDataException)
+                {
+                    continue;
+                }
             }
         }
         return null;

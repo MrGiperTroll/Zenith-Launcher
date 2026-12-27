@@ -74,7 +74,7 @@ public partial class ModpacksBrowserViewModel
         try
         {
             var operation = new CatalogInstallCoordinator(_instanceService, GetCurseForgeApiKey,
-                () => SelectedVersion, () => SelectedProjectType,
+                () => EffectiveVersion, () => SelectedProjectType,
                 msg => { if (!token.IsCancellationRequested) StatusText = msg; },
                 () =>
                 {

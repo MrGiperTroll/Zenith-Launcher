@@ -5,6 +5,14 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.3] - 2026-12-27
+
+### Fixed
+
+- **Older Forge profiles (1.8.9, 1.7.10, 1.9, 1.7.2)**: Fixed the `Could not fetch an official installer checksum.` error when launching older Forge versions whose installer files include a game-version suffix on Forge's servers, and reused already installed legacy Forge profiles on subsequent launches.
+- **Modpack version filter on install**: Clicking **Install** on a modpack card in the catalog now downloads a build matching the Minecraft version selected in the filter (for example `1.8.9`) instead of always grabbing the newest version overall.
+- **Versions table header hover**: Removed the border and background box that appeared around column headers such as **Version** when hovering, clicking, or focusing them inside a project's **Versions** tab.
+
 ## [1.7.2] - 2026-12-27
 
 ### Fixed

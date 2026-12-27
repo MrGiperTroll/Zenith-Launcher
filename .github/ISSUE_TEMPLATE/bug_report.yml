@@ -13,7 +13,7 @@ body:
     attributes:
       label: Launcher Version
       description: Settings → About.
-      placeholder: e.g. 1.7.2
+      placeholder: e.g. 1.7.3
     validations:
       required: true
 

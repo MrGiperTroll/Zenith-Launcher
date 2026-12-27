@@ -17,26 +17,30 @@ light wizard (no custom skins, no external theming DLLs).
 powershell -NoProfile -ExecutionPolicy Bypass -File installer\Build-Installer.ps1
 ```
 
+Optional flags: `-Version <major.minor.patch>` (defaults to `ZenithLauncher.csproj`) and `-SkipTests`.
+
 What it does:
 
-1. `dotnet publish` → `publish\win-x64-singlefile\` (self-contained, single-file,
-   x64, via `Properties\PublishProfiles\win-x64-singlefile.pubxml`). The published
-   app ships as one `Zenith Launcher.exe` plus the `Assets\` runtime folder.
-2. Compiles the installer → `Output\ZenithLauncher_Setup_v1.0.4.exe` (43&nbsp;MB).
+1. Runs the Release test suite (`tests\ZenithLauncher.Tests`).
+2. `dotnet publish` → `publish\win-x64-singlefile\` (self-contained, single-file,
+   x64, via `Properties\PublishProfiles\win-x64-singlefile.pubxml`), then stages
+   `PLUGINS_AI_GUIDE.md`, `ZenithLauncher.PluginApi.dll`, and `BundledPlugins\`.
+3. Compiles the installer → `Output\ZenithLauncher_Setup_v1.6.10.exe`.
 
 ## Installer behaviour (`installer\setup.iss`)
 
 - **Clean standard Modern wizard** — `WizardStyle=modern`, native light background,
   standard Windows controls and system text. No custom styling code, VCL styles or
   wizard images.
+- **Publisher**: `MrGiperTroll`.
 - **Icon**: the launcher icon (`Assets\app.ico`) is used for both the installer file
   (`SetupIconFile`) and the app shortcuts. No image in the wizard header.
-- **Destination**: `%LOCALAPPDATA%\Programs\ZenithLauncher`
+- **Destination**: `%LOCALAPPDATA%\Zenith Launcher`
   (no admin required, per-user install).
 - **Shortcuts**: Desktop + Start Menu, using the app icon
   (`Assets\app.ico`).
 - **Uninstall**: standard Add/Remove Programs registration
-  (`{8F3B4A2C-9D71-4E1B-A5C0-7D6E9F1B2C3D}`), driven by the generated
+  (`{B4E7A3F1-7D2C-4A8E-9F0B-3C6D5E8A1F2B}`), driven by the generated
   `unins000.exe`. User data in `%APPDATA%\.zenith` is intentionally kept.
 - **Tasks**: "Desktop shortcut" (opt-in), "Start Menu shortcut" (default on).
 
@@ -45,14 +49,14 @@ What it does:
 | File | Purpose |
 |------|---------|
 | `setup.iss` | Inno Setup script (standard Modern install logic) |
-| `Build-Installer.ps1` | One-shot publish &amp; installer build |
+| `Build-Installer.ps1` | One-shot test, publish &amp; installer build |
 
 ## Dry-run silent install / uninstall (CLI test)
 
 ```powershell
 # install silently (with both shortcut tasks)
-Output\ZenithLauncher_Setup_v1.0.4.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS=desktopicon,startmenu
+Output\ZenithLauncher_Setup_v1.6.10.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS=desktopicon,startmenu
 
 # uninstall silently
-"%LOCALAPPDATA%\Programs\ZenithLauncher\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+"%LOCALAPPDATA%\Zenith Launcher\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```

@@ -1,6 +1,6 @@
 # Contributing
 
-Bug reports, translation fixes, plugins, and pull requests are all welcome.
+Zenith Launcher is developed and maintained by **MrGiperTroll**. Bug reports, translation fixes, plugins, and pull requests are all welcome.
 
 ## What You Need
 
@@ -61,6 +61,33 @@ Use [Conventional Commits](https://www.conventionalcommits.org/) in English:
 - **Keep docs in sync:**
   - Update [ARCHITECTURE.md](ARCHITECTURE.md) in the same commit if you add, move, or rename modules or entry points.
   - Update [PLUGINS_AI_GUIDE.md](PLUGINS_AI_GUIDE.md) in the same commit if you change `ZenithLauncher.PluginApi`, JS runtime APIs, UI slots, or plugin permissions.
+
+## Building the Installer
+
+Requires **Inno Setup 6** (`winget install --id JRSoftware.InnoSetup --exact`). The script runs the Release test suite, publishes a self-contained single-file `win-x64` build, stages `PLUGINS_AI_GUIDE.md`, `ZenithLauncher.PluginApi.dll`, and bundled plugins, then compiles `Output\ZenithLauncher_Setup_v<Version>.exe`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File installer\Build-Installer.ps1
+```
+
+Optional flags:
+
+- `-Version <major.minor.patch>` — overrides the version from `ZenithLauncher.csproj`
+- `-SkipTests` — skips running the Release test suite (for quick local packaging only)
+
+Generate the release checksum next to the installer:
+
+```powershell
+Get-FileHash .\Output\ZenithLauncher_Setup_v<Version>.exe -Algorithm SHA256
+```
+
+### Code Signing (SignPath Foundation)
+
+Installers built locally are unsigned (see [SECURITY.md](SECURITY.md)). To eliminate Windows SmartScreen warnings on public releases without a paid certificate, open-source builds can be signed for free through [SignPath Foundation](https://signpath.org/open-source) (this repo already uses the OSI-approved [MIT License](LICENSE)):
+
+1. Add a GitHub Actions release workflow that builds and packages the installer via `installer\Build-Installer.ps1` (SignPath requires CI/CD signing, not local signing).
+2. Add a public code signing policy stating that only official release builds from GitHub Actions are signed.
+3. Submit the repository to SignPath Foundation. Once approved, the certificate publisher will be **SignPath Foundation** rather than **MrGiperTroll**.
 
 ## Pull Requests
 

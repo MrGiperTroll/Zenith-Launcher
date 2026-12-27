@@ -10,9 +10,9 @@
 
 #define MyAppName "Zenith Launcher"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.4.4"
+  #define MyAppVersion "1.6.10"
 #endif
-#define MyAppPublisher "Zenith"
+#define MyAppPublisher "MrGiperTroll"
 #define MyAppExeName "Zenith Launcher.exe"
 ; Matches published v1.1.0 installer AppId for clean in-place upgrades
 #define MyAppId "{{B4E7A3F1-7D2C-4A8E-9F0B-3C6D5E8A1F2B}"

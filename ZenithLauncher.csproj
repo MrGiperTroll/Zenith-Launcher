@@ -8,9 +8,9 @@
     <Title>Zenith Launcher</Title>
     <Description>Zenith Launcher - Fast and modern Minecraft launcher</Description>
     <AssemblyDescription>Zenith Launcher - Fast and modern Minecraft launcher</AssemblyDescription>
-    <Company>Zenith</Company>
-    <Authors>Zenith</Authors>
-    <Copyright>Copyright ┬й 2026 Zenith</Copyright>
+    <Company>MrGiperTroll</Company>
+    <Authors>MrGiperTroll</Authors>
+    <Copyright>Copyright © 2026 MrGiperTroll</Copyright>
     <PackageId>ZenithLauncher</PackageId>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>

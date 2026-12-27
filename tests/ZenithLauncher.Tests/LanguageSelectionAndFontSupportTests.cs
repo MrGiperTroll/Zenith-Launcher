@@ -1,7 +1,11 @@
+using Avalonia;
 using Avalonia.Headless.XUnit;
+using Avalonia.Media;
+using Avalonia.Media.TextFormatting;
 using Xunit;
 using ZenithLauncher.Services;
 using ZenithLauncher.Services.Localization;
+using ZenithLauncher.Services.Localization.Locales;
 using ZenithLauncher.Services.Shell;
 using ZenithLauncher.UI.Theming;
 using ZenithLauncher.ViewModels.Dialogs;
@@ -206,6 +210,73 @@ public class LanguageSelectionAndFontSupportTests
             TranslationEditorService.OverrideDirectoryOverrideForTests = null;
             TranslationEditorService.ResetCacheForTests();
             try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [AvaloniaFact]
+    public void AllFontStyles_RenderZeroTofuSquaresAcrossAllLanguagesAndLocales()
+    {
+        var prevStyle = ZenithTheme.CurrentFontStyle;
+        var prevCustom = ZenithTheme.CurrentCustomFontPath;
+        try
+        {
+            var dicts = new Dictionary<string, IReadOnlyDictionary<string, string>>
+            {
+                ["en"] = LocaleEn.Strings, ["ru"] = LocaleRu.Strings, ["uk"] = LocaleUk.Strings,
+                ["de"] = LocaleDe.Strings, ["fr"] = LocaleFr.Strings, ["tr"] = LocaleTr.Strings,
+                ["es"] = LocaleEs.Strings, ["pt-BR"] = LocalePtBr.Strings, ["pl"] = LocalePl.Strings,
+                ["tlh"] = LocaleTlh.Strings,
+            };
+            foreach (var extra in ExtraLanguages.All)
+            {
+                if (!dicts.ContainsKey(extra.Code))
+                    dicts[extra.Code] = extra.Strings;
+            }
+
+            foreach (var style in new[] { "Sans", "Minecraft", "Serif", "Monospace", "System Default", "pIqaD" })
+            {
+                ZenithTheme.ApplyFont(style);
+                var ff = (FontFamily)Application.Current!.Resources["AppFontFamily"]!;
+                var tf = new Typeface(ff);
+
+                foreach (var extra in ExtraLanguages.All)
+                {
+                    AssertNoTofuSquares(style, extra.Code, extra.NativeName, tf);
+                    AssertNoTofuSquares(style, extra.Code, extra.SampleChars, tf);
+                }
+
+                foreach (var (code, dict) in dicts)
+                {
+                    foreach (var val in dict.Values)
+                        AssertNoTofuSquares(style, code, val, tf);
+                }
+            }
+        }
+        finally
+        {
+            ZenithTheme.ApplyFont(prevStyle, prevCustom);
+        }
+    }
+
+    private static void AssertNoTofuSquares(string style, string code, string text, Typeface typeface)
+    {
+        if (string.IsNullOrEmpty(text))
+            return;
+
+        var layout = new TextLayout(text, typeface, 13, Brushes.White);
+        foreach (var line in layout.TextLines)
+        {
+            foreach (var run in line.TextRuns)
+            {
+                if (run is not ShapedTextRun shaped)
+                    continue;
+                for (int i = 0; i < shaped.ShapedBuffer.Length; i++)
+                {
+                    Assert.True(
+                        shaped.ShapedBuffer[i].GlyphIndex != 0,
+                        $"Tofu square (glyph 0) for font '{style}' in locale '{code}' text '{text}'");
+                }
+            }
         }
     }
 }

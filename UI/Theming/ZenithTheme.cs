@@ -24,6 +24,13 @@ public static class ZenithTheme
     /// <summary>Raised after the active UI font family changes.</summary>
     public static event Action? FontChanged;
 
+    // Ensures rare scripts (Klingon pIqaD, Runic, CJK, Korean, Thai, Hindi) never render tofu squares
+    // regardless of which primary font style the user selects.
+    private const string UniversalFontFallback =
+        "avares://Zenith Launcher/Assets/Fonts#pIqaD qolqoS, avares://Zenith%20Launcher/Assets/Fonts#pIqaD qolqoS, " +
+        "avares://Zenith Launcher/Assets/Fonts#Monocraft, avares://Zenith%20Launcher/Assets/Fonts#Monocraft, " +
+        "Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Leelawadee UI, Nirmala UI, Segoe UI, Inter, sans-serif";
+
     public static void ApplyFont(string? fontStyle, string? customFontPath = null)
     {
         if (Application.Current is not { } app) return;
@@ -41,33 +48,33 @@ public static class ZenithTheme
             {
                 var fullPath = System.IO.Path.GetFullPath(customFontPath).Replace('\\', '/');
                 var fontName = System.IO.Path.GetFileNameWithoutExtension(customFontPath);
-                family = new FontFamily($"file:///{fullPath}#{fontName}");
+                family = new FontFamily($"file:///{fullPath}#{fontName}, {UniversalFontFallback}");
             }
             catch
             {
-                family = FontFamily.Default;
+                family = new FontFamily(UniversalFontFallback);
             }
         }
         else
         {
             if (string.Equals(fontStyle, "Minecraft", StringComparison.OrdinalIgnoreCase))
             {
-                family = new FontFamily("avares://Zenith Launcher/Assets/Fonts#Monocraft, avares://Zenith Launcher/Assets/Fonts#Minecraft, avares://Zenith%20Launcher/Assets/Fonts#Monocraft, avares://Zenith%20Launcher/Assets/Fonts#Minecraft, Monocraft, Minecraft, Segoe UI, sans-serif");
+                family = new FontFamily($"avares://Zenith Launcher/Assets/Fonts#Monocraft, avares://Zenith Launcher/Assets/Fonts#Minecraft, avares://Zenith%20Launcher/Assets/Fonts#Monocraft, avares://Zenith%20Launcher/Assets/Fonts#Minecraft, Monocraft, Minecraft, {UniversalFontFallback}");
             }
             else if (string.Equals(fontStyle, "pIqaD", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(fontStyle, "pIqaD qolqoS", StringComparison.OrdinalIgnoreCase))
             {
-                family = new FontFamily("avares://Zenith Launcher/Assets/Fonts#pIqaD qolqoS, avares://Zenith%20Launcher/Assets/Fonts#pIqaD qolqoS, Segoe UI, Inter, sans-serif");
+                family = new FontFamily($"avares://Zenith Launcher/Assets/Fonts#pIqaD qolqoS, avares://Zenith%20Launcher/Assets/Fonts#pIqaD qolqoS, {UniversalFontFallback}");
             }
             else
             {
                 family = fontStyle switch
                 {
-                    "Serif" => new FontFamily("Georgia, Cambria, 'Times New Roman', serif"),
-                    "Monospace" => new FontFamily("Consolas, 'Cascadia Code', 'Courier New', monospace"),
-                    "System Default" or "System" => FontFamily.Default,
-                    "Sans" or "" or null => new FontFamily("Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif"),
-                    _ => new FontFamily($"{fontStyle}, Segoe UI, Inter, sans-serif")
+                    "Serif" => new FontFamily($"Georgia, Cambria, Times New Roman, {UniversalFontFallback}"),
+                    "Monospace" => new FontFamily($"Consolas, Cascadia Code, Courier New, {UniversalFontFallback}"),
+                    "System Default" or "System" => new FontFamily($"Segoe UI, Inter, {UniversalFontFallback}"),
+                    "Sans" or "" or null => new FontFamily($"Segoe UI, Inter, {UniversalFontFallback}"),
+                    _ => new FontFamily($"{fontStyle}, {UniversalFontFallback}")
                 };
             }
         }

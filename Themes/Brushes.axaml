@@ -1,6 +1,6 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-        <FontFamily x:Key="AppFontFamily">Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif</FontFamily>
+        <FontFamily x:Key="AppFontFamily">Segoe UI, Inter, avares://Zenith Launcher/Assets/Fonts#pIqaD qolqoS, avares://Zenith Launcher/Assets/Fonts#Monocraft, Microsoft YaHei UI, Yu Gothic UI, Malgun Gothic, Leelawadee UI, Nirmala UI, sans-serif</FontFamily>
         <SolidColorBrush x:Key="AccentBrush" Color="#8B5CF6"/>
         <SolidColorBrush x:Key="AccentBrushHover" Color="#60A5FA"/>
         <SolidColorBrush x:Key="AccentPressed" Color="#1D4ED8"/>

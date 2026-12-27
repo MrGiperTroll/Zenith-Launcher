@@ -5,6 +5,14 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.4] - 2026-12-27
+
+### Fixed
+
+- **Modpack installed status by game version**: Filtering the catalog by a Minecraft version (for example `1.21.3`) no longer shows a modpack as **Installed** when it is only installed for a different version. Removing a modpack from a filtered catalog also targets the matching game version instead of another copy.
+- **Installing with multiple versions selected**: When two or more Minecraft versions are selected in the catalog filter, clicking **Install** on a modpack opens its **Versions** tab pre-filtered to those versions so you can choose the exact build instead of guessing one automatically. The card only shows **Installed** once every selected version is installed.
+- **Pre-selected versions in project details**: Opening a modpack or project from the global catalog now carries over the selected Minecraft version filter into the **Versions** tab.
+
 ## [1.7.3] - 2026-12-27
 
 ### Fixed

@@ -22,6 +22,7 @@ public sealed partial class ExtraLanguageItem : ObservableObject
     public string NativeName { get; init; } = string.Empty;
     public string EnglishName { get; init; } = string.Empty;
     public string SampleChars { get; init; } = string.Empty;
+    public bool IsCore { get; init; }
 
     [ObservableProperty] private bool _isSupportedByFont = true;
     [ObservableProperty] private string? _suggestedFontStyle;
@@ -37,12 +38,27 @@ public sealed partial class ExtraLanguageItem : ObservableObject
     public bool IsAvailable => IsSupportedByFont || CanAutoSwitchFont;
     public bool ShowEnglishName => !string.Equals(DisplayTitle, EnglishName, StringComparison.OrdinalIgnoreCase);
     public bool HasStatusHint => !string.IsNullOrEmpty(StatusHint);
-    public bool IsPrimaryActionEnabled => IsAvailable && !IsActive;
-    public bool ShowRemoveButton => IsAdded;
+    public bool IsPrimaryActionEnabled => !IsActive && IsAvailable;
+    public bool ShowRemoveButton => IsAdded && !IsCore;
 }
 
 public sealed partial class AddLanguageViewModel : ObservableObject, IDisposable
 {
+    private readonly record struct CatalogEntry(string Code, string NativeName, string EnglishName, string SampleChars, bool IsCore);
+
+    private static readonly CatalogEntry[] CoreCatalog =
+    [
+        new("en", "English", "English", "English", true),
+        new("uk", "Українська", "Ukrainian", "Українськаїієґ", true),
+        new("ru", "Русский", "Russian", "Русский", true),
+        new("tr", "Türkçe", "Turkish", "Türkçeğşıöüçİ", true),
+        new("de", "Deutsch", "German", "Deutschäöüß", true),
+        new("fr", "Français", "French", "Françaiséèêç", true),
+        new("es", "Español", "Spanish", "Españolñáéíóú", true),
+        new("pt-BR", "Português (Brasil)", "Portuguese (Brazil)", "Portuguêsãõç", true),
+        new("pl", "Polski", "Polish", "Polskiąćęłńóśźż", true),
+    ];
+
     private static readonly string[] PresetFontStyles =
         ["Sans", "Minecraft", "Serif", "Monospace", "System Default", "Custom..."];
 
@@ -61,6 +77,8 @@ public sealed partial class AddLanguageViewModel : ObservableObject, IDisposable
     public Action? BrowseCustomFontRequested { get; set; }
 
     private bool _subscribed;
+
+    public static int TotalCatalogCount => CoreCatalog.Length + ExtraLanguages.All.Count;
 
     public void Open()
     {
@@ -109,7 +127,19 @@ public sealed partial class AddLanguageViewModel : ObservableObject, IDisposable
         if (item == null || !item.IsAvailable || item.IsActive)
             return;
 
-        // Automatically switch to a font that supports this language when the current font cannot render it.
+        // First click ("Add") only registers the language in the dropdown without switching to it.
+        if (!item.IsAdded)
+        {
+            if (L10n.AddExtraLanguage(item.Code))
+            {
+                LanguagesListChanged?.Invoke();
+                ShowToast?.Invoke(string.Format(L10n.T("lang_added_toast"), item.EnglishName));
+            }
+            RefreshItems();
+            return;
+        }
+
+        // Subsequent click ("Use") activates the language and auto-switches font when needed.
         if (!item.IsSupportedByFont && !string.IsNullOrEmpty(item.SuggestedFontStyle))
         {
             if (FontStyleChangeRequested != null)
@@ -118,11 +148,7 @@ public sealed partial class AddLanguageViewModel : ObservableObject, IDisposable
                 ZenithTheme.ApplyFont(item.SuggestedFontStyle);
         }
 
-        var added = L10n.AddExtraLanguage(item.Code);
-        LanguagesListChanged?.Invoke();
         LanguageSelected?.Invoke(item.NativeName);
-        if (added)
-            ShowToast?.Invoke(string.Format(L10n.T("lang_added_toast"), item.EnglishName));
         RefreshFontOptions();
         RefreshItems();
     }
@@ -130,7 +156,7 @@ public sealed partial class AddLanguageViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public void RemoveLanguage(ExtraLanguageItem? item)
     {
-        if (item == null || !item.IsAdded)
+        if (item == null || !item.IsAdded || item.IsCore)
             return;
 
         var wasActive = string.Equals(L10n.CurrentLanguage, item.Code, StringComparison.OrdinalIgnoreCase);
@@ -171,7 +197,10 @@ public sealed partial class AddLanguageViewModel : ObservableObject, IDisposable
         var query = (SearchQuery ?? string.Empty).Trim();
         var currentCode = L10n.CurrentLanguage;
 
-        var matches = ExtraLanguages.All
+        var catalog = CoreCatalog.Concat(
+            ExtraLanguages.All.Select(d => new CatalogEntry(d.Code, d.NativeName, d.EnglishName, d.SampleChars, false)));
+
+        var matches = catalog
             .Where(def => string.IsNullOrEmpty(query) ||
                           def.NativeName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                           def.EnglishName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
@@ -181,7 +210,7 @@ public sealed partial class AddLanguageViewModel : ObservableObject, IDisposable
                 var check = FontSupportChecker.CheckSupport(def.SampleChars);
                 var nativeSupported = check.IsSupported && FontSupportChecker.IsSupportedByActiveFont(def.NativeName);
                 var autoFont = check.IsSupported ? null : FontSupportChecker.FindSupportedFont(def.SampleChars, def.NativeName);
-                var isAdded = L10n.IsExtraLanguageAdded(def.Code);
+                var isAdded = def.IsCore || L10n.IsExtraLanguageAdded(def.Code);
                 var isActive = string.Equals(currentCode, def.Code, StringComparison.OrdinalIgnoreCase);
                 var statusHint = check.IsSupported
                     ? string.Empty
@@ -193,6 +222,7 @@ public sealed partial class AddLanguageViewModel : ObservableObject, IDisposable
                     NativeName = def.NativeName,
                     EnglishName = def.EnglishName,
                     SampleChars = def.SampleChars,
+                    IsCore = def.IsCore,
                     DisplayTitle = nativeSupported ? def.NativeName : def.EnglishName,
                     IsSupportedByFont = check.IsSupported,
                     SuggestedFontStyle = autoFont?.FontStyle,

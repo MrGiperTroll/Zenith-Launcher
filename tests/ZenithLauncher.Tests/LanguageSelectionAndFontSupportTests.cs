@@ -123,9 +123,14 @@ public class LanguageSelectionAndFontSupportTests
             // Unsupported native script falls back to readable EnglishName until pIqaD is active.
             Assert.Equal("Klingon (pIqaD)", piqad.DisplayTitle);
 
-            // Adding pIqaD automatically switches to the bundled pIqaD qolqoS font.
+            // First click ("Add") only adds pIqaD without switching font or active language.
             vm.AddOrUseLanguageCommand.Execute(piqad);
             Assert.True(L10n.IsExtraLanguageAdded("tlh-Piqd"));
+            Assert.Equal("Minecraft", ZenithTheme.CurrentFontStyle);
+            // Second click ("Use") activates pIqaD and auto-switches to the bundled pIqaD qolqoS font.
+            piqad = vm.FilteredLanguages.Single(x => x.Code == "tlh-Piqd");
+            Assert.True(piqad.IsAdded);
+            vm.AddOrUseLanguageCommand.Execute(piqad);
             Assert.Equal("pIqaD", ZenithTheme.CurrentFontStyle);
             Assert.True(FontSupportChecker.CheckSupport(piqad.SampleChars).IsSupported);
             L10n.RemoveExtraLanguage("tlh-Piqd");
@@ -133,7 +138,7 @@ public class LanguageSelectionAndFontSupportTests
             vm.RefreshItems();
             latin = vm.FilteredLanguages.Single(x => x.Code == "tlh");
 
-            // Adding supported language persists it in L10n.
+            // Adding supported language persists it in L10n without activating it.
             vm.AddOrUseLanguageCommand.Execute(latin);
             Assert.True(L10n.IsExtraLanguageAdded("tlh"));
 
@@ -155,8 +160,11 @@ public class LanguageSelectionAndFontSupportTests
             Assert.Equal("Minecraft", runic.SuggestedFontStyle);
             Assert.DoesNotContain("→", runic.StatusHint);
             vm.AddOrUseLanguageCommand.Execute(runic);
-            Assert.Equal("Minecraft", ZenithTheme.CurrentFontStyle);
             Assert.True(L10n.IsExtraLanguageAdded("non-Runr"));
+            Assert.Equal("Sans", ZenithTheme.CurrentFontStyle);
+            runic = vm.FilteredLanguages.Single(x => x.Code == "non-Runr");
+            vm.AddOrUseLanguageCommand.Execute(runic);
+            Assert.Equal("Minecraft", ZenithTheme.CurrentFontStyle);
             L10n.RemoveExtraLanguage("non-Runr");
 
             // Confirm auto-switched system font family resolves without single-quote fallback bugs.
@@ -165,18 +173,24 @@ public class LanguageSelectionAndFontSupportTests
             Assert.True(zh.IsAvailable);
             Assert.DoesNotContain("→", zh.StatusHint);
             vm.AddOrUseLanguageCommand.Execute(zh);
+            Assert.True(L10n.IsExtraLanguageAdded("zh-CN"));
+            zh = vm.FilteredLanguages.Single(x => x.Code == "zh-CN");
+            vm.AddOrUseLanguageCommand.Execute(zh);
             Assert.Equal("Microsoft YaHei UI", ZenithTheme.CurrentFontStyle);
             Assert.True(FontSupportChecker.CheckSupport(zh.SampleChars).IsSupported);
             L10n.RemoveExtraLanguage("zh-CN");
 
             vm.SearchQuery = string.Empty;
             var orderBefore = vm.FilteredLanguages.Select(x => x.Code).ToArray();
+            Assert.Equal(AddLanguageViewModel.TotalCatalogCount, vm.FilteredLanguages.Count);
+            Assert.Contains(vm.FilteredLanguages, x => x.Code == "en" && x.IsCore && x.IsAdded && !x.ShowRemoveButton);
+            Assert.Contains(vm.FilteredLanguages, x => x.Code == "ru" && x.IsCore && x.IsAdded && !x.ShowRemoveButton);
             var target = vm.FilteredLanguages.Single(x => x.Code == "tlh");
             vm.AddOrUseLanguageCommand.Execute(target);
             var orderAfter = vm.FilteredLanguages.Select(x => x.Code).ToArray();
             Assert.Equal(orderBefore, orderAfter);
             L10n.RemoveExtraLanguage("tlh");
-            Assert.Equal(ExtraLanguages.All.Count, vm.FilteredLanguages.Count);
+            Assert.Equal(AddLanguageViewModel.TotalCatalogCount, vm.FilteredLanguages.Count);
         }
         finally
         {

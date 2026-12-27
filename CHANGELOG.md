@@ -5,6 +5,21 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-12-27
+
+### Added
+
+- **New full translations**: Added Spanish (`Español`), Brazilian Portuguese (`Português (Brasil)`), Polish (`Polski`), and Klingon (`tlhIngan Hol`), bringing full translations to 10 languages.
+- **Additional languages window**: Added an **Add** (`+`) button next to the language selector in **Settings → Appearance**. Browse, search, download, use, or remove any language (including standard languages and extra community/exotic packs such as Italian, Czech, Kazakh, Belarusian, Chinese, Japanese, Korean, Pirate Speak, LOLCAT, Esperanto, Latin, Runic, and Klingon pIqaD). Missing lines in partial packs fall back to English.
+- **Built-in Klingon pIqaD font & automatic font switching**: Bundled the open-source `pIqaD qolqoS` font (SIL OFL) so Klingon pIqaD renders out of the box without installing extra fonts, added a clickable font picker right inside the languages window, and automatically switch to a compatible font when a chosen language needs one.
+- **Live translation editor mode (opt-in)**: Starting the launcher with `--edit-l10n` lets translators double-click UI labels to edit text live and save overrides to `translations_<lang>.txt`.
+
+### Fixed
+
+- **No more square placeholder glyphs across fonts**: Added a fallback font chain across all built-in and custom font styles so rare scripts (Klingon pIqaD, Runic, CJK, Korean, Thai, Hindi) display properly instead of empty squares.
+- **Translation polish across all 10 full languages**: Reviewed and corrected phrasing, grammar, terminology, quotes, and tone across Russian, Ukrainian, German, French, Turkish, Spanish, Brazilian Portuguese, Polish, and Klingon.
+- **Stable language list order**: Downloading, activating, removing, or auto-switching fonts no longer jumps languages around in the list.
+
 ## [1.6.10] - 2026-12-27
 
 ### Fixed

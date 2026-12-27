@@ -17,12 +17,12 @@ Import your Minecraft profiles from Prism Launcher or MultiMC, or start with a f
   <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases"><img src="https://img.shields.io/github/downloads/MrGiperTroll/Zenith-Launcher/total?label=downloads&color=2C2F3E&labelColor=16171A" alt="Total Downloads"/></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-2C2F3E?labelColor=16171A" alt="Windows 10/11 x64"/>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/MrGiperTroll/Zenith-Launcher?color=2C2F3E&labelColor=16171A" alt="MIT License"/></a>
-  <img src="https://img.shields.io/badge/languages-6-2C2F3E?labelColor=16171A" alt="6 Languages"/>
+  <img src="https://img.shields.io/badge/languages-10-2C2F3E?labelColor=16171A" alt="10 Languages"/>
 </p>
 
 ## Get started on Windows 10 or 11 (x64)
 
-1. Open the [latest release (`v1.6.10`)](https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest). Under **Assets**, download `ZenithLauncher_Setup_v1.6.10.exe`. You can [verify the download](SECURITY.md) with `SHA256SUMS.txt`.
+1. Open the [latest release (`v1.7.0`)](https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest). Under **Assets**, download `ZenithLauncher_Setup_v1.7.0.exe`. You can [verify the download](SECURITY.md) with `SHA256SUMS.txt`.
 2. Run the installer. It installs for your Windows account without administrator rights.
 3. In **Profiles**, choose **Create Profile** to pick a Minecraft version or **Import** to open an existing folder, `.mrpack` or `.zip` file.
 

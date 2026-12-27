@@ -110,8 +110,34 @@ foreach ($requiredBundled in @('crash-doctor.js', 'background-particles\Backgrou
     }
 }
 
-# --- 2. Compile the installer -------------------------------------------------
-Write-Host "`n[2/2] Compiling installer -> Output\ZenithLauncher_Setup_v$Version.exe`n" -ForegroundColor Cyan
+# --- 2. Package portable ZIP & compile installer ------------------------------
+Write-Host "`n[2/3] Packaging portable archive -> Output\ZenithLauncher_Portable_v$Version.zip" -ForegroundColor Cyan
+if (-not (Test-Path -LiteralPath $outputDir)) {
+    New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
+}
+$portableZip = Join-Path $outputDir "ZenithLauncher_Portable_v$Version.zip"
+if (Test-Path -LiteralPath $portableZip) {
+    Remove-Item -LiteralPath $portableZip -Force
+}
+$portableStage = Join-Path $outputDir ".portable-stage-$Version"
+if (Test-Path -LiteralPath $portableStage) {
+    Remove-Item -LiteralPath $portableStage -Recurse -Force
+}
+New-Item -ItemType Directory -Force -Path $portableStage | Out-Null
+try {
+    Copy-Item -Path (Join-Path $publishDir '*') -Destination $portableStage -Recurse -Force
+    Get-ChildItem -LiteralPath $portableStage -Filter '*.pdb' -Recurse -File | Remove-Item -Force
+    Compress-Archive -Path (Join-Path $portableStage '*') -DestinationPath $portableZip -CompressionLevel Optimal
+} finally {
+    if (Test-Path -LiteralPath $portableStage) {
+        Remove-Item -LiteralPath $portableStage -Recurse -Force
+    }
+}
+if (-not (Test-Path -LiteralPath $portableZip -PathType Leaf)) {
+    throw "Expected portable archive not found: $portableZip"
+}
+
+Write-Host "`n[3/3] Compiling installer -> Output\ZenithLauncher_Setup_v$Version.exe`n" -ForegroundColor Cyan
 # ISCC uses its own working directory; run from the installer folder so relative
 # Source paths in setup.iss resolve against the installer\ directory.
 Push-Location $PSScriptRoot
@@ -122,13 +148,17 @@ try {
 
 $exe = Join-Path $outputDir "ZenithLauncher_Setup_v$Version.exe"
 if (Test-Path -LiteralPath $exe) {
-    $exeName = Split-Path -Leaf $exe
-    $sha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+    $sumsLines = @()
+    foreach ($artifact in @($exe, $portableZip)) {
+        $name = Split-Path -Leaf $artifact
+        $sha = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant()
+        $mb = [math]::Round((Get-Item -LiteralPath $artifact).Length / 1MB, 2)
+        $sumsLines += "$sha  $name"
+        Write-Host "DONE: $artifact ($mb MB) [$sha]" -ForegroundColor Green
+    }
     $sumsPath = Join-Path $outputDir 'SHA256SUMS.txt'
-    [System.IO.File]::WriteAllText($sumsPath, "$sha256  $exeName`n", [System.Text.UTF8Encoding]::new($false))
-    $mb = [math]::Round((Get-Item -LiteralPath $exe).Length / 1MB, 2)
-    Write-Host "`nDONE: $exe ($mb MB)" -ForegroundColor Green
-    Write-Host "SHA256SUMS: $sumsPath ($sha256)" -ForegroundColor Green
+    [System.IO.File]::WriteAllText($sumsPath, (($sumsLines -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
+    Write-Host "SHA256SUMS: $sumsPath" -ForegroundColor Green
 } else {
     throw "Expected output not found: $exe"
 }

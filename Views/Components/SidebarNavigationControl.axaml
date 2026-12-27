@@ -203,7 +203,7 @@
                                                                             <Button Classes="profileMenuItem"
                                                                                     Tag="{Binding}"
                                                                                     Click="OnAccountRowClick">
-                                                                                <Grid ColumnDefinitions="24,*,Auto,Auto" ColumnSpacing="8" VerticalAlignment="Center" HorizontalAlignment="Stretch">
+                                                                                <Grid ColumnDefinitions="24,Auto,*,16" ColumnSpacing="8" VerticalAlignment="Center" HorizontalAlignment="Stretch">
                                                                                     <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12"
                                                                                             Background="{DynamicResource IconChipBrush}" ClipToBounds="True">
                                                                                         <Panel>
@@ -218,15 +218,15 @@
                                                                                     </Border>
                                                                                     <TextBlock Grid.Column="1" Text="{Binding Username}" FontSize="12.5" FontWeight="Medium"
                                                                                                Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"
-                                                                                               TextTrimming="CharacterEllipsis"/>
+                                                                                               MaxWidth="130" TextTrimming="CharacterEllipsis"/>
                                                                                     <TextBlock Grid.Column="2" Text="{Binding TypeDisplay}" FontSize="10.5"
-                                                                                               Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                                                                               Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"
+                                                                                               HorizontalAlignment="Left"/>
                                                                                     <!-- Checkmark circle adapting to theme AccentBrush -->
                                                                                     <Border Grid.Column="3" Classes="accountCheckCircle" Width="16" Height="16" CornerRadius="8"
                                                                                             Background="{DynamicResource AccentBrush}"
                                                                                             VerticalAlignment="Center"
                                                                                             HorizontalAlignment="Center"
-                                                                                            Margin="0,0,2,0"
                                                                                             IsVisible="{Binding IsActive}">
                                                                                         <PathIcon Data="M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2z"
                                                                                                   Width="8.5" Height="8.5"

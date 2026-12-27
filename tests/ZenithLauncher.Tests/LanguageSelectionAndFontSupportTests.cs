@@ -168,4 +168,36 @@ public class LanguageSelectionAndFontSupportTests
             L10n.ApplyDisplay(prevLang);
         }
     }
+
+    [Fact]
+    public void TranslationEditorService_PersistsEscapedOverridesAtomically()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "ZenithL10nEditorTest_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            TranslationEditorService.OverrideDirectoryOverrideForTests = tempDir;
+            TranslationEditorService.ResetCacheForTests();
+
+            var path = TranslationEditorService.SetOverride("tlh", "btn_play", "yIQuj\nDaH!");
+            Assert.True(File.Exists(path));
+            Assert.Equal("translations_tlh.txt", Path.GetFileName(path));
+            Assert.Contains("btn_play = yIQuj\\nDaH!", File.ReadAllText(path));
+
+            // Reload from disk.
+            TranslationEditorService.ResetCacheForTests();
+            Assert.True(TranslationEditorService.TryGetOverride("tlh", "btn_play", out var loaded));
+            Assert.Equal("yIQuj\nDaH!", loaded);
+            Assert.True(TranslationEditorService.HasOverride("tlh", "btn_play"));
+
+            TranslationEditorService.RemoveOverride("tlh", "btn_play");
+            Assert.False(TranslationEditorService.HasOverride("tlh", "btn_play"));
+        }
+        finally
+        {
+            TranslationEditorService.OverrideDirectoryOverrideForTests = null;
+            TranslationEditorService.ResetCacheForTests();
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
 }

@@ -30,6 +30,10 @@
     <PublishReadyToRun Condition="'$(Configuration)' == 'Release'">true</PublishReadyToRun>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(TranslationEditor)' == 'true'">
+    <DefineConstants>$(DefineConstants);TRANSLATION_EDITOR</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="ZenithLauncher.Tests" />
   </ItemGroup>

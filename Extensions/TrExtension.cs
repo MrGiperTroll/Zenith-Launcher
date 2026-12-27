@@ -85,6 +85,25 @@ public class TrExtension : MarkupExtension
         L10n.LanguageChanged += RefreshAll;
     }
 
+    internal static string? TryGetPrimaryKey(AvaloniaObject target)
+    {
+        if (!Live.TryGetValue(target, out var list))
+            return null;
+
+        lock (list)
+        {
+            if (list.Count == 0)
+                return null;
+
+            foreach (var entry in list)
+            {
+                if (entry.Property.Name is "Text" or "Content" or "Header" or "Title" or "PlaceholderText")
+                    return entry.Key;
+            }
+            return list[0].Key;
+        }
+    }
+
     /// <summary>Re-applies every registered translation (called on language change).</summary>
     private static void RefreshAll()
     {

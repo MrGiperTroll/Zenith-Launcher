@@ -138,6 +138,10 @@ public sealed class L10n : System.ComponentModel.INotifyPropertyChanged
     {
         if (!string.IsNullOrEmpty(key))
         {
+            if (TranslationEditorService.IsEnabled &&
+                TranslationEditorService.TryGetOverride(_currentCode, key, out var overridden))
+                return overridden;
+
             var strings = Strings;
             if (strings.TryGetValue(_currentCode, out var dict) && dict != null &&
                 dict.TryGetValue(key, out var value) && !string.IsNullOrEmpty(value))
@@ -147,6 +151,53 @@ public sealed class L10n : System.ComponentModel.INotifyPropertyChanged
                 return enValue;
         }
         return key ?? string.Empty;
+    }
+
+    internal static string GetEnglishValue(string key) =>
+        !string.IsNullOrEmpty(key) && LocaleEn.Strings.TryGetValue(key, out var val) ? val : key ?? string.Empty;
+
+    internal static string? TryFindKeyByText(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return null;
+
+        if (Strings.TryGetValue(_currentCode, out var dict) && dict != null)
+        {
+            foreach (var kvp in dict)
+            {
+                var effective = TranslationEditorService.IsEnabled &&
+                                TranslationEditorService.TryGetOverride(_currentCode, kvp.Key, out var ov)
+                    ? ov
+                    : kvp.Value;
+                if (string.Equals(effective, text, StringComparison.Ordinal))
+                    return kvp.Key;
+            }
+        }
+
+        foreach (var kvp in LocaleEn.Strings)
+        {
+            var effective = TranslationEditorService.IsEnabled &&
+                            TranslationEditorService.TryGetOverride(_currentCode, kvp.Key, out var ov)
+                ? ov
+                : kvp.Value;
+            if (string.Equals(effective, text, StringComparison.Ordinal))
+                return kvp.Key;
+        }
+
+        return null;
+    }
+
+    internal static void NotifyLanguageRefreshed()
+    {
+        if (LanguageChanged is { } listeners)
+        {
+            foreach (Action refresh in listeners.GetInvocationList())
+            {
+                try { refresh(); }
+                catch (Exception ex) { LauncherLog.Error("Language refresh failed", ex); }
+            }
+        }
+        Instance.PropertyChanged?.Invoke(Instance, new System.ComponentModel.PropertyChangedEventArgs(null));
     }
 
     /// <summary>Avalonia indexer binding source.</summary>
@@ -175,15 +226,7 @@ public sealed class L10n : System.ComponentModel.INotifyPropertyChanged
         _currentCode = code;
 
         // Refresh every live {l10n:Tr} label, then notify plain indexer bindings.
-        if (LanguageChanged is { } listeners)
-        {
-            foreach (Action refresh in listeners.GetInvocationList())
-            {
-                try { refresh(); }
-                catch (Exception ex) { LauncherLog.Error("Language refresh failed", ex); }
-            }
-        }
-        Instance.PropertyChanged?.Invoke(Instance, new System.ComponentModel.PropertyChangedEventArgs(null));
+        NotifyLanguageRefreshed();
         if (changed)
             LauncherLog.Info($"UI language set to '{displayName}' ({code}).");
     }

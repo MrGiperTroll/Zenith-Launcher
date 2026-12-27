@@ -39,6 +39,8 @@ public partial class MainWindow : Window
         InitializeComponent();
         Opacity = 1.0;
         ZenithMotion.RegisterWindow(this);
+        if (Services.Localization.TranslationEditorService.IsEnabled)
+            Dialogs.TranslationEditorOverlay.Attach(this);
         KeyDown += OnLaunchShortcut;
 
         foreach (var pane in GetAllPagePanes())

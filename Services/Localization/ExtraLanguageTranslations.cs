@@ -462,7 +462,7 @@ internal static class ExtraLanguageTranslations
         ["acc_title"] = "खाते",
         ["lang_add_btn"] = "जोड़ें",
         ["lang_modal_title"] = "अतिरिक्त भाषाएँ",
-        ["lang_font_unsupported"] = "वर्तमान फ़ॉन्ट समर्थित नहीं",
+        ["lang_font_unsupported"] = "वर्तमान फ़ॉन्ट द्वारा समर्थित नहीं",
     };
 
     public static readonly IReadOnlyDictionary<string, string> KlingonPiqad = new Dictionary<string, string>

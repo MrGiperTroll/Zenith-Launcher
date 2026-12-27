@@ -19,6 +19,7 @@
             <Setter Property="BorderBrush" Value="{DynamicResource BorderDarkBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="12,9"/>
             <Setter Property="Margin" Value="0,0,0,5"/>
         </Style>
         <Style Selector="Border.extraLangRow.active">
@@ -27,30 +28,6 @@
         </Style>
         <Style Selector="Border.extraLangRow.unsupported">
             <Setter Property="Opacity" Value="0.5"/>
-        </Style>
-
-        <Style Selector="Button.extraLangSelectBtn">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="CornerRadius" Value="7"/>
-            <Setter Property="Padding" Value="12,10"/>
-            <Setter Property="HorizontalAlignment" Value="Stretch"/>
-            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="RenderTransform" Value="none"/>
-        </Style>
-        <Style Selector="Button.extraLangSelectBtn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
-        </Style>
-        <Style Selector="Button.extraLangSelectBtn:pressed">
-            <Setter Property="RenderTransform" Value="none"/>
-        </Style>
-        <Style Selector="Button.extraLangSelectBtn:disabled">
-            <Setter Property="Cursor" Value="Arrow"/>
-        </Style>
-        <Style Selector="Button.extraLangSelectBtn:disabled /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="Transparent"/>
         </Style>
         <Style Selector="Border.extraLangRow.unsupported TextBlock.langPrimaryTitle">
             <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}"/>
@@ -74,14 +51,14 @@
                     CornerRadius="14"
                     BorderBrush="{DynamicResource BorderStrongBrush}"
                     BorderThickness="1"
-                    Width="560"
+                    Width="580"
                     MaxHeight="520"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     Padding="18"
                     PointerPressed="OnCardPointerPressed">
                 <Grid RowDefinitions="Auto,*" RowSpacing="12">
-                    <!-- Top Row: Search + Active Font + Close X only -->
+                    <!-- Top Row: Search + Clickable Font Picker + Close X -->
                     <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" VerticalAlignment="Center">
                         <TextBox Grid.Column="0"
                                  Classes="darkInput"
@@ -102,19 +79,46 @@
                                         Foreground="{DynamicResource TextPlaceholderBrush}"/>
                             </TextBox.InnerRightContent>
                         </TextBox>
-                        <Border Grid.Column="1"
-                                Background="{DynamicResource FieldBrush}"
-                                BorderBrush="{DynamicResource BorderDarkBrush}"
-                                BorderThickness="1"
-                                CornerRadius="8"
+
+                        <Button x:Name="ModalFontDropdownBtn"
+                                Grid.Column="1"
+                                Classes="filterDropdownBtn"
                                 Height="34"
                                 Padding="10,0"
                                 VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                <TextBlock Text="{l10n:Tr Key=lang_font_label}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"/>
-                                <TextBlock Text="{Binding AddLanguageVm.ActiveFontName}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" MaxWidth="110" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Text="{l10n:Tr Key=lang_font_label}" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding AddLanguageVm.ActiveFontName}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" MaxWidth="115" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                <PathIcon Data="M7 10l5 5 5-5z" Width="11" Height="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
                             </StackPanel>
-                        </Border>
+                            <Button.Flyout>
+                                <Flyout Placement="BottomEdgeAlignedRight" Opening="OnFontFlyoutOpening">
+                                    <Flyout.FlyoutPresenterTheme>
+                                        <ControlTheme TargetType="FlyoutPresenter" BasedOn="{StaticResource {x:Type FlyoutPresenter}}">
+                                            <Setter Property="Padding" Value="4"/>
+                                            <Setter Property="Background" Value="{DynamicResource CardBrush}"/>
+                                            <Setter Property="BorderBrush" Value="{DynamicResource BorderCardSoftBrush}"/>
+                                            <Setter Property="BorderThickness" Value="1"/>
+                                            <Setter Property="CornerRadius" Value="8"/>
+                                            <Setter Property="MinWidth" Value="168"/>
+                                        </ControlTheme>
+                                    </Flyout.FlyoutPresenterTheme>
+                                    <ItemsControl ItemsSource="{Binding AddLanguageVm.FontOptions}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="dialogs:FontPickerOption">
+                                                <Button Classes="flyoutOptionBtn"
+                                                        Classes.selected="{Binding IsSelected}"
+                                                        Click="OnFontOptionClicked"
+                                                        Padding="10,6">
+                                                    <TextBlock Text="{Binding Label}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
+
                         <Button Grid.Column="2"
                                 Classes="rowActionBtn"
                                 Command="{Binding AddLanguageVm.CloseCommand}"
@@ -152,60 +156,52 @@
                                     <DataTemplate x:DataType="dialogs:ExtraLanguageItem">
                                         <Border Classes="extraLangRow"
                                                 Classes.active="{Binding IsActive}"
-                                                Classes.unsupported="{Binding !IsSupportedByFont}">
-                                            <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
-                                                <Button Grid.Column="0"
-                                                        Classes="extraLangSelectBtn"
-                                                        IsEnabled="{Binding IsSelectEnabled}"
-                                                        Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).AddLanguageVm.AddOrUseLanguageCommand}"
-                                                        CommandParameter="{Binding}">
-                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
-                                                        <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
-                                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                                <TextBlock Classes="langPrimaryTitle"
-                                                                           Text="{Binding DisplayTitle}"
-                                                                           FontFamily="{DynamicResource AppFontFamily}"
-                                                                           FontSize="13"
-                                                                           FontWeight="SemiBold"
-                                                                           Foreground="{DynamicResource TextPrimaryBrush}"
-                                                                           VerticalAlignment="Center"/>
-                                                                <TextBlock Classes="langMeta"
-                                                                           Text="{Binding EnglishName}"
-                                                                           IsVisible="{Binding ShowEnglishName}"
-                                                                           FontSize="11.5"
-                                                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                                                           VerticalAlignment="Center"/>
-                                                                <TextBlock Classes="langMeta"
-                                                                           Text="{Binding Code}"
-                                                                           FontSize="11"
-                                                                           Foreground="{DynamicResource TextMutedBrush}"
-                                                                           VerticalAlignment="Center"/>
-                                                            </StackPanel>
-                                                            <TextBlock Classes="langMeta"
-                                                                       Text="{Binding UnsupportedText}"
-                                                                       IsVisible="{Binding !IsSupportedByFont}"
-                                                                       FontSize="11"
-                                                                       Foreground="{DynamicResource TextDisabledBrush}"/>
-                                                        </StackPanel>
-                                                        <TextBlock Grid.Column="1"
-                                                                   Text="{Binding ActiveLabel}"
-                                                                   IsVisible="{Binding IsActive}"
-                                                                   FontSize="11.5"
+                                                Classes.unsupported="{Binding !IsAvailable}">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
+                                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                        <TextBlock Classes="langPrimaryTitle"
+                                                                   Text="{Binding DisplayTitle}"
+                                                                   FontFamily="{DynamicResource AppFontFamily}"
+                                                                   FontSize="13"
                                                                    FontWeight="SemiBold"
-                                                                   Foreground="{DynamicResource AccentBrush}"
+                                                                   Foreground="{DynamicResource TextPrimaryBrush}"
                                                                    VerticalAlignment="Center"/>
-                                                    </Grid>
-                                                </Button>
+                                                        <TextBlock Classes="langMeta"
+                                                                   Text="{Binding EnglishName}"
+                                                                   IsVisible="{Binding ShowEnglishName}"
+                                                                   FontSize="11.5"
+                                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                                   VerticalAlignment="Center"/>
+                                                        <TextBlock Classes="langMeta"
+                                                                   Text="{Binding Code}"
+                                                                   FontSize="11"
+                                                                   Foreground="{DynamicResource TextMutedBrush}"
+                                                                   VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                    <TextBlock Classes="langMeta"
+                                                               Text="{Binding StatusHint}"
+                                                               IsVisible="{Binding HasStatusHint}"
+                                                               FontSize="11"
+                                                               Foreground="{DynamicResource TextMutedBrush}"/>
+                                                </StackPanel>
 
-                                                <Button Grid.Column="1"
-                                                        Classes="subBtn"
-                                                        Content="{Binding RemoveText}"
-                                                        IsVisible="{Binding ShowRemoveButton}"
-                                                        Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).AddLanguageVm.RemoveLanguageCommand}"
-                                                        CommandParameter="{Binding}"
-                                                        Height="28" Padding="10,0" FontSize="11.5"
-                                                        Margin="0,0,8,0"
-                                                        VerticalAlignment="Center"/>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <Button Classes="subBtn"
+                                                            Content="{Binding RemoveText}"
+                                                            IsVisible="{Binding ShowRemoveButton}"
+                                                            Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).AddLanguageVm.RemoveLanguageCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            Height="29" Padding="10,0" FontSize="11.5"/>
+                                                    <Button Classes="primaryBtn"
+                                                            Content="{Binding ActionText}"
+                                                            IsEnabled="{Binding IsPrimaryActionEnabled}"
+                                                            Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).AddLanguageVm.AddOrUseLanguageCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            MinWidth="72" Height="29" Padding="12,0" FontSize="11.5"
+                                                            HorizontalContentAlignment="Center"
+                                                            VerticalContentAlignment="Center"/>
+                                                </StackPanel>
                                             </Grid>
                                         </Border>
                                     </DataTemplate>

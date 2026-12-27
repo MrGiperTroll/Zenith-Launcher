@@ -422,7 +422,7 @@ public partial class LauncherSettingsViewModel
     }
 
     [RelayCommand]
-    private async Task BrowseCustomFontAsync()
+    internal async Task BrowseCustomFontAsync()
     {
         var topLevel = Avalonia.Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
             ? desktop.MainWindow

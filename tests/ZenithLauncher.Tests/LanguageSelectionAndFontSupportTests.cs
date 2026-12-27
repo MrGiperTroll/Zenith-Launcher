@@ -109,10 +109,11 @@ public class LanguageSelectionAndFontSupportTests
             var latin = vm.FilteredLanguages.Single(x => x.Code == "tlh");
             var piqad = vm.FilteredLanguages.Single(x => x.Code == "tlh-Piqd");
             Assert.True(latin.IsSupportedByFont);
-            Assert.True(latin.IsSelectEnabled);
+            Assert.True(latin.IsPrimaryActionEnabled);
             Assert.Equal("tlhIngan Hol", latin.DisplayTitle);
             Assert.False(piqad.IsSupportedByFont);
-            Assert.False(piqad.IsSelectEnabled);
+            Assert.False(piqad.IsAvailable);
+            Assert.False(piqad.IsPrimaryActionEnabled);
             // Unsupported native script falls back to readable EnglishName instead of tofu boxes.
             Assert.Equal("Klingon (pIqaD)", piqad.DisplayTitle);
 
@@ -129,6 +130,21 @@ public class LanguageSelectionAndFontSupportTests
             Assert.True(updatedLatin.IsAdded);
             vm.RemoveLanguageCommand.Execute(updatedLatin);
             Assert.False(L10n.IsExtraLanguageAdded("tlh"));
+
+            // Switching font via the modal font picker updates ActiveFontName and auto-switches when needed.
+            var sansOpt = vm.FontOptions.Single(f => f.StyleKey == "Sans");
+            vm.SelectFontStyleCommand.Execute(sansOpt);
+            Assert.Equal("Sans", ZenithTheme.CurrentFontStyle);
+
+            vm.SearchQuery = "Runic";
+            var runic = vm.FilteredLanguages.Single(x => x.Code == "non-Runr");
+            Assert.False(runic.IsSupportedByFont);
+            Assert.True(runic.CanAutoSwitchFont);
+            Assert.Equal("Minecraft", runic.SuggestedFontStyle);
+            vm.AddOrUseLanguageCommand.Execute(runic);
+            Assert.Equal("Minecraft", ZenithTheme.CurrentFontStyle);
+            Assert.True(L10n.IsExtraLanguageAdded("non-Runr"));
+            L10n.RemoveExtraLanguage("non-Runr");
 
             vm.SearchQuery = string.Empty;
             Assert.Equal(ExtraLanguages.All.Count, vm.FilteredLanguages.Count);

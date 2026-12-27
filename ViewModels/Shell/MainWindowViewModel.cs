@@ -202,6 +202,13 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             SaveLauncherConfig();
         };
         AddLanguageVm.ShowToast = msg => ShowToast(msg, "Success");
+        AddLanguageVm.FontStyleChangeRequested = style =>
+        {
+            LauncherSettingsVm.SelectedFontStyle = style;
+            LauncherSettingsVm.RefreshLanguageOptions();
+            SaveLauncherConfig();
+        };
+        AddLanguageVm.BrowseCustomFontRequested = () => _ = LauncherSettingsVm.BrowseCustomFontAsync();
 
         // Force-apply the language even when the loaded value equals the
         // field default ("English") — CommunityToolkit skips the change

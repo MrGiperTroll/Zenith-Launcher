@@ -63,7 +63,7 @@
                                                 <DataTemplate x:DataType="pages:LanguageDropdownItem">
                                                     <Button Classes="flyoutOptionBtn"
                                                             Classes.selected="{Binding IsSelected}"
-                                                            IsEnabled="{Binding IsSupportedByFont}"
+                                                            IsEnabled="{Binding IsEnabled}"
                                                             Click="OnLanguageOptionClicked"
                                                             Padding="10,6">
                                                         <StackPanel Spacing="1">

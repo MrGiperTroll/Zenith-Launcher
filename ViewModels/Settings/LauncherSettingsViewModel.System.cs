@@ -100,8 +100,11 @@ public partial class LauncherSettingsViewModel
     [RelayCommand]
     private void SelectLanguageOption(LanguageDropdownItem? item)
     {
-        if (item == null || !item.IsSupportedByFont)
+        if (item == null || (!item.IsSupportedByFont && string.IsNullOrEmpty(item.SuggestedFontStyle)))
             return;
+
+        if (!item.IsSupportedByFont && !string.IsNullOrEmpty(item.SuggestedFontStyle))
+            SelectedFontStyle = item.SuggestedFontStyle;
 
         SelectedLanguage = item.DisplayName;
         RefreshLanguageOptions();
@@ -117,14 +120,22 @@ public partial class LauncherSettingsViewModel
             bool supported = extra == null ||
                              (Services.Localization.FontSupportChecker.IsSupportedByActiveFont(extra.SampleChars) &&
                               Services.Localization.FontSupportChecker.IsSupportedByActiveFont(extra.NativeName));
+            var autoFont = extra != null && !supported
+                ? Services.Localization.FontSupportChecker.FindSupportedFont(extra.SampleChars, extra.NativeName)
+                : null;
             var label = extra != null && !supported ? extra.EnglishName : name;
+            var canEnable = supported || autoFont != null;
             LanguageDropdownItems.Add(new LanguageDropdownItem
             {
                 DisplayName = name,
                 Label = label,
+                SuggestedFontStyle = autoFont?.FontStyle,
                 IsSelected = string.Equals(SelectedLanguage, name, StringComparison.Ordinal),
                 IsSupportedByFont = supported,
-                UnsupportedText = supported ? string.Empty : L10n.T("lang_font_unsupported"),
+                IsEnabled = canEnable,
+                UnsupportedText = supported
+                    ? string.Empty
+                    : (autoFont is { } match ? $"→ {match.DisplayName}" : L10n.T("lang_font_unsupported")),
             });
         }
     }
@@ -420,8 +431,10 @@ public sealed class LanguageDropdownItem
 {
     public string DisplayName { get; init; } = string.Empty;
     public string Label { get; init; } = string.Empty;
+    public string? SuggestedFontStyle { get; init; }
     public bool IsSelected { get; init; }
     public bool IsSupportedByFont { get; init; } = true;
+    public bool IsEnabled { get; init; } = true;
     public string UnsupportedText { get; init; } = string.Empty;
     public bool HasUnsupportedText => !string.IsNullOrEmpty(UnsupportedText);
 }

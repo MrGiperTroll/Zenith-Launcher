@@ -188,7 +188,7 @@
                                                     </Border>
 
                                                     <!-- Col 1: Switch Accounts Sub-Menu (on completely transparent background) -->
-                                                    <Border Grid.Column="1" Width="250" VerticalAlignment="Bottom" Margin="0"
+                                                    <Border Grid.Column="1" MinWidth="170" MaxWidth="260" VerticalAlignment="Bottom" Margin="0"
                                                             Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1"
                                                             CornerRadius="10" ClipToBounds="False" Padding="4"
                                                             BoxShadow="{DynamicResource SubmenuBoxShadow}"

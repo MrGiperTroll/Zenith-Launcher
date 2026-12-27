@@ -31,7 +31,8 @@ public static class CatalogProjectDetailsHelper
             Action<ModrinthFullProject?> applyProjectImmediate,
             Action onPlatformSelectionChanged,
             Func<bool> shouldAbort,
-            CancellationToken token = default)
+            CancellationToken token = default,
+            IReadOnlyCollection<string>? autoSelectGameVersions = null)
     {
         var cf = await CurseForgeApiService.GetFullProjectAsync(projectId, apiKey, token);
         if (shouldAbort() || token.IsCancellationRequested)
@@ -61,6 +62,7 @@ public static class CatalogProjectDetailsHelper
             out var filterGameVersions,
             out var filterPlatforms,
             out var selectedFilterPlatform);
+        SelectMatchingGameVersions(gameVersionFilter, autoSelectGameVersions);
 
         return (cf, versions, new LoadedFilterMetadata(filterGameVersions, filterPlatforms, selectedFilterPlatform));
     }
@@ -80,7 +82,8 @@ public static class CatalogProjectDetailsHelper
             Action<Bitmap?> setHeaderImage,
             Func<ModrinthFullProject?> getCurrentFullProject,
             Func<bool> shouldAbort,
-            CancellationToken token)
+            CancellationToken token,
+            IReadOnlyCollection<string>? autoSelectGameVersions = null)
     {
         var full = await ModrinthApiService.GetFullProjectAsync(project.ProjectId, token);
         if (shouldAbort())
@@ -112,6 +115,8 @@ public static class CatalogProjectDetailsHelper
             out var filterGameVersions,
             out var filterPlatforms,
             out var selectedFilterPlatform);
+        if (string.IsNullOrWhiteSpace(autoSelectGameVersion))
+            SelectMatchingGameVersions(gameVersionFilter, autoSelectGameVersions);
 
         CatalogDownloadHelper.LoadHeaderBannerInBackground(
             full.HeaderImageUrl,
@@ -196,12 +201,7 @@ public static class CatalogProjectDetailsHelper
 
         if (!string.IsNullOrWhiteSpace(autoSelectGameVersion))
         {
-            var matchingVer = gameVersionFilter.Items.FirstOrDefault(i => i.Name.Equals(autoSelectGameVersion, StringComparison.OrdinalIgnoreCase));
-            if (matchingVer != null)
-            {
-                matchingVer.IsSelected = true;
-                gameVersionFilter.NotifySelectionState();
-            }
+            SelectMatchingGameVersions(gameVersionFilter, [autoSelectGameVersion]);
         }
 
         string? matchingPlatform = null;
@@ -227,5 +227,29 @@ public static class CatalogProjectDetailsHelper
             };
             platformFilterItems.Add(item);
         }
+    }
+
+    internal static void SelectMatchingGameVersions(
+        GameVersionFilterViewModel gameVersionFilter,
+        IReadOnlyCollection<string>? desiredVersions)
+    {
+        if (desiredVersions == null || desiredVersions.Count == 0) return;
+        var wanted = desiredVersions
+            .Where(v => !string.IsNullOrWhiteSpace(v))
+            .Select(v => v.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (wanted.Count == 0) return;
+
+        bool any = false;
+        foreach (var item in gameVersionFilter.Items)
+        {
+            if (wanted.Contains(item.Name))
+            {
+                item.IsSelected = true;
+                any = true;
+            }
+        }
+        if (any)
+            gameVersionFilter.NotifySelectionState();
     }
 }

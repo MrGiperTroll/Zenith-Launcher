@@ -45,7 +45,7 @@ public partial class ModpacksBrowserViewModel
     partial void OnPendingDeleteChanged(ModrinthProjectItemViewModel? value)
     {
         _pendingPackInstanceId = value != null && TargetInstance == null
-            ? _profiles.ResolveSinglePack(Snapshot(value))?.Id : null;
+            ? _profiles.ResolveSinglePack(Snapshot(value), BrowserVersionFilter.SelectedVersions)?.Id : null;
         OnPropertyChanged(nameof(IsDeleteConfirmOpen));
         OnPropertyChanged(nameof(DeleteItemName));
         OnPropertyChanged(nameof(DeleteConfirmText));
@@ -131,7 +131,8 @@ public partial class ModpacksBrowserViewModel
         if (items.Count == 0) return;
 
         var states = await _profiles.StatesAsync(items.Select(Snapshot).ToList(), TargetInstance?.Path,
-            SelectedProjectType, SelectedTargetWorld ?? "", Stale).ConfigureAwait(false);
+            SelectedProjectType, SelectedTargetWorld ?? "", Stale,
+            TargetInstance == null ? BrowserVersionFilter.SelectedVersions : null).ConfigureAwait(false);
         if (Stale()) return;
 
         void ApplyStates()
@@ -178,6 +179,11 @@ public partial class ModpacksBrowserViewModel
         if (!string.Equals(effectiveType, "modpack", StringComparison.OrdinalIgnoreCase))
         {
             OpenAddToInstanceModal(project);
+            return;
+        }
+        if (BrowserVersionFilter.SelectedVersions.Count > 1)
+        {
+            OpenProjectVersionsForSelection(project);
             return;
         }
         _ = InstallLatestAsync(project);
@@ -361,7 +367,7 @@ public partial class ModpacksBrowserViewModel
         if (project == null) return;
         try
         {
-            if (!await _profiles.DeletePackAsync(Snapshot(project), confirmedId))
+            if (!await _profiles.DeletePackAsync(Snapshot(project), confirmedId, BrowserVersionFilter.SelectedVersions))
             {
                 StatusText = L10n.T("cb_delete_choose_profile");
                 return;

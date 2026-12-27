@@ -524,6 +524,14 @@ public partial class ModpacksBrowserViewModel
         SelectedProject = project;
     }
 
+    internal void OpenProjectVersionsForSelection(ModrinthProjectItemViewModel project)
+    {
+        if (project == null) return;
+        if (SelectedProject != project)
+            OpenProjectPage(project);
+        SelectTab("versions");
+    }
+
     [RelayCommand]
     internal void CloseDetails()
     {
@@ -643,6 +651,8 @@ public partial class ModpacksBrowserViewModel
                 CatalogProjectDetailsHelper.PopulateVersionAndPlatformFilters(versions, full, GameVersionFilter,
                     PlatformFilterItems, TargetInstance?.Version, TargetInstance?.LoaderType, OnPlatformFilterSelectionChanged,
                     out var games, out var platforms, out var platform);
+                if (TargetInstance == null)
+                    CatalogProjectDetailsHelper.SelectMatchingGameVersions(GameVersionFilter, BrowserVersionFilter.SelectedVersions);
                 ApplyLoadedVersionFilters(new(games, platforms, platform));
                 return;
             }
@@ -657,7 +667,8 @@ public partial class ModpacksBrowserViewModel
                     ApplyLoadedProjectImmediate,
                     OnPlatformFilterSelectionChanged,
                     () => token.IsCancellationRequested,
-                    token);
+                    token,
+                    autoSelectGameVersions: TargetInstance == null ? BrowserVersionFilter.SelectedVersions : null);
 
                 if (token.IsCancellationRequested || SelectedProject != project)
                     return;
@@ -686,7 +697,8 @@ public partial class ModpacksBrowserViewModel
                 bmp => HeaderImage = bmp,
                 () => FullProject,
                 () => token.IsCancellationRequested,
-                token);
+                token,
+                autoSelectGameVersions: TargetInstance == null ? BrowserVersionFilter.SelectedVersions : null);
 
             if (token.IsCancellationRequested || SelectedProject != project)
                 return;

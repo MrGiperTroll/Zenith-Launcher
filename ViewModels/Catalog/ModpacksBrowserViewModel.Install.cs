@@ -15,6 +15,14 @@ public partial class ModpacksBrowserViewModel
     [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task InstallAsync(ModrinthProjectItemViewModel project)
     {
+        var effectiveType = string.IsNullOrWhiteSpace(project.ProjectType) ? SelectedProjectType : project.ProjectType;
+        if (TargetInstance == null &&
+            string.Equals(effectiveType, "modpack", StringComparison.OrdinalIgnoreCase) &&
+            BrowserVersionFilter.SelectedVersions.Count > 1)
+        {
+            OpenProjectVersionsForSelection(project);
+            return;
+        }
         await InstallLatestAsync(project);
     }
 

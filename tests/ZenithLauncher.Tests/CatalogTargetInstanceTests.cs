@@ -207,4 +207,95 @@ public class CatalogTargetInstanceTests
             new[] { "All versions", "1.21.4", "1.21", "1.20.1", "1.16.5", "1.12.2", "b1.7.3", "a1.2.6" },
             sorted);
     }
+
+    [Fact]
+    public async Task ModpackInstalledState_RespectsSelectedGameVersionFilter()
+    {
+        using var scope = new TempAppDataScope();
+        var instances = new InstanceService();
+        var p1 = await instances.CreateInstanceAsync("FO_26_4_1", "26.4.1", "Fabric");
+        var p2 = await instances.CreateInstanceAsync("FO_26_3", "26.3", "Fabric");
+        Assert.NotNull(p1);
+        Assert.NotNull(p2);
+        p1!.ModpackId = "1KVo5zza";
+        p1.ModpackSource = ContentSource.Modrinth;
+        p1.ModpackVersion = "16.1.0";
+        p2!.ModpackId = "1KVo5zza";
+        p2.ModpackSource = ContentSource.Modrinth;
+        p2.ModpackVersion = "15.0.0";
+
+        var session = new CatalogProfileSession(instances);
+        var pack = new CatalogHit { ProjectId = "1KVo5zza", ProjectType = "modpack", Source = ContentSource.Modrinth };
+
+        // 0 selected versions -> installed if any profile matches
+        var noneSelected = await session.StatesAsync([pack], null, "modpack", "", () => false, []);
+        Assert.True(noneSelected[0].Installed);
+
+        // 1 unmatched version -> NOT installed
+        var unmatchedSingle = await session.StatesAsync([pack], null, "modpack", "", () => false, ["1.21.3"]);
+        Assert.False(unmatchedSingle[0].Installed);
+
+        // 1 matched version -> installed with that exact version metadata
+        var matchedSingle = await session.StatesAsync([pack], null, "modpack", "", () => false, ["26.3"]);
+        Assert.True(matchedSingle[0].Installed);
+        Assert.Equal("26.3", matchedSingle[0].Game);
+        Assert.Equal("15.0.0", matchedSingle[0].Pack);
+
+        // 2 selected versions where only 1 is installed -> NOT installed
+        var partialMulti = await session.StatesAsync([pack], null, "modpack", "", () => false, ["1.21.3", "26.4.1"]);
+        Assert.False(partialMulti[0].Installed);
+
+        // 2 selected versions where ALL are installed -> installed
+        var fullMulti = await session.StatesAsync([pack], null, "modpack", "", () => false, ["26.3", "26.4.1"]);
+        Assert.True(fullMulti[0].Installed);
+
+        // ResolveSinglePack narrows deletion target to the selected game version
+        Assert.Null(session.ResolveSinglePack(pack));
+        Assert.Null(session.ResolveSinglePack(pack, ["1.21.3"]));
+        Assert.Equal(p2.Id, session.ResolveSinglePack(pack, ["26.3"])?.Id);
+        Assert.Equal(p1.Id, session.ResolveSinglePack(pack, ["26.4.1"])?.Id);
+    }
+
+    [Fact]
+    public void SelectMatchingGameVersions_SelectsAllAvailableMatchesWithoutAddingMissing()
+    {
+        var filter = new GameVersionFilterViewModel();
+        filter.SetVersions(["1.21.3", "1.20.1", "1.8.9"]);
+
+        CatalogProjectDetailsHelper.SelectMatchingGameVersions(filter, ["1.21.3", "1.8.9", "1.7.10"]);
+
+        Assert.Equal(new[] { "1.21.3", "1.8.9" }, filter.SelectedVersions);
+    }
+
+    [Fact]
+    public void DeleteOrInstall_WithMultipleSelectedVersions_OpensFilteredVersionsTabInsteadOfInstalling()
+    {
+        using var scope = new TempAppDataScope();
+        using var vm = CreateBrowser();
+        vm.BrowserVersionFilter.SetVersions(["1.21.3", "1.8.9"]);
+        vm.BrowserVersionFilter.SelectVersions(["1.21.3", "1.8.9"], notifyEvent: false);
+
+        var pack = new ModrinthProjectItemViewModel
+        {
+            ProjectId = "1KVo5zza",
+            Title = "Fabulously Optimized",
+            ProjectType = "modpack",
+            Source = ContentSource.Modrinth,
+            IsInstalled = false
+        };
+
+        try
+        {
+            vm.DeleteOrInstallCommand.Execute(pack);
+
+            Assert.True(vm.IsDetailsOpen);
+            Assert.Same(pack, vm.SelectedProject);
+            Assert.Equal("versions", vm.SelectedDetailTab);
+            Assert.False(pack.IsInstalling);
+        }
+        finally
+        {
+            vm.CloseDetails();
+        }
+    }
 }

@@ -86,10 +86,24 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
             : project.Source == ContentSource.Modrinth && !project.ProjectId.All(char.IsAsciiDigit);
     }
 
-    internal InstanceModel? ResolveSinglePack(CatalogHit project)
+    private static string[] NormalizeGameVersions(IReadOnlyCollection<string>? versions) =>
+        versions == null || versions.Count == 0
+            ? []
+            : versions.Where(v => !string.IsNullOrWhiteSpace(v))
+                .Select(v => v.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+    private static bool MatchesGameVersion(InstanceModel instance, string gameVersion) =>
+        string.Equals((instance.Version ?? "").Trim(), gameVersion, StringComparison.OrdinalIgnoreCase);
+
+    internal InstanceModel? ResolveSinglePack(CatalogHit project, IReadOnlyCollection<string>? selectedGameVersions = null)
     {
+        var filterVersions = NormalizeGameVersions(selectedGameVersions);
         var matches = instances.GetInstances()
-            .Where(i => IsModpackInstanceMatch(i, project)).Take(2).ToList();
+            .Where(i => IsModpackInstanceMatch(i, project) &&
+                        (filterVersions.Length == 0 || filterVersions.Any(v => MatchesGameVersion(i, v))))
+            .Take(2).ToList();
         return matches.Count == 1 ? matches[0] : null;
     }
 
@@ -101,9 +115,10 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
              (!string.IsNullOrEmpty(version.PrimaryFileName) &&
               string.Equals(i.ModpackVersion, version.PrimaryFileName, StringComparison.OrdinalIgnoreCase))));
 
-    internal async Task<bool> DeletePackAsync(CatalogHit project, string? confirmedId)
+    internal async Task<bool> DeletePackAsync(CatalogHit project, string? confirmedId,
+        IReadOnlyCollection<string>? selectedGameVersions = null)
     {
-        var instance = ResolveSinglePack(project);
+        var instance = ResolveSinglePack(project, selectedGameVersions);
         if (instance == null || instance.Id != confirmedId) return false;
         await instances.DeleteInstanceAsync(instance.Id);
         return true;
@@ -112,7 +127,7 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
     internal readonly record struct InstalledState(bool Installed, string? Game = null, string? Pack = null);
 
     internal Task<InstalledState[]> StatesAsync(IReadOnlyList<CatalogHit> items, string? path,
-        string type, string world, Func<bool> stale)
+        string type, string world, Func<bool> stale, IReadOnlyCollection<string>? selectedGameVersions = null)
     {
         if (path != null)
             return Task.Run(() => ContentInstalledRegistry.ResolveFlags(path,
@@ -120,13 +135,32 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
                 .Select(flag => new InstalledState(flag)).ToArray());
 
         var profiles = instances.GetInstances().ToList();
+        var filterVersions = NormalizeGameVersions(selectedGameVersions);
         return Task.Run(() =>
         {
             var states = new InstalledState[items.Count];
             for (int index = 0; index < items.Count && !stale(); index++)
             {
-                var match = profiles.FirstOrDefault(i => IsModpackInstanceMatch(i, items[index]));
-                if (match != null) states[index] = new(true, match.Version ?? "", match.ModpackVersion ?? "");
+                var item = items[index];
+                var matches = profiles.Where(i => IsModpackInstanceMatch(i, item)).ToList();
+                if (matches.Count == 0) continue;
+
+                if (filterVersions.Length == 0)
+                {
+                    var match = matches[0];
+                    states[index] = new(true, match.Version ?? "", match.ModpackVersion ?? "");
+                }
+                else if (filterVersions.Length == 1)
+                {
+                    var match = matches.FirstOrDefault(i => MatchesGameVersion(i, filterVersions[0]));
+                    if (match != null)
+                        states[index] = new(true, match.Version ?? "", match.ModpackVersion ?? "");
+                }
+                else if (filterVersions.All(v => matches.Any(i => MatchesGameVersion(i, v))))
+                {
+                    var match = matches.FirstOrDefault(i => MatchesGameVersion(i, filterVersions[0])) ?? matches[0];
+                    states[index] = new(true, match.Version ?? "", match.ModpackVersion ?? "");
+                }
             }
             return states;
         });

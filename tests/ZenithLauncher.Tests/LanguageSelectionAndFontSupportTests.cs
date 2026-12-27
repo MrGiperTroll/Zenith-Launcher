@@ -141,10 +141,21 @@ public class LanguageSelectionAndFontSupportTests
             Assert.False(runic.IsSupportedByFont);
             Assert.True(runic.CanAutoSwitchFont);
             Assert.Equal("Minecraft", runic.SuggestedFontStyle);
+            Assert.DoesNotContain("→", runic.StatusHint);
             vm.AddOrUseLanguageCommand.Execute(runic);
             Assert.Equal("Minecraft", ZenithTheme.CurrentFontStyle);
             Assert.True(L10n.IsExtraLanguageAdded("non-Runr"));
             L10n.RemoveExtraLanguage("non-Runr");
+
+            // Confirm auto-switched system font family resolves without single-quote fallback bugs.
+            vm.SearchQuery = "Chinese";
+            var zh = vm.FilteredLanguages.Single(x => x.Code == "zh-CN");
+            Assert.True(zh.IsAvailable);
+            Assert.DoesNotContain("→", zh.StatusHint);
+            vm.AddOrUseLanguageCommand.Execute(zh);
+            Assert.Equal("Microsoft YaHei UI", ZenithTheme.CurrentFontStyle);
+            Assert.True(FontSupportChecker.CheckSupport(zh.SampleChars).IsSupported);
+            L10n.RemoveExtraLanguage("zh-CN");
 
             vm.SearchQuery = string.Empty;
             Assert.Equal(ExtraLanguages.All.Count, vm.FilteredLanguages.Count);

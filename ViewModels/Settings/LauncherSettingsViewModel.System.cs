@@ -135,7 +135,7 @@ public partial class LauncherSettingsViewModel
                 IsEnabled = canEnable,
                 UnsupportedText = supported
                     ? string.Empty
-                    : (autoFont is { } match ? $"→ {match.DisplayName}" : L10n.T("lang_font_unsupported")),
+                    : (autoFont is { } match ? match.DisplayName : L10n.T("lang_font_unsupported")),
             });
         }
     }

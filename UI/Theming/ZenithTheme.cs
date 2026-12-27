@@ -62,7 +62,7 @@ public static class ZenithTheme
                     "Monospace" => new FontFamily("Consolas, 'Cascadia Code', 'Courier New', monospace"),
                     "System Default" or "System" => FontFamily.Default,
                     "Sans" or "" or null => new FontFamily("Segoe UI, Inter, -apple-system, BlinkMacSystemFont, sans-serif"),
-                    _ => new FontFamily($"'{fontStyle}', Segoe UI, Inter, sans-serif")
+                    _ => new FontFamily($"{fontStyle}, Segoe UI, Inter, sans-serif")
                 };
             }
         }

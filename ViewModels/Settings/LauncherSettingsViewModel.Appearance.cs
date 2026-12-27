@@ -159,8 +159,14 @@ public partial class LauncherSettingsViewModel
 
     public bool IsCustomFontOption => SelectedFontStyle == "Custom...";
 
+    private static readonly string[] BaseFontStyleOptions = { "Sans", "Minecraft", "Serif", "Monospace", "System Default", "Custom..." };
+
     public ObservableCollection<ThemeCardModel> ThemeCards { get; } = new();
-    public string[] FontStyleOptions { get; } = { "Sans", "Minecraft", "Serif", "Monospace", "System Default", "Custom..." };
+    public string[] FontStyleOptions =>
+        !string.IsNullOrWhiteSpace(SelectedFontStyle) &&
+        !BaseFontStyleOptions.Contains(SelectedFontStyle, StringComparer.OrdinalIgnoreCase)
+            ? [SelectedFontStyle, .. BaseFontStyleOptions]
+            : BaseFontStyleOptions;
 
     public void InitAppearanceModels()
     {
@@ -396,7 +402,11 @@ public partial class LauncherSettingsViewModel
 
     partial void OnSelectedFontStyleChanged(string value)
     {
+        if (string.IsNullOrWhiteSpace(value))
+            return;
+
         OnPropertyChanged(nameof(IsCustomFontOption));
+        OnPropertyChanged(nameof(FontStyleOptions));
         if (value == "Custom...")
         {
             if (ThemePreferences.HasFont(CustomFontPath))

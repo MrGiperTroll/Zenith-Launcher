@@ -185,7 +185,7 @@ public sealed partial class AddLanguageViewModel : ObservableObject, IDisposable
                 var isActive = string.Equals(currentCode, def.Code, StringComparison.OrdinalIgnoreCase);
                 var statusHint = check.IsSupported
                     ? string.Empty
-                    : (autoFont is { } match ? $"→ {match.DisplayName}" : L10n.T("lang_font_unsupported"));
+                    : (autoFont is { } match ? match.DisplayName : L10n.T("lang_font_unsupported"));
 
                 return new ExtraLanguageItem
                 {

@@ -13,16 +13,15 @@ Import your Minecraft profiles from Prism Launcher or MultiMC, or start with a f
 </p>
 
 <p align="center">
-  <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest"><img src="https://img.shields.io/github/v/release/MrGiperTroll/Zenith-Launcher?label=release&color=8B5CF6&labelColor=16171A" alt="Latest Release"/></a>
-  <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases"><img src="https://img.shields.io/github/downloads/MrGiperTroll/Zenith-Launcher/total?label=downloads&color=2C2F3E&labelColor=16171A" alt="Total Downloads"/></a>
-  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-2C2F3E?labelColor=16171A" alt="Windows 10/11 x64"/>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/MrGiperTroll/Zenith-Launcher?color=2C2F3E&labelColor=16171A" alt="MIT License"/></a>
-  <img src="https://img.shields.io/badge/languages-10-2C2F3E?labelColor=16171A" alt="10 Languages"/>
+  <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest"><img src="docs/assets/badge-release.svg" alt="Latest Release"/></a>
+  <img src="docs/assets/badge-platform.svg" alt="Windows 10/11 x64"/>
+  <a href="LICENSE"><img src="docs/assets/badge-license.svg" alt="MIT License"/></a>
+  <img src="docs/assets/badge-languages.svg" alt="10 Languages"/>
 </p>
 
 ## Get started on Windows 10 or 11 (x64)
 
-1. Open the [latest release (`v1.7.1`)](https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest). Under **Assets**, download `ZenithLauncher_Setup_v1.7.1.exe`. You can [verify the download](SECURITY.md) with `SHA256SUMS.txt`.
+1. Open the [latest release (`v1.7.2`)](https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest). Under **Assets**, download `ZenithLauncher_Setup_v1.7.2.exe`. You can [verify the download](SECURITY.md) with `SHA256SUMS.txt`.
 2. Run the installer. It installs for your Windows account without administrator rights.
 3. In **Profiles**, choose **Create Profile** to pick a Minecraft version or **Import** to open an existing folder, `.mrpack` or `.zip` file.
 

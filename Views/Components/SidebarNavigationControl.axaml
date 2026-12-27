@@ -188,7 +188,7 @@
                                                     </Border>
 
                                                     <!-- Col 1: Switch Accounts Sub-Menu (on completely transparent background) -->
-                                                    <Border Grid.Column="1" Width="210" VerticalAlignment="Bottom" Margin="0"
+                                                    <Border Grid.Column="1" Width="250" VerticalAlignment="Bottom" Margin="0"
                                                             Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1"
                                                             CornerRadius="10" ClipToBounds="False" Padding="4"
                                                             BoxShadow="{DynamicResource SubmenuBoxShadow}"
@@ -203,7 +203,7 @@
                                                                             <Button Classes="profileMenuItem"
                                                                                     Tag="{Binding}"
                                                                                     Click="OnAccountRowClick">
-                                                                                <Grid ColumnDefinitions="24,*,Auto" ColumnSpacing="8" VerticalAlignment="Center" HorizontalAlignment="Stretch">
+                                                                                <Grid ColumnDefinitions="24,*,Auto,Auto" ColumnSpacing="8" VerticalAlignment="Center" HorizontalAlignment="Stretch">
                                                                                     <Border Grid.Column="0" Width="24" Height="24" CornerRadius="12"
                                                                                             Background="{DynamicResource IconChipBrush}" ClipToBounds="True">
                                                                                         <Panel>
@@ -219,12 +219,14 @@
                                                                                     <TextBlock Grid.Column="1" Text="{Binding Username}" FontSize="12.5" FontWeight="Medium"
                                                                                                Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"
                                                                                                TextTrimming="CharacterEllipsis"/>
+                                                                                    <TextBlock Grid.Column="2" Text="{Binding TypeDisplay}" FontSize="10.5"
+                                                                                               Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
                                                                                     <!-- Checkmark circle adapting to theme AccentBrush -->
-                                                                                    <Border Grid.Column="2" Width="16" Height="16" CornerRadius="8"
+                                                                                    <Border Grid.Column="3" Classes="accountCheckCircle" Width="16" Height="16" CornerRadius="8"
                                                                                             Background="{DynamicResource AccentBrush}"
                                                                                             VerticalAlignment="Center"
                                                                                             HorizontalAlignment="Center"
-                                                                                            Margin="0,0,4,0"
+                                                                                            Margin="0,0,2,0"
                                                                                             IsVisible="{Binding IsActive}">
                                                                                         <PathIcon Data="M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2z"
                                                                                                   Width="8.5" Height="8.5"

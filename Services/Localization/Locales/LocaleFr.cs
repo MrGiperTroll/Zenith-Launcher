@@ -1100,7 +1100,7 @@ internal static class LocaleFr
         ["lang_cat_community"] = "Communauté",
         ["lang_cat_scripts"] = "Écritures du monde",
         ["lang_cat_exotic"] = "Exotique et fun",
-        ["lang_btn_add"] = "Ajouter",
+        ["lang_btn_add"] = "Télécharger",
         ["lang_btn_use"] = "Utiliser",
         ["lang_btn_active"] = "Active",
         ["lang_btn_remove"] = "Retirer",

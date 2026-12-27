@@ -1100,7 +1100,7 @@ internal static class LocaleRu
         ["lang_cat_community"] = "Сообщество",
         ["lang_cat_scripts"] = "Мировые письменности",
         ["lang_cat_exotic"] = "Экзотика и фан",
-        ["lang_btn_add"] = "Добавить",
+        ["lang_btn_add"] = "Скачать",
         ["lang_btn_use"] = "Выбрать",
         ["lang_btn_active"] = "Активен",
         ["lang_btn_remove"] = "Убрать",

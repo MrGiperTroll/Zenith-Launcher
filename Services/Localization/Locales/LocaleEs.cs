@@ -1105,7 +1105,7 @@ internal static class LocaleEs
         ["lang_cat_community"] = "Comunidad",
         ["lang_cat_scripts"] = "Escrituras globales",
         ["lang_cat_exotic"] = "Exóticos y divertidos",
-        ["lang_btn_add"] = "Agregar",
+        ["lang_btn_add"] = "Descargar",
         ["lang_btn_use"] = "Usar",
         ["lang_btn_active"] = "Activo",
         ["lang_btn_remove"] = "Quitar",

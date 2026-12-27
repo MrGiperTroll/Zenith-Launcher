@@ -1100,7 +1100,7 @@ internal static class LocaleTlh
         ["lang_cat_community"] = "ghom",
         ["lang_cat_scripts"] = "qo' ghItlhmey",
         ["lang_cat_exotic"] = "pIm & Quch",
-        ["lang_btn_add"] = "chel",
+        ["lang_btn_add"] = "Suq",
         ["lang_btn_use"] = "lo'",
         ["lang_btn_active"] = "chu'",
         ["lang_btn_remove"] = "teq",

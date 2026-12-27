@@ -35,6 +35,50 @@
         <Style Selector="Border.extraLangRow.unsupported TextBlock.langMeta">
             <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}"/>
         </Style>
+
+        <Style Selector="Button.langActionBtn">
+            <Setter Property="CornerRadius" Value="7"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="RenderTransform" Value="none"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Button.langActionBtn:pressed">
+            <Setter Property="RenderTransform" Value="none"/>
+        </Style>
+        <Style Selector="Button.langActionBtn.download">
+            <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+        </Style>
+        <Style Selector="Button.langActionBtn.download:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentBrushHover}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrushHover}"/>
+            <Setter Property="TextBlock.Foreground" Value="{DynamicResource OnAccentBrush}"/>
+        </Style>
+        <Style Selector="Button.langActionBtn.use">
+            <Setter Property="Background" Value="{DynamicResource CardBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        </Style>
+        <Style Selector="Button.langActionBtn.use:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}"/>
+            <Setter Property="TextBlock.Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        </Style>
+        <Style Selector="Button.langActionBtn.active">
+            <Setter Property="Background" Value="{DynamicResource AccentDimBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Opacity" Value="1"/>
+        </Style>
+        <Style Selector="Button.langActionBtn.active:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource AccentDimBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}"/>
+            <Setter Property="TextBlock.Foreground" Value="{DynamicResource AccentBrush}"/>
+        </Style>
     </UserControl.Styles>
 
     <Panel>
@@ -193,14 +237,15 @@
                                                             Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).AddLanguageVm.RemoveLanguageCommand}"
                                                             CommandParameter="{Binding}"
                                                             Height="29" Padding="10,0" FontSize="11.5"/>
-                                                    <Button Classes="primaryBtn"
+                                                    <Button Classes="langActionBtn"
+                                                            Classes.download="{Binding IsDownloadAction}"
+                                                            Classes.use="{Binding IsUseAction}"
+                                                            Classes.active="{Binding IsActive}"
                                                             Content="{Binding ActionText}"
                                                             IsEnabled="{Binding IsPrimaryActionEnabled}"
                                                             Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).AddLanguageVm.AddOrUseLanguageCommand}"
                                                             CommandParameter="{Binding}"
-                                                            MinWidth="72" Height="29" Padding="12,0" FontSize="11.5"
-                                                            HorizontalContentAlignment="Center"
-                                                            VerticalContentAlignment="Center"/>
+                                                            MinWidth="84" Height="29" Padding="12,0" FontSize="11.5"/>
                                                 </StackPanel>
                                             </Grid>
                                         </Border>

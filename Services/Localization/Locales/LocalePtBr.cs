@@ -1105,7 +1105,7 @@ internal static class LocalePtBr
         ["lang_cat_community"] = "Comunidade",
         ["lang_cat_scripts"] = "Escritas globais",
         ["lang_cat_exotic"] = "Exóticos e divertidos",
-        ["lang_btn_add"] = "Adicionar",
+        ["lang_btn_add"] = "Baixar",
         ["lang_btn_use"] = "Usar",
         ["lang_btn_active"] = "Ativo",
         ["lang_btn_remove"] = "Remover",

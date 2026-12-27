@@ -1100,7 +1100,7 @@ internal static class LocaleTr
         ["lang_cat_community"] = "Topluluk",
         ["lang_cat_scripts"] = "Dünya Yazıları",
         ["lang_cat_exotic"] = "Egzotik ve Eğlenceli",
-        ["lang_btn_add"] = "Ekle",
+        ["lang_btn_add"] = "İndir",
         ["lang_btn_use"] = "Kullan",
         ["lang_btn_active"] = "Etkin",
         ["lang_btn_remove"] = "Kaldır",

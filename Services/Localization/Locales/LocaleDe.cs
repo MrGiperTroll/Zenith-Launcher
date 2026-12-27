@@ -1100,7 +1100,7 @@ internal static class LocaleDe
         ["lang_cat_community"] = "Community",
         ["lang_cat_scripts"] = "Globale Schriften",
         ["lang_cat_exotic"] = "Exotisch & Spaß",
-        ["lang_btn_add"] = "Hinzufügen",
+        ["lang_btn_add"] = "Laden",
         ["lang_btn_use"] = "Verwenden",
         ["lang_btn_active"] = "Aktiv",
         ["lang_btn_remove"] = "Entfernen",

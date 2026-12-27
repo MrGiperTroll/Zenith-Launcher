@@ -39,6 +39,8 @@ public sealed partial class ExtraLanguageItem : ObservableObject
     public bool ShowEnglishName => !string.Equals(DisplayTitle, EnglishName, StringComparison.OrdinalIgnoreCase);
     public bool HasStatusHint => !string.IsNullOrEmpty(StatusHint);
     public bool IsPrimaryActionEnabled => !IsActive && IsAvailable;
+    public bool IsDownloadAction => !IsAdded && !IsActive;
+    public bool IsUseAction => IsAdded && !IsActive;
     public bool ShowRemoveButton => IsAdded && !IsCore;
 }
 

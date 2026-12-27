@@ -1105,7 +1105,7 @@ internal static class LocalePl
         ["lang_cat_community"] = "Społeczność",
         ["lang_cat_scripts"] = "Pisma świata",
         ["lang_cat_exotic"] = "Nietypowe i zabawne",
-        ["lang_btn_add"] = "Dodaj",
+        ["lang_btn_add"] = "Pobierz",
         ["lang_btn_use"] = "Użyj",
         ["lang_btn_active"] = "Aktywny",
         ["lang_btn_remove"] = "Usuń",

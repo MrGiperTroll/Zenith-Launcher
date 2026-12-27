@@ -1100,7 +1100,7 @@ internal static class LocaleUk
         ["lang_cat_community"] = "Спільнота",
         ["lang_cat_scripts"] = "Світові писемності",
         ["lang_cat_exotic"] = "Екзотика та розваги",
-        ["lang_btn_add"] = "Додати",
+        ["lang_btn_add"] = "Завантажити",
         ["lang_btn_use"] = "Обрати",
         ["lang_btn_active"] = "Активна",
         ["lang_btn_remove"] = "Прибрати",

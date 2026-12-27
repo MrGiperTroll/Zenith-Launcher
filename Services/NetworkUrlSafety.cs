@@ -362,7 +362,8 @@ internal static class NetworkUrlSafety
         bool allowLoopback,
         int maxRedirects,
         HttpCompletionOption completionOption,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<Uri, Uri>? redirectNormalizer = null)
     {
         var currentUri = initialUri;
         for (int hop = 0; hop <= maxRedirects; hop++)
@@ -379,6 +380,8 @@ internal static class NetworkUrlSafety
                 throw new HttpRequestException($"Exceeded maximum redirect count ({maxRedirects}).");
 
             var nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+            if (redirectNormalizer != null)
+                nextUri = redirectNormalizer(nextUri);
             ValidateRedirectTarget(initialUri, currentUri, nextUri, requireHttps: true, allowLoopback: allowLoopback);
             currentUri = nextUri;
         }

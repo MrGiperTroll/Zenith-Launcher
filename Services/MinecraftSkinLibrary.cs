@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -229,6 +230,30 @@ public static class MinecraftSkinLibrary
     internal const int MaxAssetDownloadBytes = 256 * 1024;
     private const int MaxSkinDownloadBytes = 64 * 1024;
     private const int MaxJsonResponseBytes = 128 * 1024;
+    private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+
+    internal static bool IsPngBytes(byte[]? bytes) =>
+        bytes is { Length: >= 8 } && bytes.AsSpan(0, 8).SequenceEqual(PngSignature);
+
+    internal static bool IsUpgradableSkinTextureHost(string? rawHost)
+    {
+        var host = (rawHost ?? string.Empty).Trim().TrimEnd('.');
+        return string.Equals(host, "textures.minecraft.net", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(host, "ely.by", StringComparison.OrdinalIgnoreCase) ||
+               host.EndsWith(".ely.by", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static Uri NormalizeSkinRedirectUri(Uri uri)
+    {
+        if (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+            IsUpgradableSkinTextureHost(uri.DnsSafeHost) &&
+            string.IsNullOrEmpty(uri.UserInfo) &&
+            (uri.IsDefaultPort || uri.Port == 80))
+        {
+            return new UriBuilder(uri) { Scheme = Uri.UriSchemeHttps, Port = -1 }.Uri;
+        }
+        return uri;
+    }
 
     internal static bool TryNormalizeSkinTextureUrl(string? rawUrl, out Uri? uri)
     {
@@ -236,23 +261,43 @@ public static class MinecraftSkinLibrary
         if (string.IsNullOrWhiteSpace(rawUrl))
             return false;
         var candidate = rawUrl.Trim();
-        if (Uri.TryCreate(candidate, UriKind.Absolute, out var parsed) &&
-            string.Equals(parsed.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(parsed.Host, "textures.minecraft.net", StringComparison.OrdinalIgnoreCase) &&
-            string.IsNullOrEmpty(parsed.UserInfo))
-        {
-            var builder = new UriBuilder(parsed) { Scheme = Uri.UriSchemeHttps, Port = -1 };
-            candidate = builder.Uri.AbsoluteUri;
-        }
+        if (Uri.TryCreate(candidate, UriKind.Absolute, out var parsed))
+            candidate = NormalizeSkinRedirectUri(parsed).AbsoluteUri;
         return NetworkUrlSafety.IsSafePublicHttpsUrl(candidate, out uri);
     }
 
-    internal static async Task<byte[]> ReadBoundedBytesAsync(HttpClient client, Uri uri, int maxBytes, CancellationToken ct)
+    internal static async Task<byte[]> ReadBoundedBytesAsync(
+        HttpClient client,
+        Uri uri,
+        int maxBytes,
+        CancellationToken ct,
+        Func<Uri, Uri>? redirectNormalizer = null)
     {
         using var resp = await NetworkUrlSafety.SendWithHttpsRedirectsAsync(
             client, uri, allowLoopback: false, NetworkUrlSafety.DefaultMaxRedirects,
-            HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            HttpCompletionOption.ResponseHeadersRead, ct, redirectNormalizer).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
+        return await ReadResponseStreamBoundedAsync(resp, maxBytes, ct).ConfigureAwait(false);
+    }
+
+    internal static async Task<(HttpStatusCode Status, byte[]? Bytes)> TryReadBoundedBytesAsync(
+        HttpClient client,
+        Uri uri,
+        int maxBytes,
+        CancellationToken ct,
+        Func<Uri, Uri>? redirectNormalizer = null)
+    {
+        using var resp = await NetworkUrlSafety.SendWithHttpsRedirectsAsync(
+            client, uri, allowLoopback: false, NetworkUrlSafety.DefaultMaxRedirects,
+            HttpCompletionOption.ResponseHeadersRead, ct, redirectNormalizer).ConfigureAwait(false);
+        if (resp.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound or HttpStatusCode.BadRequest)
+            return (resp.StatusCode, null);
+        resp.EnsureSuccessStatusCode();
+        return (resp.StatusCode, await ReadResponseStreamBoundedAsync(resp, maxBytes, ct).ConfigureAwait(false));
+    }
+
+    private static async Task<byte[]> ReadResponseStreamBoundedAsync(HttpResponseMessage resp, int maxBytes, CancellationToken ct)
+    {
         if (resp.Content.Headers.ContentLength is > 0 && resp.Content.Headers.ContentLength.Value > maxBytes)
             throw new InvalidDataException(L10n.T("acc_skin_too_large"));
 
@@ -275,6 +320,12 @@ public static class MinecraftSkinLibrary
         return Encoding.UTF8.GetString(bytes);
     }
 
+    internal static async Task<string?> TryReadBoundedStringAsync(HttpClient client, Uri uri, int maxBytes, CancellationToken ct)
+    {
+        var (_, bytes) = await TryReadBoundedBytesAsync(client, uri, maxBytes, ct).ConfigureAwait(false);
+        return bytes is { Length: > 0 } ? Encoding.UTF8.GetString(bytes) : null;
+    }
+
     public static async Task<byte[]> DownloadFromUrlAsync(string url, CancellationToken ct = default)
     {
         if (!NetworkUrlSafety.IsSafePublicHttpsUrl(url, out var uri) || uri == null)
@@ -282,7 +333,7 @@ public static class MinecraftSkinLibrary
             throw new InvalidOperationException(L10n.T("imp_url_invalid"));
         }
 
-        var bytes = await ReadBoundedBytesAsync(Http, uri, MaxSkinDownloadBytes, ct).ConfigureAwait(false);
+        var bytes = await ReadBoundedBytesAsync(Http, uri, MaxSkinDownloadBytes, ct, NormalizeSkinRedirectUri).ConfigureAwait(false);
         var (valid, err) = MinecraftSkinService.ValidateSkinPng(bytes);
         if (!valid) throw new InvalidDataException(err ?? L10n.T("acc_skin_invalid_file"));
         return bytes;
@@ -291,21 +342,22 @@ public static class MinecraftSkinLibrary
     public static Task<(byte[] Bytes, string Variant)> FetchByUsernameAsync(string username, CancellationToken ct = default) =>
         FetchByUsernameAsync(username, preferElyBy: false, ct);
 
-    public static async Task<(byte[] Bytes, string Variant)> FetchByUsernameAsync(string username, bool preferElyBy, CancellationToken ct = default)
+    public static Task<(byte[] Bytes, string Variant)> FetchByUsernameAsync(string username, bool preferElyBy, CancellationToken ct = default) =>
+        FetchByUsernameCoreAsync(username, preferElyBy, Http, ct);
+
+    internal static async Task<(byte[] Bytes, string Variant)?> TryFetchElyBySkinAsync(string username, HttpClient http, CancellationToken ct)
     {
         var clean = (username ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(clean))
-            throw new InvalidOperationException(L10n.T("acc_skin_invalid_file"));
+            return null;
 
         var escaped = Uri.EscapeDataString(clean);
-
-        // 0. For Ely.by accounts, query Ely.by's skin system before falling back.
-        if (preferElyBy)
+        try
         {
-            try
+            var texUri = new Uri($"https://skinsystem.ely.by/textures/{escaped}");
+            var texJson = await TryReadBoundedStringAsync(http, texUri, MaxJsonResponseBytes, ct).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(texJson))
             {
-                var texUri = new Uri($"https://skinsystem.ely.by/textures/{escaped}");
-                var texJson = await ReadBoundedStringAsync(Http, texUri, MaxJsonResponseBytes, ct).ConfigureAwait(false);
                 using var texDoc = JsonDocument.Parse(texJson);
                 if (texDoc.RootElement.TryGetProperty("SKIN", out var elySkin) &&
                     elySkin.ValueKind == JsonValueKind.Object &&
@@ -317,63 +369,82 @@ public static class MinecraftSkinLibrary
                                      elyMeta.TryGetProperty("model", out var elyModel) &&
                                      string.Equals(elyModel.GetString(), "slim", StringComparison.OrdinalIgnoreCase)
                         ? "slim" : "classic";
-                    if (NetworkUrlSafety.IsSafePublicHttpsUrl(elyUrlEl.GetString(), out var elySkinUri) && elySkinUri != null)
+                    // Ely.by returns http://ely.by/storage/skins/... which supports HTTPS directly.
+                    if (TryNormalizeSkinTextureUrl(elyUrlEl.GetString(), out var elySkinUri) && elySkinUri != null)
                     {
-                        var elyBytes = await ReadBoundedBytesAsync(Http, elySkinUri, MaxSkinDownloadBytes, ct).ConfigureAwait(false);
-                        if (MinecraftSkinService.ValidateSkinPng(elyBytes).Valid)
+                        var (_, elyBytes) = await TryReadBoundedBytesAsync(
+                            http, elySkinUri, MaxSkinDownloadBytes, ct, NormalizeSkinRedirectUri).ConfigureAwait(false);
+                        if (elyBytes != null && MinecraftSkinService.ValidateSkinPng(elyBytes).Valid)
                             return (elyBytes, elyVariant);
                     }
                 }
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (Exception ex) { LauncherLog.Warn($"[SkinLibrary] Ely.by textures lookup failed for '{clean}': {ex.Message}"); }
-
-            try
-            {
-                var directElyUri = new Uri($"https://skinsystem.ely.by/skins/{escaped}.png");
-                var elyBytes = await ReadBoundedBytesAsync(Http, directElyUri, MaxSkinDownloadBytes, ct).ConfigureAwait(false);
-                if (MinecraftSkinService.ValidateSkinPng(elyBytes).Valid)
-                    return (elyBytes, "classic");
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (Exception ex) { LauncherLog.Warn($"[SkinLibrary] Ely.by direct skin lookup failed for '{clean}': {ex.Message}"); }
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) { LauncherLog.Warn($"[SkinLibrary] Ely.by textures lookup failed for '{clean}': {ex.Message}"); }
 
-        // 1. Try official Mojang profile -> sessionserver texture URL + model variant.
+        try
+        {
+            var directElyUri = new Uri($"https://skinsystem.ely.by/skins/{escaped}.png");
+            var (_, elyBytes) = await TryReadBoundedBytesAsync(
+                http, directElyUri, MaxSkinDownloadBytes, ct, NormalizeSkinRedirectUri).ConfigureAwait(false);
+            if (elyBytes != null && MinecraftSkinService.ValidateSkinPng(elyBytes).Valid)
+                return (elyBytes, "classic");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) { LauncherLog.Warn($"[SkinLibrary] Ely.by direct skin lookup failed for '{clean}': {ex.Message}"); }
+
+        return null;
+    }
+
+    internal static async Task<(byte[] Bytes, string Variant)?> TryFetchMojangSkinAsync(string username, HttpClient http, CancellationToken ct)
+    {
+        var clean = (username ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(clean))
+            return null;
+
+        var escaped = Uri.EscapeDataString(clean);
         try
         {
             var uuidUri = new Uri($"https://api.mojang.com/users/profiles/minecraft/{escaped}");
-            var uuidJson = await ReadBoundedStringAsync(Http, uuidUri, MaxJsonResponseBytes, ct).ConfigureAwait(false);
+            var uuidJson = await TryReadBoundedStringAsync(http, uuidUri, MaxJsonResponseBytes, ct).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(uuidJson))
+                return null;
+
             using var uuidDoc = JsonDocument.Parse(uuidJson);
             var uuid = uuidDoc.RootElement.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
-            if (!string.IsNullOrWhiteSpace(uuid))
+            if (string.IsNullOrWhiteSpace(uuid))
+                return null;
+
+            var profUri = new Uri($"https://sessionserver.mojang.com/session/minecraft/profile/{Uri.EscapeDataString(uuid)}");
+            var profJson = await TryReadBoundedStringAsync(http, profUri, MaxJsonResponseBytes, ct).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(profJson))
+                return null;
+
+            using var profDoc = JsonDocument.Parse(profJson);
+            if (profDoc.RootElement.TryGetProperty("properties", out var props) && props.ValueKind == JsonValueKind.Array)
             {
-                var profUri = new Uri($"https://sessionserver.mojang.com/session/minecraft/profile/{Uri.EscapeDataString(uuid)}");
-                var profJson = await ReadBoundedStringAsync(Http, profUri, MaxJsonResponseBytes, ct).ConfigureAwait(false);
-                using var profDoc = JsonDocument.Parse(profJson);
-                if (profDoc.RootElement.TryGetProperty("properties", out var props) && props.ValueKind == JsonValueKind.Array)
+                foreach (var p in props.EnumerateArray())
                 {
-                    foreach (var p in props.EnumerateArray())
+                    if (!p.TryGetProperty("name", out var nameEl) || !string.Equals(nameEl.GetString(), "textures", StringComparison.Ordinal)) continue;
+                    var b64 = p.TryGetProperty("value", out var valEl) ? valEl.GetString() ?? "" : "";
+                    var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(b64));
+                    using var texDoc = JsonDocument.Parse(decoded);
+                    if (texDoc.RootElement.TryGetProperty("textures", out var textures) &&
+                        textures.TryGetProperty("SKIN", out var skin) &&
+                        skin.TryGetProperty("url", out var urlEl))
                     {
-                        if (!p.TryGetProperty("name", out var nameEl) || !string.Equals(nameEl.GetString(), "textures", StringComparison.Ordinal)) continue;
-                        var b64 = p.TryGetProperty("value", out var valEl) ? valEl.GetString() ?? "" : "";
-                        var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(b64));
-                        using var texDoc = JsonDocument.Parse(decoded);
-                        if (texDoc.RootElement.TryGetProperty("textures", out var textures) &&
-                            textures.TryGetProperty("SKIN", out var skin) &&
-                            skin.TryGetProperty("url", out var urlEl))
+                        var skinUrl = urlEl.GetString() ?? "";
+                        var variant = skin.TryGetProperty("metadata", out var meta) &&
+                                      meta.TryGetProperty("model", out var mdl) &&
+                                      string.Equals(mdl.GetString(), "slim", StringComparison.OrdinalIgnoreCase)
+                            ? "slim" : "classic";
+                        if (TryNormalizeSkinTextureUrl(skinUrl, out var skinUri) && skinUri != null)
                         {
-                            var skinUrl = urlEl.GetString() ?? "";
-                            var variant = skin.TryGetProperty("metadata", out var meta) &&
-                                          meta.TryGetProperty("model", out var mdl) &&
-                                          string.Equals(mdl.GetString(), "slim", StringComparison.OrdinalIgnoreCase)
-                                ? "slim" : "classic";
-                            if (TryNormalizeSkinTextureUrl(skinUrl, out var skinUri) && skinUri != null)
-                            {
-                                var bytes = await ReadBoundedBytesAsync(Http, skinUri, MaxSkinDownloadBytes, ct).ConfigureAwait(false);
-                                if (MinecraftSkinService.ValidateSkinPng(bytes).Valid)
-                                    return (bytes, variant);
-                            }
+                            var (_, bytes) = await TryReadBoundedBytesAsync(
+                                http, skinUri, MaxSkinDownloadBytes, ct, NormalizeSkinRedirectUri).ConfigureAwait(false);
+                            if (bytes != null && MinecraftSkinService.ValidateSkinPng(bytes).Valid)
+                                return (bytes, variant);
                         }
                     }
                 }
@@ -382,12 +453,53 @@ public static class MinecraftSkinLibrary
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) { LauncherLog.Warn($"[SkinLibrary] Mojang profile lookup failed for '{clean}': {ex.Message}"); }
 
-        // 2. Fallback to mc-heads.net raw skin endpoint.
-        var fallbackUri = new Uri($"https://mc-heads.net/skin/{escaped}");
-        var fallbackBytes = await ReadBoundedBytesAsync(Http, fallbackUri, MaxSkinDownloadBytes, ct).ConfigureAwait(false);
-        var (valid, err) = MinecraftSkinService.ValidateSkinPng(fallbackBytes);
-        if (!valid) throw new InvalidDataException(err ?? L10n.T("acc_skin_invalid_file"));
-        return (fallbackBytes, "classic");
+        return null;
+    }
+
+    internal static async Task<(byte[] Bytes, string Variant)> FetchByUsernameCoreAsync(
+        string username,
+        bool preferElyBy,
+        HttpClient http,
+        CancellationToken ct)
+    {
+        var clean = (username ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(clean))
+            throw new InvalidOperationException(L10n.T("acc_skin_invalid_file"));
+
+        if (preferElyBy)
+        {
+            var ely = await TryFetchElyBySkinAsync(clean, http, ct).ConfigureAwait(false);
+            if (ely.HasValue)
+                return ely.Value;
+        }
+
+        var mojang = await TryFetchMojangSkinAsync(clean, http, ct).ConfigureAwait(false);
+        if (mojang.HasValue)
+            return mojang.Value;
+
+        var escaped = Uri.EscapeDataString(clean);
+        Exception? lastFallbackError = null;
+        foreach (var url in new[] { $"https://mc-heads.net/skin/{escaped}", $"https://minotar.net/skin/{escaped}" })
+        {
+            try
+            {
+                var (_, bytes) = await TryReadBoundedBytesAsync(
+                    http, new Uri(url), MaxSkinDownloadBytes, ct, NormalizeSkinRedirectUri).ConfigureAwait(false);
+                if (bytes != null && MinecraftSkinService.ValidateSkinPng(bytes).Valid)
+                    return (bytes, "classic");
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                lastFallbackError = ex;
+                LauncherLog.Warn($"[SkinLibrary] Fallback skin lookup '{url}' failed for '{clean}': {ex.Message}");
+            }
+        }
+
+        if (lastFallbackError != null)
+            throw lastFallbackError;
+
+        throw new InvalidDataException(L10n.T("acc_skin_invalid_file"));
     }
 
     public static void OpenFolder() => FolderOpener.EnsureAndOpen(SkinsDir);

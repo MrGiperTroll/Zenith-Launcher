@@ -528,6 +528,46 @@ public sealed class MinecraftSkin3DControl : Control
         return CreateScaledBitmap(outPx, cw, ch, 2);
     }
 
+    /// <summary>Renders a crisp 32x32 front head avatar (face + hat layer) PNG from skin bytes.</summary>
+    public static byte[]? RenderHeadAvatarPng(byte[]? skinBytes)
+    {
+        var tex = DecodeTexture(skinBytes);
+        if (tex == null || tex.Width < 16 || tex.Height < 16) return null;
+        const int cw = 8, ch = 8;
+        var outPx = new uint[cw * ch];
+        for (int y = 0; y < ch; y++)
+        {
+            for (int x = 0; x < cw; x++)
+            {
+                uint basePx = tex.PixelsBgra[(8 + y) * tex.Width + (8 + x)];
+                uint c = basePx;
+                if (tex.Width >= 48)
+                {
+                    uint hatPx = tex.PixelsBgra[(8 + y) * tex.Width + (40 + x)];
+                    uint hatA = hatPx >> 24;
+                    if (hatA >= 128)
+                    {
+                        c = hatPx;
+                    }
+                    else if (hatA > 0)
+                    {
+                        float a = hatA / 255f;
+                        float ia = 1f - a;
+                        uint r = (uint)Math.Clamp((int)(((hatPx >> 16) & 0xFF) * a + ((basePx >> 16) & 0xFF) * ia), 0, 255);
+                        uint g = (uint)Math.Clamp((int)(((hatPx >> 8) & 0xFF) * a + ((basePx >> 8) & 0xFF) * ia), 0, 255);
+                        uint b = (uint)Math.Clamp((int)((hatPx & 0xFF) * a + (basePx & 0xFF) * ia), 0, 255);
+                        c = (0xFFu << 24) | (r << 16) | (g << 8) | b;
+                    }
+                }
+                outPx[y * cw + x] = c;
+            }
+        }
+        using var bmp = CreateScaledBitmap(outPx, cw, ch, 4);
+        using var ms = new MemoryStream();
+        bmp.Save(ms, PngBitmapEncoderOptions.Default);
+        return ms.ToArray();
+    }
+
     /// <summary>Extracts a crisp front preview image (10x16 scaled nearest-neighbor) from a cape PNG.</summary>
     public static Bitmap? RenderCapePreview(byte[]? capeBytes, int scaleFactor = 8)
     {

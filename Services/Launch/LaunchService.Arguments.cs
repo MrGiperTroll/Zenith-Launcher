@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -389,11 +390,44 @@ public partial class LaunchService
         }
     }
 
+    internal const int MinRecommendedAuthlibBuildNumber = 56;
+    private static readonly TimeSpan AuthlibUpdateCheckInterval = TimeSpan.FromDays(7);
+    private static readonly TimeSpan AuthlibUpdateTimeout = TimeSpan.FromSeconds(10);
+
     private static readonly HashSet<string> TrustedAuthlibHosts = new(StringComparer.OrdinalIgnoreCase)
     {
         "authlib-injector.yushi.moe",
         "bmclapi2.bangbang93.com"
     };
+
+    internal static int? TryReadAuthlibBuildNumber(string jarPath)
+    {
+        try
+        {
+            using var zip = ZipFile.OpenRead(jarPath);
+            var manifest = zip.GetEntry("META-INF/MANIFEST.MF");
+            if (manifest == null)
+                return null;
+            using var reader = new StreamReader(manifest.Open());
+            while (reader.ReadLine() is { } line)
+            {
+                if (!line.StartsWith("Build-Number:", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var raw = line["Build-Number:".Length..].Trim();
+                return int.TryParse(raw, out var build) && build > 0 ? build : null;
+            }
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    internal static bool ShouldCheckAuthlibUpdate(int? installedBuild, DateTime lastWriteUtc, DateTime utcNow) =>
+        installedBuild is null ||
+        installedBuild < MinRecommendedAuthlibBuildNumber ||
+        utcNow - lastWriteUtc > AuthlibUpdateCheckInterval;
 
     private static async Task PrepareElyByAuthlibAsync(string zenithRoot, List<MArgument> jvmArgs, CancellationToken cancellationToken)
     {
@@ -406,10 +440,33 @@ public partial class LaunchService
             if (File.Exists(authlibPath) && File.GetAttributes(authlibPath).HasFlag(FileAttributes.ReparsePoint))
                 throw new InvalidDataException("authlib-injector.jar cannot be a reparse point.");
 
-            if (!File.Exists(authlibPath) || new FileInfo(authlibPath).Length <= 0)
+            bool hasExisting = File.Exists(authlibPath) && new FileInfo(authlibPath).Length > 0;
+            if (!hasExisting)
             {
                 LauncherLog.Info("authlib-injector.jar missing or empty - downloading now...");
-                await DownloadAuthlibInjectorAsync(authlibPath, cancellationToken).ConfigureAwait(false);
+                await DownloadAuthlibInjectorAsync(authlibPath, existingBuild: null, allowExistingFallback: false, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                var installedBuild = TryReadAuthlibBuildNumber(authlibPath);
+                if (ShouldCheckAuthlibUpdate(installedBuild, File.GetLastWriteTimeUtc(authlibPath), DateTime.UtcNow))
+                {
+                    LauncherLog.Info($"authlib-injector.jar update check triggered (installed build={installedBuild?.ToString() ?? "unknown"}, min={MinRecommendedAuthlibBuildNumber}).");
+                    using var updateCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    updateCts.CancelAfter(AuthlibUpdateTimeout);
+                    try
+                    {
+                        await DownloadAuthlibInjectorAsync(authlibPath, installedBuild, allowExistingFallback: true, updateCts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        LauncherLog.Warn($"authlib-injector.jar update check failed; continuing with existing jar: {ex.Message}");
+                    }
+                }
             }
 
             var authlibFile = new FileInfo(authlibPath);
@@ -450,10 +507,14 @@ public partial class LaunchService
                uri.AbsolutePath.StartsWith("/yushijinhun/authlib-injector/releases/download/", StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static bool TryParseAuthlibMetadata(string json, out string downloadUrl, out string sha256Hex)
+    internal static bool TryParseAuthlibMetadata(string json, out string downloadUrl, out string sha256Hex) =>
+        TryParseAuthlibMetadata(json, out downloadUrl, out sha256Hex, out _);
+
+    internal static bool TryParseAuthlibMetadata(string json, out string downloadUrl, out string sha256Hex, out int? buildNumber)
     {
         downloadUrl = string.Empty;
         sha256Hex = string.Empty;
+        buildNumber = null;
         try
         {
             using var doc = JsonDocument.Parse(json);
@@ -491,6 +552,9 @@ public partial class LaunchService
             if (sha.Length != 64 || sha.Any(c => !Uri.IsHexDigit(c)))
                 return false;
 
+            if (root.TryGetProperty("build_number", out var bnEl) && bnEl.TryGetInt32(out var bn) && bn > 0)
+                buildNumber = bn;
+
             downloadUrl = dlUrl!.Trim();
             sha256Hex = sha;
             return true;
@@ -501,7 +565,11 @@ public partial class LaunchService
         }
     }
 
-    private static async Task DownloadAuthlibInjectorAsync(string destPath, CancellationToken cancellationToken = default)
+    private static async Task DownloadAuthlibInjectorAsync(
+        string destPath,
+        int? existingBuild,
+        bool allowExistingFallback,
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -519,14 +587,24 @@ public partial class LaunchService
                 LauncherLog.Info($"Fetching authlib-injector metadata: {metaUrl}");
                 var json = await GetStringSafeAsync(metaUrl, cancellationToken).ConfigureAwait(false);
 
-                if (!TryParseAuthlibMetadata(json, out var dlUrl, out var sha256Hex))
+                if (!TryParseAuthlibMetadata(json, out var dlUrl, out var sha256Hex, out var remoteBuild))
                 {
                     LauncherLog.Error($"authlib-injector metadata rejected from {metaUrl} (missing trusted HTTPS URL or valid SHA-256).");
                     continue;
                 }
 
-                if (await TryDownloadAuthlibJarAsync(dlUrl, destPath, sha256Hex, cancellationToken).ConfigureAwait(false))
+                if (existingBuild is > 0 && remoteBuild is > 0 && remoteBuild.Value <= existingBuild.Value)
+                {
+                    TryTouchFileUtc(destPath);
+                    LauncherLog.Info($"authlib-injector.jar is up to date (build {existingBuild.Value}).");
                     return;
+                }
+
+                if (await TryDownloadAuthlibJarAsync(
+                        dlUrl, destPath, sha256Hex, existingBuild, allowExistingFallback, cancellationToken).ConfigureAwait(false))
+                {
+                    return;
+                }
             }
             catch (OperationCanceledException)
             {
@@ -542,26 +620,56 @@ public partial class LaunchService
             "All verified authlib-injector metadata sources failed; refusing to download an unverified jar.");
     }
 
-    private static async Task<bool> TryDownloadAuthlibJarAsync(string url, string destPath, string sha256Hex, CancellationToken cancellationToken = default)
+    private static async Task<bool> TryDownloadAuthlibJarAsync(
+        string url,
+        string destPath,
+        string sha256Hex,
+        int? existingBuild,
+        bool allowExistingFallback,
+        CancellationToken cancellationToken = default)
     {
         if (!IsTrustedAuthlibDownloadUrl(url) || sha256Hex.Length != 64 || sha256Hex.Any(c => !Uri.IsHexDigit(c)))
             return false;
 
+        var stagedPath = $"{destPath}.{Guid.NewGuid():N}.tmp";
         try
         {
             LauncherLog.Info($"Downloading {url} ...");
-            await ResilientDownloadService.DownloadFileAsync(new[] { url }, destPath, sha256Hex: sha256Hex, ct: cancellationToken).ConfigureAwait(false);
+            await ResilientDownloadService.DownloadFileAsync(
+                new[] { url },
+                stagedPath,
+                sha256Hex: sha256Hex,
+                ct: cancellationToken,
+                maxRounds: allowExistingFallback ? 1 : 3).ConfigureAwait(false);
 
-            var fi = new FileInfo(destPath);
+            var fi = new FileInfo(stagedPath);
             if (!fi.Exists || fi.Length < 51200)
             {
                 LauncherLog.Error($"Rejected {url}: got {(fi.Exists ? fi.Length : 0)} bytes (too small for the jar).");
-                try { File.Delete(destPath); } catch { }
                 return false;
             }
 
-            LauncherLog.Info($"authlib-injector.jar saved and SHA-256 verified ({fi.Length} bytes).");
-            return true;
+            var stagedBuild = TryReadAuthlibBuildNumber(stagedPath);
+            if (existingBuild is > 0 && stagedBuild is > 0 && stagedBuild.Value <= existingBuild.Value)
+            {
+                TryTouchFileUtc(destPath);
+                LauncherLog.Info($"Downloaded authlib-injector.jar build {stagedBuild.Value} is not newer than installed build {existingBuild.Value}.");
+                return true;
+            }
+
+            try
+            {
+                File.Move(stagedPath, destPath, overwrite: true);
+                TryTouchFileUtc(destPath);
+                LauncherLog.Info($"authlib-injector.jar saved and SHA-256 verified ({fi.Length} bytes, build={stagedBuild?.ToString() ?? "unknown"}).");
+                return true;
+            }
+            catch (Exception ex) when (allowExistingFallback && ex is IOException or UnauthorizedAccessException)
+            {
+                // Another running Minecraft process may hold authlib-injector.jar open on Windows.
+                LauncherLog.Warn($"Could not replace in-use authlib-injector.jar; keeping existing jar: {ex.Message}");
+                return true;
+            }
         }
         catch (OperationCanceledException)
         {
@@ -572,5 +680,23 @@ public partial class LaunchService
             LauncherLog.Error($"Download failed ({url}): {ex.Message}");
             return false;
         }
+        finally
+        {
+            foreach (var artifact in new[] { stagedPath, stagedPath + ".part", stagedPath + ".part.validator" })
+            {
+                try { if (File.Exists(artifact)) File.Delete(artifact); }
+                catch { }
+            }
+        }
+    }
+
+    private static void TryTouchFileUtc(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.SetLastWriteTimeUtc(path, DateTime.UtcNow);
+        }
+        catch { }
     }
 }

@@ -359,7 +359,11 @@ public partial class AccountsViewModel
                     ReloadSavedSkinsLibrary();
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (Exception ex) { LauncherLog.Warn($"[Skins] Failed loading skin for '{acc.Username}': {ex.Message}"); }
+                catch (Exception ex)
+                {
+                    LauncherLog.Warn($"[Skins] Failed loading skin for '{acc.Username}': {ex.Message}");
+                    SkinErrorText = L10n.T("acc_skin_load_failed");
+                }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
@@ -522,7 +526,7 @@ public partial class AccountsViewModel
         SkinErrorText = string.Empty;
         try
         {
-            var (bytes, variant) = await MinecraftSkinLibrary.FetchByUsernameAsync(name);
+            var (bytes, variant) = await MinecraftSkinLibrary.FetchByUsernameAsync(name, preferElyBy: IsSkinTargetElyBy);
             var label = string.IsNullOrWhiteSpace(SkinImportName) ? name : SkinImportName.Trim();
             var entry = MinecraftSkinLibrary.AddFromBytes(bytes, label, variant);
             ReloadSavedSkinsLibrary();
@@ -617,7 +621,7 @@ public partial class AccountsViewModel
             ct.ThrowIfCancellationRequested();
             await MinecraftSkinService.ResetSkinAsync(fresh.AccessToken, ct);
             if (_disposed || ct.IsCancellationRequested || gen != _skinLoadGeneration) return;
-            AccountRow.InvalidateCache(acc.Username);
+            AccountRow.InvalidateCache(acc.Type, acc.Username);
             var row = AccountRows.FirstOrDefault(r => r.Model.Id == acc.Id);
             if (row != null) _ = row.LoadHeadAsync();
             ClearCapes();
@@ -687,7 +691,7 @@ public partial class AccountsViewModel
                 _initialVariant = currentVariant;
                 _currentAccountSkinBytes = PreviewSkinBytes;
                 _currentAccountSkinSlim = IsPreviewSlim;
-                AccountRow.InvalidateCache(acc.Username);
+                AccountRow.InvalidateCache(acc.Type, acc.Username);
                 var row = AccountRows.FirstOrDefault(r => r.Model.Id == acc.Id);
                 if (row != null) _ = row.LoadHeadAsync();
                 changedAny = true;

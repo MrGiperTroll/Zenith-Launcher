@@ -48,7 +48,7 @@ public static class ExtraLanguages
         new("hi", "हिन्दी", "Hindi", ExtraLanguageCategory.Scripts, "हिन्दी", ExtraLanguageTranslations.Hindi),
 
         // Exotic & Fun
-        new("tlh", "tlhIngan Hol", "Klingon (Latin)", ExtraLanguageCategory.Exotic, "tlhIngan Hol", ExtraLanguageTranslations.KlingonLatin),
+        new("tlh", "tlhIngan Hol", "Klingon (Latin)", ExtraLanguageCategory.Exotic, "tlhIngan Hol", Locales.LocaleTlh.Strings),
         new("tlh-Piqd", " ", "Klingon (pIqaD)", ExtraLanguageCategory.Exotic, "\uF8D0\uF8D1\uF8E9\uF8D7\uF8E3\uF8DC", ExtraLanguageTranslations.KlingonPiqad),
         new("en-PT", "Pirate Speak", "Pirate Speak", ExtraLanguageCategory.Exotic, "Ahoy Matey", ExtraLanguageTranslations.Pirate),
         new("en-LOL", "LOLCAT", "LOLCAT", ExtraLanguageCategory.Exotic, "Kitteh Craft", ExtraLanguageTranslations.Lolcat),

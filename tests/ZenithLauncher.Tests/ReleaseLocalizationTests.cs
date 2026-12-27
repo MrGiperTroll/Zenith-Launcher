@@ -20,7 +20,8 @@ public class ReleaseLocalizationTests
         {
             ["En"] = LocaleEn.Strings, ["Ru"] = LocaleRu.Strings, ["Uk"] = LocaleUk.Strings,
             ["De"] = LocaleDe.Strings, ["Fr"] = LocaleFr.Strings, ["Tr"] = LocaleTr.Strings,
-            ["Es"] = LocaleEs.Strings, ["PtBr"] = LocalePtBr.Strings, ["Pl"] = LocalePl.Strings
+            ["Es"] = LocaleEs.Strings, ["PtBr"] = LocalePtBr.Strings, ["Pl"] = LocalePl.Strings,
+            ["Tlh"] = LocaleTlh.Strings
         };
         foreach (var (language, values) in dictionaries)
         {

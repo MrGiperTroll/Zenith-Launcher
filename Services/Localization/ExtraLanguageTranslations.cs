@@ -465,47 +465,6 @@ internal static class ExtraLanguageTranslations
         ["lang_font_unsupported"] = "वर्तमान फ़ॉन्ट समर्थित नहीं",
     };
 
-    public static readonly IReadOnlyDictionary<string, string> KlingonLatin = new Dictionary<string, string>
-    {
-        ["nav_home"] = "juH",
-        ["nav_profiles"] = "pongmey",
-        ["nav_catalog"] = "paq'yav",
-        ["nav_modpacks"] = "mIw qoch",
-        ["nav_settings"] = "DuHmey",
-        ["btn_play"] = "Quj",
-        ["btn_launch"] = "tagh",
-        ["btn_launch_game"] = "Quj tagh",
-        ["btn_cancel"] = "qIl",
-        ["cancel"] = "qIl",
-        ["btn_save"] = "pol",
-        ["btn_delete"] = "Qaw'",
-        ["delete"] = "Qaw'",
-        ["close"] = "SoQmoH",
-        ["set_appearance"] = "chovnatlh",
-        ["set_general"] = "Hoch",
-        ["set_game"] = "Quj DuHmey",
-        ["set_language"] = "Hol",
-        ["set_language_hint"] = "Hol yIwIv. \"Auto\" ghunwI' Hol lo'.",
-        ["set_font_style"] = "ngutlh",
-        ["set_plugins"] = "chImwI'",
-        ["set_memory"] = "qawHaq (RAM)",
-        ["set_resolution"] = "jIH tIq",
-        ["set_fullscreen"] = "jIH naQ",
-        ["acc_title"] = "mI'mey",
-        ["mw_profiles_title"] = "pongmey & De'wI'",
-        ["mw_create_btn"] = "pong chenmoH",
-        ["lang_add_btn"] = "chel",
-        ["lang_modal_title"] = "Holmey latlh",
-        ["lang_search_ph"] = "Hol nej...",
-        ["lang_cat_all"] = "Hoch",
-        ["lang_btn_add"] = "chel",
-        ["lang_btn_use"] = "lo'",
-        ["lang_btn_active"] = "Qu'taH",
-        ["lang_btn_remove"] = "teq",
-        ["lang_font_label"] = "ngutlh:",
-        ["lang_font_unsupported"] = "ngutlhvam Qapbe'",
-    };
-
     public static readonly IReadOnlyDictionary<string, string> KlingonPiqad = new Dictionary<string, string>
     {
         ["nav_home"] = "\uF8D8\uF8E5\uF8D6",

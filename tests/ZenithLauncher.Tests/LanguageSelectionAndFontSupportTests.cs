@@ -35,8 +35,13 @@ public class LanguageSelectionAndFontSupportTests
             L10n.ApplyDisplay("tlhIngan Hol");
             Assert.Equal("tlh", L10n.CurrentLanguage);
             Assert.Equal("Quj", L10n.T("btn_play"));
-            // Missing keys fall back to English.
+            Assert.NotEqual("OptiFine Mirror Notice", L10n.T("of_mirror_warn_title"));
+
+            // Partial extra packs still fall back to English for untranslated keys.
+            L10n.ApplyDisplay("Pirate Speak");
+            Assert.Equal("en-PT", L10n.CurrentLanguage);
             Assert.Equal("OptiFine Mirror Notice", L10n.T("of_mirror_warn_title"));
+            L10n.RemoveExtraLanguage("en-PT");
 
             L10n.ApplyDisplay("Español");
             Assert.Equal("es", L10n.CurrentLanguage);

@@ -41,7 +41,7 @@ public sealed partial class ExtraLanguageItem : ObservableObject
     public bool IsPrimaryActionEnabled => !IsActive && IsAvailable;
     public bool IsDownloadAction => !IsAdded && !IsActive;
     public bool IsUseAction => IsAdded && !IsActive;
-    public bool ShowRemoveButton => IsAdded && !IsCore;
+    public bool ShowRemoveButton => IsAdded;
 }
 
 public sealed partial class AddLanguageViewModel : ObservableObject, IDisposable
@@ -129,10 +129,10 @@ public sealed partial class AddLanguageViewModel : ObservableObject, IDisposable
         if (item == null || !item.IsAvailable || item.IsActive)
             return;
 
-        // First click ("Add") only registers the language in the dropdown without switching to it.
+        // First click ("Download") only registers the language in the dropdown without switching to it.
         if (!item.IsAdded)
         {
-            if (L10n.AddExtraLanguage(item.Code))
+            if (L10n.AddLanguage(item.Code))
             {
                 LanguagesListChanged?.Invoke();
                 ShowToast?.Invoke(string.Format(L10n.T("lang_added_toast"), item.EnglishName));
@@ -158,16 +158,19 @@ public sealed partial class AddLanguageViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public void RemoveLanguage(ExtraLanguageItem? item)
     {
-        if (item == null || !item.IsAdded || item.IsCore)
+        if (item == null || !item.IsAdded)
             return;
 
         var wasActive = string.Equals(L10n.CurrentLanguage, item.Code, StringComparison.OrdinalIgnoreCase);
-        if (!L10n.RemoveExtraLanguage(item.Code))
+        if (!L10n.RemoveLanguage(item.Code))
             return;
 
         LanguagesListChanged?.Invoke();
         if (wasActive)
-            LanguageSelected?.Invoke("English");
+        {
+            var fallback = L10n.LanguageDisplayNames.FirstOrDefault(n => n != "Auto") ?? "Auto";
+            LanguageSelected?.Invoke(fallback);
+        }
         ShowToast?.Invoke(string.Format(L10n.T("lang_removed_toast"), item.EnglishName));
         RefreshItems();
     }
@@ -212,7 +215,7 @@ public sealed partial class AddLanguageViewModel : ObservableObject, IDisposable
                 var check = FontSupportChecker.CheckSupport(def.SampleChars);
                 var nativeSupported = check.IsSupported && FontSupportChecker.IsSupportedByActiveFont(def.NativeName);
                 var autoFont = check.IsSupported ? null : FontSupportChecker.FindSupportedFont(def.SampleChars, def.NativeName);
-                var isAdded = def.IsCore || L10n.IsExtraLanguageAdded(def.Code);
+                var isAdded = L10n.IsLanguageInstalled(def.Code);
                 var isActive = string.Equals(currentCode, def.Code, StringComparison.OrdinalIgnoreCase);
                 var statusHint = check.IsSupported
                     ? string.Empty

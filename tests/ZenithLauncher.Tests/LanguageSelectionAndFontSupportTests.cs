@@ -183,14 +183,35 @@ public class LanguageSelectionAndFontSupportTests
             vm.SearchQuery = string.Empty;
             var orderBefore = vm.FilteredLanguages.Select(x => x.Code).ToArray();
             Assert.Equal(AddLanguageViewModel.TotalCatalogCount, vm.FilteredLanguages.Count);
-            Assert.Contains(vm.FilteredLanguages, x => x.Code == "en" && x.IsCore && x.IsAdded && !x.ShowRemoveButton);
-            Assert.Contains(vm.FilteredLanguages, x => x.Code == "ru" && x.IsCore && x.IsAdded && !x.ShowRemoveButton);
+            Assert.Contains(vm.FilteredLanguages, x => x.Code == "en" && x.IsCore && x.IsAdded && x.ShowRemoveButton);
+            Assert.Contains(vm.FilteredLanguages, x => x.Code == "ru" && x.IsCore && x.IsAdded && x.ShowRemoveButton);
             var target = vm.FilteredLanguages.Single(x => x.Code == "tlh");
             vm.AddOrUseLanguageCommand.Execute(target);
             var orderAfter = vm.FilteredLanguages.Select(x => x.Code).ToArray();
             Assert.Equal(orderBefore, orderAfter);
             L10n.RemoveExtraLanguage("tlh");
             Assert.Equal(AddLanguageViewModel.TotalCatalogCount, vm.FilteredLanguages.Count);
+
+            // Standard languages can be removed from the dropdown and re-added via Download.
+            var prevRemoved = L10n.SerializeRemovedCoreCodes();
+            try
+            {
+                var deItem = vm.FilteredLanguages.Single(x => x.Code == "de");
+                Assert.True(deItem.ShowRemoveButton);
+                vm.RemoveLanguageCommand.Execute(deItem);
+                Assert.DoesNotContain("Deutsch", L10n.LanguageDisplayNames);
+
+                var removedDe = vm.FilteredLanguages.Single(x => x.Code == "de");
+                Assert.False(removedDe.IsAdded);
+                Assert.True(removedDe.IsDownloadAction);
+
+                vm.AddOrUseLanguageCommand.Execute(removedDe);
+                Assert.Contains("Deutsch", L10n.LanguageDisplayNames);
+            }
+            finally
+            {
+                L10n.SetRemovedCoreLanguages(prevRemoved);
+            }
         }
         finally
         {

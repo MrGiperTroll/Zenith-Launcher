@@ -43,6 +43,8 @@ public class LauncherConfigData
     public string Language { get; set; } = "";
     // Comma-separated codes of optional/exotic languages added via the Add Language modal.
     public string AddedLanguages { get; set; } = string.Empty;
+    // Comma-separated codes of core languages removed/hidden from the dropdown via the Add Language modal.
+    public string RemovedCoreLanguages { get; set; } = string.Empty;
     public string CurseForgeApiKey { get; set; } = string.Empty;
     public bool UseDirectCurseForgeApi { get; set; } = false;
     public bool AiCrashDoctorEnabled { get; set; } = false;

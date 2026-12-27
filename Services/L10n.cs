@@ -22,6 +22,19 @@ public sealed class L10n : System.ComponentModel.INotifyPropertyChanged
 {
     public static L10n Instance { get; } = new();
 
+    private static readonly (string Code, string DisplayName)[] CoreLanguageEntries =
+    [
+        ("en", "English"),
+        ("uk", "Українська"),
+        ("ru", "Русский"),
+        ("tr", "Türkçe"),
+        ("de", "Deutsch"),
+        ("fr", "Français"),
+        ("es", "Español"),
+        ("pt-BR", "Português (Brasil)"),
+        ("pl", "Polski"),
+    ];
+
     /// <summary>Core bundled languages with full key parity.</summary>
     public static readonly string[] CoreLanguageDisplayNames =
     {
@@ -30,17 +43,19 @@ public sealed class L10n : System.ComponentModel.INotifyPropertyChanged
     };
 
     private static readonly List<string> AddedExtraCodes = new();
+    private static readonly List<string> RemovedCoreCodes = new();
 
-    /// <summary>Display names shown in the settings language selector (core + user-added extras).</summary>
+    /// <summary>Display names shown in the settings language selector (Auto + installed core + added extras).</summary>
     public static string[] LanguageDisplayNames
     {
         get
         {
-            if (AddedExtraCodes.Count == 0)
-                return CoreLanguageDisplayNames;
-
-            var list = new List<string>(CoreLanguageDisplayNames.Length + AddedExtraCodes.Count);
-            list.AddRange(CoreLanguageDisplayNames);
+            var list = new List<string>(1 + CoreLanguageEntries.Length + AddedExtraCodes.Count) { "Auto" };
+            foreach (var (code, displayName) in CoreLanguageEntries)
+            {
+                if (!IsCoreLanguageRemoved(code))
+                    list.Add(displayName);
+            }
             foreach (var code in AddedExtraCodes)
             {
                 var def = ExtraLanguages.FindByCode(code);
@@ -55,8 +70,59 @@ public sealed class L10n : System.ComponentModel.INotifyPropertyChanged
 
     public static string SerializeAddedExtraCodes() => string.Join(",", AddedExtraCodes);
 
+    public static string SerializeRemovedCoreCodes() => string.Join(",", RemovedCoreCodes);
+
+    public static bool IsCoreLanguage(string code) =>
+        CoreLanguageEntries.Any(e => string.Equals(e.Code, code, StringComparison.OrdinalIgnoreCase));
+
+    public static bool IsCoreLanguageRemoved(string code) =>
+        RemovedCoreCodes.Any(c => string.Equals(c, code, StringComparison.OrdinalIgnoreCase));
+
     public static bool IsExtraLanguageAdded(string code) =>
         AddedExtraCodes.Any(c => string.Equals(c, code, StringComparison.OrdinalIgnoreCase));
+
+    public static bool IsLanguageInstalled(string code) =>
+        IsCoreLanguage(code) ? !IsCoreLanguageRemoved(code) : IsExtraLanguageAdded(code);
+
+    public static void SetRemovedCoreLanguages(string? serialized)
+    {
+        RemovedCoreCodes.Clear();
+        if (string.IsNullOrWhiteSpace(serialized))
+            return;
+
+        foreach (var part in serialized.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var entry = CoreLanguageEntries.FirstOrDefault(e => string.Equals(e.Code, part, StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrEmpty(entry.Code) && !IsCoreLanguageRemoved(entry.Code))
+                RemovedCoreCodes.Add(entry.Code);
+        }
+    }
+
+    public static bool AddLanguage(string code)
+    {
+        if (IsCoreLanguage(code))
+        {
+            var idx = RemovedCoreCodes.FindIndex(c => string.Equals(c, code, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0)
+                return false;
+            RemovedCoreCodes.RemoveAt(idx);
+            return true;
+        }
+        return AddExtraLanguage(code);
+    }
+
+    public static bool RemoveLanguage(string code)
+    {
+        if (IsCoreLanguage(code))
+        {
+            var entry = CoreLanguageEntries.FirstOrDefault(e => string.Equals(e.Code, code, StringComparison.OrdinalIgnoreCase));
+            if (string.IsNullOrEmpty(entry.Code) || IsCoreLanguageRemoved(entry.Code))
+                return false;
+            RemovedCoreCodes.Add(entry.Code);
+            return true;
+        }
+        return RemoveExtraLanguage(code);
+    }
 
     public static void SetAddedExtraLanguages(string? serialized)
     {

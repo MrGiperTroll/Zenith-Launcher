@@ -194,6 +194,7 @@ public partial class MainWindowViewModel
             LauncherScale = LauncherScale,
             Language = SelectedLanguage,
             AddedLanguages = L10n.SerializeAddedExtraCodes(),
+            RemovedCoreLanguages = L10n.SerializeRemovedCoreCodes(),
             IsSidebarExpanded = IsSidebarExpanded
         };
 
@@ -222,6 +223,7 @@ public partial class MainWindowViewModel
                     LauncherName = cfg.LauncherName;
 
                 L10n.SetAddedExtraLanguages(cfg.AddedLanguages);
+                L10n.SetRemovedCoreLanguages(cfg.RemovedCoreLanguages);
 
                 if (string.IsNullOrWhiteSpace(cfg.Language))
                 {

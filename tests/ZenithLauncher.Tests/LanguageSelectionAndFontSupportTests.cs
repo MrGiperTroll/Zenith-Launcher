@@ -112,14 +112,22 @@ public class LanguageSelectionAndFontSupportTests
             Assert.True(latin.IsPrimaryActionEnabled);
             Assert.Equal("tlhIngan Hol", latin.DisplayTitle);
             Assert.False(piqad.IsSupportedByFont);
-            Assert.False(piqad.IsAvailable);
-            Assert.False(piqad.IsPrimaryActionEnabled);
-            // Unsupported native script falls back to readable EnglishName instead of tofu boxes.
+            Assert.True(piqad.CanAutoSwitchFont);
+            Assert.True(piqad.IsAvailable);
+            Assert.True(piqad.IsPrimaryActionEnabled);
+            Assert.Equal("pIqaD", piqad.SuggestedFontStyle);
+            // Unsupported native script falls back to readable EnglishName until pIqaD is active.
             Assert.Equal("Klingon (pIqaD)", piqad.DisplayTitle);
 
-            // Adding unsupported language is ignored.
+            // Adding pIqaD automatically switches to the bundled pIqaD qolqoS font.
             vm.AddOrUseLanguageCommand.Execute(piqad);
-            Assert.False(L10n.IsExtraLanguageAdded("tlh-Piqd"));
+            Assert.True(L10n.IsExtraLanguageAdded("tlh-Piqd"));
+            Assert.Equal("pIqaD", ZenithTheme.CurrentFontStyle);
+            Assert.True(FontSupportChecker.CheckSupport(piqad.SampleChars).IsSupported);
+            L10n.RemoveExtraLanguage("tlh-Piqd");
+            ZenithTheme.ApplyFont("Minecraft");
+            vm.RefreshItems();
+            latin = vm.FilteredLanguages.Single(x => x.Code == "tlh");
 
             // Adding supported language persists it in L10n.
             vm.AddOrUseLanguageCommand.Execute(latin);

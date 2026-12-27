@@ -54,6 +54,11 @@ public static class ZenithTheme
             {
                 family = new FontFamily("avares://Zenith Launcher/Assets/Fonts#Monocraft, avares://Zenith Launcher/Assets/Fonts#Minecraft, avares://Zenith%20Launcher/Assets/Fonts#Monocraft, avares://Zenith%20Launcher/Assets/Fonts#Minecraft, Monocraft, Minecraft, Segoe UI, sans-serif");
             }
+            else if (string.Equals(fontStyle, "pIqaD", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(fontStyle, "pIqaD qolqoS", StringComparison.OrdinalIgnoreCase))
+            {
+                family = new FontFamily("avares://Zenith Launcher/Assets/Fonts#pIqaD qolqoS, avares://Zenith%20Launcher/Assets/Fonts#pIqaD qolqoS, Segoe UI, Inter, sans-serif");
+            }
             else
             {
                 family = fontStyle switch

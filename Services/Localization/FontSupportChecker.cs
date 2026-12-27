@@ -30,6 +30,12 @@ public static class FontSupportChecker
         ]),
         ("Serif", ["Georgia", "Cambria", "Times New Roman"]),
         ("Monospace", ["Consolas", "Cascadia Code", "Courier New"]),
+        ("pIqaD",
+        [
+            "avares://Zenith Launcher/Assets/Fonts#pIqaD qolqoS",
+            "avares://Zenith%20Launcher/Assets/Fonts#pIqaD qolqoS",
+            "pIqaD qolqoS"
+        ]),
     ];
 
     private static readonly string[] PreferredSystemFonts =
@@ -68,6 +74,9 @@ public static class FontSupportChecker
             return "Georgia";
         if (string.Equals(style, "Monospace", StringComparison.OrdinalIgnoreCase))
             return "Consolas";
+        if (string.Equals(style, "pIqaD", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(style, "pIqaD qolqoS", StringComparison.OrdinalIgnoreCase))
+            return "pIqaD qolqoS";
         if (string.Equals(style, "System Default", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(style, "System", StringComparison.OrdinalIgnoreCase))
             return ResolveDefaultFamilyName();

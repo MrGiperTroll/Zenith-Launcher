@@ -206,10 +206,6 @@ public sealed partial class AddLanguageViewModel : ObservableObject, IDisposable
                     RemoveText = L10n.T("lang_btn_remove"),
                 };
             })
-            .OrderByDescending(i => i.IsSupportedByFont)
-            .ThenByDescending(i => i.CanAutoSwitchFont)
-            .ThenByDescending(i => i.IsActive)
-            .ThenByDescending(i => i.IsAdded)
             .ToList();
 
         FilteredLanguages.Clear();

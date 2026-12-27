@@ -170,6 +170,12 @@ public class LanguageSelectionAndFontSupportTests
             L10n.RemoveExtraLanguage("zh-CN");
 
             vm.SearchQuery = string.Empty;
+            var orderBefore = vm.FilteredLanguages.Select(x => x.Code).ToArray();
+            var target = vm.FilteredLanguages.Single(x => x.Code == "tlh");
+            vm.AddOrUseLanguageCommand.Execute(target);
+            var orderAfter = vm.FilteredLanguages.Select(x => x.Code).ToArray();
+            Assert.Equal(orderBefore, orderAfter);
+            L10n.RemoveExtraLanguage("tlh");
             Assert.Equal(ExtraLanguages.All.Count, vm.FilteredLanguages.Count);
         }
         finally

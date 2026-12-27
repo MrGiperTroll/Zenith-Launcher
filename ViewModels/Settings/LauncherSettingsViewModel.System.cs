@@ -114,10 +114,14 @@ public partial class LauncherSettingsViewModel
         foreach (var name in L10n.LanguageDisplayNames)
         {
             var extra = Services.Localization.ExtraLanguages.FindByDisplayName(name);
-            bool supported = extra == null || Services.Localization.FontSupportChecker.IsSupportedByActiveFont(extra.SampleChars);
+            bool supported = extra == null ||
+                             (Services.Localization.FontSupportChecker.IsSupportedByActiveFont(extra.SampleChars) &&
+                              Services.Localization.FontSupportChecker.IsSupportedByActiveFont(extra.NativeName));
+            var label = extra != null && !supported ? extra.EnglishName : name;
             LanguageDropdownItems.Add(new LanguageDropdownItem
             {
                 DisplayName = name,
+                Label = label,
                 IsSelected = string.Equals(SelectedLanguage, name, StringComparison.Ordinal),
                 IsSupportedByFont = supported,
                 UnsupportedText = supported ? string.Empty : L10n.T("lang_font_unsupported"),
@@ -415,6 +419,7 @@ public partial class LauncherSettingsViewModel
 public sealed class LanguageDropdownItem
 {
     public string DisplayName { get; init; } = string.Empty;
+    public string Label { get; init; } = string.Empty;
     public bool IsSelected { get; init; }
     public bool IsSupportedByFont { get; init; } = true;
     public string UnsupportedText { get; init; } = string.Empty;

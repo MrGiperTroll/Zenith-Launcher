@@ -109,9 +109,12 @@ public class LanguageSelectionAndFontSupportTests
             var latin = vm.FilteredLanguages.Single(x => x.Code == "tlh");
             var piqad = vm.FilteredLanguages.Single(x => x.Code == "tlh-Piqd");
             Assert.True(latin.IsSupportedByFont);
-            Assert.True(latin.IsPrimaryActionEnabled);
+            Assert.True(latin.IsSelectEnabled);
+            Assert.Equal("tlhIngan Hol", latin.DisplayTitle);
             Assert.False(piqad.IsSupportedByFont);
-            Assert.False(piqad.IsPrimaryActionEnabled);
+            Assert.False(piqad.IsSelectEnabled);
+            // Unsupported native script falls back to readable EnglishName instead of tofu boxes.
+            Assert.Equal("Klingon (pIqaD)", piqad.DisplayTitle);
 
             // Adding unsupported language is ignored.
             vm.AddOrUseLanguageCommand.Execute(piqad);
@@ -127,9 +130,8 @@ public class LanguageSelectionAndFontSupportTests
             vm.RemoveLanguageCommand.Execute(updatedLatin);
             Assert.False(L10n.IsExtraLanguageAdded("tlh"));
 
-            vm.SetCategoryCommand.Execute("Exotic");
             vm.SearchQuery = string.Empty;
-            Assert.All(vm.FilteredLanguages, item => Assert.Equal(ExtraLanguageCategory.Exotic, item.Category));
+            Assert.Equal(ExtraLanguages.All.Count, vm.FilteredLanguages.Count);
         }
         finally
         {

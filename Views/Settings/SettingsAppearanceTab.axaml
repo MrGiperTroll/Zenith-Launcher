@@ -67,7 +67,7 @@
                                                             Click="OnLanguageOptionClicked"
                                                             Padding="10,6">
                                                         <StackPanel Spacing="1">
-                                                            <TextBlock Text="{Binding DisplayName}"
+                                                            <TextBlock Text="{Binding Label}"
                                                                        FontFamily="{DynamicResource AppFontFamily}"
                                                                        FontSize="12"
                                                                        TextTrimming="CharacterEllipsis"/>

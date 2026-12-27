@@ -5,10 +5,12 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.6.10] - 2026-12-26
+## [1.6.10] - 2026-12-27
 
 ### Fixed
 
+- **Ely.by and Offline skins & avatars**: Fixed Ely.by skin loading failing when Ely.by returns plain `http://` image links or redirects, kept separate cached avatars for Microsoft, Ely.by, and Offline accounts with the same username, dropped corrupted cached avatars automatically, added a backup skin and avatar source when `mc-heads.net` is unavailable, and showed an error message in the skin viewer instead of leaving the preview blank when loading fails. Importing a skin by username on an Ely.by account now checks Ely.by first.
+- **Ely.by in-game skins on newer Minecraft versions**: Automatically updates `authlib-injector` to a current Java 25-compatible build (1.2.8+) when launching Ely.by accounts, with a safe fallback to the existing file if you are offline or another game window is using it.
 - **Custom theme Apply button hover**: Fixed the **Apply** button in the custom theme color picker turning transparent when hovered over.
 
 ## [1.6.9] - 2026-12-26

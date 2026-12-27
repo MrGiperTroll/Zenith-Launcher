@@ -92,6 +92,38 @@ public partial class LauncherSettingsViewModel
     [ObservableProperty] private string _selectedLanguage = "English";
 
     public string[] LanguageOptions => L10n.LanguageDisplayNames;
+    public ObservableCollection<LanguageDropdownItem> LanguageDropdownItems { get; } = new();
+
+    [RelayCommand]
+    private void OpenAddLanguageModal() => OpenAddLanguageModalRequested?.Invoke();
+
+    [RelayCommand]
+    private void SelectLanguageOption(LanguageDropdownItem? item)
+    {
+        if (item == null || !item.IsSupportedByFont)
+            return;
+
+        SelectedLanguage = item.DisplayName;
+        RefreshLanguageOptions();
+    }
+
+    public void RefreshLanguageOptions()
+    {
+        OnPropertyChanged(nameof(LanguageOptions));
+        LanguageDropdownItems.Clear();
+        foreach (var name in L10n.LanguageDisplayNames)
+        {
+            var extra = Services.Localization.ExtraLanguages.FindByDisplayName(name);
+            bool supported = extra == null || Services.Localization.FontSupportChecker.IsSupportedByActiveFont(extra.SampleChars);
+            LanguageDropdownItems.Add(new LanguageDropdownItem
+            {
+                DisplayName = name,
+                IsSelected = string.Equals(SelectedLanguage, name, StringComparison.Ordinal),
+                IsSupportedByFont = supported,
+                UnsupportedText = supported ? string.Empty : L10n.T("lang_font_unsupported"),
+            });
+        }
+    }
 
     partial void OnSelectedLanguageChanged(string value)
     {
@@ -103,6 +135,7 @@ public partial class LauncherSettingsViewModel
             OnPropertyChanged(nameof(FontStyleOptions));
             OnPropertyChanged(nameof(CurseForgeKeyToggleText));
             UpdateJavaDisplay();
+            RefreshLanguageOptions();
             var customCard = ThemeCards.FirstOrDefault(c => c.IsCustom);
             if (customCard != null)
                 customCard.Name = L10n.T("theme_custom_card");
@@ -377,4 +410,13 @@ public partial class LauncherSettingsViewModel
             SaveConfigRequested?.Invoke();
         }
     }
+}
+
+public sealed class LanguageDropdownItem
+{
+    public string DisplayName { get; init; } = string.Empty;
+    public bool IsSelected { get; init; }
+    public bool IsSupportedByFont { get; init; } = true;
+    public string UnsupportedText { get; init; } = string.Empty;
+    public bool HasUnsupportedText => !string.IsNullOrEmpty(UnsupportedText);
 }

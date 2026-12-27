@@ -77,4 +77,20 @@ public partial class SettingsAppearanceTab : UserControl
 
         e.Handled = true;
     }
+
+    private void OnLanguageFlyoutOpening(object? sender, EventArgs e)
+    {
+        if (DataContext is LauncherSettingsViewModel vm)
+            vm.RefreshLanguageOptions();
+    }
+
+    private void OnLanguageOptionClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: LanguageDropdownItem item } &&
+            DataContext is LauncherSettingsViewModel vm)
+        {
+            vm.SelectLanguageOptionCommand.Execute(item);
+            LanguageDropdownBtn.Flyout?.Hide();
+        }
+    }
 }

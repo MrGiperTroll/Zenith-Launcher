@@ -235,4 +235,9 @@
         <Setter Property="Background" Value="{DynamicResource AccentBrushHover}"/>
         <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
     </Style>
+    <Style Selector="Button.flyoutOptionBtn:disabled">
+        <Setter Property="Opacity" Value="0.5"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}"/>
+        <Setter Property="Cursor" Value="Arrow"/>
+    </Style>
 </Styles>

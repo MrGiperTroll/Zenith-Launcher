@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
+using ZenithLauncher.Services.Localization;
 using ZenithLauncher.Services.Localization.Locales;
 
 namespace ZenithLauncher.Services;
@@ -20,17 +22,85 @@ public sealed class L10n : System.ComponentModel.INotifyPropertyChanged
 {
     public static L10n Instance { get; } = new();
 
-    /// <summary>Display names exactly as shown in the settings combo.</summary>
-    public static readonly string[] LanguageDisplayNames =
+    /// <summary>Core bundled languages with full key parity.</summary>
+    public static readonly string[] CoreLanguageDisplayNames =
     {
         "Auto", "English", "Українська", "Русский", "Türkçe", "Deutsch", "Français",
+        "Español", "Português (Brasil)", "Polski",
     };
 
-    private static Dictionary<string, Dictionary<string, string>>? _strings;
+    private static readonly List<string> AddedExtraCodes = new();
+
+    /// <summary>Display names shown in the settings language selector (core + user-added extras).</summary>
+    public static string[] LanguageDisplayNames
+    {
+        get
+        {
+            if (AddedExtraCodes.Count == 0)
+                return CoreLanguageDisplayNames;
+
+            var list = new List<string>(CoreLanguageDisplayNames.Length + AddedExtraCodes.Count);
+            list.AddRange(CoreLanguageDisplayNames);
+            foreach (var code in AddedExtraCodes)
+            {
+                var def = ExtraLanguages.FindByCode(code);
+                if (def != null && !list.Contains(def.NativeName))
+                    list.Add(def.NativeName);
+            }
+            return list.ToArray();
+        }
+    }
+
+    public static IReadOnlyList<string> GetAddedExtraCodes() => AddedExtraCodes.ToArray();
+
+    public static string SerializeAddedExtraCodes() => string.Join(",", AddedExtraCodes);
+
+    public static bool IsExtraLanguageAdded(string code) =>
+        AddedExtraCodes.Any(c => string.Equals(c, code, StringComparison.OrdinalIgnoreCase));
+
+    public static void SetAddedExtraLanguages(string? serialized)
+    {
+        AddedExtraCodes.Clear();
+        if (string.IsNullOrWhiteSpace(serialized))
+            return;
+
+        foreach (var part in serialized.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var def = ExtraLanguages.FindByCode(part);
+            if (def != null && !IsExtraLanguageAdded(def.Code))
+                AddedExtraCodes.Add(def.Code);
+        }
+    }
+
+    public static bool AddExtraLanguage(string code)
+    {
+        var def = ExtraLanguages.FindByCode(code);
+        if (def == null || IsExtraLanguageAdded(def.Code))
+            return false;
+
+        AddedExtraCodes.Add(def.Code);
+        return true;
+    }
+
+    public static bool RemoveExtraLanguage(string code)
+    {
+        var idx = AddedExtraCodes.FindIndex(c => string.Equals(c, code, StringComparison.OrdinalIgnoreCase));
+        if (idx < 0)
+            return false;
+
+        AddedExtraCodes.RemoveAt(idx);
+        return true;
+    }
+
+    private static Dictionary<string, IReadOnlyDictionary<string, string>>? _strings;
 
     /// <summary>Language code -> dictionary, built lazily on first access.</summary>
-    private static Dictionary<string, Dictionary<string, string>> Strings =>
-        _strings ??= new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal)
+    private static Dictionary<string, IReadOnlyDictionary<string, string>> Strings =>
+        _strings ??= BuildStringsMap();
+
+    private static Dictionary<string, IReadOnlyDictionary<string, string>> BuildStringsMap()
+    {
+        var map = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.OrdinalIgnoreCase)
         {
             ["en"] = LocaleEn.Strings,
             ["uk"] = LocaleUk.Strings,
@@ -38,7 +108,16 @@ public sealed class L10n : System.ComponentModel.INotifyPropertyChanged
             ["tr"] = LocaleTr.Strings,
             ["de"] = LocaleDe.Strings,
             ["fr"] = LocaleFr.Strings,
+            ["es"] = LocaleEs.Strings,
+            ["pt-BR"] = LocalePtBr.Strings,
+            ["pl"] = LocalePl.Strings,
         };
+
+        foreach (var extra in ExtraLanguages.All)
+            map[extra.Code] = extra.Strings;
+
+        return map;
+    }
 
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
 
@@ -59,7 +138,7 @@ public sealed class L10n : System.ComponentModel.INotifyPropertyChanged
     {
         if (!string.IsNullOrEmpty(key))
         {
-            var strings = Strings; // lazy, never null
+            var strings = Strings;
             if (strings.TryGetValue(_currentCode, out var dict) && dict != null &&
                 dict.TryGetValue(key, out var value) && !string.IsNullOrEmpty(value))
                 return value;
@@ -73,10 +152,11 @@ public sealed class L10n : System.ComponentModel.INotifyPropertyChanged
     /// <summary>Avalonia indexer binding source.</summary>
     public string this[string key] => T(key);
 
-    /// <summary>Apply language by display name ("Auto" detects from OS).</summary>
+    /// <summary>Apply language by display name or code ("Auto" detects from OS).</summary>
     public static void ApplyDisplay(string? displayName)
     {
-        string code = (displayName ?? "").Trim() switch
+        var trimmed = (displayName ?? "").Trim();
+        string code = trimmed switch
         {
             "English" or "en" => "en",
             "Українська" or "uk" => "uk",
@@ -84,12 +164,14 @@ public sealed class L10n : System.ComponentModel.INotifyPropertyChanged
             "Türkçe" or "tr" => "tr",
             "Deutsch" or "de" => "de",
             "Français" or "fr" => "fr",
-            "Auto" or "auto" => DetectSystemCode(),
-            "" => DetectSystemCode(),
-            _ => _currentCode,
+            "Español" or "es" => "es",
+            "Português (Brasil)" or "pt-BR" or "pt-br" or "pt" => "pt-BR",
+            "Polski" or "pl" => "pl",
+            "Auto" or "auto" or "" => DetectSystemCode(),
+            _ => ResolveExtraCodeOrCurrent(trimmed),
         };
 
-        bool changed = code != _currentCode;
+        bool changed = !string.Equals(code, _currentCode, StringComparison.OrdinalIgnoreCase);
         _currentCode = code;
 
         // Refresh every live {l10n:Tr} label, then notify plain indexer bindings.
@@ -106,6 +188,16 @@ public sealed class L10n : System.ComponentModel.INotifyPropertyChanged
             LauncherLog.Info($"UI language set to '{displayName}' ({code}).");
     }
 
+    private static string ResolveExtraCodeOrCurrent(string trimmed)
+    {
+        var extra = ExtraLanguages.Find(trimmed);
+        if (extra == null)
+            return _currentCode;
+
+        AddExtraLanguage(extra.Code);
+        return extra.Code;
+    }
+
     public static string CurrentDisplay =>
         _currentCode switch
         {
@@ -115,7 +207,10 @@ public sealed class L10n : System.ComponentModel.INotifyPropertyChanged
             "tr" => "Türkçe",
             "de" => "Deutsch",
             "fr" => "Français",
-            _ => "Auto",
+            "es" => "Español",
+            "pt-BR" => "Português (Brasil)",
+            "pl" => "Polski",
+            _ => ExtraLanguages.FindByCode(_currentCode)?.NativeName ?? "Auto",
         };
 
     private static string DetectSystemCode()
@@ -129,6 +224,9 @@ public sealed class L10n : System.ComponentModel.INotifyPropertyChanged
                 "tr" => "tr",
                 "de" => "de",
                 "fr" => "fr",
+                "es" => "es",
+                "pt" => "pt-BR",
+                "pl" => "pl",
                 _ => "en",
             };
         }

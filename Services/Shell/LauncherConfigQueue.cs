@@ -214,20 +214,22 @@ internal sealed class LauncherConfigQueue(
         return true;
     }
 
-    /// <summary>
-    /// Normalizes a stored language value (display name or legacy 2-letter code)
-    /// into a display name that ApplyDisplay and the config file both understand.
-    /// Returns "Auto" for "auto", empty, or completely unknown values.
-    /// </summary>
-    public static string NormalizeStoredLanguage(string stored) => (stored ?? "").Trim() switch
+    public static string NormalizeStoredLanguage(string stored)
     {
-        "English" or "en" => "English",
-        "Українська" or "uk" => "Українська",
-        "Русский" or "ru" => "Русский",
-        "Türkçe" or "tr" => "Türkçe",
-        "Deutsch" or "de" => "Deutsch",
-        "Français" or "fr" => "Français",
-        "Auto" or "auto" => "Auto",
-        _ => "Auto"
-    };
+        var trimmed = (stored ?? "").Trim();
+        return trimmed switch
+        {
+            "English" or "en" => "English",
+            "Українська" or "uk" => "Українська",
+            "Русский" or "ru" => "Русский",
+            "Türkçe" or "tr" => "Türkçe",
+            "Deutsch" or "de" => "Deutsch",
+            "Français" or "fr" => "Français",
+            "Español" or "es" => "Español",
+            "Português (Brasil)" or "pt-BR" or "pt-br" or "pt" => "Português (Brasil)",
+            "Polski" or "pl" => "Polski",
+            "Auto" or "auto" => "Auto",
+            _ => Localization.ExtraLanguages.Find(trimmed)?.NativeName ?? "Auto"
+        };
+    }
 }

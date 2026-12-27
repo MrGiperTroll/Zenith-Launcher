@@ -19,7 +19,8 @@ public class ReleaseLocalizationTests
         var dictionaries = new Dictionary<string, Dictionary<string, string>>
         {
             ["En"] = LocaleEn.Strings, ["Ru"] = LocaleRu.Strings, ["Uk"] = LocaleUk.Strings,
-            ["De"] = LocaleDe.Strings, ["Fr"] = LocaleFr.Strings, ["Tr"] = LocaleTr.Strings
+            ["De"] = LocaleDe.Strings, ["Fr"] = LocaleFr.Strings, ["Tr"] = LocaleTr.Strings,
+            ["Es"] = LocaleEs.Strings, ["PtBr"] = LocalePtBr.Strings, ["Pl"] = LocalePl.Strings
         };
         foreach (var (language, values) in dictionaries)
         {

@@ -60,6 +60,11 @@
                 <DataTemplate x:DataType="vm:MainWindowViewModel"><dialogsViews:AddToInstanceModalControl/></DataTemplate>
             </controls:DeferredView.ViewTemplate>
         </controls:DeferredView>
+        <controls:DeferredView ZIndex="1150" Requested="{Binding AddLanguageVm.IsOpen}">
+            <controls:DeferredView.ViewTemplate>
+                <DataTemplate x:DataType="vm:MainWindowViewModel"><dialogsViews:AddLanguageModalControl/></DataTemplate>
+            </controls:DeferredView.ViewTemplate>
+        </controls:DeferredView>
         <controls:DeferredView ZIndex="1200">
             <controls:DeferredView.Requested>
                 <MultiBinding Converter="{x:Static BoolConverters.Or}">

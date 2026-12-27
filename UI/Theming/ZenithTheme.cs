@@ -15,8 +15,14 @@ public static class ZenithTheme
 
     public static string AccentHex { get; private set; } = DefaultAccent;
 
+    public static string CurrentFontStyle { get; private set; } = "Sans";
+    public static string? CurrentCustomFontPath { get; private set; }
+
     /// <summary>Raised after theme colors are applied (carries resolved accent hex).</summary>
     public static event Action<string>? ThemeApplied;
+
+    /// <summary>Raised after the active UI font family changes.</summary>
+    public static event Action? FontChanged;
 
     public static void ApplyFont(string? fontStyle, string? customFontPath = null)
     {
@@ -26,6 +32,8 @@ public static class ZenithTheme
             Dispatcher.UIThread.Post(() => ApplyFont(fontStyle, customFontPath));
             return;
         }
+        CurrentFontStyle = string.IsNullOrWhiteSpace(fontStyle) ? "Sans" : fontStyle;
+        CurrentCustomFontPath = customFontPath;
         FontFamily family;
         if (!string.IsNullOrWhiteSpace(customFontPath) && System.IO.File.Exists(customFontPath))
         {
@@ -58,6 +66,7 @@ public static class ZenithTheme
             }
         }
         app.Resources["AppFontFamily"] = family;
+        try { FontChanged?.Invoke(); } catch { /* isolate listeners */ }
     }
 
     /// <summary>Optional hook run before restarting so callers can flush pending state.</summary>

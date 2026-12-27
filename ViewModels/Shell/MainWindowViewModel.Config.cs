@@ -70,7 +70,7 @@ public partial class MainWindowViewModel
         IsSearchDirectoryVisible = "directory strategy isolation директория папка".Contains(q);
         IsSearchVersionFiltersVisible = "version filters releases snapshots версии фильтры".Contains(q);
         IsSearchJvmArgsVisible = "jvm arguments flags аргументы jvm".Contains(q);
-        IsSearchLanguageVisible = "language localization english russian ukrainian turkish german french язык".Contains(q);
+        IsSearchLanguageVisible = "language localization english russian ukrainian turkish german french spanish portuguese polish español português polski klingon язык".Contains(q);
         IsSearchDiscordVisible = "discord rpc rich presence application id дискорд".Contains(q);
         IsSearchAppearanceVisible = "appearance theme color accent name branding внешний вид тема цвет акцент оформление launcher лаунчер настройки".Contains(q);
     }
@@ -193,6 +193,7 @@ public partial class MainWindowViewModel
             DiscordRpcEnabled = DiscordRpcEnabled,
             LauncherScale = LauncherScale,
             Language = SelectedLanguage,
+            AddedLanguages = L10n.SerializeAddedExtraCodes(),
             IsSidebarExpanded = IsSidebarExpanded
         };
 
@@ -219,6 +220,8 @@ public partial class MainWindowViewModel
             {
                 if (!string.IsNullOrWhiteSpace(cfg.LauncherName))
                     LauncherName = cfg.LauncherName;
+
+                L10n.SetAddedExtraLanguages(cfg.AddedLanguages);
 
                 if (string.IsNullOrWhiteSpace(cfg.Language))
                 {

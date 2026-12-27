@@ -41,6 +41,8 @@ public class LauncherConfigData
 
     // UI language display name ("" = auto-detect from OS on first run).
     public string Language { get; set; } = "";
+    // Comma-separated codes of optional/exotic languages added via the Add Language modal.
+    public string AddedLanguages { get; set; } = string.Empty;
     public string CurseForgeApiKey { get; set; } = string.Empty;
     public bool UseDirectCurseForgeApi { get; set; } = false;
     public bool AiCrashDoctorEnabled { get; set; } = false;

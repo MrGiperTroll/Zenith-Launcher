@@ -26,6 +26,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
     public Func<System.Collections.Generic.IReadOnlyCollection<string>>? GetActiveInstanceIds { get; set; }
     public Action? VersionFiltersChanged { get; set; }
     public Action<string>? LanguageChanged { get; set; }
+    public Action? OpenAddLanguageModalRequested { get; set; }
     public Action<bool>? DiscordRpcChanged { get; set; }
     public Action<bool>? AiCrashDoctorChanged { get; set; }
     public Action<double>? ScaleChanged { get; set; }
@@ -253,6 +254,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
 
             if (!string.IsNullOrWhiteSpace(cfg.Language))
                 SelectedLanguage = cfg.Language;
+            RefreshLanguageOptions();
             if (!string.IsNullOrWhiteSpace(cfg.CurseForgeApiKey))
                 CurseForgeApiKey = LauncherConfigData.UnprotectSecret(cfg.CurseForgeApiKey);
             UseDirectCurseForgeApi = cfg.UseDirectCurseForgeApi;
@@ -341,6 +343,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         try
         {
             SelectedLanguage = displayLanguage;
+            RefreshLanguageOptions();
         }
         finally
         {

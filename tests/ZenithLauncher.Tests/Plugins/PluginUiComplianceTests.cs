@@ -117,6 +117,9 @@ public class PluginUiComplianceTests
                 ["de"] = Services.Localization.Locales.LocaleDe.Strings,
                 ["fr"] = Services.Localization.Locales.LocaleFr.Strings,
                 ["tr"] = Services.Localization.Locales.LocaleTr.Strings,
+                ["es"] = Services.Localization.Locales.LocaleEs.Strings,
+                ["pt-BR"] = Services.Localization.Locales.LocalePtBr.Strings,
+                ["pl"] = Services.Localization.Locales.LocalePl.Strings,
             };
 
             foreach (var (code, dict) in locales)
@@ -409,7 +412,10 @@ public class PluginUiComplianceTests
             ["uk"] = Services.Localization.Locales.LocaleUk.Strings,
             ["de"] = Services.Localization.Locales.LocaleDe.Strings,
             ["fr"] = Services.Localization.Locales.LocaleFr.Strings,
-            ["tr"] = Services.Localization.Locales.LocaleTr.Strings
+            ["tr"] = Services.Localization.Locales.LocaleTr.Strings,
+            ["es"] = Services.Localization.Locales.LocaleEs.Strings,
+            ["pt-BR"] = Services.Localization.Locales.LocalePtBr.Strings,
+            ["pl"] = Services.Localization.Locales.LocalePl.Strings
         };
 
         var baselineKeys = locales["en"].Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray();

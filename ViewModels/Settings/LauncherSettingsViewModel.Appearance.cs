@@ -413,6 +413,8 @@ public partial class LauncherSettingsViewModel
             ZenithTheme.ApplyFont(value);
         }
 
+        RefreshLanguageOptions();
+
         if (!_isLoadingConfig)
         {
             SaveConfigRequested?.Invoke();
@@ -446,6 +448,7 @@ public partial class LauncherSettingsViewModel
                 CustomFontDisplayName = Path.GetFileName(chosen);
                 SelectedFontStyle = "Custom...";
                 ZenithTheme.ApplyFont(SelectedFontStyle, CustomFontPath);
+                RefreshLanguageOptions();
                 SaveConfigRequested?.Invoke();
             }
         }

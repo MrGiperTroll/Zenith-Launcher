@@ -98,6 +98,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public Avalonia.Media.Imaging.Bitmap? PrismImportIcon => ImportIconService.GetPrismIcon();
     public Avalonia.Media.Imaging.Bitmap? MultiMCImportIcon => ImportIconService.GetMultiMCIcon();
 
+    public ViewModels.Dialogs.AddLanguageViewModel AddLanguageVm { get; } = new();
+
     public string CurrentWeatherContextKey => Navigation.CurrentPage switch
     {
         LauncherNavPage.Settings => $"Settings:{NormalizeSettingsWeatherTab(LauncherSettingsVm?.CurrentSettingsTab)}",
@@ -185,6 +187,22 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         LoadLauncherConfig();
 
+        AddLanguageVm.LanguageSelected = lang =>
+        {
+            SelectedLanguage = lang;
+            LauncherSettingsVm.SyncLanguageFromStartup(lang);
+            LauncherSettingsVm.RefreshLanguageOptions();
+            OnPropertyChanged(nameof(LanguageOptions));
+            SaveLauncherConfig();
+        };
+        AddLanguageVm.LanguagesListChanged = () =>
+        {
+            LauncherSettingsVm.RefreshLanguageOptions();
+            OnPropertyChanged(nameof(LanguageOptions));
+            SaveLauncherConfig();
+        };
+        AddLanguageVm.ShowToast = msg => ShowToast(msg, "Success");
+
         // Force-apply the language even when the loaded value equals the
         // field default ("English") — CommunityToolkit skips the change
         // notification in that case, so OnSelectedLanguageChanged never
@@ -194,6 +212,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         // Recompute language-dependent display strings AFTER the final language
         // is applied — LoadFromConfig above may have rendered them in the OS language.
         LauncherSettingsVm.UpdateJavaDisplay();
+        LauncherSettingsVm.RefreshLanguageOptions();
 
         WireRuntimeLifecycleAndStartup(initializeDiscordRpc, seedBundledPlugins);
     }
@@ -299,6 +318,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             FilterVersions();
         },
         LanguageChanged = lang => SelectedLanguage = lang,
+        OpenAddLanguageModalRequested = () => AddLanguageVm.Open(),
         DiscordRpcChanged = enabled => DiscordRpcEnabled = enabled,
         ScaleChanged = scale => LauncherScale = scale,
         HardwareAccelRestartRequested = enabled =>
@@ -559,6 +579,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
             Services.Instances.PackInstallPrompts.ResolveManualDownloadsAsync = null;
         VisualPatchService.ClearMountedScreens();
         ModpacksBrowser?.Dispose();
+        AddLanguageVm.Dispose();
         if (_ownsInstanceService && PluginServiceRegistry.Original(_instanceService) is IDisposable disposable)
             disposable.Dispose();
         GC.SuppressFinalize(this);

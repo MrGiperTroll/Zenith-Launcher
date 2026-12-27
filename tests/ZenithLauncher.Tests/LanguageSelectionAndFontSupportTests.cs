@@ -1,0 +1,137 @@
+using Avalonia.Headless.XUnit;
+using Xunit;
+using ZenithLauncher.Services;
+using ZenithLauncher.Services.Localization;
+using ZenithLauncher.Services.Shell;
+using ZenithLauncher.UI.Theming;
+using ZenithLauncher.ViewModels.Dialogs;
+
+namespace ZenithLauncher.Tests;
+
+public class LanguageSelectionAndFontSupportTests
+{
+    [Fact]
+    public void CoreLanguages_AndExtraLanguages_NormalizeAndApplyCleanly()
+    {
+        var previous = L10n.CurrentDisplay;
+        var previousAdded = L10n.SerializeAddedExtraCodes();
+        try
+        {
+            Assert.Equal("Español", LauncherConfigQueue.NormalizeStoredLanguage("es"));
+            Assert.Equal("Português (Brasil)", LauncherConfigQueue.NormalizeStoredLanguage("pt-BR"));
+            Assert.Equal("Português (Brasil)", LauncherConfigQueue.NormalizeStoredLanguage("pt"));
+            Assert.Equal("Polski", LauncherConfigQueue.NormalizeStoredLanguage("pl"));
+            Assert.Equal("tlhIngan Hol", LauncherConfigQueue.NormalizeStoredLanguage("tlh"));
+
+            L10n.SetAddedExtraLanguages(string.Empty);
+            Assert.Contains("Español", L10n.LanguageDisplayNames);
+            Assert.Contains("Português (Brasil)", L10n.LanguageDisplayNames);
+            Assert.Contains("Polski", L10n.LanguageDisplayNames);
+
+            Assert.True(L10n.AddExtraLanguage("tlh"));
+            Assert.False(L10n.AddExtraLanguage("tlh"));
+            Assert.Contains("tlhIngan Hol", L10n.LanguageDisplayNames);
+
+            L10n.ApplyDisplay("tlhIngan Hol");
+            Assert.Equal("tlh", L10n.CurrentLanguage);
+            Assert.Equal("Quj", L10n.T("btn_play"));
+            // Missing keys fall back to English.
+            Assert.Equal("OptiFine Mirror Notice", L10n.T("of_mirror_warn_title"));
+
+            L10n.ApplyDisplay("Español");
+            Assert.Equal("es", L10n.CurrentLanguage);
+            Assert.NotEqual("Play", L10n.T("btn_play"));
+
+            L10n.ApplyDisplay("Português (Brasil)");
+            Assert.Equal("pt-BR", L10n.CurrentLanguage);
+            Assert.NotEqual("Play", L10n.T("btn_play"));
+
+            L10n.ApplyDisplay("Polski");
+            Assert.Equal("pl", L10n.CurrentLanguage);
+            Assert.NotEqual("Play", L10n.T("btn_play"));
+
+            Assert.True(L10n.RemoveExtraLanguage("tlh"));
+            Assert.DoesNotContain("tlhIngan Hol", L10n.LanguageDisplayNames);
+        }
+        finally
+        {
+            L10n.SetAddedExtraLanguages(previousAdded);
+            L10n.ApplyDisplay(previous);
+        }
+    }
+
+    [AvaloniaFact]
+    public void FontSupportChecker_DetectsUnsupportedScriptsForMinecraftFont()
+    {
+        var prevStyle = ZenithTheme.CurrentFontStyle;
+        var prevCustom = ZenithTheme.CurrentCustomFontPath;
+        try
+        {
+            ZenithTheme.ApplyFont("Minecraft");
+
+            var klingonPiqad = ExtraLanguages.FindByCode("tlh-Piqd")!;
+            var klingonLatin = ExtraLanguages.FindByCode("tlh")!;
+            var cjk = ExtraLanguages.FindByCode("zh-CN")!;
+            var runic = ExtraLanguages.FindByCode("non-Runr")!;
+
+            Assert.True(FontSupportChecker.CheckSupport(klingonLatin.SampleChars).IsSupported);
+            Assert.True(FontSupportChecker.CheckSupport(runic.SampleChars).IsSupported);
+            Assert.False(FontSupportChecker.CheckSupport(klingonPiqad.SampleChars).IsSupported);
+            Assert.False(FontSupportChecker.CheckSupport(cjk.SampleChars).IsSupported);
+        }
+        finally
+        {
+            ZenithTheme.ApplyFont(prevStyle, prevCustom);
+        }
+    }
+
+    [AvaloniaFact]
+    public void AddLanguageViewModel_FiltersDimsUnsupportedAndManagesAdditions()
+    {
+        var prevLang = L10n.CurrentDisplay;
+        var prevAdded = L10n.SerializeAddedExtraCodes();
+        var prevStyle = ZenithTheme.CurrentFontStyle;
+        var prevCustom = ZenithTheme.CurrentCustomFontPath;
+        using var vm = new AddLanguageViewModel();
+        try
+        {
+            L10n.SetAddedExtraLanguages(string.Empty);
+            ZenithTheme.ApplyFont("Minecraft");
+            vm.Open();
+
+            vm.SearchQuery = "Klingon";
+            Assert.Equal(2, vm.FilteredLanguages.Count);
+            var latin = vm.FilteredLanguages.Single(x => x.Code == "tlh");
+            var piqad = vm.FilteredLanguages.Single(x => x.Code == "tlh-Piqd");
+            Assert.True(latin.IsSupportedByFont);
+            Assert.True(latin.IsPrimaryActionEnabled);
+            Assert.False(piqad.IsSupportedByFont);
+            Assert.False(piqad.IsPrimaryActionEnabled);
+
+            // Adding unsupported language is ignored.
+            vm.AddOrUseLanguageCommand.Execute(piqad);
+            Assert.False(L10n.IsExtraLanguageAdded("tlh-Piqd"));
+
+            // Adding supported language persists it in L10n.
+            vm.AddOrUseLanguageCommand.Execute(latin);
+            Assert.True(L10n.IsExtraLanguageAdded("tlh"));
+
+            // Removing clears it again.
+            var updatedLatin = vm.FilteredLanguages.Single(x => x.Code == "tlh");
+            Assert.True(updatedLatin.IsAdded);
+            vm.RemoveLanguageCommand.Execute(updatedLatin);
+            Assert.False(L10n.IsExtraLanguageAdded("tlh"));
+
+            vm.SetCategoryCommand.Execute("Exotic");
+            vm.SearchQuery = string.Empty;
+            Assert.All(vm.FilteredLanguages, item => Assert.Equal(ExtraLanguageCategory.Exotic, item.Category));
+        }
+        finally
+        {
+            vm.Close();
+            ZenithTheme.ApplyFont(prevStyle, prevCustom);
+            L10n.SetAddedExtraLanguages(prevAdded);
+            L10n.ApplyDisplay(prevLang);
+        }
+    }
+}

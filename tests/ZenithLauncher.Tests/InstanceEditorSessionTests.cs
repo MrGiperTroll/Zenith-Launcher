@@ -32,6 +32,26 @@ public class InstanceEditorSessionTests
     }
 
     [Fact]
+    public async Task Settings_FlushRetriesAfterTemporaryIndexLockWithoutAnotherEdit()
+    {
+        using var scope = new TempAppDataScope();
+        using var instances = new InstanceService();
+        var profile = (await instances.CreateInstanceAsync("Retry", "1.21.4", "Vanilla"))!;
+        var edits = new InstanceSettingsSnapshot(false, "Recommended", "", false, "",
+            true, 6789, false, 1280, 720, false, true, false, true, false);
+        using var session = new InstanceSettingsSession(profile, instances, () => edits);
+        var path = Path.Combine(scope.Dir, "instances.json");
+        var before = File.ReadAllText(path);
+        using (File.OpenRead(path))
+            session.SaveSettings();
+        Assert.Equal(before, File.ReadAllText(path));
+
+        session.FlushSettings();
+        using var reopened = new InstanceService();
+        Assert.Equal(6789, Assert.Single(reopened.GetInstances()).RamMb);
+    }
+
+    [Fact]
     public async Task Versions_ReplacingBuildQueryKeepsAuditAndPrefersInstalledBuild()
     {
         using var scope = new TempAppDataScope();

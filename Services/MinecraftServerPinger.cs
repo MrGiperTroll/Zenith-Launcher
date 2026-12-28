@@ -179,6 +179,10 @@ public static class MinecraftServerPinger
     public static Task<ServerStatusResult?> PingAsync(string hostPort, int timeoutMs = 4000) =>
         PingCoreAsync(hostPort, timeoutMs, publicOnly: false, allowLoopback: true, CancellationToken.None);
 
+    internal static Task<ServerStatusResult?> PingProfileAsync(string hostPort, string? gameVersion, CancellationToken ct) =>
+        PingCoreAsync(hostPort, 4000, publicOnly: false, allowLoopback: true, ct,
+            protocol: gameVersion is "1.16.4" or "1.16.5" ? 754 : -1);
+
     internal static Task<ServerStatusResult?> PingPublicAsync(
         string rawAddress,
         int timeoutMs = 4000,
@@ -191,7 +195,8 @@ public static class MinecraftServerPinger
         int timeoutMs,
         bool publicOnly,
         bool allowLoopback,
-        CancellationToken outerCt)
+        CancellationToken outerCt,
+        int protocol = -1)
     {
         var (host, port, hasExplicitPort) = ParseHostPortWithFlag(hostPort);
         if (string.IsNullOrWhiteSpace(host)) return null;
@@ -225,7 +230,9 @@ public static class MinecraftServerPinger
         bool ssrfBlocked = false;
         try
         {
-            var modern = await TryModernPingAsync(connectHost, connectPort, publicOnly, allowLoopback, ct).ConfigureAwait(false);
+            // SRV selects the TCP endpoint. Virtual hosts still need the requested server in the handshake.
+            var modern = await TryModernPingAsync(connectHost, connectPort, host, port, protocol,
+                publicOnly, allowLoopback, ct).ConfigureAwait(false);
             if (modern != null)
             {
                 modern.LatencyMs = sw.ElapsedMilliseconds;
@@ -273,15 +280,18 @@ public static class MinecraftServerPinger
     }
 
     private static async Task<ServerStatusResult?> TryModernPingAsync(
+        string connectHost,
+        int connectPort,
         string host,
         int port,
+        int protocol,
         bool publicOnly,
         bool allowLoopback,
         CancellationToken ct)
     {
         using var client = publicOnly
-            ? await ConnectValidatedTcpClientAsync(host, port, allowLoopback, ct).ConfigureAwait(false)
-            : await ConnectUnrestrictedTcpClientAsync(host, port, ct).ConfigureAwait(false);
+            ? await ConnectValidatedTcpClientAsync(connectHost, connectPort, allowLoopback, ct).ConfigureAwait(false)
+            : await ConnectUnrestrictedTcpClientAsync(connectHost, connectPort, ct).ConfigureAwait(false);
         if (client == null || !client.Connected) return null;
 
         await using var stream = client.GetStream();
@@ -291,7 +301,7 @@ public static class MinecraftServerPinger
         using var outBuf = new MemoryStream();
         using (var hs = new MemoryStream())
         {
-            WriteVarInt(hs, -1);
+            WriteVarInt(hs, protocol);
             WriteVarInt(hs, hostBytes.Length);
             hs.Write(hostBytes, 0, hostBytes.Length);
             hs.WriteByte((byte)(port >> 8));

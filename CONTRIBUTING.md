@@ -56,7 +56,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/) in English:
 
 - **Bindings:** Built on Avalonia 12 and `CommunityToolkit.Mvvm`. Declare `x:DataType` on Views, Windows, and DataTemplates.
 - **Themes:** Don't hardcode hex colors or brushes in AXAML or view code. Use `{DynamicResource *Brush}` and `{DynamicResource AppFontFamily}` so themes apply without restarting.
-- **Translations (6 languages):** Don't hardcode UI text. Use `{l10n:Tr <key>}` in AXAML and `L10n.T("<key>")` in C#, and add new keys to all 6 locales (`en`, `uk`, `ru`, `tr`, `de`, `fr`) in `Services/Localization/Locales/`.
+- **Translations:** Use `{l10n:Tr <key>}` in AXAML and `L10n.T("<key>")` in C#. Keep all dictionaries in [Locales](Services/Localization/Locales/) in sync, including the extra Klingon dictionary. Check keys and format arguments with [ReleaseLocalizationTests](tests/ZenithLauncher.Tests/ReleaseLocalizationTests.cs).
 - **File size:** Keep files focused (around 400–600 lines max) inside their folders (`Services/`, `ViewModels/`, `Views/`, `Controls/`).
 - **Keep docs in sync:**
   - Update [ARCHITECTURE.md](ARCHITECTURE.md) in the same commit if you add, move, or rename modules or entry points.

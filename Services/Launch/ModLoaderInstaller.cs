@@ -316,7 +316,7 @@ internal static class ModLoaderInstaller
 
         cancellationToken.ThrowIfCancellationRequested();
         log?.Invoke($"Validating {targetVersion} files...");
-        var launcher = new MinecraftLauncher(new MinecraftPath(zenithRoot) { BasePath = zenithRoot });
+        var launcher = MinecraftGameInstaller.CreateLauncher(new MinecraftPath(zenithRoot) { BasePath = zenithRoot });
         await LaunchService.WithManifestRetryAsync(() => launcher.InstallAsync(targetVersion, cancellationToken).AsTask(), cancellationToken).ConfigureAwait(false);
         return targetVersion;
     }
@@ -428,7 +428,7 @@ internal static class ModLoaderInstaller
 
         cancellationToken.ThrowIfCancellationRequested();
         log?.Invoke($"Validating {targetVersion} files...");
-        var launcher = new MinecraftLauncher(new MinecraftPath(zenithRoot) { BasePath = zenithRoot });
+        var launcher = MinecraftGameInstaller.CreateLauncher(new MinecraftPath(zenithRoot) { BasePath = zenithRoot });
         await LaunchService.WithManifestRetryAsync(() => launcher.InstallAsync(targetVersion, cancellationToken).AsTask(), cancellationToken).ConfigureAwait(false);
         return targetVersion;
     }
@@ -504,7 +504,7 @@ internal static class ModLoaderInstaller
 
         cancellationToken.ThrowIfCancellationRequested();
         log?.Invoke($"Validating {targetVersion} files...");
-        var launcher = new MinecraftLauncher(new MinecraftPath(zenithRoot) { BasePath = zenithRoot });
+        var launcher = MinecraftGameInstaller.CreateLauncher(new MinecraftPath(zenithRoot) { BasePath = zenithRoot });
         await LaunchService.WithManifestRetryAsync(() => launcher.InstallAsync(targetVersion, cancellationToken).AsTask(), cancellationToken).ConfigureAwait(false);
         return targetVersion;
     }
@@ -579,7 +579,7 @@ internal static class ModLoaderInstaller
                 var vanillaJar = EnsureSubPath(zenithRoot, "versions", instance.Version, $"{instance.Version}.jar");
                 if (!File.Exists(vanillaJar))
                 {
-                    var launcher = new MinecraftLauncher(new MinecraftPath(zenithRoot) { BasePath = zenithRoot });
+                    var launcher = MinecraftGameInstaller.CreateLauncher(new MinecraftPath(zenithRoot) { BasePath = zenithRoot });
                     await LaunchService.WithManifestRetryAsync(() => launcher.InstallAsync(instance.Version, cancellationToken).AsTask(), cancellationToken).ConfigureAwait(false);
                 }
 
@@ -644,7 +644,7 @@ internal static class ModLoaderInstaller
                         log);
                 }
 
-                await File.WriteAllTextAsync(targetJson, versionJson, cancellationToken).ConfigureAwait(false);
+                await AtomicFileWriter.WriteAllTextAsync(targetJson, versionJson, cancellationToken: cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -654,7 +654,7 @@ internal static class ModLoaderInstaller
 
         cancellationToken.ThrowIfCancellationRequested();
         log?.Invoke($"Validating {targetVersion} files...");
-        var finalLauncher = new MinecraftLauncher(new MinecraftPath(zenithRoot) { BasePath = zenithRoot });
+        var finalLauncher = MinecraftGameInstaller.CreateLauncher(new MinecraftPath(zenithRoot) { BasePath = zenithRoot });
         await LaunchService.WithManifestRetryAsync(() => finalLauncher.InstallAsync(targetVersion, cancellationToken).AsTask(), cancellationToken).ConfigureAwait(false);
         return targetVersion;
     }
@@ -773,8 +773,9 @@ internal static class ModLoaderInstaller
         ValidateArtifactToken(targetVersion, "loader target version");
         var verDir = EnsureSubPath(zenithRoot, "versions", targetVersion);
         Directory.CreateDirectory(verDir);
-        await File.WriteAllTextAsync(EnsureSubPath(verDir, $"{targetVersion}.json"), profileJson, cancellationToken).ConfigureAwait(false);
-        var launcher = new MinecraftLauncher(new MinecraftPath(zenithRoot) { BasePath = zenithRoot });
+        await AtomicFileWriter.WriteAllTextAsync(EnsureSubPath(verDir, $"{targetVersion}.json"), profileJson,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        var launcher = MinecraftGameInstaller.CreateLauncher(new MinecraftPath(zenithRoot) { BasePath = zenithRoot });
         await LaunchService.WithManifestRetryAsync(() => launcher.InstallAsync(targetVersion, cancellationToken).AsTask(), cancellationToken).ConfigureAwait(false);
         return targetVersion;
     }

@@ -341,50 +341,55 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         string mapTitle,
         CancellationToken token)
     {
-        Directory.CreateDirectory(savesDir);
-        var mapDirName = CatalogDownloadHelper.SanitizeFolderName(mapTitle);
-        var destMapDir = Path.Combine(savesDir, mapDirName);
-        if (Directory.Exists(destMapDir))
-        {
-            int counter = 1;
-            while (Directory.Exists($"{destMapDir} ({counter})")) counter++;
-            destMapDir = $"{destMapDir} ({counter})";
-        }
-        Directory.CreateDirectory(destMapDir);
-
+        token.ThrowIfCancellationRequested();
+        var title = CatalogDownloadHelper.SanitizeFolderName(mapTitle);
+        var staging = Path.Combine(savesDir, $".install-{Guid.NewGuid():N}");
+        var content = Path.Combine(staging, "content");
         try
         {
-            await Task.Run(() =>
+            return await Task.Run(() =>
             {
+                ZipHelper.SafeExtractZip(zipPath, content);
                 token.ThrowIfCancellationRequested();
-                ZipHelper.SafeExtractZip(zipPath, destMapDir, overwriteFiles: true);
-                token.ThrowIfCancellationRequested();
-                var macOsxDir = Path.Combine(destMapDir, "__MACOSX");
+                var macOsxDir = Path.Combine(content, "__MACOSX");
                 if (Directory.Exists(macOsxDir))
                     Directory.Delete(macOsxDir, recursive: true);
-                var subDirs = Directory.GetDirectories(destMapDir)
-                    .Where(d => !string.Equals(Path.GetFileName(d), "__MACOSX", StringComparison.OrdinalIgnoreCase))
-                    .ToArray();
-                var rootFiles = Directory.GetFiles(destMapDir);
-                if (subDirs.Length == 1 && rootFiles.Length == 0 && File.Exists(Path.Combine(subDirs[0], "level.dat")))
+
+                var world = content;
+                if (!File.Exists(Path.Combine(content, "level.dat")))
                 {
-                    var stagedNested = Path.Combine(destMapDir, $"__unwrap_{Guid.NewGuid():N}");
-                    Directory.Move(subDirs[0], stagedNested);
-                    foreach (var f in Directory.GetFiles(stagedNested))
-                        File.Move(f, Path.Combine(destMapDir, Path.GetFileName(f)), true);
-                    foreach (var d in Directory.GetDirectories(stagedNested))
-                        Directory.Move(d, Path.Combine(destMapDir, Path.GetFileName(d)));
-                    Directory.Delete(stagedNested);
+                    // Ignore unrelated files such as a README alongside a wrapped world.
+                    var candidates = Directory.EnumerateDirectories(content)
+                        .Where(d => File.Exists(Path.Combine(d, "level.dat")))
+                        .Take(2).ToArray();
+                    if (candidates.Length != 1)
+                        throw new InvalidDataException("Expected one Minecraft world containing level.dat.");
+                    world = candidates[0];
+                }
+
+                // Claim the final name in one move. Another install can win the same title.
+                for (int index = 0; ; index++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var destination = Path.Combine(savesDir, index == 0 ? title : $"{title} ({index})");
+                    if (Path.Exists(destination)) continue;
+                    try
+                    {
+                        Directory.Move(world, destination);
+                        return destination;
+                    }
+                    catch (IOException) when (Path.Exists(destination))
+                    {
+                        continue;
+                    }
                 }
             }, token);
         }
-        catch
+        finally
         {
-            try { if (Directory.Exists(destMapDir)) Directory.Delete(destMapDir, recursive: true); } catch { }
-            throw;
+            try { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); }
+            catch (Exception ex) { LauncherLog.Warn($"Could not clean world staging folder '{staging}': {ex.Message}"); }
         }
-
-        return destMapDir;
     }
 
     private async Task<bool> DownloadAndExtractWorldAsync(

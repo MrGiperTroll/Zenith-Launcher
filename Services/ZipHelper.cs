@@ -100,12 +100,15 @@ public static class ZipHelper
                 throw new InvalidDataException($"Destination file is a reparse point: '{entry.FullName}'");
 
             totalCompressed += Math.Max(0, entry.CompressedLength);
+            // Never truncate an existing entry until all reads and size checks have succeeded.
+            var outputPath = overwriteFiles
+                ? Path.Combine(entryDir!, $".extract-{Guid.NewGuid():N}.tmp")
+                : targetPath;
             bool createdFile = false;
             try
             {
                 using var input = entry.Open();
-                var mode = overwriteFiles ? FileMode.Create : FileMode.CreateNew;
-                using (var output = new FileStream(targetPath, mode, FileAccess.Write, FileShare.None, buffer.Length))
+                using (var output = new FileStream(outputPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, buffer.Length))
                 {
                     createdFile = true;
                     long entryBytes = 0;
@@ -128,14 +131,18 @@ public static class ZipHelper
 
                         output.Write(buffer, 0, read);
                     }
+                    if (entryBytes != entry.Length)
+                        throw new InvalidDataException($"Archive entry length mismatch: '{entry.FullName}'");
                 }
+                if (overwriteFiles)
+                    File.Move(outputPath, targetPath, overwrite: true);
             }
             catch
             {
                 if (createdFile)
                 {
-                    try { if (File.Exists(targetPath)) File.Delete(targetPath); }
-                    catch (Exception ex) { LauncherLog.Warn($"Failed to remove partial zip extraction '{targetPath}': {ex.Message}"); }
+                    try { File.Delete(outputPath); }
+                    catch (Exception ex) { LauncherLog.Warn($"Failed to remove partial zip extraction '{outputPath}': {ex.Message}"); }
                 }
                 throw;
             }

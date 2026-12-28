@@ -34,6 +34,19 @@ public sealed class ScreenshotPreviewLifecycleTests
     }
 
     [AvaloniaFact]
+    public async Task ScannerOwnsTheDecodedPreviewBeforePublishingTheEntry()
+    {
+        using var folder = new ScreenshotFolder();
+        folder.WritePng();
+        using var entry = new InstanceFileEntry { Kind = InstanceFileKind.Screenshot, FullPath = folder.ImagePath };
+        await Task.Run(() =>
+        {
+            ZenithLauncher.Services.ContentMetadataReader.Enrich(entry);
+            Assert.True(entry.HasPreview);
+        }, TestContext.Current.CancellationToken);
+    }
+
+    [AvaloniaFact]
     public async Task RefreshAsync_DecodesPngAt360WithoutJpegOrLockedSource()
     {
         using var folder = new ScreenshotFolder();

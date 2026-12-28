@@ -39,7 +39,7 @@ if ($SkipTests) {
     Write-Host 'Running Release tests...' -ForegroundColor Cyan
     Push-Location (Split-Path -Parent $tests)
     try {
-        dotnet.exe test $tests -c Release "-p:Version=$Version" "-p:AssemblyVersion=$binaryVersion" "-p:FileVersion=$binaryVersion"
+        dotnet.exe test $tests -c Release -m:1 --disable-build-servers -nr:false "-p:Version=$Version" "-p:AssemblyVersion=$binaryVersion" "-p:FileVersion=$binaryVersion"
         if ($LASTEXITCODE -ne 0) { throw "Release tests failed (exit $LASTEXITCODE)" }
     } finally { Pop-Location }
 }
@@ -66,7 +66,7 @@ if (Test-Path -LiteralPath $publishDir) {
 }
 Push-Location $root
 try {
-    dotnet.exe publish $csproj -c Release -p:PublishProfile=win-x64-singlefile `
+    dotnet.exe publish $csproj -c Release -m:1 --disable-build-servers -nr:false -p:PublishProfile=win-x64-singlefile `
         "-p:Version=$Version" "-p:AssemblyVersion=$binaryVersion" "-p:FileVersion=$binaryVersion"
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed (exit $LASTEXITCODE)" }
 } finally { Pop-Location }

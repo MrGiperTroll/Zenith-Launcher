@@ -23,4 +23,11 @@
     <ProjectReference Include="..\..\BundledPluginSrc\BackgroundParticlesPlugin\BackgroundParticlesPlugin.csproj" />
     <ProjectReference Include="Fixtures\V3TestPlugin\V3TestPlugin.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
+  <!-- The project reference copies the DLL to the test root. Mirror the launcher's
+       layout before any plugin test runs, including on a clean Release build. -->
+  <Target Name="StageBundledParticlesForTests" AfterTargets="Build">
+    <Copy SourceFiles="$(TargetDir)BackgroundParticlesPlugin.dll"
+          DestinationFolder="$(TargetDir)BundledPlugins\background-particles"
+          SkipUnchangedFiles="true" />
+  </Target>
 </Project>

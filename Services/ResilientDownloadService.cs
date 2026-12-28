@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -56,8 +57,14 @@ public static class ResilientDownloadService
         IProgress<double>? progress = null,
         int maxRounds = 3) => DownloadCoreAsync(Http, urls, destPath, sha256Hex, ct, progress, maxRounds);
 
+    internal static Task DownloadGameFileAsync(string url, string path, string? sha1, long size,
+        CancellationToken ct, HttpClient? client = null) =>
+        DownloadCoreAsync(client ?? Http, [url], path, null, ct, sha1Hex: sha1, expectedSize: size,
+            checkJar: string.IsNullOrWhiteSpace(sha1) && path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase));
+
     internal static async Task DownloadCoreAsync(HttpClient http, IReadOnlyList<string> urls, string destPath,
-        string? sha256Hex, CancellationToken ct, IProgress<double>? progress = null, int maxRounds = 3)
+        string? sha256Hex, CancellationToken ct, IProgress<double>? progress = null, int maxRounds = 3,
+        string? sha1Hex = null, long expectedSize = 0, bool checkJar = false)
     {
         if (urls is null || urls.Count == 0)
             throw new ArgumentException("No download URLs supplied.", nameof(urls));
@@ -75,9 +82,18 @@ public static class ResilientDownloadService
                 ct.ThrowIfCancellationRequested();
                 try
                 {
-                    await DownloadOneAsync(http, url, partPath, ct, progress).ConfigureAwait(false);
+                    using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    attempt.CancelAfter(http.Timeout);
+                    await DownloadOneAsync(http, url, partPath, attempt.Token, progress).ConfigureAwait(false);
                     ct.ThrowIfCancellationRequested();
-                    VerifyOrThrow(partPath, sha256Hex);
+                    VerifyOrThrow(partPath, sha256Hex, sha1Hex, expectedSize);
+                    if (checkJar && !IsReadableJar(partPath))
+                    {
+                        TryDeleteFile(partPath);
+                        TryDeleteFile(partPath + ".validator");
+                        throw new InvalidDataException($"Invalid JAR archive for '{destPath}'.");
+                    }
+                    ct.ThrowIfCancellationRequested();
                     File.Move(partPath, destPath, overwrite: true);
                     try { File.Delete(partPath + ".validator"); }
                     catch (IOException ex) { LauncherLog.Warn(ex.Message); }
@@ -100,6 +116,9 @@ public static class ResilientDownloadService
                 await Task.Delay(TimeSpan.FromSeconds(round), ct).ConfigureAwait(false);
         }
 
+        ct.ThrowIfCancellationRequested();
+        if (lastError is OperationCanceledException)
+            throw new TimeoutException($"Download timed out for '{destPath}'.", lastError);
         throw lastError ?? new InvalidOperationException("Download failed for an unknown reason.");
     }
 
@@ -287,20 +306,39 @@ public static class ResilientDownloadService
         }
     }
 
-    private static void VerifyOrThrow(string path, string? sha256Hex)
+    // Some legacy profiles supply neither a digest nor a length. At least require a
+    // readable central directory so an interrupted transfer or HTML error is retried.
+    internal static bool IsReadableJar(string path)
+    {
+        try
+        {
+            using var jar = ZipFile.OpenRead(path);
+            return jar.Entries.Count > 0;
+        }
+        catch (InvalidDataException) { return false; }
+    }
+
+    private static void VerifyOrThrow(string path, string? sha256Hex, string? sha1Hex, long expectedSize)
     {
         var info = new FileInfo(path);
-        if (!info.Exists || info.Length <= 0)
+        if (!info.Exists || (info.Length == 0 && string.IsNullOrWhiteSpace(sha1Hex)))
             throw new InvalidDataException($"Downloaded file '{path}' is empty.");
 
-        if (string.IsNullOrWhiteSpace(sha256Hex))
+        if (expectedSize > 0 && info.Length != expectedSize)
+        {
+            TryDeleteFile(path);
+            TryDeleteFile(path + ".validator");
+            throw new InvalidDataException($"Unexpected size for '{path}' (expected {expectedSize} bytes).");
+        }
+
+        var digest = sha256Hex ?? sha1Hex;
+        if (string.IsNullOrWhiteSpace(digest))
             return;
 
         string actual;
         using (var stream = info.OpenRead())
-            actual = Convert.ToHexString(SHA256.HashData(stream));
-        actual = actual.Replace("-", "");
-        var expected = sha256Hex.Replace("-", "").Trim();
+            actual = Convert.ToHexString(sha256Hex != null ? SHA256.HashData(stream) : SHA1.HashData(stream));
+        var expected = digest.Replace("-", "").Trim();
 
         if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
         {
@@ -309,7 +347,7 @@ public static class ResilientDownloadService
             var actualPrefix = actual[..Math.Min(12, actual.Length)];
             var expectedPrefix = expected[..Math.Min(12, expected.Length)];
             throw new InvalidDataException(
-                $"SHA-256 checksum mismatch ({actualPrefix}... != expected {expectedPrefix}...).");
+                $"{(sha256Hex != null ? "SHA-256" : "SHA-1")} checksum mismatch ({actualPrefix}... != expected {expectedPrefix}...).");
         }
     }
 

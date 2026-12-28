@@ -31,6 +31,21 @@ namespace ZenithLauncher.Tests;
 public class BundledPluginsTests
 {
     [AvaloniaFact]
+    public void BlockedBundledPlugin_DoesNotAbortStartupAndRetriesAfterWriteAccessReturns()
+    {
+        using var scope = new TempAppDataScope();
+        var destination = Path.Combine(ZenithPaths.PluginsDir, "crash-doctor.js");
+        Directory.CreateDirectory(destination);
+        using var manager = new PluginManager();
+        manager.PrepareStartup();
+        Assert.True(Directory.Exists(destination));
+        Directory.Delete(destination);
+        Assert.Equal(1, manager.SeedBundledPlugins(ResolveBundledPluginsDir()));
+        Assert.True(File.Exists(destination));
+        Assert.Equal(0, manager.SeedBundledPlugins(ResolveBundledPluginsDir()));
+    }
+
+    [AvaloniaFact]
     public void BundledPlugins_SeedingAndNonResurrection_RespectsUserDeletion()
     {
         using var scope = new TempAppDataScope();

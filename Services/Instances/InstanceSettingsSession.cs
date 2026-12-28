@@ -36,6 +36,7 @@ internal sealed class InstanceSettingsSession(InstanceModel instance, IInstanceS
 {
     private bool _disposed;
     private bool _hasPendingSettingsSave;
+    private long _saveAttempt;
     private readonly object _settingsSaveGate = new();
     private CancellationTokenSource? _settingsSaveCts;
 
@@ -71,7 +72,8 @@ internal sealed class InstanceSettingsSession(InstanceModel instance, IInstanceS
             _hasPendingSettingsSave = true;
             if (_settingsSaveCts != null)
             {
-                try { _settingsSaveCts.Cancel(); _settingsSaveCts.Dispose(); } catch { }
+                _settingsSaveCts.Cancel();
+                _settingsSaveCts.Dispose();
             }
             _settingsSaveCts = new CancellationTokenSource();
             token = _settingsSaveCts.Token;
@@ -86,7 +88,7 @@ internal sealed class InstanceSettingsSession(InstanceModel instance, IInstanceS
         {
             await Task.Delay(250, token);
             if (token.IsCancellationRequested || _disposed) return;
-            await SaveSettingsAsync();
+            FlushSettings(syncToDisk: false, token);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -95,31 +97,35 @@ internal sealed class InstanceSettingsSession(InstanceModel instance, IInstanceS
         }
     }
 
-    public void FlushSettings(bool syncToDisk = true)
+    public void FlushSettings(bool syncToDisk = true) => FlushSettings(syncToDisk, CancellationToken.None);
+
+    private void FlushSettings(bool syncToDisk, CancellationToken debounce)
     {
-        bool hadPending;
+        long attempt;
         lock (_settingsSaveGate)
         {
-            hadPending = _hasPendingSettingsSave;
-            _hasPendingSettingsSave = false;
+            if (debounce.IsCancellationRequested || _disposed) return;
             if (_settingsSaveCts != null)
             {
-                try { _settingsSaveCts.Cancel(); _settingsSaveCts.Dispose(); } catch { }
+                _settingsSaveCts.Cancel();
+                _settingsSaveCts.Dispose();
                 _settingsSaveCts = null;
             }
+            if (!_hasPendingSettingsSave) return;
+            _hasPendingSettingsSave = false;
+            attempt = ++_saveAttempt;
         }
-
-        if (!hadPending) return;
 
         capture().Apply(instance);
         if (syncToDisk)
         {
             try { instances.SaveInstance(instance); }
-            catch (Exception ex) { LauncherLog.Error("Failed to save instance settings", ex); }
+            catch (OperationCanceledException) { /* A vetoed edit must not be retried. */ }
+            catch (Exception ex) { HandleSaveFailure(attempt, ex); }
         }
         else
         {
-            _ = SaveSettingsAsync();
+            _ = SaveSettingsAsync(attempt);
         }
     }
 
@@ -132,21 +138,28 @@ internal sealed class InstanceSettingsSession(InstanceModel instance, IInstanceS
         FlushSettings(syncToDisk: true);
     }
 
-    private async Task SaveSettingsAsync()
+    private async Task SaveSettingsAsync(long attempt)
     {
         try
         {
-            lock (_settingsSaveGate)
-            {
-                _hasPendingSettingsSave = false;
-            }
-            capture().Apply(instance);
             await instances.SaveInstanceAsync(instance);
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) { /* A vetoed edit must not be retried. */ }
+        catch (Exception ex) { HandleSaveFailure(attempt, ex); }
+    }
+
+    private void HandleSaveFailure(long attempt, Exception ex)
+    {
+        // Retry on the next explicit flush, unless a newer save already superseded this one.
+        if (ex is IOException or UnauthorizedAccessException)
         {
-            LauncherLog.Error("Failed to save instance settings", ex);
+            lock (_settingsSaveGate)
+            {
+                if (attempt == _saveAttempt && !_disposed)
+                    _hasPendingSettingsSave = true;
+            }
         }
+        LauncherLog.Error("Failed to save instance settings", ex);
     }
 
     public void Dispose()

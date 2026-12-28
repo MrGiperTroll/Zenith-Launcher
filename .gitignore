@@ -51,6 +51,14 @@ dist/
 .aider*
 .aider.tags.cache.v4/
 .agents/
+# Share only the project's skill instructions and Markdown references.
+!/.agents/
+/.agents/*
+!/.agents/skills/
+/.agents/skills/**/*
+!/.agents/skills/**/
+!/.agents/skills/*/SKILL.md
+!/.agents/skills/*/references/*.md
 .rules
 
 # ===== OS junk =====

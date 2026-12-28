@@ -159,9 +159,9 @@ public partial class InstanceFileEntry : ObservableObject, IDisposable
         {
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
-                if (_disposed)
+                if (_disposed && next != null)
                 {
-                    next?.Dispose();
+                    next.Dispose();
                     return;
                 }
                 var previous = ScreenshotPreview;
@@ -198,31 +198,36 @@ public partial class InstanceFileEntry : ObservableObject, IDisposable
         return ms.ToArray();
     }
 
+    private static Bitmap? DecodeScreenshot(string filePath)
+    {
+        try
+        {
+            var bytes = ReadFileWithLimit(filePath, MaxScreenshotBytes);
+            if (bytes == null) return null;
+            using var source = new MemoryStream(bytes);
+            return Bitmap.DecodeToWidth(source, 360, BitmapInterpolationMode.HighQuality);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            // Missing, unreadable or invalid images retain the gallery placeholder.
+            return null;
+        }
+    }
+
+    // The scanner owns this new entry exclusively until RefreshAsync publishes its list.
+    // A dispatcher post here would race the continuation that displays the entry.
+    internal void InitializeScreenshotPreview()
+    {
+        if (!_disposed && !IsDirectory && ScreenshotPreview == null)
+            ScreenshotPreview = DecodeScreenshot(FullPath);
+    }
+
     public void SetPreviewFromFile(string filePath, int decodeWidth = 640)
     {
         if (Kind == InstanceFileKind.Screenshot)
         {
             PreviewBytes = null;
-            if (IsDirectory || string.IsNullOrWhiteSpace(filePath))
-            {
-                ReplaceScreenshotPreview(null);
-                return;
-            }
-            Bitmap? decoded = null;
-            try
-            {
-                var bytes = ReadFileWithLimit(filePath, MaxScreenshotBytes);
-                if (bytes != null)
-                {
-                    using var source = new MemoryStream(bytes);
-                    decoded = Bitmap.DecodeToWidth(source, 360, BitmapInterpolationMode.HighQuality);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                // Missing, unreadable or invalid images retain the gallery's existing placeholder.
-            }
-            ReplaceScreenshotPreview(decoded);
+            ReplaceScreenshotPreview(IsDirectory || string.IsNullOrWhiteSpace(filePath) ? null : DecodeScreenshot(filePath));
             return;
         }
         if (string.IsNullOrWhiteSpace(filePath) || IsDirectory || !File.Exists(filePath))

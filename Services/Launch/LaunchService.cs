@@ -250,8 +250,11 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
             NativesExtractor.EnsureNativesExtracted(version, zenithRoot, nativesDir, targetVersion, instance.Version, msg => EmitLauncherLine(msg));
 
             cancellationToken.ThrowIfCancellationRequested();
-            process = await launcher.BuildProcessAsync(targetVersion, launchOption, cancellationToken).ConfigureAwait(false);
+            process = launcher.BuildProcess(version, launchOption);
 
+            process.StartInfo.Arguments = await LegacyAuthlibCompatibility.PrepareAsync(
+                process.StartInfo.Arguments, mcPath.Library, instance.Version, account.Type, cancellationToken)
+                .ConfigureAwait(false);
             ApplyPluginOverrides(process, extraGameArgs, envVars);
             LogCommandLine(process, logFilePath);
 
@@ -271,7 +274,7 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
 
     private MinecraftLauncher CreateTrackedLauncher(MinecraftPath mcPath)
     {
-        var launcher = new MinecraftLauncher(mcPath);
+        var launcher = MinecraftGameInstaller.CreateLauncher(mcPath);
         launcher.FileProgressChanged += (_, e) =>
         {
             if (e.TotalTasks > 0)

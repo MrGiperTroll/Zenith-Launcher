@@ -56,6 +56,55 @@ public class CrashDoctorRegressionTests
             .ToArray();
     }
 
+
+    [AvaloniaFact]
+    public async Task OfflineDoctor_IgnoresPreviousLaunchAndJvmFlags()
+    {
+        using var scope = new TempAppDataScope();
+        var (manager, inst) = await SetupCrashDoctorAsync(new InstanceService(), "OldLog", "1.16.5", "Forge");
+        using var lifetime = manager;
+        var path = Path.Combine(Directory.CreateDirectory(Path.Combine(inst.Path, "logs")).FullName, "latest.log");
+        await File.WriteAllTextAsync(path, "Mod Loading has failed", TestContext.Current.CancellationToken);
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-1));
+        await manager.InvokeGameLaunchedAsync(inst, "clean");
+        await manager.InvokeGameExitedAsync(inst, 0, "clean", []);
+        Assert.False(File.Exists(GetReportPath(inst.Id)));
+
+        await manager.InvokeGameLaunchedAsync(inst, "failed");
+        await manager.InvokeGameExitedAsync(inst, 137, "failed", ["JVM flags: -XX:+HeapDumpOnOutOfMemoryError"]);
+        Assert.Equal(["unknown_crash"], ReadRuleIds(GetReportPath(inst.Id)));
+    }
+
+    [AvaloniaFact]
+    public async Task OfflineDoctor_DistinguishesRuntimeFailuresAndKeepsRootCause()
+    {
+        using var scope = new TempAppDataScope();
+        var (manager, inst) = await SetupCrashDoctorAsync(new InstanceService(), "Runtime", "1.16.5", "Fabric");
+        using var lifetime = manager;
+        foreach (var (rule, line) in new[]
+        {
+            ("oom_native", "There is insufficient memory for the Java Runtime Environment to continue."),
+            ("oom_native", "java.lang.OutOfMemoryError: unable to create native thread"),
+            ("oom_direct", "java.lang.OutOfMemoryError: Cannot reserve 8192 bytes of direct buffer memory"),
+            ("disk_full", "Caused by: java.io.IOException: No space left on device"),
+            ("broken_archive", "Caused by: java.util.zip.ZipException: zip END header not found"),
+            ("native_library", "java.lang.UnsatisfiedLinkError: no lwjgl64 in java.library.path"),
+            ("java_too_old", "Mod 'Example' (example) 1.0 requires version 17 or later of 'OpenJDK 64-Bit Server VM' (java), but only the wrong version is present: 8!"),
+            ("oom_heap", "Caused by: java.lang.OutOfMemoryError: Java heap space")
+        })
+        {
+            await manager.InvokeGameLaunchedAsync(inst, rule);
+            var tail = Enumerable.Range(0, 20).Select(i => $"[main/ERROR]: Texture {i} missing").Append(line).ToArray();
+            await manager.InvokeGameExitedAsync(inst, 1, rule, tail);
+            using var doc = JsonDocument.Parse(File.ReadAllText(GetReportPath(inst.Id)));
+            var first = doc.RootElement.GetProperty("causes")[0];
+            Assert.Equal(rule, first.GetProperty("ruleId").GetString());
+            Assert.Equal(line, doc.RootElement.GetProperty("keyLines")[0].GetString());
+            if (rule != "oom_heap")
+                Assert.DoesNotContain(first.GetProperty("fixes").EnumerateArray(), f => f.GetProperty("kind").GetString() == "set_ram");
+        }
+    }
+
     [AvaloniaFact]
     public async Task CrashDoctor_Forge1201ExitZeroWithFmlReport_DetectsPonderMissingFlywheel()
     {
@@ -168,6 +217,13 @@ public class CrashDoctorRegressionTests
             var ruleIds = ReadRuleIds(GetReportPath(fabricInst.Id));
             Assert.Contains("mod_missing_dep:sodium", ruleIds);
             Assert.Contains("mod_missing_dep:cloth-config", ruleIds);
+            using var doc = JsonDocument.Parse(File.ReadAllText(GetReportPath(fabricInst.Id)));
+            var installs = doc.RootElement.GetProperty("causes").EnumerateArray()
+                .SelectMany(c => c.GetProperty("fixes").EnumerateArray())
+                .Where(f => f.GetProperty("kind").GetString() == "install_dependency")
+                .ToDictionary(f => f.GetProperty("depModId").GetString()!, f => f.GetProperty("versionRange").GetString());
+            Assert.Equal(">=0.5.8", installs["sodium"]);
+            Assert.Equal(">=15.0.128", installs["cloth-config"]);
         }
 
         // 2. Duplicate mod + InvalidMixinException / MixinApplyError

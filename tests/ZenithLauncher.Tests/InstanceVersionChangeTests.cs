@@ -74,6 +74,17 @@ public class InstanceVersionChangeTests
         var mainVm = new MainWindowViewModel(new FakeLaunchService(), instances, accounts, initializeDiscordRpc: false);
         var editVm = new EditInstanceViewModel(created!, mainVm, instances)
         {
+            // Incompatible-mod tests require a successful lookup with no replacement.
+            // Migration tests that provide downloadable candidates override this service.
+            ContentUpdateServiceOverride = new ContentUpdateService(new MockHttpMessageHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{}", Encoding.UTF8, "application/json")
+                })))
+            {
+                CurseForgeFingerprintMatcher = (_, _) =>
+                    Task.FromResult(new Dictionary<uint, (long, long, string)>())
+            },
             VersionCatalogLoaderOverride = _ => Task.FromResult(new List<CachedVersionEntry>
             {
                 new() { Name = "1.21.1", Type = "release" },

@@ -317,7 +317,8 @@ public partial class EditInstanceViewModel
     public void RefreshServers()
     {
         Servers.Clear();
-        InstanceServerList.Read(Instance.Path, Servers.Add, action => Dispatcher.UIThread.Post(action));
+        InstanceServerList.Read(Instance.Path, Servers.Add, action => Dispatcher.UIThread.Post(action),
+            gameVersion: Instance.Version);
     }
 
     [RelayCommand]

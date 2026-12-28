@@ -418,7 +418,7 @@ public sealed partial class PluginManager
             ExitCode = exitCode,
             TailLogs = tail ?? ReadInstanceTailLogs(instance.Id, 120),
             CrashReportPath = scanSessionArtifacts ? FindRecentCrashReportPath(instance.Path, effectiveStartUtc) : null,
-            LatestLogPath = ResolveLatestLogPath(instance.Path),
+            LatestLogPath = ResolveLatestLogPath(instance.Path, sessionId.Length > 0 && hadLaunchTimestamp ? sessionStartUtc : null),
             JvmErrorLogPath = scanSessionArtifacts ? FindRecentJvmErrorLogPath(instance.Path, effectiveStartUtc) : null
         };
 
@@ -556,7 +556,7 @@ public sealed partial class PluginManager
         }
     }
 
-    private static string? ResolveLatestLogPath(string? instancePath)
+    private static string? ResolveLatestLogPath(string? instancePath, DateTime? startedUtc)
     {
         try
         {
@@ -564,7 +564,9 @@ public sealed partial class PluginManager
                 return null;
 
             var latestPath = Path.Combine(instancePath, "logs", "latest.log");
-            return File.Exists(latestPath) ? Path.GetFullPath(latestPath) : null;
+            if (!File.Exists(latestPath) || (startedUtc.HasValue && File.GetLastWriteTimeUtc(latestPath) < startedUtc.Value))
+                return null;
+            return Path.GetFullPath(latestPath);
         }
         catch
         {

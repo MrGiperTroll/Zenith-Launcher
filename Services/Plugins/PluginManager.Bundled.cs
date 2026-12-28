@@ -127,7 +127,17 @@ public sealed partial class PluginManager
                         isUpgrade = true;
                     }
 
-                    var destFile = CopyBundledFiles(sourceFile, fullSourceRoot, manifest.RuntimeKind, overwrite: isUpgrade);
+                    string destFile;
+                    try
+                    {
+                        destFile = CopyBundledFiles(sourceFile, fullSourceRoot, manifest.RuntimeKind, overwrite: isUpgrade);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // Leave trust and seeding state untouched so the next startup can retry.
+                        LauncherLog.Warn($"[PluginManager] Could not install bundled plugin '{manifest.Id}': {ex.Message}");
+                        continue;
+                    }
                     if (isUpgrade)
                         _startupScripts?.Remove(destFile);
                     var installedHash = File.Exists(destFile)

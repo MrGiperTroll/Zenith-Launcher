@@ -73,6 +73,35 @@ public class CatalogHardeningRegressionTests
     }
 
     [Fact]
+    public async Task ExtractWorldArchiveAsync_PublishesOnlyCompleteWorldsAndPreservesOccupiedNames()
+    {
+        using var scope = new TempAppDataScope();
+        var saves = Directory.CreateDirectory(Path.Combine(scope.Dir, "saves")).FullName;
+        var occupied = Path.Combine(saves, "SkyBlock");
+        File.WriteAllText(occupied, "untouched");
+        var archive = Path.Combine(scope.Dir, "world.zip");
+        var token = TestContext.Current.CancellationToken;
+        using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+            zip.CreateEntry("README.txt");
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            CatalogInstallCoordinator.ExtractWorldArchiveAsync(archive, saves, "SkyBlock", token));
+        Assert.Empty(Directory.GetDirectories(saves));
+        using (var zip = ZipFile.Open(archive, ZipArchiveMode.Update))
+        {
+            using var writer = new StreamWriter(zip.CreateEntry("Wrapped/level.dat").Open());
+            writer.Write("world");
+        }
+
+        var worlds = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ =>
+            CatalogInstallCoordinator.ExtractWorldArchiveAsync(archive, saves, "SkyBlock", token)));
+        Assert.Equal(3, Directory.GetDirectories(saves).Length);
+        Assert.Equal(3, worlds.Distinct().Count());
+        Assert.All(worlds, world => Assert.Equal("world", File.ReadAllText(Path.Combine(world, "level.dat"))));
+        Assert.Equal("untouched", File.ReadAllText(occupied));
+    }
+
+    [Fact]
     public async Task ExtractWorldArchiveAsync_ExtractsFlatAndNestedArchivesIntoUniqueSubfolders()
     {
         using var scope = new TempAppDataScope();

@@ -14,7 +14,8 @@ internal static class InstanceServerList
 
     public static string FilePath(string root) => Path.Combine(root, "servers.dat");
 
-    public static void Read(string root, Action<InstanceFileEntry> add, Action<Action> post, CancellationToken ct = default)
+    public static void Read(string root, Action<InstanceFileEntry> add, Action<Action> post, CancellationToken ct = default,
+        string? gameVersion = null)
     {
         var file = FilePath(root);
         if (!File.Exists(file)) return;
@@ -41,7 +42,7 @@ internal static class InstanceServerList
                 if (!string.IsNullOrWhiteSpace(s.Ip)) entry.Subtitle = s.Ip;
                 entry.SetPreview(s.IconBytes, 64);
                 add(entry);
-                PingServerEntry(entry, s.Ip, post, ct);
+                PingServerEntry(entry, s.Ip, gameVersion, post, ct);
             }
         }
         catch (Exception ex)
@@ -51,7 +52,7 @@ internal static class InstanceServerList
     }
 
     /// <summary>Queries the server for its real name / MOTD / player count and patches the card asynchronously.</summary>
-    private static void PingServerEntry(InstanceFileEntry entry, string host, Action<Action> post, CancellationToken ct)
+    private static void PingServerEntry(InstanceFileEntry entry, string host, string? gameVersion, Action<Action> post, CancellationToken ct)
     {
         _ = Task.Run(async () =>
         {
@@ -62,7 +63,7 @@ internal static class InstanceServerList
                 acquired = true;
                 if (ct.IsCancellationRequested) return;
 
-                var result = await MinecraftServerPinger.PingAsync(host).ConfigureAwait(false);
+                var result = await MinecraftServerPinger.PingProfileAsync(host, gameVersion, ct).ConfigureAwait(false);
                 if (result == null || ct.IsCancellationRequested) return;
 
                 var lines = (result.Motd ?? "")

@@ -209,12 +209,6 @@ public partial class LaunchService
     {
         var jvmArgs = new List<MArgument>();
 
-        if (account.Type == AccountType.Offline && instance.Version.StartsWith("1.16"))
-        {
-            jvmArgs.Add(new MArgument("-Dminecraft.api.session.host=http://localhost"));
-            jvmArgs.Add(new MArgument("-Dminecraft.api.secure=false"));
-        }
-
         if (account.Type == AccountType.Offline)
         {
             jvmArgs.Add(new MArgument("-Dminecraft.launcher.brand=vanilla"));

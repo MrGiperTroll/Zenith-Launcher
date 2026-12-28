@@ -2,7 +2,9 @@ using System.Text.Json;
 using Avalonia.Headless.XUnit;
 using Xunit;
 using ZenithLauncher.Models;
+using ZenithLauncher.PluginApi;
 using ZenithLauncher.Services;
+using ZenithLauncher.Services.Plugins;
 using ZenithLauncher.Services.Shell;
 using ZenithLauncher.ViewModels;
 
@@ -10,6 +12,35 @@ namespace ZenithLauncher.Tests;
 
 public class ConfigRecoveryTests
 {
+    [Fact]
+    public void ConfigSaveAfterHookReportsOnlySnapshotsWrittenToDisk()
+    {
+        using var data = new TempAppDataScope();
+        using var scope = new PluginLifecycleScope("config-observer");
+        var operations = new PluginOperations();
+        var hooks = new PluginOperations.Scoped(operations, scope);
+        var completed = new List<string>();
+        using var subscription = hooks.After(PluginOperationKind.ConfigSave, op => completed.Add(op.Value), 0);
+        var language = "Auto";
+        var queue = new LauncherConfigQueue(() => new LauncherConfigData { Language = language },
+            () => true, _ => { }, () => true, _ => { }, operations);
+        var path = ZenithPaths.ConfigFilePath;
+        File.WriteAllText(path, "{}");
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.Null(queue.Load());
+        queue.SaveLauncherConfig(flushSync: true);
+        Assert.Empty(completed);
+
+        Assert.NotNull(queue.Load());
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            queue.SaveLauncherConfig(flushSync: true);
+        Assert.Empty(completed);
+        language = "Deutsch";
+        queue.SaveLauncherConfig(flushSync: true);
+        Assert.Equal(language, Assert.Single(completed));
+        Assert.Equal(language, queue.Load()?.Language);
+    }
+
     [Fact]
     public void LockedConfigCannotBeReplacedWithStartupDefaults()
     {

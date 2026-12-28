@@ -5,6 +5,21 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.5] - 2026-12-28
+
+### Fixed
+
+- If a download stops, Zenith retries it and can resume when the server supports it. Existing game files stay in place until the replacement passes its checks.
+- Older versions can recover missing resource copies and damaged libraries. Zenith also avoids downloading a second Java runtime during installation.
+- Offline profiles for Minecraft 1.16.4 and 1.16.5 can use a compatible Mojang library to restore the Multiplayer button. Servers that require an authenticated account still require one.
+- The server list now requests player counts using the 1.16.4 and 1.16.5 protocol for those profiles and keeps the address you entered when a server redirects through DNS.
+- Offline reports now highlight the likely cause before routine messages. Crash Doctor distinguishes Java heap errors from native memory failures and recognizes full disks, broken archives and missing native libraries.
+- Crash Doctor ignores stale logs from earlier sessions and keeps full version numbers when suggesting missing Fabric dependencies.
+- If Windows blocks a bundled plugin update, the launcher can still open and retry the update on the next start.
+- Simultaneous imports of worlds with the same name get separate folders. Zenith checks for level.dat before adding a world and preserves existing files if extracting a replacement fails.
+- The profile editor retries unsaved changes on the next save after a temporary file lock. Plugins receive save notifications only after the launcher writes the settings.
+- Screenshot previews are ready when the gallery displays the new entries.
+
 ## [1.7.4] - 2026-12-27
 
 ### Fixed
@@ -509,7 +524,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial release of Zenith Launcher for Windows with Microsoft, Ely.by, and Offline accounts, Modrinth & CurseForge browsing, Fabric/Forge/NeoForge/Quilt/OptiFine support, automatic Java management, Discord Rich Presence, crash analysis, auto-updates, 6 languages, and a dark-mode Windows installer.
 
-[Unreleased]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.5...HEAD
+[1.7.5]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.4...v1.7.5
 [1.3.1]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.1.4...v1.2.0

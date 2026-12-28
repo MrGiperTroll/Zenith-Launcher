@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.6.0",
+  version: "2.7.0",
   author: "Zenith Team",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network", "jvm.advanced"]
@@ -149,7 +149,14 @@ const I18N = {
     r_oom_heap_t: "Out of memory (Java Heap Space / GC limit)",
     r_oom_heap_d: "Allocated RAM ({0} MB) ran out during loading or play (system RAM: {1} MB).",
     r_oom_direct_t: "Direct buffer / native memory exhausted",
-    r_oom_direct_d: "Rendering or world-gen mods exhausted native off-heap memory.",
+    r_oom_native_t: "Native memory exhausted",
+    r_oom_native_d: "Close other programs and check the paging file. Increasing the Java heap can make this worse.",
+    r_disk_full_t: "Disk full",
+    r_disk_full_d: "Free space on the game and temporary drives, then restart.",
+    r_broken_archive_t: "Damaged ZIP or JAR",
+    r_broken_archive_d: "Check the file named in the log. Download a fresh copy and keep a backup of the original.",
+    r_native_library_t: "Native library failed to load",
+    r_native_library_d: "Check the library name in the log, the Java architecture and whether the file was quarantined.",
     r_mod_conflict_t: "Conflicting mods detected ({0} vs {1})",
     r_mod_conflict_d: "Installed mods declare an explicit incompatibility with each other.",
     r_mod_missing_t: "Missing or incompatible mod dependency ({0} -> {1})",
@@ -298,7 +305,14 @@ const I18N = {
     r_oom_heap_t: "Не хватило оперативной памяти",
     r_oom_heap_d: "Выделенные {0} МБ RAM закончились (всего в ПК: {1} МБ). Увеличьте лимит памяти.",
     r_oom_direct_t: "Закончилась видеопамять / Direct-буферы",
-    r_oom_direct_d: "Шейдерам или модам прорисовки не хватило нативной памяти. Увеличьте лимит RAM или отключите тяжёлый рендер-мод.",
+    r_oom_native_t: "Не хватает системной памяти",
+    r_oom_native_d: "Закройте лишние программы и проверьте файл подкачки. Увеличение памяти Java может усугубить сбой.",
+    r_disk_full_t: "На диске нет места",
+    r_disk_full_d: "Освободите место на дисках с игрой и временными файлами, затем запустите игру снова.",
+    r_broken_archive_t: "Повреждён ZIP или JAR",
+    r_broken_archive_d: "Найдите имя архива в журнале. Сохраните резервную копию и скачайте файл заново.",
+    r_native_library_t: "Не загрузилась системная библиотека",
+    r_native_library_d: "Проверьте имя библиотеки в журнале, разрядность Java и карантин антивируса.",
     r_mod_conflict_t: "«{0}» несовместим с «{1}»",
     r_mod_conflict_d: "Эти два мода конфликтуют между собой — один нужно отключить.",
     r_mod_missing_t: "Для «{0}» нужна библиотека {1}",
@@ -447,7 +461,14 @@ const I18N = {
     r_oom_heap_t: "Нестача пам'яті (OutOfMemoryError)",
     r_oom_heap_d: "Виділеної RAM ({0} МБ) забракло (у системі доступно: {1} МБ).",
     r_oom_direct_t: "Вичерпано нативну Direct-пам'ять",
-    r_oom_direct_d: "Моди рендерингу або чанків вичерпали позакучову пам'ять.",
+    r_oom_native_t: "Бракує системної пам’яті",
+    r_oom_native_d: "Закрийте зайві програми та перевірте файл підкачки. Збільшення пам’яті Java може погіршити ситуацію.",
+    r_disk_full_t: "Диск заповнений",
+    r_disk_full_d: "Звільніть місце на дисках з грою й тимчасовими файлами та запустіть гру знову.",
+    r_broken_archive_t: "Пошкоджено ZIP або JAR",
+    r_broken_archive_d: "Знайдіть назву архіву в журналі. Збережіть резервну копію та завантажте файл знову.",
+    r_native_library_t: "Не завантажено системну бібліотеку",
+    r_native_library_d: "Перевірте назву бібліотеки в журналі, розрядність Java та карантин антивірусу.",
     r_mod_conflict_t: "Конфлікт модів ({0} і {1})",
     r_mod_conflict_d: "Встановлені моди несумісні один з одним.",
     r_mod_missing_t: "Для «{0}» потрібна бібліотека {1}",
@@ -596,7 +617,14 @@ const I18N = {
     r_oom_heap_t: "Nicht genügend Arbeitsspeicher (OutOfMemoryError)",
     r_oom_heap_d: "Der zugewiesene RAM ({0} MB) wurde ausgeschöpft (System: {1} MB).",
     r_oom_direct_t: "Direct-Buffer-Speicher erschöpft",
-    r_oom_direct_d: "Rendering-Mods haben den nativen Off-Heap-Speicher erschöpft.",
+    r_oom_native_t: "Nativer Speicher erschöpft",
+    r_oom_native_d: "Andere Programme schließen und Auslagerungsdatei prüfen. Mehr Java-Heap kann das Problem verschärfen.",
+    r_disk_full_t: "Datenträger voll",
+    r_disk_full_d: "Platz für Spiel und temporäre Dateien schaffen und neu starten.",
+    r_broken_archive_t: "Beschädigte ZIP- oder JAR-Datei",
+    r_broken_archive_d: "Dateinamen im Protokoll prüfen, Sicherung anlegen und Datei erneut herunterladen.",
+    r_native_library_t: "Native Bibliothek nicht geladen",
+    r_native_library_d: "Bibliotheksnamen im Protokoll, Java-Architektur und Quarantäne des Virenscanners prüfen.",
     r_mod_conflict_t: "Mod-Konflikt erkannt ({0} vs. {1})",
     r_mod_conflict_d: "Zwei installierte Mods sind miteinander inkompatibel.",
     r_mod_missing_t: "'{0}' benötigt {1}",
@@ -745,7 +773,14 @@ const I18N = {
     r_oom_heap_t: "Mémoire insuffisante (OutOfMemoryError)",
     r_oom_heap_d: "La RAM allouée ({0} Mo) est épuisée (système : {1} Mo).",
     r_oom_direct_t: "Mémoire Direct Buffer épuisée",
-    r_oom_direct_d: "Les mods graphiques ont saturé la mémoire native.",
+    r_oom_native_t: "Mémoire native épuisée",
+    r_oom_native_d: "Fermez les autres applications et vérifiez le fichier d’échange. Augmenter le tas Java peut aggraver le problème.",
+    r_disk_full_t: "Disque plein",
+    r_disk_full_d: "Libérez de la place pour le jeu et les fichiers temporaires, puis relancez le jeu.",
+    r_broken_archive_t: "ZIP ou JAR endommagé",
+    r_broken_archive_d: "Repérez le fichier dans le journal, sauvegardez-le et téléchargez-le à nouveau.",
+    r_native_library_t: "Échec du chargement d’une bibliothèque native",
+    r_native_library_d: "Vérifiez son nom dans le journal, l’architecture Java et la quarantaine de l’antivirus.",
     r_mod_conflict_t: "Conflit de mods ({0} vs {1})",
     r_mod_conflict_d: "Des mods installés sont incompatibles entre eux.",
     r_mod_missing_t: "'{0}' requiert {1}",
@@ -894,7 +929,14 @@ const I18N = {
     r_oom_heap_t: "Yetersiz Bellek (OutOfMemoryError)",
     r_oom_heap_d: "Ayrılan RAM ({0} MB) tükendi (sistem: {1} MB).",
     r_oom_direct_t: "Direct Buffer belleği tükendi",
-    r_oom_direct_d: "Görselleştirme modları yerel bellek sınırına ulaştı.",
+    r_oom_native_t: "Yerel bellek yetersiz",
+    r_oom_native_d: "Diğer uygulamaları kapatıp disk belleğini kontrol edin. Java belleğini artırmak sorunu büyütebilir.",
+    r_disk_full_t: "Disk dolu",
+    r_disk_full_d: "Oyun ve geçici dosyalar için yer açıp oyunu yeniden başlatın.",
+    r_broken_archive_t: "ZIP veya JAR bozuk",
+    r_broken_archive_d: "Günlükteki dosyayı yedekleyin ve yeniden indirin.",
+    r_native_library_t: "Yerel kitaplık yüklenemedi",
+    r_native_library_d: "Günlükteki kitaplık adını, Java mimarisini ve antivirüs karantinasını kontrol edin.",
     r_mod_conflict_t: "Çakışan modlar ({0} ve {1})",
     r_mod_conflict_d: "Yüklü modlar birbirleriyle uyumsuzdur.",
     r_mod_missing_t: "'{0}' için {1} gerekli",
@@ -978,7 +1020,7 @@ export function register(api) {
       line.indexOf("FATAL") >= 0;
   }
 
-  const LIVE_CRASH_LOG_REGEX = /(?:\bnet\.minecraftforge\.fml\.ModLoadingException\b|\bnet\.neoforged\.fml\.ModLoadingException\b|ModLoadingException:|ModResolutionException:|Mod Loading has failed|Missing or unsupported mandatory dependencies:|Incompatible mods found!|Incompatible mod set!|Currently,\s+[A-Za-z0-9_.-]+\s+is not installed|Crash report saved to\b|Saved crash report to\b|MixinApplyError|InvalidMixinException|UnsupportedClassVersionError|OutOfMemoryError|Cowardly refusing to send event\s+\S+\s+to a broken mod state|Minecraft has crashed!|Mod loading error has occurred|# A fatal error has been detected by the Java Runtime Environment)/i;
+  const LIVE_CRASH_LOG_REGEX = /(?:\bnet\.minecraftforge\.fml\.ModLoadingException\b|\bnet\.neoforged\.fml\.ModLoadingException\b|ModLoadingException:|ModResolutionException:|Mod Loading has failed|Missing or unsupported mandatory dependencies:|Incompatible mods found!|Incompatible mod set!|Currently,\s+[A-Za-z0-9_.-]+\s+is not installed|Crash report saved to\b|Saved crash report to\b|MixinApplyError|InvalidMixinException|UnsupportedClassVersionError|\bOutOfMemoryError\b|Cowardly refusing to send event\s+\S+\s+to a broken mod state|Minecraft has crashed!|Mod loading error has occurred|# A fatal error has been detected by the Java Runtime Environment)/i;
   const MOD_LOAD_FAILURE_LOG_REGEX = /(?:Mod Loading has failed|Missing or unsupported mandatory dependencies:|Incompatible mods found!|Incompatible mod set!|Mod loading error has occurred|DuplicateModsFoundException|Found duplicate mods|MixinApplyError|InvalidMixinException)/i;
   const CRASH_REPORT_SAVED_REGEX = /(?:Crash report saved to|Saved crash report to)[:\s]+([^\r\n\]<>"]+?\.txt)(?=[\]\r\n<"]|$)/i;
 
@@ -1448,9 +1490,11 @@ export function register(api) {
   }
 
   function extractKeyLines(blob) {
-    const rawLines = String(blob || "").split(/\r?\n/);
+    const lines = String(blob || "").split(/\r?\n/);
+    const rawLines = lines.length > 1800 ? lines.slice(0, 900).concat(lines.slice(-900)) : lines;
+    const evidence = [];
     const hits = [];
-    const seen = {};
+    const seen = Object.create(null);
     let suppressStack = false;
     for (let i = 0; i < rawLines.length; i++) {
       const rawLine = rawLines[i];
@@ -1474,17 +1518,20 @@ export function register(api) {
       }
 
       suppressStack = false;
-      if (/FATAL|CRITICAL|\[[^\]]*\/ERROR\]|level="FATAL"|Error:|Exception|Caused by:|Missing or unsupported mandatory dependencies:|Missing|Incompatible|MixinApplyError|MixinTransformerError|Critical injection failure|@Mixin|OutOfMemoryError|UnsupportedClassVersionError|ModResolutionException|ModLoadingException|Failure message:|Mod ID:\s*'|Crash report saved to|Saved crash report to|Unrecognized(?: VM)? option|Suspected Mod|GLFW error/i.test(line)) {
+      const root = /Caused by:|Failure message:|Mod ID:\s*'|Mod [^\r\n]{1,150} requires |insufficient memory for the Java Runtime|Native memory allocation|\bOutOfMemoryError\b|UnsupportedClassVersionError|UnsatisfiedLinkError|GLFW error|No space left on device|zip END header/i.test(line);
+      if (!root && hits.length >= 12) continue;
+      if (root || /FATAL|CRITICAL|\[[^\]]*\/ERROR\]|level="FATAL"|Error:|Exception|Caused by:|Missing or unsupported mandatory dependencies:|Missing|Incompatible|MixinApplyError|MixinTransformerError|Critical injection failure|@Mixin|UnsupportedClassVersionError|ModResolutionException|ModLoadingException|Failure message:|Mod ID:\s*'|Crash report saved to|Saved crash report to|Unrecognized(?: VM)? option|Suspected Mod|GLFW error/i.test(line)) {
         const clipped = line.length > 220 ? line.slice(0, 217) + "..." : line;
         const dedupKey = clipped.replace(/^(?:\[[^\]]+\]\s*)+(?::\s*)?/, "").toLowerCase();
         if (!seen[dedupKey]) {
           seen[dedupKey] = true;
-          hits.push(clipped);
-          if (hits.length >= 12) break;
+          if (root) evidence.push(clipped);
+          else if (hits.length < 12) hits.push(clipped);
+          if (evidence.length === 12) break;
         }
       }
     }
-    return hits;
+    return evidence.concat(hits).slice(0, 12);
   }
 
   function safeAuditMods(instanceId) {
@@ -1873,11 +1920,12 @@ export function register(api) {
     }
 
     // 2. Java compatibility / OpenJ9 / 32-bit / Invalid JVM flag
+    const javaRequirement = /Mod '[^'\r\n]+' \([^)]+\)[^\r\n]*requires version (\d{1,2}) or later of [^\r\n]*\(java\)/i.exec(blob);
     const classVerMatch = /UnsupportedClassVersionError:[^\r\n]*class file version (\d+)/i.exec(blob)
       || /Unsupported class file major version (\d+)/i.exec(blob);
-    if (classVerMatch) {
+    if (classVerMatch || javaRequirement) {
       hasJavaIssue = true;
-      const major = parseInt(classVerMatch[1], 10);
+      const major = classVerMatch ? parseInt(classVerMatch[1], 10) : Number(javaRequirement[1]) + 44;
       const requiredJava = major >= 46 ? Math.max(8, major - 44) : 17;
       report.preferredJavaMajor = requiredJava;
       pushCause({
@@ -1971,28 +2019,29 @@ export function register(api) {
     }
 
     // 3. Out of memory (Heap vs Direct Buffer)
-    const isDirectOom = /OutOfMemoryError:\s*Direct buffer memory/i.test(blob);
-    const isHeapOom = !isDirectOom && (/OutOfMemoryError|GC overhead limit exceeded|out of physical RAM|Out of Memory Error|Too small maximum heap|insufficient memory for the Java Runtime/i.test(blob) || exitCode === 137);
-    if (isDirectOom) {
-      const heavyRenderMod = enabledMods.find(m => /iris|oculus|sodium|embeddium|distant.?horizons|optifine/i.test(m.id + " " + m.fileName));
+    // Keep JVM flags (e.g. HeapDumpOnOutOfMemoryError) and OS kills out of heap diagnostics.
+    function diagnostic(id, settings) {
       const fixes = [];
-      const curRam = instSettings.effectiveRamMb || 4096;
-      const sysMb = instSettings.systemMemoryMb || 8192;
-      const nextRam = Math.min(Math.max(4096, sysMb - 1024), curRam + 1024);
-      if (nextRam > curRam) {
-        fixes.push({ id: "ram:" + nextRam, kind: "set_ram", ramMb: nextRam, style: "primary", labelKey: "fix_ram", labelArgs: [nextRam] });
-      }
-      if (heavyRenderMod) {
-        fixes.push({ id: "disable:" + heavyRenderMod.fileName, kind: "disable_mod", modFileName: heavyRenderMod.fileName, modName: heavyRenderMod.name, style: "sub", labelKey: "fix_disable_mod", labelArgs: [heavyRenderMod.name] });
-      } else {
-        fixes.push({ id: "open_mods:direct", kind: "open_mods", style: "sub", labelKey: "btn_open_mods", labelArgs: [] });
-      }
-      pushCause({ ruleId: "oom_direct", titleKey: "r_oom_direct_t", titleArgs: [], descKey: "r_oom_direct_d", descArgs: [], fixes: fixes.slice(0, 2) });
+      if (settings) fixes.push({ id: "open_settings:" + id, kind: "open_settings", tab: "Settings", style: "sub", labelKey: "btn_open_settings", labelArgs: [] });
+      fixes.push({ id: "open_logs:" + id, kind: "open_logs", style: "sub", labelKey: "btn_open_logs", labelArgs: [] });
+      pushCause({ ruleId: id, titleKey: "r_" + id + "_t", titleArgs: [], descKey: "r_" + (id === "oom_direct" ? "oom_native" : id) + "_d", descArgs: [], fixes: fixes });
     }
-    if (isHeapOom) {
+    if (/No space left on device|not enough space on the disk|Недостаточно места на диске|Disk quota exceeded/i.test(blob)) {
+      diagnostic("disk_full", false);
+    } else if (/ZipException:.*(?:END header not found|invalid (?:CEN|LOC)|error in opening zip|invalid entry CRC)|Invalid or corrupt jarfile|zip file is empty/i.test(blob)) {
+      diagnostic("broken_archive", false);
+    }
+    if (/UnsatisfiedLinkError:|Failed to locate library:.*(?:lwjgl|glfw|openal)/i.test(blob)) {
+      diagnostic("native_library", true);
+    }
+    if (/\bOutOfMemoryError:[^\r\n]*direct buffer memory/i.test(blob)) {
+      diagnostic("oom_direct", true);
+    } else if (/insufficient memory for the Java Runtime|Native memory allocation .*failed|out of physical RAM|paging file is too small|\bOutOfMemoryError:.*(?:native thread|Metaspace|Compressed class space|native memory)/i.test(blob)) {
+      diagnostic("oom_native", true);
+    } else if (/\bOutOfMemoryError(?:\s*:\s*(?:Java heap space|GC overhead limit exceeded)|[ \t]*$)|Too small maximum heap/im.test(blob)) {
       const curRam = instSettings.effectiveRamMb || 2048;
       const sysMb = instSettings.systemMemoryMb || 8192;
-      const maxSafe = Math.max(4096, sysMb - 1024);
+      const maxSafe = Math.max(0, sysMb - 1024);
       const step1 = Math.min(maxSafe, curRam < 3072 ? 4096 : curRam + 1024);
       const fixes = [];
       if (step1 > curRam) {
@@ -2084,7 +2133,8 @@ export function register(api) {
           : (parenModMatch ? parenModMatch[1]
             : (quotedModMatch ? quotedModMatch[1]
               : rawTarget.replace(/\{|\}|version.*|or later.*|any version.*/gi, "").trim().split(/\s+/)[0]));
-        addLogDep(modReqMatch[2], extractedDep, "");
+        const range = /^version ([\d.]+)( or later)? of /i.exec(rawTarget);
+        addLogDep(modReqMatch[2], extractedDep, range ? (range[2] ? ">=" : "") + range[1] : "");
       }
 
       // 6d. Legacy Fabric "Could not find required mod: <src> requires <dep>"
@@ -2096,12 +2146,13 @@ export function register(api) {
 
       // 6e. Fabric / Quilt solution bullets: "- Install <dep>, ..." fallback
       if (/Incompatible mods found!|Incompatible mod set!/i.test(blob)) {
-        const installHintRe = /^\s*-\s+Install\s+([A-Za-z0-9_-]+)(?:,\s*([^\r\n.]+))?/gim;
+        const installHintRe = /^\s*-\s+Install\s+([A-Za-z0-9_-]+)(?:,\s*([^\r\n]+))?/gim;
         let hintMatch;
         while ((hintMatch = installHintRe.exec(blob)) !== null) {
           const depId = cleanId(hintMatch[1]);
           if (depId && !logDepPairs.some(p => p.depId === depId)) {
-            addLogDep("mod", depId, hintMatch[2] || "");
+            const version = /^version ([\d.]+?)( or later)?\.?$/i.exec((hintMatch[2] || "").trim());
+            addLogDep("mod", depId, version ? (version[2] ? ">=" : "") + version[1] : "");
           }
         }
       }
@@ -2178,7 +2229,7 @@ export function register(api) {
     );
     const isMixinOrModCrash = hasHardMixinFailure || /LoaderExceptionModCrash|Could not execute entrypoint|ModLoadingException|Failed to create mod instance/i.test(blob);
     const stackSuspects = extractStackSuspects(blob, modIndex);
-    if ((isMixinOrModCrash || stackSuspects.length > 0) &&
+    if ((isMixinOrModCrash || (causes.length === 0 && stackSuspects.length > 0)) &&
       (!hasSpecificModCause || hasHardMixinFailure) &&
       !addedCauseIds["optifine_conflict"] &&
       !addedCauseIds["mod_conflict"] &&
@@ -4281,7 +4332,7 @@ export function register(api) {
       instance: inst,
       exitCode: 0,
       crashReportPath: session.detectedCrashReportPath,
-      latestLogPath: api.fs.join(inst.path, "logs", "latest.log"),
+      latestLogPath: session.launchSessionId ? null : api.fs.join(inst.path, "logs", "latest.log"),
       jvmErrorLogPath: null,
       tailLogs: readSessionLines(session),
       isLiveRunning: true
@@ -4307,7 +4358,7 @@ export function register(api) {
       instance: inst,
       exitCode: existing.exitCode,
       crashReportPath: safeSavedPath,
-      latestLogPath: existing.latestLogPath || api.fs.join(inst.path, "logs", "latest.log"),
+      latestLogPath: existing.latestLogPath,
       jvmErrorLogPath: existing.jvmErrorLogPath || null,
       tailLogs: readSessionLines(session),
       isLiveRunning: existing.isLiveRunning
@@ -4420,7 +4471,7 @@ export function register(api) {
       ? findNewCrashFile(instance.path, session.initialCrashFiles)
       : null;
     const sessionLines = session ? readSessionLines(session) : [];
-    const latestLogPath = d.latestLogPath || (instance && instance.path ? api.fs.join(instance.path, "logs", "latest.log") : null);
+    const latestLogPath = d.latestLogPath || null;
     let hasCrashSignals = exitCode !== 0 ||
       Boolean(d.crashReportPath) ||
       Boolean(d.jvmErrorLogPath) ||
@@ -4447,13 +4498,13 @@ export function register(api) {
     if (session && session.modalShownLive && instance && reportsByInstance[instance.id]) {
       const existing = reportsByInstance[instance.id];
       const latestCrashPath = crashReportPath || existing.crashReportPath;
-      const needReanalyze = Boolean(latestCrashPath && latestCrashPath !== existing.crashReportPath);
+      const needReanalyze = Boolean(latestCrashPath || latestLogPath || d.jvmErrorLogPath || mergedTailLogs.length);
       const updated = needReanalyze
         ? analyzeCrash({
             instance: instance,
             exitCode: exitCode,
             crashReportPath: latestCrashPath,
-            latestLogPath: d.latestLogPath || existing.latestLogPath || api.fs.join(instance.path, "logs", "latest.log"),
+            latestLogPath: latestLogPath,
             jvmErrorLogPath: d.jvmErrorLogPath || existing.jvmErrorLogPath || null,
             tailLogs: mergedTailLogs,
             isLiveRunning: false
@@ -4491,7 +4542,7 @@ export function register(api) {
       instance: instance,
       exitCode: exitCode,
       crashReportPath: crashReportPath,
-      latestLogPath: d.latestLogPath || api.fs.join(instance.path, "logs", "latest.log"),
+      latestLogPath: latestLogPath,
       jvmErrorLogPath: d.jvmErrorLogPath || null,
       tailLogs: mergedTailLogs,
       isLiveRunning: false

@@ -66,11 +66,13 @@ public class BundledPluginsTests
         Assert.Contains(manager.Plugins, p => p.Id == "background-particles" && p.RuntimeKind == PluginRuntimeKind.ManagedDll);
 
         var crashDoctor = Assert.Single(manager.Plugins, p => p.Id == "crash-doctor");
+        Assert.Equal("MrGiperTroll", crashDoctor.Author);
         Assert.False(crashDoctor.IsEnabled);
         Assert.False(crashDoctor.NeedsTrust);
         Assert.Equal(PluginLoadStatus.Disabled, crashDoctor.Status);
 
         var particles = Assert.Single(manager.Plugins, p => p.Id == "background-particles");
+        Assert.Equal("MrGiperTroll", particles.Author);
         Assert.True(particles.IsEnabled);
         Assert.False(particles.NeedsTrust);
         Assert.Equal(PluginLoadStatus.Loaded, particles.Status);

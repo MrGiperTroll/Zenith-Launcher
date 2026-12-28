@@ -2,7 +2,7 @@ export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
   version: "2.7.0",
-  author: "Zenith Team",
+  author: "MrGiperTroll",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network", "jvm.advanced"]
 };

@@ -51,7 +51,6 @@ internal static class NativesExtractor
         try
         {
             Directory.CreateDirectory(nativesDir);
-            var isLegacyVersion = JavaVersionHelper.InferRequiredJavaMajor(gameVersion) <= 8;
             var markerPath = Path.Combine(nativesDir, VersionMarkerFile);
             var librariesDir = Path.Combine(zenithRoot, "libraries");
             var librariesRootWithSep = Path.TrimEndingDirectorySeparator(Path.GetFullPath(librariesDir)) + Path.DirectorySeparatorChar;
@@ -163,11 +162,14 @@ internal static class NativesExtractor
                 }
             }
 
+            // Minecraft 1.13-1.16.5 run on Java 8 with LWJGL 3, so decide by library family rather than Java major.
+            var isLegacyLwjgl2 = IsLegacyLwjgl2(inheritedLibraries, gameVersion);
+
             // 3. Only if the version metadata had no libraries at all, avoid scanning unrelated versions globally.
             var hasLwjgl = File.Exists(Path.Combine(nativesDir, "lwjgl64.dll")) || File.Exists(Path.Combine(nativesDir, "lwjgl.dll"));
             if (!hasLwjgl && inheritedLibraries.Count == 0 && Directory.Exists(librariesDir))
             {
-                var pattern = isLegacyVersion ? "*lwjgl-platform*natives-windows*.jar" : "*natives-windows*.jar";
+                var pattern = isLegacyLwjgl2 ? "*lwjgl-platform*natives-windows*.jar" : "*natives-windows*.jar";
                 foreach (var jar in Directory.EnumerateFiles(librariesDir, pattern, SearchOption.AllDirectories))
                 {
                     if (!IsWindowsX64NativeToken(jar))
@@ -177,8 +179,8 @@ internal static class NativesExtractor
                 }
             }
 
-            // 4. For legacy Minecraft (Java 8 / LWJGL 2), purge modern LWJGL 3 binaries that cause white screen display failures
-            if (isLegacyVersion)
+            // 4. For legacy Minecraft (LWJGL 2), purge modern LWJGL 3 binaries that cause white screen display failures
+            if (isLegacyLwjgl2)
             {
                 var modernDlls = new[]
                 {
@@ -232,6 +234,49 @@ internal static class NativesExtractor
         {
             log?.Invoke($"[WARN] EnsureNativesExtracted encountered an issue: {ex.Message}");
         }
+    }
+
+    internal static bool IsLegacyLwjgl2(
+        System.Collections.Generic.IReadOnlyCollection<MLibrary> libraries,
+        string? gameVersion)
+    {
+        bool hasLwjgl3 = false;
+        bool hasLwjgl2 = false;
+
+        foreach (var lib in libraries)
+        {
+            var name = lib.Name ?? string.Empty;
+            if (name.StartsWith("org.lwjgl.lwjgl:", StringComparison.OrdinalIgnoreCase))
+            {
+                hasLwjgl2 = true;
+            }
+            else if (name.StartsWith("org.lwjgl:lwjgl-glfw:", StringComparison.OrdinalIgnoreCase) ||
+                     name.StartsWith("org.lwjgl:lwjgl:3.", StringComparison.OrdinalIgnoreCase))
+            {
+                hasLwjgl3 = true;
+            }
+        }
+
+        if (hasLwjgl3)
+            return false;
+        if (hasLwjgl2)
+            return true;
+
+        return IsPreLwjgl3GameVersion(gameVersion);
+    }
+
+    internal static bool IsPreLwjgl3GameVersion(string? gameVersion)
+    {
+        if (string.IsNullOrWhiteSpace(gameVersion))
+            return false;
+
+        var trimmed = gameVersion.Trim();
+        var numeric = new string(trimmed.TakeWhile(c => char.IsDigit(c) || c == '.').ToArray()).TrimEnd('.');
+        var parts = numeric.Split('.');
+        if (parts.Length >= 2 && int.TryParse(parts[0], out var major) && int.TryParse(parts[1], out var minor))
+            return major == 1 && minor <= 12;
+
+        return false;
     }
 
     private static bool TryResolveLibraryPath(string librariesRootWithSep, string relativePath, out string fullPath)

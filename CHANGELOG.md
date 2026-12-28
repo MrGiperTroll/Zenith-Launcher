@@ -5,6 +5,12 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.7] - 2026-12-28
+
+### Fixed
+
+- Fixed a launch crash on Minecraft 1.13–1.16.5 (`UnsatisfiedLinkError: Failed to locate library: glfw.dll`) where native library cleanup mistakenly removed LWJGL 3 binaries on Java 8 versions. Existing affected profiles re-extract the missing DLLs automatically on next launch.
+
 ## [1.7.6] - 2026-12-28
 
 ### Fixed
@@ -530,7 +536,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial release of Zenith Launcher for Windows with Microsoft, Ely.by, and Offline accounts, Modrinth & CurseForge browsing, Fabric/Forge/NeoForge/Quilt/OptiFine support, automatic Java management, Discord Rich Presence, crash analysis, auto-updates, 6 languages, and a dark-mode Windows installer.
 
-[Unreleased]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.6...HEAD
+[Unreleased]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.7...HEAD
+[1.7.7]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.6...v1.7.7
 [1.7.6]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.5...v1.7.6
 [1.7.5]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.4...v1.7.5
 [1.3.1]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.3.0...v1.3.1

@@ -25,7 +25,7 @@ What it does:
 2. `dotnet publish` → `publish\win-x64-singlefile\` (self-contained, single-file,
    x64, via `Properties\PublishProfiles\win-x64-singlefile.pubxml`), then stages
    `PLUGINS_AI_GUIDE.md`, `ZenithLauncher.PluginApi.dll`, and `BundledPlugins\`.
-3. Compiles the installer → `Output\ZenithLauncher_Setup_v1.7.6.exe`.
+3. Compiles the installer → `Output\ZenithLauncher_Setup_v1.7.7.exe`.
 
 ## Installer behaviour (`installer\setup.iss`)
 
@@ -55,7 +55,7 @@ What it does:
 
 ```powershell
 # install silently (with both shortcut tasks)
-Output\ZenithLauncher_Setup_v1.7.6.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS=desktopicon,startmenu
+Output\ZenithLauncher_Setup_v1.7.7.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS=desktopicon,startmenu
 
 # uninstall silently
 "%LOCALAPPDATA%\Zenith Launcher\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART

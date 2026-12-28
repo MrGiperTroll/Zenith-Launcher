@@ -89,6 +89,96 @@ public sealed class LoaderAndNativesRegressionTests
     }
 
     [Fact]
+    public void NativesExtractor_KeepsLwjgl3NativesForJava8VersionsAndReextractsMissingGlfw()
+    {
+        using var scope = new TempAppDataScope();
+        var libsDir = Path.Combine(scope.Dir, "libraries");
+        var nativesDir = Path.Combine(scope.Dir, "instance", "natives");
+        Directory.CreateDirectory(nativesDir);
+
+        // Simulate a profile previously launched under the buggy extractor: marker matches and glfw.dll is missing.
+        File.WriteAllText(Path.Combine(nativesDir, NativesExtractor.VersionMarkerFile), "1.16.5");
+        File.WriteAllBytes(Path.Combine(nativesDir, "lwjgl.dll"), Encoding.ASCII.GetBytes("LWJGL"));
+
+        var glfwRel = "org/lwjgl/lwjgl-glfw/3.2.2/lwjgl-glfw-3.2.2-natives-windows.jar";
+        var jemallocRel = "org/lwjgl/lwjgl-jemalloc/3.2.2/lwjgl-jemalloc-3.2.2-natives-windows.jar";
+        var openglRel = "org/lwjgl/lwjgl-opengl/3.2.2/lwjgl-opengl-3.2.2-natives-windows.jar";
+        CreateNativeJar(Path.Combine(libsDir, glfwRel), "glfw.dll", "GLFW_BYTES");
+        CreateNativeJar(Path.Combine(libsDir, jemallocRel), "jemalloc.dll", "JEMALLOC_BYTES");
+        CreateNativeJar(Path.Combine(libsDir, openglRel), "lwjgl_opengl.dll", "OPENGL_BYTES");
+
+        var opts = new JsonVersionParserOptions();
+        var version = JsonVersionParser.ParseFromJsonString($$"""
+        {
+          "id": "1.16.5",
+          "libraries": [
+            {
+              "name": "org.lwjgl:lwjgl-glfw:3.2.2",
+              "natives": { "windows": "natives-windows" },
+              "downloads": { "classifiers": { "natives-windows": { "path": "{{glfwRel}}" } } }
+            },
+            {
+              "name": "org.lwjgl:lwjgl-jemalloc:3.2.2",
+              "natives": { "windows": "natives-windows" },
+              "downloads": { "classifiers": { "natives-windows": { "path": "{{jemallocRel}}" } } }
+            },
+            {
+              "name": "org.lwjgl:lwjgl-opengl:3.2.2",
+              "natives": { "windows": "natives-windows" },
+              "downloads": { "classifiers": { "natives-windows": { "path": "{{openglRel}}" } } }
+            }
+          ]
+        }
+        """, opts);
+
+        NativesExtractor.EnsureNativesExtracted(version, scope.Dir, nativesDir, "1.16.5", "1.16.5");
+
+        Assert.Equal("GLFW_BYTES", File.ReadAllText(Path.Combine(nativesDir, "glfw.dll"), Encoding.ASCII));
+        Assert.Equal("JEMALLOC_BYTES", File.ReadAllText(Path.Combine(nativesDir, "jemalloc.dll"), Encoding.ASCII));
+        Assert.Equal("OPENGL_BYTES", File.ReadAllText(Path.Combine(nativesDir, "lwjgl_opengl.dll"), Encoding.ASCII));
+    }
+
+    [Fact]
+    public void NativesExtractor_PurgesLwjgl3NativesForLegacyLwjgl2Versions()
+    {
+        using var scope = new TempAppDataScope();
+        var nativesDir = Path.Combine(scope.Dir, "instance", "natives");
+        Directory.CreateDirectory(nativesDir);
+
+        var staleGlfw = Path.Combine(nativesDir, "glfw.dll");
+        var lwjgl2 = Path.Combine(nativesDir, "lwjgl64.dll");
+        File.WriteAllText(Path.Combine(nativesDir, NativesExtractor.VersionMarkerFile), "1.12.2");
+        File.WriteAllBytes(staleGlfw, Encoding.ASCII.GetBytes("LWJGL3"));
+        File.WriteAllBytes(lwjgl2, Encoding.ASCII.GetBytes("LWJGL2"));
+
+        var opts = new JsonVersionParserOptions();
+        var version = JsonVersionParser.ParseFromJsonString("""
+        {
+          "id": "1.12.2",
+          "libraries": [
+            { "name": "org.lwjgl.lwjgl:lwjgl-platform:2.9.4-nightly-20150209" }
+          ]
+        }
+        """, opts);
+
+        NativesExtractor.EnsureNativesExtracted(version, scope.Dir, nativesDir, "1.12.2", "1.12.2");
+
+        Assert.False(File.Exists(staleGlfw));
+        Assert.True(File.Exists(lwjgl2));
+    }
+
+    [Theory]
+    [InlineData("1.12.2", true)]
+    [InlineData("1.8.9", true)]
+    [InlineData("1.13", false)]
+    [InlineData("1.16.5", false)]
+    [InlineData("1.21.4", false)]
+    public void NativesExtractor_IsPreLwjgl3GameVersion_UsesLwjglBoundary(string version, bool expected)
+    {
+        Assert.Equal(expected, NativesExtractor.IsPreLwjgl3GameVersion(version));
+    }
+
+    [Fact]
     public void NeoForgeBuildResolvers_NoBroken20163Fallback_AndParses1201ForgeBuilds()
     {
         const string neoForgeJson = """{"versions":["20.2.88","20.4.237","21.1.72"]}""";

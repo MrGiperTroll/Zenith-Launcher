@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -296,6 +296,7 @@ public static class ModrinthApiService
                     GameVersions = GetStringArray(hit, "versions"),
                     Categories = otherCats,
                     Loaders = loaders,
+                    Created = DateTime.TryParse(GetString(hit, "date_created"), out var created) ? created : default,
                     Updated = updated,
                     ProjectType = GetString(hit, "project_type") ?? "mod"
                 });
@@ -767,7 +768,7 @@ public static class ModrinthApiService
     }
 
     public static async Task<List<ModrinthProjectVersion>> GetProjectVersionsAsync(
-        string projectId, string[]? gameVersions = null, string[]? loaders = null, CancellationToken cancellationToken = default)
+        string projectId, string[]? gameVersions = null, string[]? loaders = null, CancellationToken cancellationToken = default, bool throwOnFailure = false)
     {
         try
         {
@@ -849,7 +850,7 @@ public static class ModrinthApiService
             return versions;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch { return new List<ModrinthProjectVersion>(); }
+        catch when (!throwOnFailure) { return new List<ModrinthProjectVersion>(); }
     }
 
     private static string? GetString(JsonElement e, string name)

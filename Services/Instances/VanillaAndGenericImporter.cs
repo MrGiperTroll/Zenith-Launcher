@@ -48,7 +48,7 @@ internal static class VanillaAndGenericImporter
             }
         }
 
-        return (!string.IsNullOrEmpty(bestVer) ? bestVer : "1.20.1", loader);
+        return (bestVer, loader);
     }
 
     public static List<FoundInstance> ScanVanillaDir(string dir)
@@ -82,7 +82,7 @@ internal static class VanillaAndGenericImporter
             using var doc = JsonDocument.Parse(InstanceImportService.ReadBoundedText(jsonPath));
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
-                return ("1.20.1", "Vanilla", "");
+                return ("", "Vanilla", "");
             var id = root.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() ?? "" : "";
             var mainClass = root.TryGetProperty("mainClass", out var mcEl) && mcEl.ValueKind == JsonValueKind.String ? mcEl.GetString() ?? "" : "";
             var inheritsFrom = root.TryGetProperty("inheritsFrom", out var inhEl) && inhEl.ValueKind == JsonValueKind.String ? inhEl.GetString() ?? "" : "";
@@ -105,7 +105,7 @@ internal static class VanillaAndGenericImporter
 
             return (mcVer, loader, build);
         }
-        catch { return ("1.20.1", "Vanilla", ""); }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidDataException) { LauncherLog.Warn($"Unreadable version metadata: {Path.GetFileName(jsonPath)}"); return ("", "Vanilla", ""); }
     }
 
     public static FoundInstance? ReadGenericDir(string dir, string fallbackName)
@@ -178,6 +178,6 @@ internal static class VanillaAndGenericImporter
             }
         }
 
-        return (!string.IsNullOrEmpty(bestVer) ? bestVer : "1.20.1", loader);
+        return (bestVer, loader);
     }
 }

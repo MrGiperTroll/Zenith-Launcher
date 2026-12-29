@@ -77,6 +77,8 @@ public sealed class InstanceVersionMigrationService
         var incompatiblePaths = report.Issues
             .Where(i => i.Kind is CompatibilityIssueKind.WrongLoader
                 or CompatibilityIssueKind.IncompatibleMinecraftVersion
+                or CompatibilityIssueKind.MissingDependency
+                or CompatibilityIssueKind.BrokenDependencyConstraint
                 or CompatibilityIssueKind.IncompatibleModConflict)
             .Select(i =>
             {
@@ -110,6 +112,8 @@ public sealed class InstanceVersionMigrationService
 
         if (request.CreateAsNewInstance)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var sourceLease = _instanceService.BeginProfileUse(request.SourceInstance, editing: true);
             return await ApplyAsNewProfileAsync(
                 request.SourceInstance,
                 newVersion,
@@ -282,6 +286,9 @@ public sealed class InstanceVersionMigrationService
                         .ConfigureAwait(false);
                     var failure = results.FirstOrDefault(r => !r.Success);
                     if (failure != null) throw new IOException(failure.Error);
+                    var missing = results.SelectMany(r => r.MissingDependencies ?? []).Distinct().ToArray();
+                    if (missing.Length > 0)
+                        throw new IOException(string.Format(L10n.T("cb_required_missing"), string.Join(", ", missing)));
                     migratedCount = results.Count;
                 }
             }

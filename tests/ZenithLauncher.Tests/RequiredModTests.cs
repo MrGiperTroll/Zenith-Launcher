@@ -21,6 +21,42 @@ public class RequiredModTests
     };
 
     [Theory]
+    [InlineData("a.jar")]
+    [InlineData("new-a.jar")]
+    public async Task AmbiguousOwnedActiveAndDisabledPairIsNotReplaced(string filename)
+    {
+        using var scope = new TempAppDataScope();
+        var mods = Directory.CreateDirectory(Path.Combine(scope.Dir, "mods")).FullName;
+        File.WriteAllText(Path.Combine(mods, "a.jar"), "active");
+        File.WriteAllText(Path.Combine(mods, "a.jar.disabled"), "disabled");
+        ContentInstalledRegistry.MarkInstalled(scope.Dir, "a", "a.jar", ContentSource.Modrinth);
+        var candidate = new ModrinthVersionDownload { FileName = filename, FileUrl = "https://example.test/file" };
+        var result = await RequiredModInstaller.InstallAsync(scope.Dir, ContentSource.Modrinth, "a", candidate,
+            "", [], (_, _) => throw new InvalidOperationException(), (_, _, _) => throw new InvalidOperationException(),
+            TestContext.Current.CancellationToken);
+        Assert.Equal(ModInstallStatus.FileConflict, result.Status);
+        Assert.Equal("active", File.ReadAllText(Path.Combine(mods, "a.jar")));
+        Assert.Equal("disabled", File.ReadAllText(Path.Combine(mods, "a.jar.disabled")));
+        Assert.False(Directory.Exists(Path.Combine(scope.Dir, ".zenith_backups")));
+    }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CollidingUserOrOtherProjectJarIsPreservedBeforeDownloads(bool anotherOwner)
+    {
+        using var scope = new TempAppDataScope();
+        var mods = Directory.CreateDirectory(Path.Combine(scope.Dir, "mods")).FullName;
+        var live = Path.Combine(mods, "a.jar"); File.WriteAllText(live, "original");
+        if (anotherOwner) ContentInstalledRegistry.MarkInstalled(scope.Dir, "other", "a.jar", ContentSource.Modrinth);
+        var candidate = new ModrinthVersionDownload { FileName = "a.jar", FileUrl = "https://example.test/file" };
+        var result = await RequiredModInstaller.InstallAsync(scope.Dir, ContentSource.Modrinth, "a", candidate,
+            "", [], (_, _) => throw new InvalidOperationException(), (_, _, _) => throw new InvalidOperationException(),
+            TestContext.Current.CancellationToken);
+        Assert.Equal(ModInstallStatus.FileConflict, result.Status);
+        Assert.Equal("original", File.ReadAllText(live));
+        Assert.False(Directory.Exists(Path.Combine(scope.Dir, ".zenith_backups")));
+    }
+    [Theory]
     [InlineData("cycle", "Installed")]
     [InlineData("unresolved", "MissingRequiredDependency")]
     [InlineData("incompatible", "Incompatible")]

@@ -124,6 +124,20 @@ public class WaveSixTests
     }
 
     [AvaloniaFact]
+    public async Task ActiveSourcePreventsBothCloneCommandsFromPublishing()
+    {
+        using var scope = new TempAppDataScope();
+        using var service = new InstanceService();
+        var source = (await service.CreateInstanceAsync("Busy", "1.20.1"))!;
+        using var live = ((IInstanceService)service).BeginProfileUse(source);
+        var launch = new LaunchViewModel(new FakeLaunchService(), new FakeAccountService(), service, new ConsoleViewModel());
+        var manager = new InstancesViewModel(service, new ModLoaderService(), () => launch, () => null!, () => null!);
+        await manager.OpenCopyDialog(source);
+        await new CloneProfileViewModel(source, service).CloneCommand.ExecuteAsync(null);
+        Assert.Single(service.GetInstances());
+        Assert.Empty(Directory.GetDirectories(scope.Dir, ".install-*"));
+    }
+    [AvaloniaFact]
     public async Task LockedFilePreventsPartialClonePublication()
     {
         using var scope = new TempAppDataScope();

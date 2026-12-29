@@ -30,12 +30,14 @@ public sealed class JsPluginRuntime : IPluginRuntime
         var fileName = Path.GetFileName(fullPath);
         var fallbackId = SanitizeFallbackId(Path.GetFileNameWithoutExtension(fullPath));
         var fallbackName = Path.GetFileNameWithoutExtension(fullPath);
-        var fileHash = ComputeFileSha256(fullPath);
+        var fileHash = string.Empty;
 
         string source;
         try
         {
-            source = File.ReadAllText(fullPath, Encoding.UTF8);
+            var bytes = ReadScript(fullPath);
+            fileHash = Convert.ToHexStringLower(SHA256.HashData(bytes));
+            source = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
         }
         catch (Exception ex)
         {
@@ -68,7 +70,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
         if ((File.GetAttributes(fullPath) & FileAttributes.ReparsePoint) != 0)
             throw new UnauthorizedAccessException($"Refusing to load reparse point plugin '{fullPath}'.");
 
-        var bytes = File.ReadAllBytes(fullPath);
+        var bytes = ReadScript(fullPath);
         var actualHash = Convert.ToHexStringLower(SHA256.HashData(bytes));
         if (!string.IsNullOrEmpty(fileHash) &&
             !string.Equals(actualHash, fileHash, StringComparison.OrdinalIgnoreCase))
@@ -99,6 +101,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
             options.Constraints.RegexTimeout = TimeSpan.FromSeconds(1);
         });
 
+        bool ownedByInstance = false;
         try
         {
             JsValue manifestExport = JsValue.Undefined;
@@ -143,6 +146,7 @@ public sealed class JsPluginRuntime : IPluginRuntime
             ApplySchemaDefaults(settingsSchema, configData, host, manifest.Id);
 
             var instance = new JsPluginInstance(engine, manifest, settingsSchema, configData, host, onRuntimeError);
+            ownedByInstance = true;
             try
             {
                 if (!JsPluginInstance.IsNullOrUndef(registerExport))
@@ -152,8 +156,8 @@ public sealed class JsPluginRuntime : IPluginRuntime
             }
             catch
             {
-                (host as PluginScopedHost)?.Rollback();
-                instance.Dispose();
+                if (host is PluginScopedHost scoped) scoped.RollbackFailedLoad(instance.Dispose);
+                else instance.Dispose();
                 throw;
             }
 
@@ -161,8 +165,36 @@ public sealed class JsPluginRuntime : IPluginRuntime
         }
         catch
         {
-            engine.Dispose();
+            if (!ownedByInstance) engine.Dispose();
             throw;
+        }
+    }
+
+    internal const int MaxScriptBytes = 4 * 1024 * 1024;
+
+    private static byte[] ReadScript(string path)
+    {
+        using var stream = File.OpenRead(path);
+        var length = stream.Length;
+        if (length > MaxScriptBytes)
+            throw new InvalidDataException($"Plugin script exceeds the {MaxScriptBytes} byte limit.");
+        var bytes = new byte[(int)length];
+        stream.ReadExactly(bytes);
+        if (stream.ReadByte() != -1)
+            throw new IOException("Plugin changed during discovery.");
+        return bytes;
+    }
+
+    internal static bool MatchesCachedScript(string path, string expectedHash)
+    {
+        try
+        {
+            return !string.IsNullOrEmpty(expectedHash) &&
+                string.Equals(Convert.ToHexStringLower(SHA256.HashData(ReadScript(path))), expectedHash, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return false;
         }
     }
 

@@ -233,25 +233,66 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
     internal void AttachAiCrashDoctorService(AiCrashDoctorService? service) =>
         (_host as PluginHostBridge)?.AttachAiCrashDoctorService(service);
 
-    private void RollbackScopeLocked(string pluginId)
+    private sealed record Retirement(string Id, PluginLifecycleScope? Scope, IPluginInstance? Instance, Task Drain)
     {
-        var bridge = _host as PluginHostBridge;
-        if (_scopes.Remove(pluginId, out var scope))
+        internal TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private readonly Dictionary<string, Retirement> _retiring = new(StringComparer.OrdinalIgnoreCase);
+
+    private Retirement? DetachLocked(string id)
+    {
+        _scopes.Remove(id, out var scope);
+        _loadedInstances.Remove(id, out var instance);
+        if (scope == null && instance == null) return null;
+        return _retiring[id] = new(id, scope, instance, scope?.CloseAdmission() ?? Task.CompletedTask);
+    }
+
+    private async Task FinishRetirementAsync(Retirement item)
+    {
+        try
         {
-            scope.ExecuteRollback(
-                bridge?.ModalCoordinator,
-                bridge?.VisualPatchService,
-                bridge?.ThemeService,
-                _slotRegistry);
+            if (item.Scope != null) await item.Scope.CancelLifetimeAsync().ConfigureAwait(false);
+            await item.Drain.ConfigureAwait(false);
+            PluginUiDispatch.Invoke(() =>
+            {
+                var bridge = _host as PluginHostBridge;
+                try { item.Scope?.ExecuteRollback(bridge?.ModalCoordinator, bridge?.VisualPatchService, bridge?.ThemeService, _slotRegistry); }
+                finally
+                {
+                    if (item.Scope is { } scope)
+                    {
+                        var cleanup = scope.FailedLoadCleanup;
+                        scope.FailedLoadCleanup = null;
+                        cleanup?.Invoke();
+                    }
+                    item.Instance?.Dispose();
+                }
+            });
+            if (item.Instance is DotNetPluginRuntime.DotNetPluginInstance managed)
+                await managed.DisposalCompleted.ConfigureAwait(false);
         }
-        else
+        catch (Exception ex) { LauncherLog.Warn($"[Plugins] Retirement failed for '{item.Id}': {ex.Message}"); }
+        finally
         {
-            bridge?.ModalCoordinator.CloseModalsForPlugin(pluginId);
-            bridge?.VisualPatchService.RevertPlugin(pluginId);
-            bridge?.ThemeService.RevertPlugin(pluginId);
-            _slotRegistry.ClearPluginSlots(pluginId);
-            DiscordPresenceService.ClearPluginOverride(pluginId);
+            lock (_stateLock) _retiring.Remove(item.Id);
+            item.Finished.TrySetResult();
         }
+    }
+
+    private Task RetireAll(out long generation)
+    {
+        Retirement[] starting;
+        Task[] pending;
+        lock (_stateLock)
+        {
+            generation = ++_reloadGeneration;
+            starting = _loadedInstances.Keys.Union(_scopes.Keys, StringComparer.OrdinalIgnoreCase).ToArray()
+                .Select(DetachLocked).OfType<Retirement>().ToArray();
+            pending = _retiring.Values.Select(r => r.Finished.Task).ToArray();
+        }
+        foreach (var item in starting) _ = FinishRetirementAsync(item);
+        return Task.WhenAll(pending);
     }
 
     private List<PluginProfileMenuItem> BuildProfileMenuItemsLocked()
@@ -262,13 +303,14 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
             foreach (var action in plugin.ProfileActions)
             {
                 var capturedAction = action;
+                _scopes.TryGetValue(plugin.Manifest.Id, out var owner);
                 var cmd = new RelayCommand<object?>(param =>
                 {
                     var target = param as InstanceModel ?? ResolveFallbackContextInstance?.Invoke();
                     if (target == null)
                         return;
 
-                    _ = ExecutePluginProfileActionAsync(capturedAction, target);
+                    _ = ExecutePluginProfileActionAsync(capturedAction, target, owner);
                 });
 
                 list.Add(new PluginProfileMenuItem(
@@ -294,8 +336,10 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         // Executed per-item via PluginProfileMenuItem.ExecuteCommand.
     }
 
-    private async Task ExecutePluginProfileActionAsync(PluginProfileActionDefinition action, InstanceModel instance)
+    private async Task ExecutePluginProfileActionAsync(PluginProfileActionDefinition action, InstanceModel instance, PluginLifecycleScope? owner)
     {
+        using var lease = owner?.TryEnter();
+        if (owner != null && lease == null) return;
         try
         {
             await action.ExecuteAsync(instance);
@@ -384,10 +428,17 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         {
             // Ignore UI dispatch errors during app shutdown
         }
-        lock (_stateLock)
-        {
-            UnloadAllInstancesLocked();
-        }
+        _ = FinishShutdownAsync(RetireAll(out _));
+    }
+
+    private async Task FinishShutdownAsync(Task retired)
+    {
+        await retired.ConfigureAwait(false);
+        PluginUiDispatch.Invoke(FinishShutdown);
+    }
+
+    private void FinishShutdown()
+    {
         if (_host is PluginHostBridge ownedBridge)
             ownedBridge.DisposeOwnedV2Services();
 

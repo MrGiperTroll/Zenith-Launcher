@@ -115,8 +115,17 @@ public partial class ProjectGalleryTab : UserControl
         }
     }
 
-    private void OnGalleryItemTapped(object? sender, RoutedEventArgs e)
+    private Button? _openingCard;
+
+    internal void RestoreGalleryFocus()
     {
+        _openingCard?.Focus();
+        _openingCard = null;
+    }
+
+    private void OnGalleryItemClick(object? sender, RoutedEventArgs e)
+    {
+        _openingCard = sender as Button;
         CatalogViewHelper.OpenGalleryModal(DataContext, sender);
     }
 }

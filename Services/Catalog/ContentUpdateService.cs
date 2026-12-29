@@ -236,7 +236,7 @@ public sealed class ContentUpdateService
 
         var instanceRoot = Path.GetFullPath(instance.Path);
         var targetDir = Path.GetFullPath(Path.Combine(instanceRoot, subfolder));
-        Directory.CreateDirectory(targetDir);
+
 
         var finalFileName = candidate.IsDisabled ? sanitizedNewName + ".disabled" : sanitizedNewName;
         var destPath = Path.GetFullPath(Path.Combine(targetDir, finalFileName));
@@ -246,10 +246,20 @@ public sealed class ContentUpdateService
         var tmpPath = Path.Combine(targetDir, $".{sanitizedNewName}.{Guid.NewGuid():N}.tmp");
         var moves = new List<(string From, string To)>();
         void Backup(string path, string directory) => moves.Add((path, MoveToBackup(path, directory)));
-        void Rollback()
+        string? Rollback()
         {
+            var failures = new List<string>();
             for (int i = moves.Count - 1; i >= 0; i--)
-                RestoreBackupIfNeeded(moves[i].To, moves[i].From);
+            {
+                var move = moves[i];
+                try { File.Move(move.To, move.From); }
+                catch (Exception ex)
+                {
+                    LauncherLog.Error($"Content restoration failed: '{move.To}' to '{move.From}'", ex);
+                    failures.Add(move.To);
+                }
+            }
+            return failures.Count == 0 ? null : string.Join(", ", failures);
         }
 
         var source = string.Equals(candidate.Source, "CurseForge", StringComparison.OrdinalIgnoreCase)
@@ -258,6 +268,18 @@ public sealed class ContentUpdateService
         string? backupFilePath = null;
         try
         {
+            ProfileContentPath.Check(instanceRoot, targetDir);
+            bool ConflictingDestination()
+            {
+                if (normalizedType != "mod") return false;
+                var twin = candidate.IsDisabled ? destPath[..^".disabled".Length] : destPath + ".disabled";
+                return new[] { destPath, twin }.Any(path => Path.Exists(path) &&
+                    (string.IsNullOrWhiteSpace(candidate.CurrentFilePath) ||
+                     !string.Equals(Path.GetFullPath(candidate.CurrentFilePath), path, StringComparison.OrdinalIgnoreCase)));
+            }
+            if (ConflictingDestination())
+                return new(false, null, null, L10n.T("cp_duplicate") + ": " + finalFileName);
+            Directory.CreateDirectory(targetDir);
             await DownloadToFileAsync(candidate.DownloadUrl, tmpPath, cancellationToken).ConfigureAwait(false);
 
             var downloadedInfo = new FileInfo(tmpPath);
@@ -284,8 +306,10 @@ public sealed class ContentUpdateService
                 }
             }
 
+            if (ConflictingDestination())
+                return new(false, null, null, L10n.T("cp_duplicate") + ": " + finalFileName);
             // Backups strictly reside in <instancePath>\.zenith_backups\<subfolder>\ (never inside mods/resourcepacks/shaderpacks)
-            var backupDir = Path.Combine(instanceRoot, ".zenith_backups", subfolder);
+            var backupDir = ProfileContentPath.Check(instanceRoot, Path.Combine(instanceRoot, ".zenith_backups", subfolder));
 
             if (!string.IsNullOrWhiteSpace(candidate.CurrentFilePath) && File.Exists(candidate.CurrentFilePath))
             {
@@ -296,7 +320,7 @@ public sealed class ContentUpdateService
                 }
             }
 
-            if (File.Exists(destPath))
+            if (normalizedType != "mod" && File.Exists(destPath))
             {
                 Backup(destPath, backupDir);
             }
@@ -318,16 +342,13 @@ public sealed class ContentUpdateService
 
             backupFilePath = moves.Count > 1 ? moves[0].To : null;
         }
-        catch (OperationCanceledException)
-        {
-            Rollback();
-            throw;
-        }
         catch (Exception ex)
         {
-            Rollback();
+            var recovery = Rollback();
+            if (ex is OperationCanceledException && recovery == null) throw;
             LauncherLog.Error($"[ContentUpdate] Failed to apply update '{sanitizedNewName}'", ex);
-            return new ContentUpdateApplyResult(false, null, null, ex.Message);
+            return new ContentUpdateApplyResult(false, null, recovery,
+                recovery == null ? ex.Message : $"{ex.Message} (Rollback incomplete: {recovery})");
         }
         finally
         {
@@ -747,7 +768,10 @@ public sealed class ContentUpdateService
             if (string.Equals(depNumeric, selfId, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            if (ContentInstalledRegistry.HasMod(instanceRoot, depId, source))
+            var tracked = ContentInstalledRegistry.FindTrackedModFile(instanceRoot, depId, source);
+            if (string.IsNullOrWhiteSpace(dep.VersionId) && tracked != null &&
+                tracked.EndsWith(".jar", StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(ProfileContentPath.Check(instanceRoot, Path.Combine(instanceRoot, "mods", tracked))))
                 continue;
 
             var normalizedDep = new ModrinthDependency
@@ -770,7 +794,7 @@ public sealed class ContentUpdateService
                 continue;
             }
 
-            if (resolved == null)
+            if (resolved == null || (!string.IsNullOrWhiteSpace(dep.VersionId) && resolved.Id != dep.VersionId))
             {
                 missing.Add(depId);
                 continue;
@@ -955,22 +979,6 @@ public sealed class ContentUpdateService
 
         File.Move(sourcePath, backupPath);
         return backupPath;
-    }
-
-    private static void RestoreBackupIfNeeded(string? backupPath, string? originalPath)
-    {
-        if (string.IsNullOrWhiteSpace(backupPath) || string.IsNullOrWhiteSpace(originalPath))
-            return;
-
-        try
-        {
-            if (File.Exists(backupPath) && !File.Exists(originalPath))
-                File.Move(backupPath, originalPath);
-        }
-        catch (Exception ex)
-        {
-            LauncherLog.Error($"[ContentUpdate] Failed to restore backup '{backupPath}' to '{originalPath}'", ex);
-        }
     }
 
     private static void SafeDeleteTempFile(string path)

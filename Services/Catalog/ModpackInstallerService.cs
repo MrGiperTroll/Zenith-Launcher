@@ -379,13 +379,6 @@ public static class ModpackInstallerService
         return inst;
     }
 
-    private static readonly HashSet<string> WindowsReservedNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "CON", "PRN", "AUX", "NUL",
-        "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
-    };
-
     public static void CopyDirectoryRecursive(string sourceDir, string destDir, CancellationToken token = default) =>
         CopyDirectoryRecursiveCore(sourceDir, destDir, destDir, skipProtected: false, token);
 
@@ -427,46 +420,10 @@ public static class ModpackInstallerService
         }
     }
 
-    internal static bool IsSafeEntryName(string? name)
-    {
-        if (string.IsNullOrWhiteSpace(name) || name is "." or "..")
-            return false;
-        if (name.Contains(':') || name.Contains('/') || name.Contains('\\') || name.EndsWith('.') || name.EndsWith(' '))
-            return false;
-        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-            return false;
-        foreach (var ch in name)
-        {
-            if (ch < 0x20) return false;
-        }
-        var dotIdx = name.IndexOf('.');
-        var stem = dotIdx >= 0 ? name[..dotIdx] : name;
-        return !WindowsReservedNames.Contains(stem);
-    }
+    internal static bool IsSafeEntryName(string? name) => WindowsPathSafety.IsSinglePathSegment(name);
 
-    internal static string SanitizeFileNameComponent(string? rawName, string fallback)
-    {
-        if (string.IsNullOrWhiteSpace(rawName))
-            return fallback;
-
-        var invalid = Path.GetInvalidFileNameChars();
-        var chars = rawName.ToCharArray();
-        for (var i = 0; i < chars.Length; i++)
-        {
-            if (chars[i] < 0x20 || chars[i] is ':' or '/' or '\\' || Array.IndexOf(invalid, chars[i]) >= 0)
-                chars[i] = '_';
-        }
-        var safe = new string(chars).Trim().TrimEnd('.', ' ');
-        if (string.IsNullOrWhiteSpace(safe) || safe is "." or "..")
-            return fallback;
-
-        var dotIdx = safe.IndexOf('.');
-        var stem = dotIdx >= 0 ? safe[..dotIdx] : safe;
-        if (WindowsReservedNames.Contains(stem))
-            safe = "_" + safe;
-
-        return safe;
-    }
+    internal static string SanitizeFileNameComponent(string? rawName, string fallback) =>
+        WindowsPathSafety.SanitizeSegment(rawName, fallback);
 
     private static string ResolveUniqueInstanceName(string packName, IInstanceService instanceService)
     {

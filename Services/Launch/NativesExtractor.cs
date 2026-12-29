@@ -40,7 +40,7 @@ internal static class NativesExtractor
         return true;
     }
 
-    public static void EnsureNativesExtracted(
+    public static bool EnsureNativesExtracted(
         IVersion version,
         string zenithRoot,
         string nativesDir,
@@ -223,16 +223,16 @@ internal static class NativesExtractor
             if (!extractionFailed)
             {
                 WriteMarker(markerPath, targetVersion);
-                log?.Invoke($"Natives verified in: {nativesDir}");
+                log?.Invoke($"Natives verified in: {nativesDir}"); return true;
             }
             else
             {
-                log?.Invoke($"[WARN] Natives extraction completed with errors in: {nativesDir}");
+                log?.Invoke($"[WARN] Natives extraction completed with errors in: {nativesDir}"); return false;
             }
         }
         catch (Exception ex)
         {
-            log?.Invoke($"[WARN] EnsureNativesExtracted encountered an issue: {ex.Message}");
+            log?.Invoke($"[WARN] EnsureNativesExtracted encountered an issue: {ex.Message}"); return false;
         }
     }
 
@@ -345,9 +345,20 @@ internal static class NativesExtractor
         return allSucceeded;
     }
 
+    private static bool MatchesEntry(string path, ZipArchiveEntry entry, byte[] buffer)
+    {
+        using var stream = File.OpenRead(path);
+        if (stream.Length != entry.Length) return false;
+        uint crc = uint.MaxValue;
+        int n;
+        while ((n = stream.Read(buffer)) > 0)
+            crc = ResilientDownloadService.UpdateCrc(crc, buffer.AsSpan(0, n));
+        return ~crc == entry.Crc32;
+    }
+
     private static bool ExtractDllsFromJar(string jarPath, string destDir, ref long totalExtractedBytes)
     {
-        if (!File.Exists(jarPath)) return true;
+        if (!File.Exists(jarPath)) return false;
         var destFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destDir)) + Path.DirectorySeparatorChar;
         var buffer = new byte[81920];
         bool ok = true;
@@ -381,10 +392,10 @@ internal static class NativesExtractor
                 if (File.Exists(destFile) && (File.GetAttributes(destFile) & FileAttributes.ReparsePoint) != 0)
                     continue;
 
-                if (File.Exists(destFile) && new FileInfo(destFile).Length > 0)
+                if (File.Exists(destFile) && entry.Length > 0 && entry.Length <= MaxSingleNativeBytes && MatchesEntry(destFile, entry, buffer))
                     continue;
 
-                if (entry.Length > MaxSingleNativeBytes)
+                if (entry.Length <= 0 || entry.Length > MaxSingleNativeBytes)
                 {
                     LauncherLog.Warn($"Rejected oversized native entry '{entry.FullName}' ({entry.Length} bytes) in '{jarPath}'.");
                     ok = false;
@@ -399,12 +410,14 @@ internal static class NativesExtractor
                     continue;
                 }
 
+                var stage = Path.Combine(destFull, "." + Guid.NewGuid().ToString("N") + ".tmp");
                 bool created = false;
                 try
                 {
                     using var input = entry.Open();
-                    using var output = new FileStream(destFile, FileMode.Create, FileAccess.Write, FileShare.None, buffer.Length);
+                    using var output = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None, buffer.Length);
                     created = true;
+                    uint crc = uint.MaxValue;
                     long entryBytes = 0;
                     int read;
                     while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
@@ -420,15 +433,19 @@ internal static class NativesExtractor
                             (entry.CompressedLength <= 0 || (double)entryBytes / entry.CompressedLength > MaxCompressionRatio))
                             throw new InvalidDataException($"Native entry '{entry.FullName}' exceeds compression ratio limit.");
 
+                        crc = ResilientDownloadService.UpdateCrc(crc, buffer.AsSpan(0, read));
                         output.Write(buffer, 0, read);
                     }
+                    if (entryBytes != entry.Length || ~crc != entry.Crc32) throw new InvalidDataException("Native DLL checksum mismatch.");
+                    output.Dispose();
+                    File.Move(stage, destFile, true);
                 }
                 catch (Exception ex)
                 {
                     ok = false;
                     if (created)
                     {
-                        try { if (File.Exists(destFile)) File.Delete(destFile); }
+                        try { if (File.Exists(stage)) File.Delete(stage); }
                         catch (IOException delEx) { LauncherLog.Warn($"Failed to remove partial native '{destFile}': {delEx.Message}"); }
                     }
                     LauncherLog.Error($"Failed to extract native entry '{entry.FullName}' from {jarPath}", ex);

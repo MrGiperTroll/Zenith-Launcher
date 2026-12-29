@@ -34,8 +34,11 @@ public static class CatalogMergeHelper
         {
             combined = mrList.Concat(cfList).OrderByDescending(p => p.Downloads).ToList();
         }
-        else if (string.Equals(sortOption, "Newest", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(sortOption, "Recently Updated", StringComparison.OrdinalIgnoreCase))
+        else if (string.Equals(sortOption, "Newest", StringComparison.OrdinalIgnoreCase))
+        {
+            combined = mrList.Concat(cfList).OrderByDescending(p => p.Created).ToList();
+        }
+        else if (string.Equals(sortOption, "Recently Updated", StringComparison.OrdinalIgnoreCase))
         {
             combined = mrList.Concat(cfList).OrderByDescending(p => p.Updated).ToList();
         }

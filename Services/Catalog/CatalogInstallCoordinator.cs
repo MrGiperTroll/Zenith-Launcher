@@ -836,6 +836,7 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         version = result.Published ?? version;
         var message = result.Status switch
         {
+            ModInstallStatus.FileConflict => L10n.T("cp_duplicate") + ": " + result.ProjectId,
             ModInstallStatus.Cancelled => L10n.T("install_cancelled"),
             ModInstallStatus.MissingRequiredDependency => string.Format(L10n.T("cb_required_missing"), result.ProjectId),
             ModInstallStatus.Incompatible => string.Format(L10n.T("mp_no_compat_ver"), result.ProjectId),
@@ -843,6 +844,8 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             ModInstallStatus.Installed => string.Format(L10n.T("cb_installed_item"), project.Title),
             _ => string.Format(L10n.T("cb_download_failed"), result.ProjectId)
         };
+        if (result.Status != ModInstallStatus.Installed && !string.IsNullOrWhiteSpace(result.BackupPath))
+            message += " (" + result.BackupPath + ")";
         status(message);
         return (result, version, message);
     }

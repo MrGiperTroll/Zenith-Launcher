@@ -1,4 +1,4 @@
-﻿<p>
+<p>
   <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest"><img src="docs/assets/hero-banner.png" width="100%" alt="Zenith Launcher for Minecraft on Windows"/></a>
 </p>
 
@@ -9,7 +9,7 @@ Import your Minecraft profiles from Prism Launcher or MultiMC, or start with a f
 </p>
 
 <p align="center">
-  <sub><a href="docs/CODE_SIGNING.md">Code signing policy</a> · Version 1.8.0 is unsigned. Verify SHA256SUMS.txt before running it.</sub>
+  <sub><a href="docs/CODE_SIGNING.md">Code signing policy</a> · Versions 1.8.0 and 1.8.1 are unsigned. Verify SHA256SUMS.txt before running them.</sub>
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@ Import your Minecraft profiles from Prism Launcher or MultiMC, or start with a f
 
 ## Get started on Windows 10 or 11 (x64)
 
-1. Open the [latest release](https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest). Under **Assets**, download `ZenithLauncher_Setup_v1.8.0.exe`. You can [verify the download](SECURITY.md) with `SHA256SUMS.txt`.
+1. Open the [latest release](https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest). Under **Assets**, download `ZenithLauncher_Setup_v<version>.exe`. You can [verify the download](SECURITY.md) with `SHA256SUMS.txt`.
 2. Run the installer. It installs for your Windows account without administrator rights.
 3. In **Profiles**, choose **Create Profile** to pick a Minecraft version or **Import** to open an existing folder, `.mrpack` or `.zip` file.
 

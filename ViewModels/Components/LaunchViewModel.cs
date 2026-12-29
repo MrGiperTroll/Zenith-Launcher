@@ -482,9 +482,14 @@ public partial class LaunchViewModel : ViewModelBase
                     var prevAccessToken = account.AccessToken;
                     var refreshedAccount = await _accountService.EnsureSessionFreshAsync(
                         account.Id, forceRefresh: backgroundPending, ct);
-                    if (refreshedAccount != null)
-                        account = refreshedAccount;
                     ct.ThrowIfCancellationRequested();
+                    if (refreshedAccount == null)
+                    {
+                        StatusText = L10n.T("mw_status_account_required");
+                        OpenAccountsRequested?.Invoke();
+                        return false;
+                    }
+                    account = refreshedAccount;
                     if (!string.Equals(prevAccessToken, account.AccessToken, StringComparison.Ordinal))
                         RefreshStateRequested?.Invoke();
                 }

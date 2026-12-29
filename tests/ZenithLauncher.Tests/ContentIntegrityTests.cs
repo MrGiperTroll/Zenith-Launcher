@@ -45,7 +45,7 @@ public class ContentIntegrityTests
     }
 
     [Fact]
-    public async Task RegistryFailureRestoresBothOriginals()
+    public async Task OccupiedDestinationPreservesBothOriginals()
     {
         using var scope = new TempAppDataScope();
         var mods = Directory.CreateDirectory(Path.Combine(scope.Dir, "mods")).FullName;
@@ -63,6 +63,21 @@ public class ContentIntegrityTests
         Assert.Equal(2, Directory.GetFiles(mods).Length);
     }
 
+    [Fact]
+    public async Task RegistryFailureAfterPublicationRestoresPriorFile()
+    {
+        using var scope = new TempAppDataScope();
+        var mods = Directory.CreateDirectory(Path.Combine(scope.Dir, "mods")).FullName;
+        var old = Path.Combine(mods, "a.jar");
+        File.WriteAllText(old, "old");
+        Directory.CreateDirectory(ContentInstalledRegistry.GetRegistryPath(scope.Dir));
+        var service = new ContentUpdateService(new Handler(_ => new(HttpStatusCode.OK) { Content = new StringContent("replacement") }));
+        var candidate = new ContentUpdateCandidate(old, false, "abc", "2", "1", "2", "https://example.test/file", "b.jar", "", "Modrinth");
+        var result = await service.ApplyUpdateAsync(new InstanceModel { Path = scope.Dir }, "mod", candidate, TestContext.Current.CancellationToken);
+        Assert.False(result.Success);
+        Assert.Equal("old", File.ReadAllText(old));
+        Assert.False(File.Exists(Path.Combine(mods, "b.jar")));
+    }
     [Fact]
     public async Task ShortResponseAndNetworkFailureKeepPartialUntilRangeResume()
     {

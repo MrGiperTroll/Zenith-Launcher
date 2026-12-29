@@ -71,6 +71,12 @@ public sealed class LoaderAndNativesRegressionTests
         Assert.Equal("X64_BYTES", extracted);
         Assert.Equal("1.21.1", File.ReadAllText(Path.Combine(nativesDir, NativesExtractor.VersionMarkerFile)).Trim());
 
+        File.WriteAllText(Path.Combine(nativesDir, "lwjgl.dll"), "BAD_BYTES");
+        Assert.True(NativesExtractor.EnsureNativesExtracted(version, scope.Dir, nativesDir, "1.21.1", "1.21.1"));
+        Assert.Equal("X64_BYTES", File.ReadAllText(Path.Combine(nativesDir, "lwjgl.dll")));
+        File.Delete(Path.Combine(libsDir, x64Rel));
+        Assert.False(NativesExtractor.EnsureNativesExtracted(version, scope.Dir, nativesDir, "1.21.1", "1.21.1"));
+
         // Switching targetVersion clears DLLs from the previous version before extracting new ones
         var x64NewRel = "org/lwjgl/lwjgl/3.3.4/lwjgl-3.3.4-natives-windows.jar";
         CreateNativeJar(Path.Combine(libsDir, x64NewRel), "lwjgl.dll", "X64_334_BYTES");

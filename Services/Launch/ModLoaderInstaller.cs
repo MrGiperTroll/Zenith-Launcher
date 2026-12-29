@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Net.Http;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -339,7 +340,7 @@ internal static class ModLoaderInstaller
         else
         {
             var metaRes = await FetchFabricLoaderListAsync(instance.Version, cancellationToken).ConfigureAwait(false)
-                          ?? throw new Exception($"Failed to fetch Fabric loader list for {instance.Version} (all mirrors failed).");
+                          ?? throw new HttpRequestException($"Failed to fetch Fabric loader list for {instance.Version} (all mirrors failed).");
             loaderVer = ParseFirstLoaderVersion(metaRes, "Fabric", instance.Version);
         }
 
@@ -801,12 +802,17 @@ internal static class ModLoaderInstaller
             && Matches(await File.ReadAllTextAsync(path, token).ConfigureAwait(false)))
             return;
 
+        bool receivedContent = false;
         foreach (var url in urls)
         {
             token.ThrowIfCancellationRequested();
-            var json = await fetch(url, token).ConfigureAwait(false);
+            string? json;
+            try { json = await fetch(url, token).ConfigureAwait(false); }
+            catch (HttpRequestException) { continue; }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested) { continue; }
             token.ThrowIfCancellationRequested();
             if (json == null) continue;
+            receivedContent = true;
             if (!Matches(json))
             {
                 LauncherLog.Warn($"Unexpected profile for {id} from {url}, trying next mirror.");
@@ -816,6 +822,7 @@ internal static class ModLoaderInstaller
             await AtomicFileWriter.WriteAllTextAsync(path, json, cancellationToken: token).ConfigureAwait(false);
             return;
         }
+        if (!receivedContent) throw new HttpRequestException($"All loader profile mirrors unavailable for {id}.");
         throw new InvalidDataException($"No mirror provided a valid loader profile for {id}.");
     }
 

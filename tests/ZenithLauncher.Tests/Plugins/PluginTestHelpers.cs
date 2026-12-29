@@ -227,6 +227,8 @@ internal sealed class FakeManagedUiRuntime : IPluginRuntime
     private readonly string _id;
 
     public FakeManagedUiRuntime(string id) => _id = id;
+    public Action<IPluginHost>? OnLoad { get; init; }
+    public Action? OnDisposeInstance { get; init; }
     public Window? CapturedMainWindow { get; private set; }
 
     public PluginRuntimeKind Kind => PluginRuntimeKind.ManagedDll;
@@ -248,6 +250,7 @@ internal sealed class FakeManagedUiRuntime : IPluginRuntime
 
     public IPluginInstance Load(string filePath, string fileHash, IPluginHost host, Action<string, Exception> onRuntimeError)
     {
+        OnLoad?.Invoke(host);
         CapturedMainWindow = host.GetMainWindow();
         host.RegisterSidebarPage(new PluginSidebarPageDescriptor
         {
@@ -276,14 +279,15 @@ internal sealed class FakeManagedUiRuntime : IPluginRuntime
             Factory = () => new Border { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top }
         });
 
-        return new FakeManagedPluginInstance(ProbeMetadata(filePath).Manifest);
+        return new FakeManagedPluginInstance(ProbeMetadata(filePath).Manifest, OnDisposeInstance);
     }
 
     public void Dispose() { }
 
     private sealed class FakeManagedPluginInstance : IPluginInstance
     {
-        public FakeManagedPluginInstance(PluginManifest manifest) => Manifest = manifest;
+        private readonly Action? _dispose;
+        public FakeManagedPluginInstance(PluginManifest manifest, Action? dispose) => (Manifest, _dispose) = (manifest, dispose);
         public PluginManifest Manifest { get; }
         public IReadOnlyList<PluginSettingSchema> SettingsSchema => Array.Empty<PluginSettingSchema>();
         public IReadOnlyList<PluginProfileActionDefinition> ProfileActions => Array.Empty<PluginProfileActionDefinition>();
@@ -296,6 +300,6 @@ internal sealed class FakeManagedUiRuntime : IPluginRuntime
         public Task InvokeInstanceDeletedAsync(string instanceId) => Task.CompletedTask;
         public void NotifySettingChanged(string key, object? value) { }
         public Task InvokeSettingButtonAsync(string key) => Task.CompletedTask;
-        public void Dispose() { }
+        public void Dispose() => _dispose?.Invoke();
     }
 }

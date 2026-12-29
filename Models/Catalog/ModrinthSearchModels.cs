@@ -38,6 +38,7 @@ public sealed class CatalogHit
     public string[] GameVersions { get; init; } = Array.Empty<string>();
     public string[] Categories { get; init; } = Array.Empty<string>();
     public string[] Loaders { get; init; } = Array.Empty<string>();
+    public DateTime Created { get; init; }
     public DateTime Updated { get; init; }
     public string ProjectType { get; init; } = "mod";
 }

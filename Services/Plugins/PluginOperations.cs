@@ -67,6 +67,8 @@ internal sealed class PluginOperations
                     break;
                 }
                 lock (_hooks) if (hook.Owner.IsRolledBack || !_hooks.Any(h => ReferenceEquals(h, hook))) continue;
+                using var lease = hook.Owner.TryEnter();
+                if (lease == null) continue;
                 var context = new BeforeOperationContext(operation);
                 try
                 {

@@ -171,13 +171,13 @@ internal sealed class ShellRuntime(ILaunchService launch, PluginManager plugins,
 
     private void OnGameStarted(InstanceModel instance, string accountType)
     {
-        DiscordPresenceService.SetPlaying(instance.Name, instance.Version, accountType, DateTime.UtcNow);
+        DiscordPresenceService.GameStarted(instance.Id, instance.Name, instance.Version, accountType);
         if (launch is not IGameOutputSource) _ = plugins.InvokeGameLaunchedAsync(instance);
     }
 
     private void OnGameStopped(InstanceModel instance, int code)
     {
-        DiscordPresenceService.SetBrowsingProfiles();
+        DiscordPresenceService.GameEnded(instance.Id);
         if (launch is not IGameOutputSource) _ = plugins.InvokeGameExitedAsync(instance, code);
         gameStopped();
     }

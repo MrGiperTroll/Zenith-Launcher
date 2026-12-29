@@ -8,7 +8,7 @@
              UseLayoutRounding="True">
 
     <UserControl.Styles>
-        <Style Selector="Border.galleryCard">
+        <Style Selector="Button.galleryCard">
             <Setter Property="Background" Value="{DynamicResource CardBrush}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource BorderCardSoftBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
@@ -16,7 +16,7 @@
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="ClipToBounds" Value="True"/>
         </Style>
-        <Style Selector="Border.galleryCard:pointerover">
+        <Style Selector="Button.galleryCard:pointerover /template/ ContentPresenter, Button.galleryCard:focus-visible /template/ ContentPresenter">
             <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
         </Style>
     </UserControl.Styles>
@@ -30,8 +30,8 @@
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="models:ModrinthGalleryItem">
-                    <Border Classes="galleryCard" Width="260" Margin="0,0,14,14"
-                            Tapped="OnGalleryItemTapped">
+                    <Button Classes="galleryCard" Padding="0" HorizontalContentAlignment="Stretch" AutomationProperties.Name="{Binding DisplayTitle}" Width="260" Margin="0,0,14,14"
+                            Click="OnGalleryItemClick">
                         <StackPanel>
                             <Border Height="145" Background="{DynamicResource FieldBrush}" ClipToBounds="True">
                                 <Image Source="{Binding Image}" Stretch="UniformToFill" IsVisible="{Binding HasImage}"/>
@@ -46,7 +46,7 @@
                                            IsVisible="{Binding CreatedDisplay, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}"/>
                             </StackPanel>
                         </StackPanel>
-                    </Border>
+                    </Button>
                 </DataTemplate>
             </ItemsControl.ItemTemplate>
         </ItemsControl>

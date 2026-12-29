@@ -243,7 +243,7 @@ public sealed partial class CatalogModResolverService
             }
 
             // Backups strictly reside outside mods/ so ModConflictAudit never detects stale duplicates.
-            var backupDir = Path.Combine(instanceRoot, ".zenith_backups", "mods");
+            var backupDir = Catalog.ProfileContentPath.Check(instanceRoot, Path.Combine(instanceRoot, ".zenith_backups", "mods"));
             bool replacingDisabled = false;
             if (!string.IsNullOrWhiteSpace(request.ReplaceFileName))
             {

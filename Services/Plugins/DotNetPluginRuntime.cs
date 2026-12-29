@@ -501,14 +501,17 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
             var schema = pluginObj.SettingsSchema?.ToList() ?? new List<PluginSettingSchema>();
             ApplySchemaDefaults(schema, host, manifest.Id);
 
-            return new DotNetPluginInstance(alc, pluginObj, manifest, schema, onRuntimeError);
+            return new DotNetPluginInstance(alc, pluginObj, manifest, schema, onRuntimeError, (host as PluginScopedHost)?.LifecycleScope);
         }
         catch
         {
-            (host as PluginScopedHost)?.Rollback();
-            try { pluginObj?.Dispose(); } catch (Exception ex) { LauncherLog.Warn($"[Plugins] Failed initialization cleanup: {ex.Message}"); }
-            try { alc.Unload(); } catch { /* ignore unload error on failed load */ }
-            alc.CleanupShadowDir();
+            void Cleanup()
+            {
+                try { pluginObj?.Dispose(); } catch (Exception ex) { LauncherLog.Warn($"[Plugins] Failed initialization cleanup: {ex.Message}"); }
+                try { alc.Unload(); } finally { alc.CleanupShadowDir(); }
+            }
+            if (host is PluginScopedHost scoped) scoped.RollbackFailedLoad(Cleanup);
+            else Cleanup();
             throw;
         }
     }
@@ -844,15 +847,50 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
         private readonly Action<string, Exception> _onRuntimeError;
         private readonly List<PluginProfileActionDefinition> _profileActions = new();
         private IReadOnlyList<PluginSettingSchema> _settingsSchema;
-        private bool _disposed;
+        private volatile bool _disposed;
+        private readonly object _callbacks = new();
+        private readonly CancellationTokenSource _stopping = new();
+        private readonly PluginLifecycleScope? _scope;
+        private int _activeCallbacks;
+
+        private sealed class CallbackLease(DotNetPluginInstance owner, IZenithPlugin plugin, IDisposable? scopeLease) : IDisposable
+        {
+            public IZenithPlugin Plugin { get; } = plugin;
+            public void Dispose()
+            {
+                try { owner.EndCallback(); }
+                finally { scopeLease?.Dispose(); }
+            }
+        }
+
+        private CallbackLease? BeginCallback()
+        {
+            lock (_callbacks)
+            {
+                if (_disposed || _plugin == null) return null;
+                var scopeLease = _scope?.TryEnter();
+                if (_scope != null && scopeLease == null) return null;
+                ++_activeCallbacks;
+                return new CallbackLease(this, _plugin, scopeLease);
+            }
+        }
+
+        private void EndCallback()
+        {
+            bool finish;
+            lock (_callbacks) finish = --_activeCallbacks == 0 && _disposed;
+            if (finish) FinishDispose();
+        }
 
         public DotNetPluginInstance(
             PluginAssemblyLoadContext alc,
             IZenithPlugin plugin,
             PluginManifest manifest,
             IReadOnlyList<PluginSettingSchema> settingsSchema,
-            Action<string, Exception> onRuntimeError)
+            Action<string, Exception> onRuntimeError,
+            PluginLifecycleScope? scope = null)
         {
+            _scope = scope;
             _alc = alc;
             _alcWeakRef = new WeakReference(alc, trackResurrection: true);
             _plugin = plugin;
@@ -891,7 +929,8 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
 
         public Control? CreateCustomSettingsView()
         {
-            if (_disposed || _plugin is not ICustomSettingsViewPlugin customViewPlugin)
+            using var lease = BeginCallback();
+            if (lease?.Plugin is not ICustomSettingsViewPlugin customViewPlugin)
                 return null;
 
             try
@@ -907,13 +946,15 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
 
         public async Task<BeforeLaunchContext> InvokeBeforeGameLaunchAsync(BeforeLaunchContext context, CancellationToken ct = default)
         {
-            var plugin = _plugin;
-            if (_disposed || plugin == null)
+            using var lease = BeginCallback();
+            var plugin = lease?.Plugin;
+            if (plugin == null)
                 return context;
 
             try
             {
-                await plugin.OnBeforeGameLaunchAsync(context, ct).ConfigureAwait(false);
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stopping.Token, _scope?.LifetimeToken ?? CancellationToken.None);
+                await plugin.OnBeforeGameLaunchAsync(context, linked.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -928,8 +969,9 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
 
         public async Task InvokeGameLaunchedAsync(PluginInstanceInfo instance)
         {
-            var plugin = _plugin;
-            if (_disposed || plugin == null) return;
+            using var lease = BeginCallback();
+            var plugin = lease?.Plugin;
+            if (plugin == null) return;
             try
             {
                 await plugin.OnGameLaunchedAsync(instance).ConfigureAwait(false);
@@ -942,8 +984,9 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
 
         public async Task InvokeGameExitedAsync(PluginInstanceInfo instance, int exitCode)
         {
-            var plugin = _plugin;
-            if (_disposed || plugin == null) return;
+            using var lease = BeginCallback();
+            var plugin = lease?.Plugin;
+            if (plugin == null) return;
             try
             {
                 await plugin.OnGameExitedAsync(instance, exitCode).ConfigureAwait(false);
@@ -956,8 +999,9 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
 
         public async Task InvokeGameExitedAsync(PluginGameExitInfo exitInfo)
         {
-            var plugin = _plugin;
-            if (_disposed || plugin == null) return;
+            using var lease = BeginCallback();
+            var plugin = lease?.Plugin;
+            if (plugin == null) return;
             try
             {
                 await plugin.OnGameExitedAsync(exitInfo).ConfigureAwait(false);
@@ -973,8 +1017,9 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
 
         public void InvokeGameLog(PluginLogEntry entry)
         {
-            var plugin = _plugin;
-            if (_disposed || plugin == null) return;
+            using var lease = BeginCallback();
+            var plugin = lease?.Plugin;
+            if (plugin == null) return;
             try
             {
                 plugin.OnGameLog(entry);
@@ -987,8 +1032,9 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
 
         public async Task InvokeInstanceCreatedAsync(PluginInstanceInfo instance)
         {
-            var plugin = _plugin;
-            if (_disposed || plugin == null) return;
+            using var lease = BeginCallback();
+            var plugin = lease?.Plugin;
+            if (plugin == null) return;
             try
             {
                 await plugin.OnInstanceCreatedAsync(instance).ConfigureAwait(false);
@@ -1001,8 +1047,9 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
 
         public async Task InvokeInstanceDeletedAsync(string instanceId)
         {
-            var plugin = _plugin;
-            if (_disposed || plugin == null) return;
+            using var lease = BeginCallback();
+            var plugin = lease?.Plugin;
+            if (plugin == null) return;
             try
             {
                 await plugin.OnInstanceDeletedAsync(instanceId).ConfigureAwait(false);
@@ -1015,8 +1062,9 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
 
         public async Task InvokeInstanceSelectedAsync(PluginInstanceInfo? instance)
         {
-            var plugin = _plugin;
-            if (_disposed || plugin == null) return;
+            using var lease = BeginCallback();
+            var plugin = lease?.Plugin;
+            if (plugin == null) return;
             try
             {
                 await plugin.OnInstanceSelectedAsync(instance).ConfigureAwait(false);
@@ -1029,8 +1077,9 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
 
         public async Task InvokeThemeChangedAsync(string accentHex)
         {
-            var plugin = _plugin;
-            if (_disposed || plugin == null) return;
+            using var lease = BeginCallback();
+            var plugin = lease?.Plugin;
+            if (plugin == null) return;
             try
             {
                 await plugin.OnThemeChangedAsync(accentHex).ConfigureAwait(false);
@@ -1043,8 +1092,9 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
 
         public async Task InvokeLanguageChangedAsync(string languageCode)
         {
-            var plugin = _plugin;
-            if (_disposed || plugin == null) return;
+            using var lease = BeginCallback();
+            var plugin = lease?.Plugin;
+            if (plugin == null) return;
             try
             {
                 await plugin.OnLanguageChangedAsync(languageCode).ConfigureAwait(false);
@@ -1057,8 +1107,9 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
 
         public void NotifySettingChanged(string key, object? value)
         {
-            var plugin = _plugin;
-            if (_disposed || plugin == null) return;
+            using var lease = BeginCallback();
+            var plugin = lease?.Plugin;
+            if (plugin == null) return;
             try
             {
                 plugin.OnSettingChanged(key, value);
@@ -1071,8 +1122,9 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
 
         public async Task InvokeSettingButtonAsync(string key)
         {
-            var plugin = _plugin;
-            if (_disposed || plugin == null) return;
+            using var lease = BeginCallback();
+            var plugin = lease?.Plugin;
+            if (plugin == null) return;
             try
             {
                 await plugin.OnSettingButtonAsync(key).ConfigureAwait(false);
@@ -1085,8 +1137,9 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
 
         private async Task ExecuteProfileActionSafeAsync(string actionId, PluginInstanceInfo info)
         {
-            var plugin = _plugin;
-            if (_disposed || plugin == null) return;
+            using var lease = BeginCallback();
+            var plugin = lease?.Plugin;
+            if (plugin == null) return;
             try
             {
                 await plugin.OnProfileActionAsync(actionId, info).ConfigureAwait(false);
@@ -1099,8 +1152,40 @@ public sealed class DotNetPluginRuntime : IPluginRuntime
 
         public void Dispose()
         {
-            if (_disposed) return;
-            _disposed = true;
+            lock (_callbacks)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                // Keep cancellation and its registrations alive until the asynchronous
+                // notification itself finishes, even when a callback exits concurrently.
+                if (_activeCallbacks != 0) ++_activeCallbacks;
+                else goto DisposeNow;
+            }
+            _ = CancelAndReleaseAsync();
+            return;
+        DisposeNow:
+            FinishDispose();
+        }
+
+        private async Task CancelAndReleaseAsync()
+        {
+            try { await _stopping.CancelAsync().ConfigureAwait(false); }
+            catch (Exception ex) { LauncherLog.Warn($"[DotNetPlugin:{Manifest.Id}] Cancellation callback: {ex.Message}"); }
+            finally { EndCallback(); }
+        }
+
+        private readonly TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal Task DisposalCompleted => _finished.Task;
+
+        private void FinishDispose()
+        {
+            try { FinishDisposeCore(); }
+            finally { _finished.TrySetResult(); }
+        }
+
+        private void FinishDisposeCore()
+        {
+            _stopping.Dispose();
 
             try
             {

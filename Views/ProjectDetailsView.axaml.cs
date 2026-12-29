@@ -26,6 +26,12 @@ public partial class ProjectDetailsView : UserControl
         ChangelogPanel.PropertyChanged += OnDetailTabPanelPropertyChanged;
         VersionsPanel.PropertyChanged += OnDetailTabPanelPropertyChanged;
 
+        GalleryOverlay.PropertyChanged += (_, e) =>
+        {
+            if (e.Property != IsVisibleProperty) return;
+            if (GalleryOverlay.IsVisible) GalleryClose.Focus();
+            else GalleryPanel.RestoreGalleryFocus();
+        };
         DataContextChanged += OnDataContextChanged;
         DetachedFromVisualTree += (_, _) => UnsubscribeVm();
     }
@@ -91,6 +97,13 @@ public partial class ProjectDetailsView : UserControl
             DetailsScroll.Offset = Vector.Zero;
             ZenithMotion.AnimateEntrance(panel, offsetX: 0, offsetY: 6, startScale: 1.0, startOpacity: 0.0, durationMs: 150, category: MotionCategory.InternalTabs);
         }
+    }
+
+    private void OnGalleryKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || DataContext is not ZenithLauncher.ViewModels.ModpacksBrowserViewModel vm || !vm.IsGalleryModalOpen) return;
+        vm.CloseGalleryModalCommand.Execute(null);
+        e.Handled = true;
     }
 
     private void OnGalleryViewerPointerWheel(object? sender, PointerWheelEventArgs e)

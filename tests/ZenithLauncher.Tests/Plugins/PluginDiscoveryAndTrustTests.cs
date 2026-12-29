@@ -16,6 +16,26 @@ namespace ZenithLauncher.Tests;
 public class PluginDiscoveryAndTrustTests
 {
     [AvaloniaFact]
+    public void DiscoveryIsolatesUnreadableAndOversizedScripts()
+    {
+        using var scope = new TempAppDataScope();
+        Directory.CreateDirectory(ZenithPaths.PluginsDir);
+        var good = Path.Combine(ZenithPaths.PluginsDir, "good.js");
+        File.WriteAllText(good, "export const manifest = { id: 'healthy-probe', name: 'Healthy', version: '1.0.0' };");
+        var large = Path.Combine(ZenithPaths.PluginsDir, "oversize.js");
+        using (var file = File.Create(large)) file.SetLength(JsPluginRuntime.MaxScriptBytes + 1L);
+        var locked = Path.Combine(ZenithPaths.PluginsDir, "locked.js");
+        using var lease = File.Open(locked, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+        var runtime = new JsPluginRuntime();
+        Assert.NotEmpty(runtime.ProbeMetadata(locked).ParseError!);
+        Assert.NotEmpty(runtime.ProbeMetadata(large).ParseError!);
+        using var manager = new PluginManager();
+        manager.Initialize(CreateTestHost(new InstanceService(), new FakeAccountService()), seedBundledPlugins: false);
+        manager.ReloadPlugins();
+        Assert.Contains(manager.Plugins, p => p.Id == "healthy-probe");
+    }
+
+    [AvaloniaFact]
     public async Task DiscoveryLoadAndHotReload_UpdatesMetadataHooksAndContextMenuItems()
     {
         using var scope = new TempAppDataScope();

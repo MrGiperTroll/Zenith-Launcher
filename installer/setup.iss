@@ -10,7 +10,7 @@
 
 #define MyAppName "Zenith Launcher"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.8.0"
+  #define MyAppVersion "1.8.1"
 #endif
 #define MyAppPublisher "MrGiperTroll"
 #define MyAppExeName "Zenith Launcher.exe"
@@ -72,7 +72,6 @@ Source: "Privacy.txt"; DestDir: "{app}"; DestName: "discord-first-run.opt-in"; T
 Source: "..\publish\win-x64-singlefile\*"; DestDir: "{app}"; Excludes: "*.pdb,ZenithLauncher.PluginApi.dll"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\publish\win-x64-singlefile\ZenithLauncher.PluginApi.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\PLUGINS_AI_GUIDE.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\PLUGINS_AI_GUIDE.md"; DestDir: "{userappdata}\.zenith\plugins"; Flags: ignoreversion
 
 [Icons]
 Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon; IconFilename: "{app}\{#MyAppExeName}"

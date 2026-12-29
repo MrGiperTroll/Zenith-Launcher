@@ -31,7 +31,7 @@ public class PluginV3ServiceTests
             "V3TestPlugin", "bin", output.Parent!.Name, output.Name, "V3TestPlugin.dll");
         var cached = vm.PluginServices.TryGet<ILaunchService>()!;
         Assert.True(await manager.InstallFromFileAsync(dll));
-        manager.ReloadPlugins();
+        await manager.ReloadPluginsAsync();
         var weak = manager.GetLoadedLoadContextWeakRefForTests("v3-test");
         Assert.NotNull(weak);
         Assert.Single(vm.ModpacksBrowser.BrowserSourceFilter.Providers);

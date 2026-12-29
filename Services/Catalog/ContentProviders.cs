@@ -15,7 +15,7 @@ namespace ZenithLauncher.Services.Catalog;
 
 internal sealed class ContentProviders
 {
-    private sealed record Entry(IPluginContentProvider Provider, string Name, long Generation, CancellationTokenSource Lifetime);
+    private sealed record Entry(IPluginContentProvider Provider, string Name, long Generation, CancellationTokenSource Lifetime, PluginLifecycleScope Scope);
     private readonly ConcurrentDictionary<string, Entry> _providers = new(StringComparer.OrdinalIgnoreCase);
     private long _generation;
     internal event Action? Changed;
@@ -35,8 +35,8 @@ internal sealed class ContentProviders
             if (id is "modrinth" or "curseforge" or "all" or "both" or "auto" || id.Length is 0 or > 64 ||
                 id.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '-' and not '_' and not '.') || string.IsNullOrWhiteSpace(name))
                 throw new ArgumentException("Invalid content provider ID or name.", nameof(provider));
-            var lifetime = CancellationTokenSource.CreateLinkedTokenSource(scope.LifetimeToken);
-            var entry = new Entry(provider, name, Interlocked.Increment(ref owner._generation), lifetime);
+            var lifetime = new CancellationTokenSource();
+            var entry = new Entry(provider, name, Interlocked.Increment(ref owner._generation), lifetime, scope);
             if (!owner._providers.TryAdd(id, entry))
             {
                 lifetime.Dispose();
@@ -58,13 +58,13 @@ internal sealed class ContentProviders
     }
 
     internal bool Active(CatalogOrigin origin) => _providers.TryGetValue(origin.ProviderId, out var entry) &&
-        entry.Generation == origin.Generation && !entry.Lifetime.IsCancellationRequested;
+        entry.Generation == origin.Generation && !entry.Lifetime.IsCancellationRequested && !entry.Scope.IsRolledBack;
 
     internal CancellationTokenSource Link(CatalogHit hit, CancellationToken token)
     {
         if (hit.Origin is not { } origin || !_providers.TryGetValue(origin.ProviderId, out var entry) ||
             entry.Generation != origin.Generation) throw new OperationCanceledException();
-        return CancellationTokenSource.CreateLinkedTokenSource(entry.Lifetime.Token, token);
+        return CancellationTokenSource.CreateLinkedTokenSource(entry.Lifetime.Token, token, entry.Scope.LifetimeToken);
     }
 
     internal async Task<CatalogPage?> SearchAsync(string id, PluginContentQuery query, CancellationToken token)
@@ -72,9 +72,10 @@ internal sealed class ContentProviders
         if (!_providers.TryGetValue(id, out var entry)) return new([], 0, 0);
         try
         {
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(entry.Lifetime.Token, token);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(entry.Lifetime.Token, token, entry.Scope.LifetimeToken);
             linked.Token.ThrowIfCancellationRequested();
-            var page = await entry.Provider.SearchAsync(query, linked.Token).WaitAsync(linked.Token);
+            var lease = entry.Scope.TryEnter() ?? throw new OperationCanceledException();
+            var page = await InvokeLeased(lease, () => entry.Provider.SearchAsync(query, linked.Token)).WaitAsync(linked.Token);
             linked.Token.ThrowIfCancellationRequested();
             var hits = page.Projects.Where(p => !string.IsNullOrWhiteSpace(p.Id) && !string.IsNullOrWhiteSpace(p.Title))
                 .Select(p => new CatalogHit
@@ -96,6 +97,11 @@ internal sealed class ContentProviders
         }
     }
 
+    private static async Task<T> InvokeLeased<T>(IDisposable lease, Func<Task<T>> invoke)
+    {
+        using (lease) return await invoke().ConfigureAwait(false);
+    }
+
     private static string HttpUrl(string url) =>
         NetworkUrlSafety.IsSafePublicHttpsUrl(url, out var uri, allowLoopback: false) && uri != null
             ? uri.AbsoluteUri
@@ -108,7 +114,8 @@ internal sealed class ContentProviders
         if (!_providers.TryGetValue(origin.ProviderId, out var entry) || entry.Generation != origin.Generation)
             throw new OperationCanceledException();
         linked.Token.ThrowIfCancellationRequested();
-        var versions = await entry.Provider.GetVersionsAsync(origin.ProjectId, linked.Token).WaitAsync(linked.Token);
+        var lease = entry.Scope.TryEnter() ?? throw new OperationCanceledException();
+        var versions = await InvokeLeased(lease, () => entry.Provider.GetVersionsAsync(origin.ProjectId, linked.Token)).WaitAsync(linked.Token);
         linked.Token.ThrowIfCancellationRequested();
         return versions.Where(v => !string.IsNullOrWhiteSpace(v.Id) && HttpUrl(v.DownloadUrl).Length > 0 &&
             !string.IsNullOrWhiteSpace(v.FileName) && Path.GetFileName(v.FileName) == v.FileName &&

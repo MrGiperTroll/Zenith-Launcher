@@ -25,6 +25,16 @@ public partial class InstanceService
     private bool IsBusy(InstanceModel instance) => instance.IsLaunching || instance.IsRunning ||
         _activeUses.Any(use => string.Equals(use.Id, instance.Id, StringComparison.OrdinalIgnoreCase));
 
+    private void ThrowIfPendingPackRecovery(string path)
+    {
+        foreach (var owner in _instances.Where(p => string.Equals(DirectoryKey(p.Path), path, StringComparison.OrdinalIgnoreCase)))
+        {
+            var pending = Catalog.PackUpdateJournal.Marker(owner);
+            if (System.IO.Path.Exists(pending))
+                throw new System.IO.IOException($"Unresolved modpack update: '{pending}'. Restart the launcher to retry recovery.");
+        }
+    }
+
     IDisposable IInstanceService.BeginProfileUse(InstanceModel instance, bool editing)
     {
         lock (_lock)
@@ -39,6 +49,7 @@ public partial class InstanceService
                     (use.Id == instance.Id || string.Equals(use.Path, path, StringComparison.OrdinalIgnoreCase))))
                 throw new InvalidOperationException(L10n.T("instance_running_locked"));
 
+            ThrowIfPendingPackRecovery(path);
             var lease = new ProfileUse(this, instance.Id, path, editing);
             _activeUses.Add(lease);
             return lease;

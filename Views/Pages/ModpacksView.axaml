@@ -280,6 +280,9 @@
                     <StackPanel Spacing="6" IsVisible="{Binding ModpacksBrowser.SearchError, Converter={x:Static converters:EditInstanceWindowConverters.IsEmpty}}">
                         <TextBlock Text="{l10n:Tr Key=mp_empty}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextAlignment="Center" TextWrapping="Wrap"/>
                         <TextBlock Text="{l10n:Tr Key=mp_status_none}" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" TextAlignment="Center" TextWrapping="Wrap"/>
+                          <Button Classes="subBtn searchAction" Content="{l10n:Tr Key=btn_load_more}"
+                                  IsVisible="{Binding ModpacksBrowser.HasMore}" Command="{Binding ModpacksBrowser.LoadMoreCommand}"
+                                  HorizontalAlignment="Center" Padding="14,7" FontSize="12"/>
                         <Button Classes="subBtn searchAction" Content="{l10n:Tr Key=cb_clear}" Command="{Binding ModpacksBrowser.ResetFiltersCommand}"
                                 HorizontalAlignment="Center" Margin="0,8,0,0" Padding="14,7" FontSize="12"/>
                     </StackPanel>

@@ -259,7 +259,7 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            NativesExtractor.EnsureNativesExtracted(version, zenithRoot, nativesDir, targetVersion, instance.Version, msg => EmitLauncherLine(msg));
+            if (!NativesExtractor.EnsureNativesExtracted(version, zenithRoot, nativesDir, targetVersion, instance.Version, EmitLauncherLine)) throw new InvalidDataException("Native libraries could not be verified.");
 
             cancellationToken.ThrowIfCancellationRequested();
             process = launcher.BuildProcess(version, launchOption);
@@ -284,7 +284,7 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
         }
     }
 
-    internal async Task<(int Fixed, int Skipped)> PrepareOnlyAsync(InstanceModel instance, CancellationToken ct)
+    internal async Task<(int Fixed, int Skipped)> PrepareOnlyAsync(InstanceModel instance, CancellationToken ct, AccountType? accountType = null)
     {
         ValidateSafeInstanceId(instance.Id);
         using var usage = _instanceService.BeginProfileUse(instance);
@@ -293,19 +293,24 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
         var launcher = CreateTrackedLauncher(new MinecraftPath(root) { BasePath = instance.Path });
         var logs = Path.Combine(root, "logs");
         Directory.CreateDirectory(logs);
-        var (_, version) = await InstallVersionAndLoaderAsync(instance, config, root, launcher,
+        var (targetVersion, version) = await InstallVersionAndLoaderAsync(instance, config, root, launcher,
             Path.Combine(logs, $"prepare_{instance.Id}.log"), ct).ConfigureAwait(false);
         var major = ResolveRequiredJavaMajor(instance, version);
+        if (!NativesExtractor.EnsureNativesExtracted(version, root, Path.Combine(instance.Path, "natives"), targetVersion, instance.Version, EmitLauncherLine)) throw new InvalidDataException("Native libraries could not be verified.");
         var java = await JavaRuntimeService.ResolveLaunchJavaAsync(instance, config, major, root, EmitLauncherLine, ct).ConfigureAwait(false);
         if (!await JavaRuntimeService.CheckJavaVersionAsync(java, major, ct).ConfigureAwait(false))
             throw new InvalidDataException($"Java {major} ({java})");
         if (Preparation.Current?.Offline == true)
         {
+            await CheckOfflineAccountAsync(accountType, root, ct).ConfigureAwait(false);
             ModRepair.CheckLocal(instance.Path, ct);
             return (0, 0);
         }
         return await ModRepair.CheckAsync(instance.Path, config?.CurseForgeApiKey, ct).ConfigureAwait(false);
     }
+
+    internal static Task CheckOfflineAccountAsync(AccountType? accountType, string root, CancellationToken ct) =>
+        accountType == AccountType.ElyBy ? PrepareElyByAuthlibAsync(root, [], ct) : Task.CompletedTask;
 
     private MinecraftLauncher CreateTrackedLauncher(MinecraftPath mcPath)
     {
@@ -445,6 +450,12 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
             var version = await WithManifestRetryAsync(() => launcher.GetVersionAsync(targetVersion, cancellationToken).AsTask(), cancellationToken).ConfigureAwait(false);
             Preparation.Remember(instance, targetVersion);
             return (targetVersion, version);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TimeoutException && !cancellationToken.IsCancellationRequested &&
+            Preparation.Current?.UseRecordedInstallation(instance) == true)
+        {
+            var local = CreateTrackedLauncher(new MinecraftPath(zenithRoot) { BasePath = instance.Path });
+            return await InstallVersionAndLoaderAsync(instance, config, zenithRoot, local, logFilePath, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {

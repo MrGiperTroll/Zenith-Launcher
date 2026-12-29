@@ -1,6 +1,6 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- Remove default focus adorners — no ugly square borders on icons/buttons -->
+    <!-- Remove default focus adorners вЂ” no ugly square borders on icons/buttons -->
     <Style Selector="Button /template/ ContentPresenter">
         <Setter Property="FocusAdorner" Value="{x:Null}"/>
     </Style>
@@ -278,5 +278,9 @@
     </Style>
     <Style Selector="Button.rowActionBtn:pointerover PathIcon">
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="Button.settingsDisclosureHeader:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
     </Style>
 </Styles>

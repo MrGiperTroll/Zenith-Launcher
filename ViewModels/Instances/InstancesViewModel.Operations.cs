@@ -128,6 +128,7 @@ public partial class InstancesViewModel
         InstanceModel created;
         try
         {
+            using var sourceLease = _instanceService.BeginProfileUse(inst, editing: true);
             using var stage = new ProfileStage(copyName, inst.Version, inst.LoaderType, inst.LoaderVersion);
             stage.Profile.Group = inst.Group;
             var source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(inst.Path)) + Path.DirectorySeparatorChar;

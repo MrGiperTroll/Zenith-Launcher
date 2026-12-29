@@ -83,6 +83,17 @@ internal sealed class PluginScopedHost : IPluginHost
     internal IPluginJavaService ScopedJavaService => _scopedJavaService;
     internal IPluginModAuditService ScopedModAuditService => _scopedModAuditService;
     internal PluginLifecycleScope? LifecycleScope => _scope;
+    internal void RollbackFailedLoad(Action cleanup)
+    {
+        if (_scope is { ManagerOwned: true })
+        {
+            _scope.FailedLoadCleanup = cleanup;
+            return;
+        }
+        try { Rollback(); }
+        finally { cleanup(); }
+    }
+
     internal void Rollback() => _scope?.ExecuteRollback(_inner.ModalCoordinator, _inner.VisualPatchService,
         _inner.ThemeService, _slotRegistry);
     internal bool IsFullTrust => _isFullTrust;

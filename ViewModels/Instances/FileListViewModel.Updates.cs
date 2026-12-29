@@ -320,7 +320,12 @@ public partial class FileListViewModel
             else if (failedCount == 0)
                 _showToast?.Invoke(string.Format(L10n.T("fl_update_missing_deps"), succeededCount, string.Join(", ", missingDeps.Distinct())), "warning");
             else
-                _showToast?.Invoke(string.Format(L10n.T("fl_update_all_partial"), succeededCount, failedCount), "warning");
+            {
+                var message = string.Format(L10n.T("fl_update_all_partial"), succeededCount, failedCount);
+                if (missingDeps.Count > 0)
+                    message += "\n" + string.Format(L10n.T("fl_update_missing_deps"), succeededCount, string.Join(", ", missingDeps.Distinct()));
+                _showToast?.Invoke(message, "warning");
+            }
         }
         catch (OperationCanceledException)
         {

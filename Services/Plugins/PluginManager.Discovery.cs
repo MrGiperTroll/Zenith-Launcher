@@ -26,11 +26,13 @@ public sealed partial class PluginManager
         SeedBundledPlugins();
         foreach (var (path, runtime) in DiscoverPluginFiles(ZenithPaths.PluginsDir))
             if (runtime is JsPluginRuntime && (!_startupScripts.TryGetValue(path, out var cached) ||
-                cached.Manifest.FileHash != JsPluginRuntime.ComputeFileSha256(path)))
+                !JsPluginRuntime.MatchesCachedScript(path, cached.Manifest.FileHash)))
                 _startupScripts[path] = runtime.ProbeMetadata(path);
     }
 
-    public void ReloadPlugins()
+    public void ReloadPlugins() => _ = ReloadPluginsAsync();
+
+    public Task ReloadPluginsAsync()
     {
         EnsureHost();
         var scripts = _startupScripts;
@@ -49,48 +51,79 @@ public sealed partial class PluginManager
                 p.CustomSettingsView = null;
         });
 
-        lock (_stateLock)
+        var retired = RetireAll(out var generation);
+        if (!retired.IsCompleted)
         {
-            UnloadAllInstancesLocked();
-            _stateStore = LoadStateStore(out var previousJson);
-
-            var candidates = DiscoverPluginFiles(ZenithPaths.PluginsDir);
-            UpdateTrackedPluginSubdirs(candidates);
-            var entries = new List<PluginEntryViewModel>();
-            var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var seenFolders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var (filePath, runtime) in candidates)
-            {
-                // Revalidate the file at activation. Managed metadata can also depend on sidecars.
-                var probe = runtime is JsPluginRuntime && scripts != null && scripts.TryGetValue(filePath, out var cached)
-                    && cached.Manifest.FileHash == JsPluginRuntime.ComputeFileSha256(filePath)
-                    ? cached : runtime.ProbeMetadata(filePath);
-                var entry = LoadSinglePluginLocked(filePath, runtime, probe, seenIds, seenFolders, out var activeInstance, out var activeScope);
-                entries.Add(entry);
-                if (activeInstance != null)
-                {
-                    _loadedInstances[entry.Id] = activeInstance;
-                    if (activeScope != null)
-                        _scopes[entry.Id] = activeScope;
-                }
-            }
-
-            if (!_stateStoreLoadFailed)
-                SaveStateStore(_stateStore, previousJson);
-
-            var menuItems = BuildProfileMenuItemsLocked();
-            PluginUiDispatch.Run(() =>
-            {
-                Plugins.Clear();
-                foreach (var e in entries.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
-                    Plugins.Add(e);
-
-                ApplyProfileMenuItems(menuItems);
-                NotifyCollectionSummaries();
-                PluginFilterStateInvalidated?.Invoke();
-            });
+            return ResumeReloadAsync(retired, generation, scripts);
         }
+        return ActivateReload(generation, scripts);
+    }
+
+    private long _reloadGeneration;
+
+    private async Task ResumeReloadAsync(Task retired, long generation, Dictionary<string, PluginMetadataProbeResult>? scripts)
+    {
+        try
+        {
+            await retired.ConfigureAwait(false);
+            Task activation = Task.CompletedTask;
+            PluginUiDispatch.Invoke(() => { activation = ActivateReload(generation, scripts); });
+            await activation.ConfigureAwait(false);
+        }
+        catch (Exception ex) { LauncherLog.Warn($"[Plugins] Deferred reload failed: {ex.Message}"); }
+    }
+
+    private Task ActivateReload(long generation, Dictionary<string, PluginMetadataProbeResult>? scripts)
+    {
+        List<Retirement> failures = [];
+        List<Task> cleanupTasks = [];
+        try
+        {
+            lock (_stateLock)
+            {
+                if (_isDisposed || generation != System.Threading.Volatile.Read(ref _reloadGeneration)) return Task.CompletedTask;
+                _stateStore = LoadStateStore(out var previousJson);
+
+                var candidates = DiscoverPluginFiles(ZenithPaths.PluginsDir);
+                UpdateTrackedPluginSubdirs(candidates);
+                var entries = new List<PluginEntryViewModel>();
+                var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var seenFolders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var (filePath, runtime) in candidates)
+                {
+                    // Revalidate the file at activation. Managed metadata can also depend on sidecars.
+                    var probe = runtime is JsPluginRuntime && scripts != null && scripts.TryGetValue(filePath, out var cached)
+                        && JsPluginRuntime.MatchesCachedScript(filePath, cached.Manifest.FileHash)
+                        ? cached : runtime.ProbeMetadata(filePath);
+                    var entry = LoadSinglePluginLocked(filePath, runtime, probe, seenIds, seenFolders, failures, out var activeInstance, out var activeScope);
+                    entries.Add(entry);
+                    if (activeInstance != null)
+                    {
+                        _loadedInstances[entry.Id] = activeInstance;
+                        if (activeScope != null)
+                            _scopes[entry.Id] = activeScope;
+                    }
+                }
+
+                if (!_stateStoreLoadFailed)
+                    SaveStateStore(_stateStore, previousJson);
+
+                var menuItems = BuildProfileMenuItemsLocked();
+                PluginUiDispatch.Run(() =>
+                {
+                    Plugins.Clear();
+                    foreach (var e in entries.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
+                        Plugins.Add(e);
+
+                    ApplyProfileMenuItems(menuItems);
+                    NotifyCollectionSummaries();
+                    PluginFilterStateInvalidated?.Invoke();
+                });
+            }
+        }
+        finally { foreach (var failure in failures) cleanupTasks.Add(FinishRetirementAsync(failure)); }
+        return Task.WhenAll(cleanupTasks);
     }
 
     private PluginEntryViewModel LoadSinglePluginLocked(
@@ -99,6 +132,7 @@ public sealed partial class PluginManager
         PluginMetadataProbeResult probe,
         HashSet<string> seenIds,
         Dictionary<string, string> seenFolders,
+        List<Retirement> failures,
         out IPluginInstance? activeInstance,
         out PluginLifecycleScope? activeScope)
     {
@@ -211,7 +245,7 @@ public sealed partial class PluginManager
             return vm;
         }
 
-        var scope = new PluginLifecycleScope(manifest.Id);
+        var scope = new PluginLifecycleScope(manifest.Id) { ManagerOwned = true };
         try
         {
             var scopedHost = CreateScopedHost(manifest.Id, manifest.RuntimeKind, scope, currentHash);
@@ -242,9 +276,9 @@ public sealed partial class PluginManager
         }
         catch (Exception ex)
         {
-            var bridge = _host as PluginHostBridge;
-            scope.ExecuteRollback(bridge?.ModalCoordinator, bridge?.VisualPatchService, bridge?.ThemeService, _slotRegistry);
-            try { activeInstance?.Dispose(); } catch (Exception error) { LauncherLog.Warn(error.Message); }
+            var failure = new Retirement(manifest.Id, scope, activeInstance, scope.CloseAdmission());
+            failures.Add(failure);
+            _retiring[manifest.Id] = failure;
             activeInstance = null;
             activeScope = null;
             LauncherLog.Error($"[Plugin:{manifest.Id}] Failed to load '{manifest.FileName}': {ex}");
@@ -347,18 +381,34 @@ public sealed partial class PluginManager
         }
     }
 
+    private static bool CanInspectEntry(string path)
+    {
+        try { return (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private static string[] SafeEntries(string path, string pattern, bool directories)
+    {
+        try { return directories ? Directory.GetDirectories(path, pattern) : Directory.GetFiles(path, pattern); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LauncherLog.Warn($"[PluginManager] Cannot enumerate '{path}': {ex.Message}");
+            return [];
+        }
+    }
+
     private List<(string FilePath, IPluginRuntime Runtime)> DiscoverPluginFiles(string directory)
     {
         var result = new List<(string, IPluginRuntime)>();
         if (!Directory.Exists(directory))
             return result;
 
-        foreach (var file in Directory.EnumerateFiles(directory, "*.*", SearchOption.TopDirectoryOnly)
+        foreach (var file in SafeEntries(directory, "*", false)
                      .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
         {
-            if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+            if (!CanInspectEntry(file))
             {
-                LauncherLog.Warn($"[PluginManager] Skipping reparse point plugin file '{file}'.");
+                LauncherLog.Warn($"[PluginManager] Skipping unreadable or reparse point plugin file '{file}'.");
                 continue;
             }
 
@@ -374,29 +424,29 @@ public sealed partial class PluginManager
 
         // Also discover multi-file .NET plugin bundles placed inside direct subfolders (e.g. plugins/<id>/MyPlugin.dll),
         // skipping hidden staging dirs, reparse points, helper dependency DLLs, and plugin data files.
-        foreach (var subDir in Directory.EnumerateDirectories(directory)
+        foreach (var subDir in SafeEntries(directory, "*", true)
                      .OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
         {
             var subName = Path.GetFileName(subDir);
             if (string.IsNullOrEmpty(subName) || subName.StartsWith(".", StringComparison.Ordinal))
                 continue;
-            if ((new DirectoryInfo(subDir).Attributes & FileAttributes.ReparsePoint) != 0)
+            if (!CanInspectEntry(subDir))
             {
-                LauncherLog.Warn($"[PluginManager] Skipping reparse point plugin directory '{subDir}'.");
+                LauncherLog.Warn($"[PluginManager] Skipping unreadable or reparse point plugin directory '{subDir}'.");
                 continue;
             }
 
-            var sidecarNames = Directory.EnumerateFiles(subDir, "*.plugin.json", SearchOption.TopDirectoryOnly)
+            var sidecarNames = SafeEntries(subDir, "*.plugin.json", false)
                 .Select(p => Path.GetFileName(p)[..^".plugin.json".Length])
                 .Where(n => !string.IsNullOrEmpty(n))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var file in Directory.EnumerateFiles(subDir, "*.dll", SearchOption.TopDirectoryOnly)
+            foreach (var file in SafeEntries(subDir, "*.dll", false)
                          .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
             {
-                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                if (!CanInspectEntry(file))
                 {
-                    LauncherLog.Warn($"[PluginManager] Skipping reparse point plugin file '{file}'.");
+                    LauncherLog.Warn($"[PluginManager] Skipping unreadable or reparse point plugin file '{file}'.");
                     continue;
                 }
 
@@ -507,19 +557,4 @@ public sealed partial class PluginManager
         AtomicFileWriter.WriteAllText(ZenithPaths.PluginsStateFilePath, json);
     }
 
-    private void UnloadAllInstancesLocked()
-    {
-        var ids = _loadedInstances.Keys.Union(_scopes.Keys, StringComparer.OrdinalIgnoreCase).ToList();
-        foreach (var id in ids)
-            RollbackScopeLocked(id);
-
-        foreach (var instance in _loadedInstances.Values)
-        {
-            try { instance.Dispose(); } catch { /* ignore dispose failure */ }
-        }
-        _loadedInstances.Clear();
-        _scopes.Clear();
-        _slotRegistry.ClearAll();
-        DiscordPresenceService.ClearPluginOverride();
-    }
 }

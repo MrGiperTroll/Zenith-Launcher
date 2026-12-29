@@ -13,6 +13,7 @@ namespace ZenithLauncher.Services.Catalog;
 internal sealed class ModpackTrackedFiles
 {
     public string Version { get; set; } = string.Empty;
+    [System.Text.Json.Serialization.JsonRequired]
     public List<string> Files { get; set; } = new();
 }
 
@@ -65,7 +66,10 @@ public static class ModpackUpdateService
         TrackingFileName
     };
 
-    internal static void SaveTrackedFiles(string instancePath, string version, IEnumerable<string> relativePaths)
+    internal static void SaveTrackedFiles(string instancePath, string version, IEnumerable<string> relativePaths) =>
+        AtomicFileWriter.WriteAllText(Path.Combine(instancePath, TrackingFileName), TrackingJson(version, relativePaths));
+
+    private static string TrackingJson(string version, IEnumerable<string> relativePaths)
     {
         var normalized = relativePaths
             .Select(p => p.Replace('\\', '/').TrimStart('/'))
@@ -75,31 +79,18 @@ public static class ModpackUpdateService
             .ToList();
 
         var data = new ModpackTrackedFiles { Version = version ?? string.Empty, Files = normalized };
-        var json = JsonSerializer.Serialize(data, LauncherJsonContext.Default.ModpackTrackedFiles);
-        AtomicFileWriter.WriteAllText(Path.Combine(instancePath, TrackingFileName), json);
+        return JsonSerializer.Serialize(data, LauncherJsonContext.Default.ModpackTrackedFiles);
     }
 
     internal static ModpackTrackedFiles? LoadTrackedFiles(string instancePath)
     {
         var path = Path.Combine(instancePath, TrackingFileName);
         if (!File.Exists(path)) return null;
-        try
-        {
-            return JsonSerializer.Deserialize(File.ReadAllText(path), LauncherJsonContext.Default.ModpackTrackedFiles);
-        }
-        catch (Exception ex)
-        {
-            LauncherLog.Warn($"[ModpackUpdate] Failed reading '{path}': {ex.Message}");
-            return null;
-        }
+        var data = JsonSerializer.Deserialize(File.ReadAllText(path), LauncherJsonContext.Default.ModpackTrackedFiles);
+        if (data?.Files == null || data.Files.Any(string.IsNullOrWhiteSpace))
+            throw new InvalidDataException($"Invalid pack ownership registry: '{path}'.");
+        return data;
     }
-
-    private static readonly HashSet<string> WindowsReservedNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "CON", "PRN", "AUX", "NUL",
-        "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
-    };
 
     internal static List<string> EnumerateRelativeFiles(string rootDir)
     {
@@ -163,8 +154,8 @@ public static class ModpackUpdateService
             return null;
 
         List<ModrinthProjectVersion> versions = instance.ModpackSource == ContentSource.CurseForge
-            ? await CurseForgeApiService.GetProjectVersionsAsync(instance.ModpackId, curseForgeApiKey, ct).ConfigureAwait(false)
-            : await ModrinthApiService.GetProjectVersionsAsync(instance.ModpackId, cancellationToken: ct).ConfigureAwait(false);
+            ? await CurseForgeApiService.GetProjectVersionsAsync(instance.ModpackId, curseForgeApiKey, ct, throwOnFailure: true).ConfigureAwait(false)
+            : await ModrinthApiService.GetProjectVersionsAsync(instance.ModpackId, cancellationToken: ct, throwOnFailure: true).ConfigureAwait(false);
 
         if (versions.Count == 0)
             return null;
@@ -236,15 +227,26 @@ public static class ModpackUpdateService
             if (c != cur)
                 return c < cur;
         }
-        if (candPre == currPre) return false;
-        if (candPre) return true; // 1.0.0-beta < 1.0.0
-        return false;
+        if (candPre.Length == 0 || currPre.Length == 0)
+            return candPre.Length != 0 && currPre.Length == 0;
+        for (int i = 0; i < Math.Min(candPre.Length, currPre.Length); i++)
+        {
+            var left = candPre[i];
+            var right = currPre[i];
+            bool ln = left.All(char.IsAsciiDigit), rn = right.All(char.IsAsciiDigit);
+            if (ln != rn) return ln;
+            // Numeric identifiers have no size limit and no leading zeroes.
+            if (ln && left.Length != right.Length) return left.Length < right.Length;
+            int order = string.CompareOrdinal(left, right);
+            if (order != 0) return order < 0;
+        }
+        return candPre.Length < currPre.Length;
     }
 
-    private static bool TryParseSemVerLike(string? raw, out int[] parts, out bool isPrerelease)
+    private static bool TryParseSemVerLike(string? raw, out int[] parts, out string[] prerelease)
     {
         parts = Array.Empty<int>();
-        isPrerelease = false;
+        prerelease = [];
         if (string.IsNullOrWhiteSpace(raw))
             return false;
 
@@ -254,7 +256,10 @@ public static class ModpackUpdateService
         var dashIdx = trimmed.IndexOf('-');
         if (dashIdx >= 0)
         {
-            isPrerelease = dashIdx + 1 < trimmed.Length;
+            prerelease = trimmed[(dashIdx + 1)..].Split('.');
+            if (prerelease.Any(id => id.Length == 0 || id.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-') ||
+                                     (id.Length > 1 && id[0] == '0' && id.All(char.IsAsciiDigit))))
+                return false;
             trimmed = trimmed[..dashIdx];
         }
         if (trimmed.Length == 0)
@@ -434,115 +439,65 @@ public static class ModpackUpdateService
             .Where(p => !IsProtectedRelativePath(p) && !newFileSet.Contains(p))
             .ToList() ?? new List<string>();
 
-        var backupDir = Path.Combine(
-            instance.Path,
-            ".zenith_backups",
-            "modpack",
-            $"{DateTime.UtcNow:yyyyMMdd_HHmmss_fff}_{Guid.NewGuid():N}"[..26]);
-        var trackingPath = Path.Combine(instance.Path, TrackingFileName);
-        var hadTrackingFile = File.Exists(trackingPath);
-        byte[]? prevTrackingBytes = hadTrackingFile ? await File.ReadAllBytesAsync(trackingPath, ct).ConfigureAwait(false) : null;
-        var undo = new Stack<Func<Task>>();
-        var prevMeta = (instance.Version, instance.LoaderType, instance.LoaderVersion, instance.ModpackVersion);
-        int removedCount = 0;
-        int updatedCount = 0;
-
+        string? backupDir = null;
+        var previousVersion = instance.ModpackVersion;
         try
         {
-            foreach (var rel in toRemove)
-            {
-                ct.ThrowIfCancellationRequested();
-                var livePath = RequiredPackFiles.Under(instance.Path, rel);
-                if (!File.Exists(livePath)) continue;
-                var backupPath = RequiredPackFiles.Under(backupDir, rel);
-                Directory.CreateDirectory(Path.GetDirectoryName(backupPath)!);
-                File.Move(livePath, backupPath);
-                undo.Push(() =>
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(livePath)!);
-                    if (File.Exists(backupPath)) File.Move(backupPath, livePath, overwrite: true);
-                    return Task.CompletedTask;
-                });
-                removedCount++;
-            }
-
+            var owned = new HashSet<string>(previousTracked?.Files ?? [], StringComparer.OrdinalIgnoreCase);
+            var after = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var rel in toRemove) after[rel] = null;
             foreach (var rel in stagedFiles)
             {
                 ct.ThrowIfCancellationRequested();
-                var stagedPath = RequiredPackFiles.Under(stagedDir, rel);
-                if (!File.Exists(stagedPath)) continue;
-                var livePath = RequiredPackFiles.Under(instance.Path, rel);
-                Directory.CreateDirectory(Path.GetDirectoryName(livePath)!);
-
-                if (File.Exists(livePath))
-                {
-                    var backupPath = RequiredPackFiles.Under(backupDir, rel);
-                    Directory.CreateDirectory(Path.GetDirectoryName(backupPath)!);
-                    File.Move(livePath, backupPath, overwrite: true);
-                    // Register rollback immediately after moving livePath aside so a failed second move restores it.
-                    undo.Push(() =>
-                    {
-                        if (File.Exists(backupPath))
-                        {
-                            Directory.CreateDirectory(Path.GetDirectoryName(livePath)!);
-                            File.Move(backupPath, livePath, overwrite: true);
-                        }
-                        return Task.CompletedTask;
-                    });
-                    File.Move(stagedPath, livePath);
-                }
-                else
-                {
-                    File.Move(stagedPath, livePath);
-                    undo.Push(() =>
-                    {
-                        if (File.Exists(livePath)) File.Delete(livePath);
-                        return Task.CompletedTask;
-                    });
-                }
-                updatedCount++;
+                var live = RequiredPackFiles.Under(instance.Path, rel);
+                // A matching filename alone does not establish pack ownership.
+                // Even identical bytes remain user-owned; taking ownership could
+                // remove a manually managed file in the following pack update.
+                if ((!owned.Contains(rel) && Path.Exists(live)) ||
+                    (rel.StartsWith("mods/", StringComparison.OrdinalIgnoreCase) && Path.Exists(live + ".disabled")))
+                    throw new IOException(L10n.T("cp_duplicate") + ": " + live);
+                after[rel] = PackUpdateJournal.Hash(RequiredPackFiles.Under(stagedDir, rel));
             }
-
-            SaveTrackedFiles(instance.Path, newPackVersion, stagedFiles);
-            undo.Push(() =>
+            var tracking = TrackingJson(newPackVersion, stagedFiles);
+            after[TrackingFileName] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(tracking)));
+            backupDir = PackUpdateJournal.Prepare(instance, after, ct);
+            int removed = 0;
+            foreach (var rel in toRemove)
             {
-                if (hadTrackingFile && prevTrackingBytes != null)
-                    AtomicFileWriter.WriteAllText(trackingPath, System.Text.Encoding.UTF8.GetString(prevTrackingBytes));
-                else if (File.Exists(trackingPath))
-                    File.Delete(trackingPath);
-                return Task.CompletedTask;
-            });
-
+                ct.ThrowIfCancellationRequested();
+                var live = RequiredPackFiles.Under(instance.Path, rel);
+                if (File.Exists(live)) { File.Delete(live); removed++; }
+            }
+            foreach (var rel in stagedFiles)
+            {
+                ct.ThrowIfCancellationRequested();
+                var live = RequiredPackFiles.Under(instance.Path, rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(live)!);
+                File.Move(RequiredPackFiles.Under(stagedDir, rel), live, true);
+            }
+            ct.ThrowIfCancellationRequested();
+            AtomicFileWriter.WriteAllText(Path.Combine(instance.Path, TrackingFileName), tracking);
             await RunOnUiThreadAsync(() =>
                 (instance.Version, instance.LoaderType, instance.LoaderVersion, instance.ModpackVersion) =
                     (newMcVer, newLoader, newLoaderVer, newPackVersion)).ConfigureAwait(false);
-            undo.Push(async () =>
-            {
-                await RunOnUiThreadAsync(() =>
-                    (instance.Version, instance.LoaderType, instance.LoaderVersion, instance.ModpackVersion) = prevMeta)
-                    .ConfigureAwait(false);
-                instanceService.SaveInstance(instance);
-            });
             instanceService.SaveInstance(instance);
-            return new ModpackUpdateResult(true, newPackVersion, updatedCount, removedCount, Directory.Exists(backupDir) ? backupDir : null);
+            PackUpdateJournal.Complete(instance);
+            return new(true, newPackVersion, stagedFiles.Count, removed, Directory.Exists(backupDir) ? backupDir : null);
         }
-        catch (Exception ex)
+        catch (Exception failure)
         {
-            var rollbackErrors = new List<string>();
-            while (undo.TryPop(out var restore))
+            if (backupDir != null)
             {
-                try { await restore().ConfigureAwait(false); }
-                catch (Exception rbEx)
+                try { await PackUpdateJournal.RecoverAsync(instanceService, instance, RunOnUiThreadAsync).ConfigureAwait(false); }
+                catch (Exception rollback)
                 {
-                    LauncherLog.Error($"[ModpackUpdate] Rollback step failed: {rbEx.Message}");
-                    rollbackErrors.Add(rbEx.Message);
+                    LauncherLog.Error($"Modpack rollback incomplete; backups at {backupDir}", rollback);
+                    return new(false, previousVersion, 0, 0, backupDir,
+                        $"{failure.Message} (Rollback incomplete: {rollback.Message}; backup: {backupDir})");
                 }
             }
-            if (ex is OperationCanceledException) throw;
-            var errorMsg = rollbackErrors.Count > 0 && Directory.Exists(backupDir)
-                ? $"{ex.Message} (Rollback incomplete; backup at: {backupDir})"
-                : ex.Message;
-            return new ModpackUpdateResult(false, prevMeta.ModpackVersion, 0, 0, Directory.Exists(backupDir) ? backupDir : null, Error: errorMsg);
+            if (failure is OperationCanceledException) throw;
+            return new(false, previousVersion, 0, 0, backupDir, failure.Message);
         }
     }
 

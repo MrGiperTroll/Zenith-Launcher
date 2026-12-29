@@ -5,6 +5,32 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.1] - 2026-12-30
+
+### Modpacks and profiles
+
+- Recover interrupted modpack updates when Zenith starts again, rather than leaving a partially updated profile.
+- Keep manually installed mods and configuration files from being silently replaced by conflicting pack files. Reject unreadable pack tracking data before an update.
+- Compare prerelease versions correctly and report catalog failures instead of incorrectly saying a pack is current.
+- Validate installed dependencies before reporting successful updates, and clean up failed world downloads.
+- Reject imports with an unknown Minecraft version rather than assigning a guessed version. Keep profile operations coordinated while cloning.
+
+### Launching and repairs
+
+- Reuse prepared Fabric profiles when the version service cannot be reached, including server errors.
+- Check local Ely.by launch requirements during offline preparation.
+- Detect and repair damaged native libraries and archives, even when their directory metadata still looks valid.
+- Stop a pending launch if its selected account was removed. Keep Discord activity tied to a running game when another game exits.
+- Retry log writes and recover profile metadata after temporary file locks.
+
+### Catalog, plugins and interface
+
+- Keep catalog filters and sorting consistent as results arrive. Distinguish incomplete results from a successful search.
+- Isolate inaccessible plugin files during discovery and allow pending managed plugin callbacks to finish before unloading.
+- Crash Doctor now includes Spanish, Polish and Brazilian Portuguese messages, handles literal characters in mod names and includes fixes to bundled plugin handling.
+- Use the keyboard to expand settings and open screenshots.
+
+
 ## [1.8.0] - 2026-12-29
 
 ### Privacy
@@ -554,8 +580,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial release of Zenith Launcher for Windows with Microsoft, Ely.by, and Offline accounts, Modrinth & CurseForge browsing, Fabric/Forge/NeoForge/Quilt/OptiFine support, automatic Java management, Discord Rich Presence, crash analysis, auto-updates, 6 languages, and a dark-mode Windows installer.
 
-[Unreleased]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.7...v1.8.0
-[1.8.0]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.7...HEAD
+[Unreleased]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.8.1...HEAD
+[1.8.1]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.8.0...v1.8.1
+[1.8.0]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.7...v1.8.0
 [1.7.7]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.6...v1.7.7
 [1.7.6]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.5...v1.7.6
 [1.7.5]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.4...v1.7.5

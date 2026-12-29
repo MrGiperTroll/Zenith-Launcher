@@ -11,7 +11,7 @@ namespace ZenithLauncher.Services.Plugins.Ui;
 
 // A rendered control can outlive its page (focus, input queues, template recycling).
 // Keep a revocable host delegate in its event handlers, never the plugin delegate.
-internal sealed class PluginUiCallbacks(string pluginId) : IDisposable
+internal sealed class PluginUiCallbacks(string pluginId, PluginLifecycleScope? scope = null) : IDisposable
 {
     private sealed class Callback(PluginUiCallbacks owner, Action<object?> handler)
     {
@@ -19,6 +19,8 @@ internal sealed class PluginUiCallbacks(string pluginId) : IDisposable
         internal void Invoke() => Invoke(null);
         internal void Invoke(object? value)
         {
+            using var lease = owner.Scope?.TryEnter();
+            if (owner.Scope != null && lease == null) return;
             try { Volatile.Read(ref Handler)?.Invoke(value); }
             catch (Exception ex) { owner.Report(ex); }
         }
@@ -26,6 +28,7 @@ internal sealed class PluginUiCallbacks(string pluginId) : IDisposable
 
     // Only live controls keep callbacks alive. Repeated renders do not accumulate registrations.
     private readonly ConditionalWeakTable<Callback, object> _live = new();
+    private PluginLifecycleScope? Scope => scope;
     private bool _disposed;
     private void Report(Exception error) => LauncherLog.Warn($"[Plugin:{pluginId}] UI callback: {error.Message}");
 
@@ -116,10 +119,11 @@ internal sealed class PluginUiComposition : IPluginUiBuilderService, IDisposable
             Dispatcher.UIThread.VerifyAccess();
             ObjectDisposedException.ThrowIf(_disposed, this);
             _scope.LifetimeToken.ThrowIfCancellationRequested();
+            using var lease = _scope.TryEnter() ?? throw new ObjectDisposedException(_scope.PluginId);
             var tree = new PluginUiBuilder();
             build(tree);
             _scope.LifetimeToken.ThrowIfCancellationRequested();
-            var next = new PluginUiCallbacks(_scope.PluginId);
+            var next = new PluginUiCallbacks(_scope.PluginId, _scope);
             _live.Add(next, _live);
             var blocks = tree.Nodes.Select(n => Convert(n, next)).ToArray();
             _callbacks?.Dispose();

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -76,6 +76,7 @@ public partial class CloneProfileViewModel : ObservableObject
         InstanceModel created;
         try
         {
+            using var sourceLease = _instanceService.BeginProfileUse(_source, editing: true);
             using var stage = new ProfileStage(name, _source.Version, _source.LoaderType, _source.LoaderVersion);
             created = stage.Profile;
             var selected = (CopyMods, CopyResourcePacks, CopyShaderPacks, CopyConfigs, CopyOptions,

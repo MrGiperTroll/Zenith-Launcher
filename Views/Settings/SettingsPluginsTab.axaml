@@ -101,8 +101,8 @@
                         <StackPanel Spacing="0">
                             <!-- Clean card header -->
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" VerticalAlignment="Center">
-                                <Border Grid.Column="0" Background="Transparent" Cursor="Hand"
-                                        PointerPressed="OnPluginCardHeaderPointerPressed">
+                                <Button Classes="settingsDisclosureHeader" Padding="0" BorderThickness="0" HorizontalContentAlignment="Stretch" AutomationProperties.Name="{Binding Name}" Grid.Column="0" Background="Transparent" Cursor="Hand"
+                                        Command="{Binding ToggleExpandCommand}">
                                     <StackPanel Spacing="3" VerticalAlignment="Center">
                                         <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold"
@@ -119,7 +119,7 @@
                                                    TextTrimming="CharacterEllipsis" MaxLines="1"
                                                    FontFamily="{DynamicResource AppFontFamily}"/>
                                     </StackPanel>
-                                </Border>
+                                </Button>
 
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <Border IsVisible="{Binding IsErrorStatus}" Background="{DynamicResource DangerBgDeepBrush}"

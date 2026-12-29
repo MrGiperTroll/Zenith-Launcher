@@ -298,7 +298,7 @@ public static class InstanceImportService
                 ct.ThrowIfCancellationRequested();
                 try
                 {
-                    var mcVer = !string.IsNullOrWhiteSpace(f.McVersion) ? f.McVersion.Trim() : "1.20.1";
+                    var mcVer = f.McVersion.Trim();
                     ValidateVersionToken(mcVer, "Minecraft version");
 
                     var rawLoaderType = !string.IsNullOrWhiteSpace(f.LoaderType) ? f.LoaderType.Trim() : "Vanilla";

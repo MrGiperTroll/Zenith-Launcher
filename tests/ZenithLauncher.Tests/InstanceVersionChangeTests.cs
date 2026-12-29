@@ -38,6 +38,55 @@ public class InstanceVersionChangeTests
             _responder(request, cancellationToken);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task MigrationMissingRequiredDependencyNeverPublishesStagedProfile(bool clone, bool disable)
+    {
+        using var scope = new TempAppDataScope();
+        using var instances = new InstanceService();
+        var profile = (await instances.CreateInstanceAsync("MissingDependency", "1.20.1", "Fabric", "0.15.0"))!;
+        var original = Path.Combine(profile.Path, "mods", "old.jar");
+        CreateFabricModJar(original, "mymod", "1.20.1");
+        var oldBytes = File.ReadAllBytes(original);
+        var replacement = Path.Combine(scope.Dir, "replacement.jar");
+        CreateFabricModJar(replacement, "mymod", "1.21.1");
+        var newBytes = File.ReadAllBytes(replacement);
+        const string url = "https://cdn.modrinth.com/files/new.jar";
+        var body = $$$"""
+        {
+          "{{{Sha512Hex(oldBytes)}}}": {
+            "id":"v2","project_id":"mymod","version_number":"2.0",
+            "files":[{"url":"{{{url}}}","filename":"new.jar","primary":true,"hashes":{"sha512":"{{{Sha512Hex(newBytes)}}}"}}],
+            "dependencies":[{"project_id":"absent","dependency_type":"required"}]
+          }
+        }
+        """;
+        using var handler = new MockHttpMessageHandler((request, _) => Task.FromResult(
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = request.RequestUri?.AbsoluteUri == url
+                    ? (HttpContent)new ByteArrayContent(newBytes)
+                    : new StringContent(body, Encoding.UTF8, "application/json")
+            }));
+        var updates = new ContentUpdateService(handler)
+        {
+            DependencyResolver = (_, _, _, _, _) => Task.FromResult<ModrinthVersionDownload?>(null)
+        };
+        var migrations = new ZenithLauncher.Services.Instances.InstanceVersionMigrationService(instances, updates);
+        var request = new ZenithLauncher.Services.Instances.InstanceVersionChangeRequest(
+            profile, "1.21.1", "Fabric", "0.16.0", true, disable, clone);
+        var ex = await Assert.ThrowsAsync<IOException>(() => migrations.ApplyAsync(request,
+            cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Contains("absent", ex.Message);
+        Assert.Equal("1.20.1", profile.Version);
+        Assert.Single(instances.GetInstances());
+        Assert.Equal(oldBytes, File.ReadAllBytes(original));
+        Assert.False(File.Exists(Path.Combine(profile.Path, "mods", "new.jar")));
+        Assert.False(File.Exists(original + ".disabled"));
+    }
     private static string Sha512Hex(byte[] data) =>
         Convert.ToHexString(SHA512.HashData(data)).ToLowerInvariant();
 

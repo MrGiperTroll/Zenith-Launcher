@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Threading;
+using System.Threading.Tasks;
 using ZenithLauncher.Services.Catalog;
 using ZenithLauncher.PluginApi;
 using ZenithLauncher.Services.Plugins.Ui;
@@ -93,12 +94,24 @@ public sealed partial class PluginServiceRegistry : IServiceProvider
                 while (index < layers.Length && layers[index].Owner.IsRolledBack) index++;
                 if (index == layers.Length) return InvokeTarget(method, call.Arguments);
                 int continued = 0;
-                return layers[index].Intercept(call, () =>
+                var lease = layers[index].Owner.TryEnter();
+                if (lease == null) return Run(index + 1);
+                try
+                {
+                    var result = layers[index].Intercept(call, Continue);
+                    if (result is Task task)
+                        _ = task.ContinueWith(static (_, state) => ((IDisposable)state!).Dispose(), lease,
+                            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                    else lease.Dispose();
+                    return result;
+                }
+                catch { lease.Dispose(); throw; }
+                object? Continue()
                 {
                     if (Interlocked.Exchange(ref continued, 1) != 0)
                         throw new InvalidOperationException("A service interceptor can only continue once.");
                     return Run(index + 1);
-                });
+                }
             }
             return Run(0);
         }

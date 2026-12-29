@@ -645,7 +645,20 @@ public class AiCrashDoctorTests
     }
 
     [Fact]
-    public void CrashDoctor_AllSixLocalesHaveIdenticalI18nKeySets()
+    public void CrashDoctorFormatterPreservesReplacementTokensAndDoesNotReparseArguments()
+    {
+        var source = File.ReadAllText(Path.Combine(ResolveBundledPluginsDir(), "crash-doctor.js"));
+        var start = source.IndexOf("  function normalizeLang(", StringComparison.Ordinal);
+        var end = source.IndexOf("  function formatCauseText(", start, StringComparison.Ordinal);
+        var engine = new Engine();
+        engine.Execute("const I18N = { en: { test: '{0}|{1}|{0}|{2}' } }; let currentLang = 'en';" + source[start..end]);
+        Assert.Equal("$&$1|next|$&$1|{2}", engine.Evaluate("t('test', '$&$1', 'next')").AsString());
+        Assert.Equal("pt-BR", engine.Evaluate("normalizeLang('pt_BR')").AsString());
+        Assert.Equal("en", engine.Evaluate("normalizeLang('unknown')").AsString());
+    }
+
+    [Fact]
+    public void CrashDoctor_AllCoreLocalesHaveIdenticalI18nKeysAndFormatArguments()
     {
         var path = Path.Combine(ResolveBundledPluginsDir(), "crash-doctor.js");
         var jsSource = File.ReadAllText(path);
@@ -667,7 +680,7 @@ public class AiCrashDoctorTests
             """).AsString();
 
         using var doc = JsonDocument.Parse(keysByLang);
-        var expectedLocales = new[] { "de", "en", "fr", "ru", "tr", "uk" };
+        var expectedLocales = new[] { "de", "en", "es", "fr", "pl", "pt-BR", "ru", "tr", "uk" };
         Assert.Equal(expectedLocales, doc.RootElement.EnumerateObject().Select(p => p.Name).OrderBy(n => n).ToArray());
 
         var enKeys = doc.RootElement.GetProperty("en").EnumerateArray().Select(e => e.GetString()!).ToArray();
@@ -686,21 +699,11 @@ public class AiCrashDoctorTests
             """).AsString();
         using var phDoc = JsonDocument.Parse(placeholdersJson);
 
-        var aiAndLayoutKeys = new[]
-        {
-            "mode_ai", "mode_offline", "ai_card_title", "ai_loading",
-            "ai_confidence_high", "ai_confidence_medium", "ai_confidence_low",
-            "ai_no_actions", "fix_update_loader", "fix_use_java",
-            "toast_updated_loader", "fix_update_mod", "card_fixes_title",
-            "card_summary", "kv_version", "kv_issue", "btn_copy_short",
-            "btn_fix_all", "btn_apply_all", "step_apply_all", "toast_apply_all_done", "fix_done_badge"
-        };
-
         foreach (var loc in expectedLocales)
         {
             var locKeys = doc.RootElement.GetProperty(loc).EnumerateArray().Select(e => e.GetString()!).ToArray();
             Assert.Equal(enKeys, locKeys);
-            foreach (var key in aiAndLayoutKeys)
+            foreach (var key in enKeys)
             {
                 var enPh = phDoc.RootElement.GetProperty("en").GetProperty(key).EnumerateArray().Select(x => x.GetString()!).ToArray();
                 var locPh = phDoc.RootElement.GetProperty(loc).GetProperty(key).EnumerateArray().Select(x => x.GetString()!).ToArray();

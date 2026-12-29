@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -153,11 +153,38 @@ public static class DiscordPresenceService
 
     // ------------------------------------------------------------- activities
 
+    private sealed record ActiveGame(string Id, string Name, string Version, string Account, DateTime Start);
+    private static readonly System.Collections.Generic.List<ActiveGame> ActiveGames = [];
+
+    internal static string? ActiveGameId { get { lock (Gate) return ActiveGames.LastOrDefault()?.Id; } }
+
+    internal static void GameStarted(string id, string name, string version, string account)
+    {
+        lock (Gate)
+        {
+            ActiveGames.RemoveAll(g => g.Id == id);
+            var start = DateTime.UtcNow;
+            ActiveGames.Add(new(id, name, version, account, start));
+            SetPlaying(name, version, account, start);
+        }
+    }
+
+    internal static void GameEnded(string id)
+    {
+        lock (Gate)
+        {
+            if (ActiveGames.RemoveAll(g => g.Id == id) == 0) return;
+            if (ActiveGames.LastOrDefault() is { } g) SetPlaying(g.Name, g.Version, g.Account, g.Start);
+            else SetBrowsingProfiles();
+        }
+    }
+
     private static void SetState(ActivityKind kind, string argProfileOrItem = "",
         string mcVersion = "", string accountLabel = "", DateTime? startUtc = null)
     {
         lock (Gate)
         {
+            if (ActiveGames.Count > 0 && kind != ActivityKind.Playing) return;
             _kind = kind;
             _argProfileOrItem = argProfileOrItem ?? string.Empty;
             _mcVersion = mcVersion ?? string.Empty;

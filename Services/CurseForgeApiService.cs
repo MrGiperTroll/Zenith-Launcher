@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -304,6 +304,20 @@ public static class CurseForgeApiService
             _ => 6
         };
 
+    internal static bool MatchesFileFilters(JsonElement project, IReadOnlyList<string> versions, IReadOnlyList<string> loaders)
+    {
+        if (!project.TryGetProperty("latestFilesIndexes", out var files) || files.ValueKind != JsonValueKind.Array) return false;
+        foreach (var file in files.EnumerateArray())
+        {
+            if (file.ValueKind != JsonValueKind.Object) continue;
+            var version = file.TryGetProperty("gameVersion", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            var type = file.TryGetProperty("modLoader", out var m) && m.ValueKind == JsonValueKind.Number && m.TryGetInt32(out var t) ? t : 0;
+            var loader = type switch { 1 => "forge", 2 => "cauldron", 3 => "liteloader", 4 => "fabric", 5 => "quilt", 6 => "neoforge", _ => "" };
+            if ((versions.Count == 0 || versions.Any(x => string.Equals(x, version, StringComparison.OrdinalIgnoreCase))) &&
+                (loaders.Count == 0 || loaders.Contains(loader, StringComparer.OrdinalIgnoreCase))) return true;
+        }
+        return false;
+    }
     public static async Task<CurseForgeSearchResult?> SearchProjectsAsync(
         string query,
         string? projectType,
@@ -330,18 +344,25 @@ public static class CurseForgeApiService
         int pageSize,
         string? sortOption = "Relevance",
         string? apiKey = null,
-        CancellationToken token = default)
+        CancellationToken token = default, IReadOnlyList<string>? versionFilters = null, IReadOnlyList<string>? loaderFilters = null)
     {
         var effectiveKey = !string.IsNullOrWhiteSpace(apiKey) ? apiKey.Trim() : DefaultApiKey?.Trim();
         if (string.IsNullOrWhiteSpace(effectiveKey) && IsDirectCurseForgeApi())
             return (null, L10n.T("cf_error_key_required"));
 
+        var selectedVersions = (versionFilters ?? []).Where(v => !string.IsNullOrWhiteSpace(v)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var selectedLoaders = (loaderFilters ?? []).Where(v => !string.IsNullOrWhiteSpace(v)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var multi = selectedVersions.Length > 1 || selectedLoaders.Length > 1;
+        // CurseForge's single-facet API cannot express OR selections. Page raw rows,
+        // then require a common file index matching (any version) AND (any loader).
+        if (selectedVersions.Length > 1) gameVersion = null;
+        if (selectedLoaders.Length > 1) loader = null;
         var classId = ResolveSearchClassId(projectType);
 
         var sortField = (sortOption?.ToLowerInvariant()) switch
         {
-            "downloads" => 2,
-            "newest" => 3,
+            "downloads" => 6,
+            "newest" => 11,
             "recently updated" or "updated" => 3,
             _ => 1
         };
@@ -461,6 +482,7 @@ public static class CurseForgeApiService
                     }
                 }
 
+                if (multi && !MatchesFileFilters(item, selectedVersions, selectedLoaders)) continue;
                 hits.Add(new CatalogHit
                 {
                     Source = ContentSource.CurseForge,
@@ -473,6 +495,7 @@ public static class CurseForgeApiService
                     IconUrl = iconUrl,
                     GameVersions = versions.Distinct().ToArray(),
                     Categories = cats.ToArray(),
+                    Created = item.TryGetProperty("dateCreated", out var dc) && dc.ValueKind == JsonValueKind.String && DateTime.TryParse(dc.GetString(), out var created) ? created : default,
                     Updated = updated,
                     ProjectType = resolvedType
                 });
@@ -968,7 +991,7 @@ public static class CurseForgeApiService
         string? apiKey = null,
         CancellationToken token = default,
         string? gameVersion = null,
-        string? loader = null)
+        string? loader = null, bool throwOnFailure = false)
     {
         if (string.IsNullOrWhiteSpace(projectId)) return new();
 
@@ -993,7 +1016,7 @@ public static class CurseForgeApiService
         var cacheKey = gvFilter == null && modLoaderType == 0
             ? BuildCacheKey(projectId)
             : $"{BuildCacheKey(projectId)}|{gvFilter ?? ""}|{modLoaderType}";
-        if (CanUseMemoryCache(apiKey) && TryGetCached(ProjectVersionsCache, cacheKey, out var cached))
+        if (!throwOnFailure && CanUseMemoryCache(apiKey) && TryGetCached(ProjectVersionsCache, cacheKey, out var cached))
             return new List<ModrinthProjectVersion>(cached);
 
         const int pageSize = 50;
@@ -1009,12 +1032,16 @@ public static class CurseForgeApiService
 
             using var request = CreateRequest(HttpMethod.Get, path, apiKey);
             using var response = await SendSafeAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            if (throwOnFailure) response.EnsureSuccessStatusCode();
             if (!response.IsSuccessStatusCode) break;
 
             await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
             using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: token).ConfigureAwait(false);
             if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+            {
+                if (throwOnFailure) throw new InvalidDataException("CurseForge returned an invalid project files list.");
                 break;
+            }
 
             int pageCount = 0;
             foreach (var f in data.EnumerateArray())
@@ -1090,7 +1117,7 @@ public static class CurseForgeApiService
 
             if (pageCount < pageSize) break;
         }
-        if (CanUseMemoryCache(apiKey) && list.Count > 0)
+        if (!throwOnFailure && CanUseMemoryCache(apiKey) && list.Count > 0)
             SetCached(ProjectVersionsCache, cacheKey, new List<ModrinthProjectVersion>(list));
         return list;
     }

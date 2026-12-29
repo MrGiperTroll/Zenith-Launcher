@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -55,6 +55,7 @@ public partial class ModrinthProjectItemViewModel : ViewModelBase, IDisposable
         get => _loaders;
         init => _loaders = value?.Select(Models.ModrinthFullProject.FormatPlatformName).Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToArray() ?? Array.Empty<string>();
     }
+    public DateTime Created { get; init; }
     public DateTime Updated { get; init; }
     public string ProjectType { get; init; } = "mod";
 

@@ -423,8 +423,8 @@ public class AuditImprovementsTests
         }
         """, TestContext.Current.CancellationToken);
 
-        // First test rollback when instance.json is locked
-        var instJson = Path.Combine(inst.Path, "instance.json");
+        // Lock the authoritative index, not the best-effort discovery mirror.
+        var instJson = Path.Combine(ZenithPaths.AppDataDir, "instances.json");
         using (var lockStream = new FileStream(instJson, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
             var failed = await ModpackUpdateService.ApplyExtractedArchiveAsync(
@@ -435,9 +435,12 @@ public class AuditImprovementsTests
             Assert.Equal("custom-icon", await File.ReadAllTextAsync(iconPath, TestContext.Current.CancellationToken));
         }
 
+        // The lock also prevented metadata rollback. A fresh startup retries the pending journal.
+        using var restarted = new InstanceService();
+        inst = Assert.Single(restarted.GetInstances(), profile => profile.Id == inst.Id);
         // Now succeed -> icon preserved and loader reset to Vanilla when manifest omits loader
         var ok = await ModpackUpdateService.ApplyExtractedArchiveAsync(
-            instances, inst, extractDir, stagedDir, "2.0.0", ct: TestContext.Current.CancellationToken);
+            restarted, inst, extractDir, stagedDir, "2.0.0", ct: TestContext.Current.CancellationToken);
         Assert.True(ok.Success);
         Assert.Equal("Vanilla", inst.LoaderType);
         Assert.Equal(string.Empty, inst.LoaderVersion);

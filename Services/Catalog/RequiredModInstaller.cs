@@ -10,7 +10,7 @@ using ZenithLauncher.Models;
 
 namespace ZenithLauncher.Services.Catalog;
 
-internal enum ModInstallStatus { Installed, MissingRequiredDependency, Incompatible, DownloadFailed, Cancelled }
+internal enum ModInstallStatus { Installed, MissingRequiredDependency, Incompatible, DownloadFailed, Cancelled, FileConflict }
 internal sealed record ModInstallResult(ModInstallStatus Status, string ProjectId, int Dependencies = 0)
 {
     internal ModrinthVersionDownload? Published { get; init; }
@@ -83,6 +83,22 @@ internal static class RequiredModInstaller
         {
             var failure = await Visit(id, version);
             if (failure != null) return failure;
+            foreach (var (project, artifact) in plan)
+            {
+                var destination = ProfileContentPath.Check(root, Path.Combine(root, "mods", artifact.FileName));
+                var prior = ContentInstalledRegistry.FindTrackedModFile(root, project, source);
+                if (prior != null)
+                {
+                    var basename = prior.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase) ? prior[..^".disabled".Length] : prior;
+                    var priorPath = ProfileContentPath.Check(root, Path.Combine(root, "mods", basename));
+                    if (File.Exists(priorPath) && File.Exists(priorPath + ".disabled"))
+                        return new(ModInstallStatus.FileConflict, basename);
+                }
+                if ((File.Exists(destination) || File.Exists(destination + ".disabled")) &&
+                    !string.Equals(prior, artifact.FileName, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(prior, artifact.FileName + ".disabled", StringComparison.OrdinalIgnoreCase))
+                    return new(ModInstallStatus.FileConflict, artifact.FileName);
+            }
             Directory.CreateDirectory(staging);
             for (int i = 0; i < plan.Count; i++)
             {
@@ -99,7 +115,8 @@ internal static class RequiredModInstaller
                     !HasZipMagic(path))
                     return new(ModInstallStatus.DownloadFailed, current);
             }
-            var mods = Directory.CreateDirectory(Path.Combine(root, "mods")).FullName;
+            ProfileContentPath.Check(root, backupsDir);
+            var mods = Directory.CreateDirectory(ProfileContentPath.Check(root, Path.Combine(root, "mods"))).FullName;
             var journal = new Stack<(string From, string To)>();
             var backedUp = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             void Move(string from, string to)
@@ -134,13 +151,16 @@ internal static class RequiredModInstaller
                         if (WindowsPathSafety.IsSinglePathSegment(basePrior))
                         {
                             var priorPath = Path.Combine(mods, basePrior);
+                            if (File.Exists(priorPath) && File.Exists(priorPath + ".disabled"))
+                                throw new IOException($"Ambiguous installed mod: '{priorPath}'.");
                             BackupIfPresent(priorPath);
                             BackupIfPresent(priorPath + ".disabled");
                         }
                     }
 
                     var destination = Path.Combine(mods, plan[i].Version.FileName);
-                    BackupIfPresent(destination);
+                    if (File.Exists(destination) || File.Exists(destination + ".disabled"))
+                        throw new IOException($"Mod filename already belongs to another installation: '{destination}'.");
                     Move(Path.Combine(staging, i.ToString()), destination);
                 }
                 token.ThrowIfCancellationRequested();

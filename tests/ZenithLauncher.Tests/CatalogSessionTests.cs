@@ -15,6 +15,24 @@ public sealed class CatalogSessionTests
         new(source, "mod", "Relevance", "session-test", "", [], "", [], "");
 
     [Fact]
+    public async Task EmptyFilteredBatchBudgetLeavesCursorAvailableForExplicitLoadMore()
+    {
+        var calls = new List<int>();
+        var session = new CatalogSearchSession(Query(ContentSource.CurseForge), null, (_, offset, _) =>
+        {
+            calls.Add(offset);
+            return Task.FromResult<CatalogPage?>(new CatalogPage(
+                offset < 80 ? [] : [new CatalogHit { Source = ContentSource.CurseForge, ProjectId = "match" }], 20, 100));
+        });
+        var first = await session.NextAsync([], false, TestContext.Current.CancellationToken);
+        Assert.Empty(first.Hits);
+        Assert.Equal(new[] { 0, 20, 40, 60 }, calls);
+        Assert.True(session.HasMore);
+        var more = await session.NextAsync([], false, TestContext.Current.CancellationToken);
+        Assert.Equal("match", Assert.Single(more.Hits).ProjectId);
+        Assert.False(session.HasMore);
+    }
+    [Fact]
     public async Task RetryOnlyReadsTheFailedSourceWithoutAdvancingItsCursor()
     {
         var calls = new List<(ContentSource, int)>();

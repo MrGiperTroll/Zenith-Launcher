@@ -59,7 +59,7 @@ internal sealed class JsPluginInstance : IPluginInstance
         _onRuntimeError = onRuntimeError;
         Timers = new JsTimerController(this);
         Visuals = new(this);
-        UiCallbacks = new(manifest.Id);
+        UiCallbacks = new(manifest.Id, (host as PluginScopedHost)?.LifecycleScope);
     }
 
     public PluginManifest Manifest { get; }

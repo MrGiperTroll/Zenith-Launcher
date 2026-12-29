@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -26,6 +26,7 @@ public partial class InstanceService : IInstanceService, IDisposable
     private string? _selectedInstanceId;
     private readonly object _lock = new();
     private bool _indexReadFailed;
+    private List<InstanceModel> _committedProfiles = new();
     internal Plugins.PluginOperations? Operations
     {
         get;
@@ -49,7 +50,47 @@ public partial class InstanceService : IInstanceService, IDisposable
         Directory.CreateDirectory(_instancesDir);
 
         LoadInstances();
+        foreach (var profile in GetInstances())
+        {
+            try { Catalog.PackUpdateJournal.RecoverAtStartup(this, profile); }
+            catch (Exception ex) { LauncherLog.Error($"Pending pack recovery failed for '{profile.Name}'; profile use is blocked.", ex); }
+        }
+        RepairDiscoveryMirrorsAtStartup();
         StartWatchers();
+    }
+
+    private void RepairDiscoveryMirrorsAtStartup()
+    {
+        if (_indexReadFailed || !File.Exists(_instancesFilePath)) return;
+        try
+        {
+            // Only the durable index can authorize a mirror update, not an unsaved or
+            // partially recovered in-memory profile.
+            var persisted = JsonSerializer.Deserialize(File.ReadAllText(_instancesFilePath), LauncherJsonContext.Default.InstancesStore);
+            if (persisted?.Instances == null) return;
+            foreach (var profile in persisted.Instances)
+            {
+                if (profile == null || !OwnsDirectory(profile)) continue;
+                var mirror = Path.Combine(profile.Path, "instance.json");
+                try
+                {
+                    if (File.Exists(mirror) && File.GetAttributes(mirror).HasFlag(FileAttributes.ReparsePoint))
+                        continue;
+                    var json = JsonSerializer.Serialize(profile, LauncherJsonContext.Default.InstanceModel);
+                    if (File.Exists(mirror) && new FileInfo(mirror).Length <= 2 * 1024 * 1024 &&
+                        File.ReadAllText(mirror) == json) continue;
+                    AtomicFileWriter.WriteAllText(mirror, json);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    LauncherLog.Warn($"Discovery mirror retry failed for {profile.Id}: {ex.GetType().Name}");
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            LauncherLog.Warn($"Discovery mirror reconciliation skipped: {ex.GetType().Name}");
+        }
     }
 
     public event Action? InstancesChanged;
@@ -226,6 +267,7 @@ public partial class InstanceService : IInstanceService, IDisposable
             var inst = _instances.FirstOrDefault(i => i.Id == instanceId);
             if (inst == null) throw new InvalidOperationException(string.Format(L10n.T("cb_delete_not_found"), instanceId));
             if (IsBusy(inst)) throw new InvalidOperationException(L10n.T("instance_running_locked"));
+            ThrowIfPendingPackRecovery(DirectoryKey(inst.Path));
 
             using var mutation = BeginExternalMutationScope();
             // Move out of discovery first. A failed index commit can still restore the entire folder.
@@ -299,12 +341,7 @@ public partial class InstanceService : IInstanceService, IDisposable
             // so a later selection or reorder cannot silently commit a vetoed edit.
             lock (_lock)
             {
-                if (!_indexReadFailed && File.Exists(_instancesFilePath))
-                {
-                    var saved = JsonSerializer.Deserialize(File.ReadAllText(_instancesFilePath), LauncherJsonContext.Default.InstancesStore);
-                    if (saved?.Instances.FirstOrDefault(i => i.Id == instance.Id) is { } snapshot)
-                        Shell.ProfileSyncCoordinator.ApplyPersistedMetadata(instance, snapshot);
-                }
+                RestoreCommittedMetadata(instance);
             }
             throw;
         }
@@ -327,15 +364,29 @@ public partial class InstanceService : IInstanceService, IDisposable
             catch
             {
                 _instances[index] = current;
+                RestoreCommittedMetadata(current);
+                if (!ReferenceEquals(current, instance)) RestoreCommittedMetadata(instance);
                 throw;
             }
             _instances[index] = instance;
 
             // The index is authoritative. Only dedicated folders have a discovery mirror.
             if (OwnsDirectory(snapshot))
-                AtomicFileWriter.WriteAllText(Path.Combine(snapshot.Path, "instance.json"), json);
+            {
+                try { AtomicFileWriter.WriteAllText(Path.Combine(snapshot.Path, "instance.json"), json); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    LauncherLog.Warn($"Profile index saved, discovery mirror pending for {snapshot.Id}: {ex.GetType().Name}");
+                }
+            }
         }
         Operations?.Complete(operation);
+    }
+
+    private void RestoreCommittedMetadata(InstanceModel instance)
+    {
+        if (_committedProfiles.FirstOrDefault(i => string.Equals(i.Id, instance.Id, StringComparison.OrdinalIgnoreCase)) is { } committed)
+            Shell.ProfileSyncCoordinator.ApplyPersistedMetadata(instance, committed);
     }
 
     public Task SaveInstanceAsync(InstanceModel instance) => Task.Run(() => SaveInstance(instance));
@@ -368,6 +419,7 @@ public partial class InstanceService : IInstanceService, IDisposable
                     var store = JsonSerializer.Deserialize(json, LauncherJsonContext.Default.InstancesStore);
                     if (store?.Instances is { } raw)
                     {
+                        _committedProfiles = JsonSerializer.Deserialize(json, LauncherJsonContext.Default.InstancesStore)!.Instances.Where(i => i != null).ToList();
                         var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                         _instances = new List<InstanceModel>(raw.Count);
                         foreach (var inst in raw)
@@ -582,10 +634,12 @@ public partial class InstanceService : IInstanceService, IDisposable
                 SelectedInstanceId = _selectedInstanceId
             };
             var json = JsonSerializer.Serialize(store, LauncherJsonContext.Default.InstancesStore);
+            var committed = JsonSerializer.Deserialize(json, LauncherJsonContext.Default.InstancesStore)!.Instances;
             BeginSuppressWatcher();
             try
             {
                 AtomicFileWriter.WriteAllText(_instancesFilePath, json);
+                _committedProfiles = committed;
             }
             finally
             {
@@ -634,6 +688,8 @@ public partial class InstanceService : IInstanceService, IDisposable
             var current = _instances[index];
             if (IsBusy(current) || instance.IsRunning || instance.IsLaunching)
                 return (false, L10n.T("instance_running_locked"));
+            try { ThrowIfPendingPackRecovery(DirectoryKey(current.Path)); }
+            catch (IOException ex) { return (false, ex.Message); }
             var oldPath = current.Path;
             var dedicated = OwnsDirectory(current);
             var destination = dedicated ? Path.Combine(_instancesDir, safeName) : oldPath;

@@ -37,7 +37,7 @@ internal sealed class CatalogSearchService(ContentProviders? providers, Func<str
         {
             var (cf, err) = await CurseForgeApiService.SearchProjectsWithErrorAsync(query.Text, query.ProjectType,
                 query.Version, query.CurseForgeLoader, offset, limit, query.Sort,
-                apiKey?.Invoke() ?? "", token);
+                apiKey?.Invoke() ?? "", token, query.Versions, query.Loaders);
             return (cf == null ? null : new(cf.Hits, cf.Consumed, cf.TotalHits), err);
         }
         var category = query.Category == "exploration" ? "adventure" : query.Category;

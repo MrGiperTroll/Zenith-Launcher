@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using ZenithLauncher.Services.Plugins.Ui;
 using ZenithLauncher.ViewModels.Dialogs;
 
@@ -18,6 +19,49 @@ public sealed class PluginLifecycleScope : IDisposable
     private readonly List<IDisposable> _disposables = new();
     private readonly List<Action> _cleanupActions = new();
     private bool _rolledBack;
+    internal bool ManagerOwned { get; init; }
+    internal Action? FailedLoadCleanup { get; set; }
+    private bool _closed;
+    private int _callbacks;
+    private TaskCompletionSource? _drained;
+
+    internal IDisposable? TryEnter()
+    {
+        lock (_lock)
+        {
+            if (_closed || _rolledBack) return null;
+            _callbacks++;
+            return new Lease(this);
+        }
+    }
+
+    private sealed class Lease(PluginLifecycleScope owner) : IDisposable
+    {
+        private PluginLifecycleScope? _owner = owner;
+        public void Dispose()
+        {
+            var scope = Interlocked.Exchange(ref _owner, null);
+            if (scope == null) return;
+            lock (scope._lock)
+                if (--scope._callbacks == 0) scope._drained?.TrySetResult();
+        }
+    }
+
+    internal Task CloseAdmission()
+    {
+        lock (_lock)
+        {
+            _closed = true;
+            return _callbacks == 0 ? Task.CompletedTask :
+                (_drained ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+        }
+    }
+
+    internal async Task CancelLifetimeAsync()
+    {
+        try { await _cts.CancelAsync().ConfigureAwait(false); }
+        catch (Exception ex) { LauncherLog.Warn($"[Plugins] Cancellation failed for '{PluginId}': {ex.Message}"); }
+    }
 
     public PluginLifecycleScope(string pluginId)
     {
@@ -57,7 +101,7 @@ public sealed class PluginLifecycleScope : IDisposable
         get
         {
             lock (_lock)
-                return _rolledBack;
+                return _closed || _rolledBack;
         }
     }
 

@@ -95,7 +95,7 @@ public sealed partial class PluginManager
                     }
 
                     var manifest = probe.Manifest;
-                    if (string.IsNullOrWhiteSpace(manifest.Id))
+                    if (!string.IsNullOrEmpty(probe.ParseError) || string.IsNullOrWhiteSpace(manifest.Id))
                         continue;
 
                     bool alreadySeeded = seededSet.Contains(manifest.Id);
@@ -114,9 +114,13 @@ public sealed partial class PluginManager
 
                         if (cmp == 0)
                         {
-                            var existingHash = File.Exists(installedInfo.FilePath)
-                                ? ComputeInstalledPluginHash(runtime, installedInfo.FilePath)
-                                : string.Empty;
+                            string existingHash;
+                            try { existingHash = ComputeInstalledPluginHash(runtime, installedInfo.FilePath); }
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                            {
+                                LauncherLog.Warn($"[PluginManager] Cannot verify installed plugin '{manifest.Id}': {ex.Message}");
+                                continue;
+                            }
                             if (string.IsNullOrWhiteSpace(manifest.FileHash) ||
                                 string.Equals(existingHash, manifest.FileHash, StringComparison.OrdinalIgnoreCase))
                             {

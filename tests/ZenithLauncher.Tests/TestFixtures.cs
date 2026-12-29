@@ -26,6 +26,7 @@ internal sealed class TempAppDataScope : IDisposable
 
     public void Dispose()
     {
+        LauncherLog.Flush();
         LauncherConfigData.ResetCacheForTests();
         ZenithPaths.AppDataDirOverride = _previousOverride;
         try
@@ -164,8 +165,9 @@ internal sealed class FakeAccountService : IAccountService
     public Task<AccountModel> AuthenticateMicrosoftAsync(CancellationToken ct = default) => Task.FromResult(_accounts[0]);
     public Task<AccountModel> AuthenticateElyByOAuthAsync(CancellationToken ct = default) => Task.FromResult(_accounts[0]);
     public Task<int> RefreshAllSessionsAsync(CancellationToken ct = default) => Task.FromResult(0);
+    internal Func<string, Task<AccountModel?>>? RefreshOverride { get; set; }
     public Task<AccountModel?> EnsureSessionFreshAsync(string accountId, bool forceRefresh = false, CancellationToken ct = default) =>
-        Task.FromResult(_accounts.FirstOrDefault(a => a.Id == accountId));
+        RefreshOverride?.Invoke(accountId) ?? Task.FromResult(_accounts.FirstOrDefault(a => a.Id == accountId));
     public void RemoveAccount(string accountId)
     {
         var match = _accounts.FirstOrDefault(a => a.Id == accountId);

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Text;
@@ -15,25 +15,35 @@ public static class LauncherLog
 {
     private const long MaxLogBytes = 512 * 1024;
     private const int MaxFlushBatches = 256;
-    private static readonly ConcurrentQueue<string> Pending = new();
+    private const int QueueLimit = 2048;
     private static readonly AutoResetEvent Signal = new(false);
     private static readonly object FileGate = new();
-    private static string? _path;
-    private static string? _pathAppDataDir;
     private static int _workerStarted;
+    private static LogBuffer? _active;
 
-    private static string LogFilePath
+    // Data root is pinned in the normal launcher process. Tests and explicit root overrides
+    // can change it: retire the entire previous buffer rather than leak records across roots
+    // or let an inaccessible former path prevent all future logging.
+    private sealed class LogBuffer(string root)
     {
-        get
+        internal readonly string Root = root;
+        internal readonly ConcurrentQueue<string> Pending = new();
+        internal int Queued;
+        internal long Dropped;
+        internal string? Retry;
+    }
+
+    private static LogBuffer CurrentBuffer()
+    {
+        var root = ZenithPaths.AppDataDir;
+        while (true)
         {
-            var appDataDir = ZenithPaths.AppDataDir;
-            if (_path is null || !string.Equals(_pathAppDataDir, appDataDir, StringComparison.OrdinalIgnoreCase))
-            {
-                try { Directory.CreateDirectory(appDataDir); } catch { }
-                _pathAppDataDir = appDataDir;
-                _path = System.IO.Path.Combine(appDataDir, "launcher.log");
-            }
-            return _path;
+            var previous = Volatile.Read(ref _active);
+            if (previous != null && string.Equals(previous.Root, root, StringComparison.OrdinalIgnoreCase))
+                return previous;
+            var next = new LogBuffer(root);
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _active, next, previous), previous))
+                return next;
         }
     }
 
@@ -55,14 +65,21 @@ public static class LauncherLog
         }
         sb.Append('\n');
 
-        Pending.Enqueue(sb.ToString());
+        var state = CurrentBuffer();
+        if (Interlocked.Increment(ref state.Queued) > QueueLimit)
+        {
+            Interlocked.Decrement(ref state.Queued);
+            Interlocked.Increment(ref state.Dropped);
+            return;
+        }
+        state.Pending.Enqueue(sb.Length <= 8192 ? sb.ToString() : sb.ToString(0, 8190) + "…\n");
         EnsureWorker();
         Signal.Set();
     }
 
     public static void Flush()
     {
-        for (int i = 0; i < MaxFlushBatches && !Pending.IsEmpty; i++)
+        for (int i = 0; i < MaxFlushBatches; i++)
         {
             if (!DrainBatch())
                 break;
@@ -93,27 +110,46 @@ public static class LauncherLog
         {
             lock (FileGate)
             {
-                if (Pending.IsEmpty) return false;
+                var state = CurrentBuffer();
+                var path = Path.Combine(state.Root, "launcher.log");
+                if (state.Retry != null)
+                {
+                    Directory.CreateDirectory(state.Root);
+                    File.AppendAllText(path, state.Retry);
+                    state.Retry = null;
+
+                }
+                if (state.Pending.IsEmpty && Interlocked.Read(ref state.Dropped) == 0) return false;
+
 
                 var batch = new StringBuilder();
-                while (Pending.TryDequeue(out var entry))
+                while (state.Pending.TryDequeue(out var entry))
                 {
+                    Interlocked.Decrement(ref state.Queued);
                     batch.Append(entry);
                     if (batch.Length >= 65536) break;
                 }
+                if (state.Pending.IsEmpty)
+                {
+                    var dropped = Interlocked.Exchange(ref state.Dropped, 0);
+                    if (dropped > 0) batch.Append("[WARN] Dropped ").Append(dropped).Append(" launcher log entries during overflow.").AppendLine();
+                }
                 if (batch.Length == 0) return false;
 
-                var path = LogFilePath;
                 RotateIfNeeded(path);
-                File.AppendAllText(path, batch.ToString());
+                state.Retry = batch.ToString();
+                Directory.CreateDirectory(state.Root);
+                File.AppendAllText(path, state.Retry);
+                state.Retry = null;
             }
         }
         catch
         {
-            // Logging must never crash the launcher itself.
+            return false; // Next worker tick retries before draining more entries.
         }
 
-        if (!Pending.IsEmpty)
+        var active = CurrentBuffer();
+        if (!active.Pending.IsEmpty || Interlocked.Read(ref active.Dropped) > 0)
             Signal.Set();
 
         return true;

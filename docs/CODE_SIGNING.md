@@ -1,6 +1,6 @@
 # Code signing policy
 
-Signing is pending enrollment. Version 1.8.0 is an unsigned release before enrollment. Once signing is available, all further Windows releases require verified signatures. Local test builds remain unsigned. A release is signed only when Windows verifies the actual files.
+Signing is pending enrollment. Version 1.8.0 shipped unsigned before enrollment. On 2026-12-30 the repository owner explicitly approved one further unsigned release, version 1.8.1 only, after the full Debug and Release build and test gate, package verification, and final checksum generation. Both the installer and portable distribution must disclose that they are unsigned. This exception does not authorize any future unsigned release. All later Windows releases require verified signatures. Unverified local test builds remain unsigned and are not distributable. A release is signed only when Windows verifies the actual files.
 
 The repository owner [MrGiperTroll](https://github.com/MrGiperTroll) maintains the project and reviews contributions. The owner must designate trusted signing approvers in the protected windows-signing environment and in SignPath before enabling production. Require MFA for repository and signing access and manual review of every signing request. Review the [privacy notice](../SECURITY.md#privacy--local-data) and third-party licenses before enrollment.
 

@@ -242,6 +242,13 @@ public class AuditNetworkAndUpdatesTests
     [InlineData("2.0.0", "1.9.0", false)]
     [InlineData("1.10.0", "1.9.0", false)]
     [InlineData("1.0.0", "1.0.0", false)]
+    [InlineData("1.0.0-beta.2", "1.0.0-beta.11", true)]
+    [InlineData("1.0.0-rc.2", "1.0.0-beta.11", false)]
+    [InlineData("1.0.0-alpha", "1.0.0-alpha.1", true)]
+    [InlineData("1.0.0-1", "1.0.0-alpha", true)]
+    [InlineData("1.0.0-alpha+2", "1.0.0-alpha+7", false)]
+    [InlineData("1.0.0-beta", "1.0.0", true)]
+    [InlineData("1.0.0", "1.0.0-beta", false)]
     [InlineData("Pack 1.0", "Pack 2.0", false)]
     public void ModpackUpdateService_IsDowngradeVersion_ChecksPureVersions(string candidate, string current, bool expected)
     {

@@ -532,7 +532,15 @@ public partial class ModpacksBrowserViewModel
             if (hit.Origin != null && !Providers.Active(hit.Origin)) continue;
             var item = CatalogFirstPageCache.Materialize(hit);
             RestorePackTransfer(item);
-            Results.Add(item);
+            // Merge later provider completions and pages into the same visible ordering.
+            var index = Results.Count;
+            if (SelectedSort == "Downloads")
+                while (index > 0 && Results[index - 1].Downloads < item.Downloads) index--;
+            else if (SelectedSort == "Newest")
+                while (index > 0 && Results[index - 1].Created < item.Created) index--;
+            else if (SelectedSort == "Recently Updated")
+                while (index > 0 && Results[index - 1].Updated < item.Updated) index--;
+            Results.Insert(index, item);
             LoadIcon(item, gen);
         }
         UpdateInstalledFlags();

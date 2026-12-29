@@ -98,7 +98,9 @@ public partial class LaunchViewModel
                 StatusText = L10n.T("mw_status_launch_cancelled");
                 return;
             }
-            var result = await Task.Run(() => service.PrepareOnlyAsync(instance, owner.Token), owner.Token);
+            var account = _accountService.GetActiveAccount();
+            if (offline && account == null) { StatusText = L10n.T("mw_status_account_required"); return; }
+            var result = await Task.Run(() => service.PrepareOnlyAsync(instance, owner.Token, account?.Type), owner.Token);
             owner.Token.ThrowIfCancellationRequested();
             StatusText = offline ? L10n.T("prep_ready") : string.Format(L10n.T("prep_result"), result.Fixed, result.Skipped);
         }

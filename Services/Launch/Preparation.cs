@@ -34,6 +34,7 @@ internal sealed class Preparation(bool offline, Action<TransferState> report) : 
                 "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json");
             using var response = await (client ?? LaunchService.SharedHttp).SendAsync(request,
                 HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            if ((int)response.StatusCode >= 500 || (int)response.StatusCode is 408 or 429) Offline = true;
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
@@ -42,6 +43,15 @@ internal sealed class Preparation(bool offline, Action<TransferState> report) : 
             LauncherLog.Info($"Using local installation: {ex.Message}");
         }
     }
+    internal bool UseRecordedInstallation(InstanceModel instance)
+    {
+        if (Offline || !File.Exists(RecordPath(instance))) return false;
+        var id = LocalTarget(instance);
+        if (!File.Exists(Path.Combine(ZenithPaths.AppDataDir, "versions", id, id + ".json"))) return false;
+        Offline = true;
+        return true;
+    }
+
     internal Preparation Enter() { Slot.Value = this; return this; }
     public void Dispose() => Slot.Value = _parent;
 

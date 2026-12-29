@@ -291,18 +291,11 @@ internal static class RequiredPackFiles
             if (downloadedWorldDestinations.Contains(artifact.Destination) && File.Exists(artifact.Destination))
             {
                 var savesDir = Path.Combine(root, "saves");
-                try
-                {
-                    var worldName = Path.GetFileNameWithoutExtension(artifact.Destination);
-                    var destDir = Under(savesDir, worldName);
-                    ZipHelper.SafeExtractZip(artifact.Destination, destDir, overwriteFiles: true);
-                    File.Delete(artifact.Destination);
-                    installedRelativePaths.Add($"saves/{worldName}");
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    LauncherLog.Warn($"[PackInstall] Failed extracting world archive '{artifact.Destination}': {ex.Message}");
-                }
+                var worldName = Path.GetFileNameWithoutExtension(artifact.Destination);
+                var published = await Catalog.CatalogInstallCoordinator.ExtractWorldArchiveAsync(
+                    artifact.Destination, savesDir, worldName, ct).ConfigureAwait(false);
+                File.Delete(artifact.Destination);
+                installedRelativePaths.Add($"saves/{Path.GetFileName(published)}");
             }
             else
             {
@@ -347,9 +340,9 @@ internal static class RequiredPackFiles
                         localPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                     {
                         var worldName = Path.GetFileNameWithoutExtension(item.FileName);
-                        var worldDir = Under(targetDir, worldName);
-                        ZipHelper.SafeExtractZip(localPath, worldDir, overwriteFiles: true);
-                        installedRelativePaths.Add($"{item.TargetFolder}/{worldName}");
+                        var published = await Catalog.CatalogInstallCoordinator.ExtractWorldArchiveAsync(
+                            localPath, targetDir, worldName, ct).ConfigureAwait(false);
+                        installedRelativePaths.Add($"{item.TargetFolder}/{Path.GetFileName(published)}");
                     }
                     else
                     {

@@ -240,6 +240,9 @@ public class ModCompatibilityAuditTests
         var issue = Assert.Single(report.Issues);
         Assert.Equal(CompatibilityIssueKind.MissingDependency, issue.Kind);
         Assert.Equal("cloth-config", issue.RequiredModId);
+        var (_, incompatible) = InstanceVersionMigrationService.EvaluateModCompatibility(
+            modsDir, "1.21.4", "Quilt", TestContext.Current.CancellationToken);
+        Assert.Equal(Path.Combine(modsDir, "mod-needing-cloth.jar"), Assert.Single(incompatible));
     }
 
     [Fact]

@@ -67,16 +67,7 @@ public partial class SettingsAppearanceTab : UserControl
         }
     }
 
-    private void OnAnimationHeaderPointerPressed(object? sender, PointerPressedEventArgs e)
-    {
-        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
-            return;
 
-        if (DataContext is LauncherSettingsViewModel vm)
-            vm.ToggleAnimationDetailsCommand.Execute(null);
-
-        e.Handled = true;
-    }
 
     private void OnLanguageFlyoutOpening(object? sender, EventArgs e)
     {

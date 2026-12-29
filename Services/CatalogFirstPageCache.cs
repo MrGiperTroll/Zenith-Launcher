@@ -70,7 +70,7 @@ public static class CatalogFirstPageCache
         ProjectId = item.ProjectId, Source = item.Source, Origin = item.Origin, Title = item.Title, Slug = item.Slug,
         ProjectType = item.ProjectType, IconUrl = item.IconUrl, GameVersions = item.GameVersions,
         Loaders = item.Loaders, Categories = item.Categories, Author = item.Author,
-        Description = item.Description, Downloads = item.Downloads, Updated = item.Updated, Follows = item.Follows
+        Description = item.Description, Downloads = item.Downloads, Created = item.Created, Updated = item.Updated, Follows = item.Follows
     };
 
     internal static ModrinthProjectItemViewModel Materialize(CatalogHit c) => new()
@@ -88,6 +88,7 @@ public static class CatalogFirstPageCache
         GameVersions = c.GameVersions,
         Categories = c.Categories,
         Loaders = c.Loaders,
+        Created = c.Created,
         Updated = c.Updated,
         ProjectType = c.ProjectType
     };

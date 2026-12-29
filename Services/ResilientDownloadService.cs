@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -106,8 +106,8 @@ public static class ResilientDownloadService
                 }
                 catch (Exception ex)
                 {
-                    lastError = ex;
-                    LauncherLog.Error($"Download attempt failed ({url}): {ex.Message}");
+                    lastError = ex is HttpRequestException httpError ? new HttpRequestException("Download request failed.", null, httpError.StatusCode) : ex;
+                    LauncherLog.Warn($"Download attempt {round} failed ({ex.GetType().Name}).");
                     // Keep partial data on transport errors; checksum failures invalidate it in VerifyOrThrow.
                 }
             }
@@ -118,7 +118,7 @@ public static class ResilientDownloadService
 
         ct.ThrowIfCancellationRequested();
         if (lastError is OperationCanceledException)
-            throw new TimeoutException($"Download timed out for '{destPath}'.", lastError);
+            throw new TimeoutException("Download timed out.");
         throw lastError ?? new InvalidOperationException("Download failed for an unknown reason.");
     }
 
@@ -309,12 +309,56 @@ public static class ResilientDownloadService
 
     // Some legacy profiles supply neither a digest nor a length. At least require a
     // readable central directory so an interrupted transfer or HTML error is retried.
+    private static readonly uint[] CrcTable = BuildCrcTable();
+
+    internal static uint UpdateCrc(uint crc, ReadOnlySpan<byte> data)
+    {
+        foreach (var b in data) crc = CrcTable[(crc ^ b) & 255] ^ (crc >> 8);
+        return crc;
+    }
+
+    private static uint[] BuildCrcTable()
+    {
+        var result = new uint[256];
+        for (uint i = 0; i < result.Length; i++)
+        {
+            uint value = i;
+            for (int bit = 0; bit < 8; bit++)
+                value = (value >> 1) ^ ((value & 1) == 0 ? 0u : 0xedb88320u);
+            result[i] = value;
+        }
+        return result;
+    }
+
     internal static bool IsReadableJar(string path)
     {
         try
         {
             using var jar = ZipFile.OpenRead(path);
-            return jar.Entries.Count > 0;
+            if (jar.Entries.Count > 65536) throw new IOException("JAR verification entry limit exceeded.");
+            var buffer = new byte[32768];
+            long total = 0;
+            bool hasFile = false;
+            foreach (var entry in jar.Entries)
+            {
+                if (entry.Name.Length == 0) continue;
+                hasFile = true;
+                const long budget = 512L * 1024 * 1024;
+                if (entry.Length > budget - total) throw new IOException("JAR verification byte limit exceeded.");
+                using var input = entry.Open();
+                long length = 0;
+                uint crc = uint.MaxValue;
+                int count;
+                while ((count = input.Read(buffer)) != 0)
+                {
+                    length += count;
+                    total += count;
+                    if (length > entry.Length) return false;
+                    crc = UpdateCrc(crc, buffer.AsSpan(0, count));
+                }
+                if (length != entry.Length || ~crc != entry.Crc32) return false;
+            }
+            return hasFile;
         }
         catch (InvalidDataException) { return false; }
     }

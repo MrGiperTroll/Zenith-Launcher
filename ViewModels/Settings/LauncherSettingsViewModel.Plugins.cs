@@ -203,8 +203,8 @@ public partial class LauncherSettingsViewModel
     }
 
     [RelayCommand]
-    private void ReloadPlugins()
+    private async Task ReloadPlugins()
     {
-        PluginsManager?.ReloadPlugins();
+        if (PluginsManager != null) await PluginsManager.ReloadPluginsAsync();
     }
 }

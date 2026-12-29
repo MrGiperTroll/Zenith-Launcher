@@ -142,7 +142,9 @@ internal sealed class PluginExchange
             try
             {
                 linked.Token.ThrowIfCancellationRequested();
-                var result = await entry.Handler(message, linked.Token).WaitAsync(linked.Token).ConfigureAwait(false);
+                var lease = entry.Scope.TryEnter();
+                if (lease == null) continue;
+                var result = await InvokeLeased(entry, lease, message, linked.Token).WaitAsync(linked.Token).ConfigureAwait(false);
                 if (channel != Channel.Event) return Copy(result);
             }
             catch (Exception ex) when (channel == Channel.Event && !token.IsCancellationRequested && !sender.IsRolledBack)
@@ -152,6 +154,12 @@ internal sealed class PluginExchange
         }
         if (channel != Channel.Event) throw new KeyNotFoundException(id);
         return default;
+    }
+
+    private static async Task<JsonElement> InvokeLeased(Entry entry, IDisposable lease, PluginMessage message, CancellationToken token)
+    {
+        using (lease)
+            return await entry.Handler(message, token).ConfigureAwait(false);
     }
 
     internal bool TryHotkey(KeyEventArgs args)
@@ -169,7 +177,9 @@ internal sealed class PluginExchange
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(entry.Scope.LifetimeToken);
             linked.CancelAfter(TimeSpan.FromSeconds(5));
-            await entry.Handler(new("", entry.Id, Copy(default)), linked.Token).WaitAsync(linked.Token);
+            var lease = entry.Scope.TryEnter();
+            if (lease == null) return;
+            await InvokeLeased(entry, lease, new("", entry.Id, Copy(default)), linked.Token).WaitAsync(linked.Token);
         }
         catch (Exception ex) { LauncherLog.Warn($"[Plugin:{entry.Scope.PluginId}] Shortcut {entry.Id}: {ex.Message}"); }
     }

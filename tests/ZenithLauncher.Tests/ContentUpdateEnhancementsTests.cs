@@ -203,8 +203,12 @@ public sealed class ContentUpdateEnhancementsTests
         Assert.Empty(updates);
     }
 
-    [Fact]
-    public async Task ModUpdate_ParsesModrinthRequiredDependencies_AndInstallsMissingOnApply()
+    [Theory]
+    [InlineData("active", "d1")]
+    [InlineData("disabled", "d1")]
+    [InlineData("missing", "d1")]
+    [InlineData("active", "wrong-pin")]
+    public async Task ModUpdate_ParsesModrinthRequiredDependencies_AndInstallsMissingOnApply(string existing, string resolvedPin)
     {
         using var scope = new TempAppDataScope();
         var ct = TestContext.Current.CancellationToken;
@@ -219,6 +223,8 @@ public sealed class ContentUpdateEnhancementsTests
         var depHash = Sha512Hex(depBytes);
 
         await File.WriteAllBytesAsync(Path.Combine(modsDir, "main-1.0.jar"), oldBytes, ct);
+        if (existing != "missing")
+            await File.WriteAllBytesAsync(Path.Combine(modsDir, existing == "active" ? "already-1.0.jar" : "already-1.0.jar.disabled"), depBytes, ct);
         ContentInstalledRegistry.MarkInstalled(instance.Path, "alreadyInstalledLib", "already-1.0.jar", ContentSource.Modrinth);
 
         const string mainUrl = "https://cdn.modrinth.com/data/mainProj/versions/v2/main-2.0.jar";
@@ -279,7 +285,7 @@ public sealed class ContentUpdateEnhancementsTests
                 {
                     return Task.FromResult<ModrinthVersionDownload?>(new ModrinthVersionDownload
                     {
-                        FileName = "missing-lib-1.0.jar",
+                        Id = resolvedPin, FileName = "missing-lib-1.0.jar",
                         FileUrl = depUrl,
                         Sha512 = depHash,
                         Dependencies = new List<ModrinthDependency>()
@@ -296,12 +302,13 @@ public sealed class ContentUpdateEnhancementsTests
 
         var result = await service.ApplyUpdateAsync(instance, "mod", candidate, cancellationToken: ct);
         Assert.True(result.Success, result.Error);
-        Assert.Single(resolvedDepIds);
-        Assert.Equal("missingLib", resolvedDepIds[0]);
-        Assert.NotNull(result.InstalledDependencies);
-        Assert.Contains("missing-lib-1.0.jar", result.InstalledDependencies!);
-        Assert.Null(result.MissingDependencies);
-        Assert.True(File.Exists(Path.Combine(modsDir, "missing-lib-1.0.jar")));
+        Assert.Contains("missingLib", resolvedDepIds);
+        Assert.Equal(existing != "active", resolvedDepIds.Contains("alreadyInstalledLib"));
+        Assert.Equal(resolvedPin == "d1", File.Exists(Path.Combine(modsDir, "missing-lib-1.0.jar")));
+        if (resolvedPin == "d1") Assert.Contains("missing-lib-1.0.jar", result.InstalledDependencies!);
+        else Assert.Contains("missingLib", result.MissingDependencies!);
+        if (existing != "active") Assert.Contains("alreadyInstalledLib", result.MissingDependencies!);
+        if (existing == "active" && resolvedPin == "d1") Assert.Null(result.MissingDependencies);
     }
 
     [Fact]
@@ -608,7 +615,10 @@ public sealed class ContentUpdateEnhancementsTests
                 var path = line.Split(' ')[1].Split('?')[0];
                 while (await reader.ReadLineAsync(serverCts.Token) is { Length: > 0 }) { }
                 string payload;
-                if (path.EndsWith("/files", StringComparison.OrdinalIgnoreCase))
+                var status = path.Contains("/503/", StringComparison.Ordinal) ? "503 Service Unavailable" : "200 OK";
+                if (path.Contains("/503/", StringComparison.Ordinal) || path.Contains("/204/", StringComparison.Ordinal))
+                    payload = """{"data":[]}""";
+                else if (path.EndsWith("/files", StringComparison.OrdinalIgnoreCase))
                 {
                     Interlocked.Increment(ref filesHits);
                     payload = """
@@ -649,7 +659,7 @@ public sealed class ContentUpdateEnhancementsTests
                 }
 
                 var bytes = Encoding.UTF8.GetBytes(payload);
-                var headers = $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n";
+                var headers = $"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n";
                 await stream.WriteAsync(Encoding.ASCII.GetBytes(headers), serverCts.Token);
                 await stream.WriteAsync(bytes, serverCts.Token);
             }
@@ -660,6 +670,12 @@ public sealed class ContentUpdateEnhancementsTests
         try
         {
             CurseForgeApiService.ApiBaseUrl = prefix.TrimEnd('/');
+
+            var pack = new InstanceModel { ModpackId = "204", ModpackSource = ContentSource.CurseForge, ModpackVersion = "1.0" };
+            Assert.Null(await ModpackUpdateService.CheckForUpdateAsync(pack, ct: ct));
+            pack.ModpackId = "503";
+            var failure = await Assert.ThrowsAsync<HttpRequestException>(() => ModpackUpdateService.CheckForUpdateAsync(pack, ct: ct));
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, failure.StatusCode);
 
             var v1 = await CurseForgeApiService.GetProjectVersionsAsync("9876", apiKey: null, token: ct);
             var v2 = await CurseForgeApiService.GetProjectVersionsAsync("9876", apiKey: null, token: ct);

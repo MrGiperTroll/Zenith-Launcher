@@ -240,7 +240,7 @@ public sealed partial class PluginManager
 
             if (installedCount > 0)
             {
-                ReloadPlugins();
+                await ReloadPluginsAsync();
                 var toastMsg = installedCount == 1
                     ? string.Format(L10n.T("plugins_installed_toast"), lastInstalledName)
                     : string.Format(L10n.T("plugins_installed_batch_toast"), installedCount);
@@ -267,6 +267,7 @@ public sealed partial class PluginManager
         {
             PluginUiDispatch.Invoke(() => vm.CustomSettingsView = null);
 
+            Retirement? retirement;
             IReadOnlyList<PluginProfileMenuItem> menuItems;
             lock (_stateLock)
             {
@@ -276,16 +277,18 @@ public sealed partial class PluginManager
                     SaveStateStore(_stateStore);
                 }
 
-                RollbackScopeLocked(vm.Id);
-
-                if (_loadedInstances.Remove(vm.Id, out var loaded))
-                {
-                    try { loaded.Dispose(); } catch { /* ignore dispose errors */ }
-                }
-
+                retirement = DetachLocked(vm.Id);
                 menuItems = BuildProfileMenuItemsLocked();
             }
 
+            if (retirement != null)
+            {
+                // For a quiescent plugin await complete rollback. An entered callback
+                // may be the caller of disable itself, so never await its own drain.
+                var quiescent = retirement.Drain.IsCompleted;
+                var finish = FinishRetirementAsync(retirement);
+                if (quiescent) await finish;
+            }
             PluginUiDispatch.Run(() =>
             {
                 vm.SetEnabledSilent(false);
@@ -297,6 +300,8 @@ public sealed partial class PluginManager
             });
             return true;
         }
+
+        lock (_stateLock) if (_retiring.ContainsKey(vm.Id)) return false;
 
         if (!File.Exists(vm.SourcePath))
         {
@@ -399,7 +404,7 @@ public sealed partial class PluginManager
             SaveStateStore(_stateStore);
         }
 
-        ReloadPlugins();
+        await ReloadPluginsAsync();
         return true;
     }
 
@@ -448,6 +453,7 @@ public sealed partial class PluginManager
         if (vm != null)
             PluginUiDispatch.Invoke(() => vm.CustomSettingsView = null);
 
+        Retirement? retirement;
         string? sourcePath = null;
         lock (_stateLock)
         {
@@ -455,18 +461,14 @@ public sealed partial class PluginManager
             if (vm != null)
                 sourcePath = vm.SourcePath;
 
-            RollbackScopeLocked(pluginId);
-
-            if (_loadedInstances.Remove(pluginId, out var active))
-            {
-                try { active.Dispose(); } catch { /* ignore */ }
-            }
+            retirement = DetachLocked(pluginId);
 
             _stateStore = LoadStateStore();
             _stateStore.Plugins.Remove(pluginId);
             SaveStateStore(_stateStore);
         }
 
+        if (retirement != null) _ = FinishRetirementAsync(retirement);
         lock (_auditLock)
         {
             _auditLogs.Remove(pluginId);

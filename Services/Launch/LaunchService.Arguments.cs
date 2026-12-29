@@ -435,7 +435,7 @@ public partial class LaunchService
                 throw new InvalidDataException("authlib-injector.jar cannot be a reparse point.");
 
             bool hasExisting = File.Exists(authlibPath) && new FileInfo(authlibPath).Length > 0;
-            if (!hasExisting && Launch.Preparation.Current?.Offline == true)
+            if (Launch.Preparation.Current?.Offline == true && (!hasExisting || !ResilientDownloadService.IsReadableJar(authlibPath)))
                 throw new FileNotFoundException("authlib-injector.jar");
             if (!hasExisting)
             {

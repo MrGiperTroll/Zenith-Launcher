@@ -159,7 +159,7 @@ public partial class LauncherSettingsViewModel
     }
 
     // --- Discord RPC & Scale ---
-    [ObservableProperty] private bool _discordRpcEnabled = true;
+    [ObservableProperty] private bool _discordRpcEnabled;
     [ObservableProperty] private double _launcherScale = 1.0;
     [ObservableProperty] private double _pendingLauncherScale = 1.0;
     [ObservableProperty] private string _scalePercentText = "100";

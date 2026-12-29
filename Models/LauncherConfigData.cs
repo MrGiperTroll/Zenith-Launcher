@@ -37,7 +37,7 @@ public class LauncherConfigData
     public bool AutoManageJava { get; set; } = true;
 
     // Discord Rich Presence. Empty application id keeps the integration dormant.
-    public bool DiscordRpcEnabled { get; set; } = true;
+    public bool DiscordRpcEnabled { get; set; }
 
     // UI language display name ("" = auto-detect from OS on first run).
     public string Language { get; set; } = "";

@@ -136,6 +136,7 @@ public sealed record PluginLogEntry(string LaunchSessionId, string InstanceId, D
 
 public sealed class PluginGameExitInfo
 {
+    public bool UserStopped { get; init; }
     public required PluginInstanceInfo Instance { get; init; }
     public int ExitCode { get; init; }
     public IReadOnlyList<string> TailLogs { get; init; } = Array.Empty<string>();

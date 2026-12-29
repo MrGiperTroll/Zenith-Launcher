@@ -19,6 +19,7 @@ public partial class InstanceGridControl : UserControl
 
     private void OnInstanceCardPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        if (e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed) return;
         if (sender is Border border && border.DataContext is InstanceModel instance)
         {
             this.FindAncestorOfType<Pages.ProfilesView>()?.StartDrag(border, instance, e);

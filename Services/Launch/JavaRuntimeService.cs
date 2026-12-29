@@ -137,7 +137,7 @@ internal static partial class JavaRuntimeService
             {
                 var validatedSystem = ValidateJavaExecutablePath(sysJava, $"System Java path does not exist: {sysJava}");
                 var sysMajor = JavaVersionHelper.GetJavaMajor(validatedSystem);
-                if (sysMajor > 0 && sysMajor != requiredMajor)
+                if (sysMajor != requiredMajor)
                 {
                     log?.Invoke($"[WARN] System Java '{validatedSystem}' is Java {sysMajor}, but Java {requiredMajor} is required; falling back.");
                 }
@@ -481,7 +481,7 @@ internal static partial class JavaRuntimeService
         return await TryFindPathJavaExecutableAsync(major, cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<bool> CheckJavaVersionAsync(string javaPath, int requiredMajor, CancellationToken cancellationToken = default)
+    internal static async Task<bool> CheckJavaVersionAsync(string javaPath, int requiredMajor, CancellationToken cancellationToken = default)
     {
         var probePath = javaPath;
         if (probePath.EndsWith("javaw.exe", StringComparison.OrdinalIgnoreCase))

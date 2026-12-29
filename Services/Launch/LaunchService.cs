@@ -22,13 +22,14 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
     private readonly IInstanceService _instanceService;
     private sealed record RunningGame(Process Process, TaskCompletionSource Exit)
     {
+        internal bool UserStopped { get; set; }
         internal string SessionId { get; } = Guid.NewGuid().ToString("N");
         internal Queue<string> Tail { get; } = new(120);
     }
 
     public event Action<InstanceModel, string>? SessionStarted;
     public event Action<PluginApi.PluginLogEntry>? GameLog;
-    public event Action<InstanceModel, string, int, string[]>? SessionEnded;
+    public event Action<InstanceModel, string, int, string[], bool>? SessionEnded;
 
     private void EmitLauncherLine(string message)
     {
@@ -93,7 +94,8 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
             {
                 return await action().ConfigureAwait(false);
             }
-            catch (IOException) when (attempt < 6)
+            // Only retry Windows sharing/lock violations. The downloader already retries broken streams.
+            catch (IOException ex) when (attempt < 6 && ex.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021))
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt), cancellationToken).ConfigureAwait(false);
             }
@@ -154,7 +156,11 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
             if (!_runningProcesses.TryGetValue(instanceId, out var game)) return;
             try
             {
-                if (!game.Process.HasExited) game.Process.Kill(entireProcessTree: true);
+                if (!game.Process.HasExited)
+                {
+                    game.Process.Kill(entireProcessTree: true);
+                    game.UserStopped = true;
+                }
                 // The exit monitor still owns disposal; a retry may now reserve the ID.
                 _runningProcesses.Remove(instanceId);
             }
@@ -237,6 +243,12 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
             launchOption.JavaPath = await JavaRuntimeService.ResolveLaunchJavaAsync(
                 instance, config, requiredJava, zenithRoot, msg => EmitLauncherLine(msg), cancellationToken).ConfigureAwait(false);
 
+            if (Preparation.Current?.Offline == true)
+            {
+                if (!await JavaRuntimeService.CheckJavaVersionAsync(launchOption.JavaPath, requiredJava, cancellationToken).ConfigureAwait(false))
+                    throw new InvalidDataException($"Java {requiredJava} ({launchOption.JavaPath})");
+                ModRepair.CheckLocal(basePath, cancellationToken);
+            }
             var actualJavaMajor = JavaVersionHelper.GetJavaMajor(launchOption.JavaPath);
             var targetJavaMajor = actualJavaMajor > 0 ? actualJavaMajor : requiredJava;
 
@@ -270,6 +282,29 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
             }
             throw;
         }
+    }
+
+    internal async Task<(int Fixed, int Skipped)> PrepareOnlyAsync(InstanceModel instance, CancellationToken ct)
+    {
+        ValidateSafeInstanceId(instance.Id);
+        using var usage = _instanceService.BeginProfileUse(instance);
+        var root = ZenithPaths.AppDataDir;
+        var config = GetConfig();
+        var launcher = CreateTrackedLauncher(new MinecraftPath(root) { BasePath = instance.Path });
+        var logs = Path.Combine(root, "logs");
+        Directory.CreateDirectory(logs);
+        var (_, version) = await InstallVersionAndLoaderAsync(instance, config, root, launcher,
+            Path.Combine(logs, $"prepare_{instance.Id}.log"), ct).ConfigureAwait(false);
+        var major = ResolveRequiredJavaMajor(instance, version);
+        var java = await JavaRuntimeService.ResolveLaunchJavaAsync(instance, config, major, root, EmitLauncherLine, ct).ConfigureAwait(false);
+        if (!await JavaRuntimeService.CheckJavaVersionAsync(java, major, ct).ConfigureAwait(false))
+            throw new InvalidDataException($"Java {major} ({java})");
+        if (Preparation.Current?.Offline == true)
+        {
+            ModRepair.CheckLocal(instance.Path, ct);
+            return (0, 0);
+        }
+        return await ModRepair.CheckAsync(instance.Path, config?.CurseForgeApiKey, ct).ConfigureAwait(false);
     }
 
     private MinecraftLauncher CreateTrackedLauncher(MinecraftPath mcPath)
@@ -325,6 +360,20 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
         string logFilePath,
         CancellationToken cancellationToken)
     {
+        if (Preparation.Current?.Offline == true)
+        {
+            var local = Preparation.LocalTarget(instance);
+            foreach (var id in new[] { instance.Version, local })
+            {
+                var path = Path.Combine(zenithRoot, "versions", id, id + ".json");
+                if (!File.Exists(path)) throw new FileNotFoundException(id + ".json");
+            }
+            if (local != instance.Version)
+                await launcher.InstallAsync(instance.Version, cancellationToken).ConfigureAwait(false);
+            await launcher.InstallAsync(local, cancellationToken).ConfigureAwait(false);
+            return (local, await launcher.GetVersionAsync(local, cancellationToken).ConfigureAwait(false));
+        }
+
         // Serialize base vanilla install per version and loader install per (version, loaderType)
         // case-insensitively so parallel launches do not collide on shared files.
         var vanillaLock = InstallLocks.GetOrAdd($"vanilla:{instance.Version}", static _ => new SemaphoreSlim(1, 1));
@@ -394,6 +443,7 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
             cancellationToken.ThrowIfCancellationRequested();
             await WithManifestRetryAsync(() => launcher.GetAllVersionsAsync(cancellationToken).AsTask(), cancellationToken).ConfigureAwait(false);
             var version = await WithManifestRetryAsync(() => launcher.GetVersionAsync(targetVersion, cancellationToken).AsTask(), cancellationToken).ConfigureAwait(false);
+            Preparation.Remember(instance, targetVersion);
             return (targetVersion, version);
         }
         catch (OperationCanceledException)
@@ -568,7 +618,7 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
             });
             LaunchLogWriter.SafeAppend(logFilePath, $"[DEBUG] Process exited with code {code}\n");
             LaunchLogWriter.FlushQueue(logFilePath);
-            SessionEnded?.Invoke(instance, game.SessionId, code, game.Tail.ToArray());
+            SessionEnded?.Invoke(instance, game.SessionId, code, game.Tail.ToArray(), game.UserStopped);
             GameExited?.Invoke(instance, code);
             EmitLauncherLine($"Game {instance.Name} exited with code {code}.");
         }

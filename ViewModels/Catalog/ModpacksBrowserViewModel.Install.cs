@@ -79,11 +79,12 @@ public partial class ModpacksBrowserViewModel
             return;
         }
         var token = cts.Token;
+        CatalogInstallCoordinator? operation = null;
         try
         {
-            var operation = new CatalogInstallCoordinator(_instanceService, GetCurseForgeApiKey,
+            operation = new CatalogInstallCoordinator(_instanceService, GetCurseForgeApiKey,
                 () => EffectiveVersion, () => SelectedProjectType,
-                msg => { if (!token.IsCancellationRequested) StatusText = msg; },
+                msg => { if (!token.IsCancellationRequested && _installCts.TryGetValue(installKey, out var live) && live == cts) StatusText = msg; },
                 () =>
                 {
                     if (token.IsCancellationRequested) return;
@@ -94,7 +95,13 @@ public partial class ModpacksBrowserViewModel
                     if (!token.IsCancellationRequested)
                         ApplyInstallation(project, result);
                 }, Providers, DownloadService);
-            if (target == null)
+            if (target == null && version == null && project.InterruptedPack is { } pack)
+            {
+                project.IsInstalling = true;
+                OnPropertyChanged(nameof(ReinstallText));
+                await operation.ResumePackAsync(pack, token);
+            }
+            else if (target == null)
                 await operation.InstallAsync(Snapshot(project), version, token);
             else
                 await operation.InstallToTargetAsync(Snapshot(project), target, EffectiveVersion, SelectedTargetWorld, version, token);
@@ -122,6 +129,18 @@ public partial class ModpacksBrowserViewModel
         finally
         {
             var removedCurrent = _installCts.TryRemove(new System.Collections.Generic.KeyValuePair<(string Source, string ProjectId), CancellationTokenSource>(installKey, cts));
+            if (removedCurrent && target == null)
+            {
+                if (!token.IsCancellationRequested && operation?.Interrupted is { } pending)
+                    _interruptedPacks[installKey] = pending;
+                else
+                    _interruptedPacks.TryRemove(installKey, out _);
+                RestorePackTransfer(project);
+                foreach (var card in Results)
+                    if (InstallKey(card) == installKey) RestorePackTransfer(card);
+                if (SelectedProject is { } selected && InstallKey(selected) == installKey)
+                    RestorePackTransfer(selected);
+            }
             cts.Dispose();
             if (removedCurrent || !_installCts.ContainsKey(installKey))
                 project.IsInstalling = false;

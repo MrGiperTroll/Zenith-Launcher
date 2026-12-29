@@ -22,7 +22,11 @@ internal sealed class MinecraftGameInstaller(HttpClient? client = null) : IGameI
 
     internal static MinecraftLauncher CreateLauncher(MinecraftPath path)
     {
-        var parameters = MinecraftLauncherParameters.CreateDefault(path);
+        var offline = Preparation.Current?.Offline == true;
+        var parameters = offline
+            ? MinecraftLauncherParameters.CreateDefault(path, Preparation.LocalOnly)
+            : MinecraftLauncherParameters.CreateDefault(path);
+        if (offline) parameters.VersionLoader = new LocalJsonVersionLoader(path);
         parameters.GameInstaller = new MinecraftGameInstaller();
         // Zenith selects and installs Java independently, including explicit profile overrides.
         var extractors = parameters.FileExtractors!;
@@ -41,6 +45,8 @@ internal sealed class MinecraftGameInstaller(HttpClient? client = null) : IGameI
         var groups = gameFiles.Where(f => !string.IsNullOrEmpty(f.Path) && !string.IsNullOrEmpty(f.Url))
             .GroupBy(f => Path.GetFullPath(f.Path!), StringComparer.OrdinalIgnoreCase).ToArray();
         var totalBytes = groups.Sum(g => Math.Max(0, g.First().Size));
+        var job = Preparation.Current;
+        job?.Start(groups.Length, totalBytes);
         long completedBytes = 0;
         int completed = 0;
         var options = new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = cancellationToken };
@@ -54,6 +60,7 @@ internal sealed class MinecraftGameInstaller(HttpClient? client = null) : IGameI
             {
                 if (!IsComplete(file))
                 {
+                    if (job?.Offline == true) throw new FileNotFoundException(Path.GetFileName(group.Key));
                     fileProgress?.Report(new(groups.Length, Volatile.Read(ref completed), file.Name, InstallerEventType.Queued));
                     await ResilientDownloadService.DownloadGameFileAsync(
                         NormalizeUrl(file.Url!), group.Key, file.Hash, file.Size, token, client).ConfigureAwait(false);
@@ -67,6 +74,7 @@ internal sealed class MinecraftGameInstaller(HttpClient? client = null) : IGameI
             {
                 gate.Release();
             }
+            job?.Done(file.Size);
             var bytes = Interlocked.Add(ref completedBytes, Math.Max(0, file.Size));
             var count = Interlocked.Increment(ref completed);
             byteProgress?.Report(new(totalBytes, bytes));

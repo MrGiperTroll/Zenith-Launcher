@@ -408,7 +408,7 @@ public partial class FileListViewModel
 
     /// <summary>Zips a world folder into an adjacent 'backups' directory (sibling of the saves folder).</summary>
     [RelayCommand]
-    private void BackupFile(InstanceFileEntry entry)
+    private async Task BackupFileAsync(InstanceFileEntry entry)
     {
         if (entry == null || string.IsNullOrEmpty(entry.FullPath) || !Directory.Exists(entry.FullPath)) return;
         string? tempZip = null;
@@ -445,7 +445,7 @@ public partial class FileListViewModel
             }
 
             tempZip = $"{dest}.{Guid.NewGuid():N}.tmp";
-            CreateZipSkippingReparsePoints(entry.FullPath, tempZip);
+            await Task.Run(() => CreateZipSkippingReparsePoints(entry.FullPath, tempZip));
             FileRetry.MoveFile(tempZip, dest, overwrite: false);
             tempZip = null;
             _reportError($"World backup created: {dest}");
@@ -555,7 +555,7 @@ public partial class FileListViewModel
                             var dst = Path.Combine(_folder, folderLeaf);
                             if (WindowsPathSafety.IsDirectChildOf(dst, _folder) && !Directory.Exists(dst))
                             {
-                                CopyDirectoryRecursive(path, dst);
+                                PublishWorld(path, dst);
                                 imported++;
                             }
                             else ignored++;
@@ -688,18 +688,33 @@ public partial class FileListViewModel
             if (!WindowsPathSafety.IsDirectChildOf(dst, _folder))
                 return false;
             if (Directory.Exists(dst)) return false;
-            CopyDirectoryRecursive(worldDir, dst);
+            PublishWorld(worldDir, dst);
             return true;
         }
         catch (Exception ex)
         {
             LauncherLog.Error("Failed to install world from archive", ex);
-            return false;
+            throw;
         }
         finally
         {
             try { Directory.Delete(temp, true); }
             catch (Exception ex) { LauncherLog.Error("Failed to clean temp world import dir", ex); }
+        }
+    }
+
+    internal static void PublishWorld(string source, string destination)
+    {
+        var stage = Path.Combine(Directory.GetParent(destination)!.FullName, $".install-{Guid.NewGuid():N}");
+        try
+        {
+            CopyDirectoryRecursive(source, stage);
+            Directory.Move(stage, destination);
+        }
+        finally
+        {
+            try { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
+            catch (Exception ex) { LauncherLog.Error("World staging cleanup failed", ex); }
         }
     }
 

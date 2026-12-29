@@ -8,6 +8,9 @@ using ZenithLauncher.Models;
 
 namespace ZenithLauncher.Services.Catalog;
 
+internal sealed record PackTransfer(CatalogHit Project, string Url, string FileName, string Version,
+    string? Sha256, string? Sha512, string? Sha1, string Directory, string GameVersion);
+
 internal enum CatalogDestination { Pack, SelectedProfile, TargetFile, TargetWorld, TargetContent }
 internal sealed record CatalogInstallation(CatalogDestination Destination, string? Version = null, string? Message = null);
 
@@ -17,6 +20,7 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
     Action started, Action<CatalogInstallation> installed, ContentProviders? providers = null, ICatalogDownloadService? downloads = null,
     Func<string, string, IReadOnlyList<string>, CancellationToken, Task<ModrinthVersionDownload?>>? resolveModrinthLatest = null)
 {
+    internal PackTransfer? Interrupted { get; private set; }
     private readonly ICatalogDownloadService _downloads = downloads ?? new CatalogDownloadService();
     private async Task<bool> StreamDownloadAsync(
         IReadOnlyList<string> urls,
@@ -74,45 +78,59 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         if (string.IsNullOrWhiteSpace(safeFileName) || !WindowsPathSafety.IsSinglePathSegment(safeFileName))
             throw new InvalidDataException($"Invalid modpack file name: '{fileName}'");
 
-        var tempDir = Path.Combine(Path.GetTempPath(), $"zenith_modpack_{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tempDir);
-        var zipPath = Path.Combine(tempDir, safeFileName);
+        var folder = Path.Combine(ZenithPaths.AppDataDir, "cache", "pack-downloads", Guid.NewGuid().ToString("N"));
+        await ResumePackAsync(new(project, downloadUrl, safeFileName, installedVersion, sha256, sha512, sha1,
+            folder, selectedVersion()), token);
+    }
 
-        bool zipDownloaded;
+    internal async Task ResumePackAsync(PackTransfer transfer, CancellationToken token)
+    {
+        var project = transfer.Project;
+        var installedVersion = transfer.Version;
+        var folder = transfer.Directory;
+        Directory.CreateDirectory(folder);
+        var archive = Path.Combine(folder, transfer.FileName);
+        Interrupted = transfer;
+        PackResumeStore.Save(transfer);
         try
         {
-            zipDownloaded = await StreamDownloadAsync([downloadUrl], zipPath, safeFileName, token,
-                sha512: sha512, sha1: sha1, sha256: sha256);
-        }
-        catch
-        {
-            try { Directory.Delete(tempDir, true); } catch { }
-            throw;
-        }
-
-        if (token.IsCancellationRequested || !zipDownloaded)
-        {
-            try { Directory.Delete(tempDir, true); } catch { }
-            if (!token.IsCancellationRequested && !zipDownloaded)
-                status(L10n.T("mp_download_failed_plain"));
-            return;
-        }
-
-        var instance = await ModpackInstallerService.InstallModpackFromZipAsync(
-            project,
-            zipPath,
-            tempDir,
-            instances,
-            getApiKey,
-            selectedVersion(),
-            status,
-            installedVersion,
-            token);
-        if (instance != null)
-        {
+            // The transport keeps .part and its validator beside this stable destination.
+            if (!File.Exists(archive) || !HasDigest(transfer) || !await Task.Run(() => Matches(archive, transfer), token))
+            {
+                var ok = await _downloads.DownloadAsync([transfer.Url], archive, transfer.FileName,
+                    transfer.Sha256, status, token, 2);
+                token.ThrowIfCancellationRequested();
+                if (!ok || !File.Exists(archive) || !await Task.Run(() => Matches(archive, transfer), token))
+                {
+                    status(L10n.T("mp_download_failed_plain"));
+                    return;
+                }
+            }
+            // Extraction owns a separate directory. A dependency failure must not discard the archive.
+            var work = Directory.CreateDirectory(Path.Combine(folder, Guid.NewGuid().ToString("N"))).FullName;
+            var instance = await ModpackInstallerService.InstallModpackFromZipAsync(project, archive, work,
+                instances, getApiKey, transfer.GameVersion, status, installedVersion, token);
+            if (instance == null) return;
+            Interrupted = null;
             var resolvedVersion = !string.IsNullOrWhiteSpace(instance.ModpackVersion) ? instance.ModpackVersion : installedVersion;
             installed(new(CatalogDestination.Pack, resolvedVersion, Message: string.Format(L10n.T("cb_installed_item"), project.Title)));
         }
+        finally
+        {
+            if (token.IsCancellationRequested || Interrupted == null)
+            {
+                Interrupted = null;
+                PackResumeStore.Complete(transfer);
+                await Task.Run(() => CatalogDownloadHelper.SafeDeleteDir(folder));
+            }
+        }
+
+        static bool HasDigest(PackTransfer t) => !string.IsNullOrWhiteSpace(t.Sha512)
+            || !string.IsNullOrWhiteSpace(t.Sha1) || !string.IsNullOrWhiteSpace(t.Sha256);
+        static bool Matches(string path, PackTransfer t) => new FileInfo(path).Length > 0
+            && (string.IsNullOrWhiteSpace(t.Sha256) || Launch.ModLoaderInstaller.VerifyFileDigest(path, t.Sha256, "SHA256"))
+            && ((string.IsNullOrWhiteSpace(t.Sha512) && string.IsNullOrWhiteSpace(t.Sha1))
+                || CatalogDownloadHelper.VerifyExpectedDigest(path, t.Sha512, t.Sha1));
     }
 
     internal async Task InstallAsync(CatalogHit project, ModrinthProjectVersion? selected, CancellationToken token)
@@ -279,7 +297,13 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             return;
         }
 
+        if (IsModpackProject(project))
+        {
+            started();
+            status(string.Format(L10n.T("mp_fetching_modpack"), project.Title));
+        }
         var version = await ResolveModrinthLatestAsync(project.ProjectId, selectedVersion(), Array.Empty<string>(), token);
+        token.ThrowIfCancellationRequested();
         if (version == null)
         {
             status(string.Format(L10n.T("mp_no_compat_ver"), project.Title));

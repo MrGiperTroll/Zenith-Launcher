@@ -22,6 +22,8 @@ internal static partial class JavaRuntimeService
     {
         cancellationToken.ThrowIfCancellationRequested();
         var found = await FindLocalJavaAsync(major, zenithRoot, cancellationToken).ConfigureAwait(false);
+        if (Preparation.Current?.Offline == true)
+            return found ?? throw new FileNotFoundException($"Java {major}");
         if (found != null)
         {
             var cfgLocal = LauncherConfigData.Load();

@@ -19,6 +19,7 @@ public enum DirectoryMode
 
 public partial class InstanceService : IInstanceService, IDisposable
 {
+    internal Action<string> DeleteStagedProfile { get; init; } = path => FileRetry.DeleteDirectory(path, recursive: true);
     private readonly string _instancesFilePath;
     private readonly string _instancesDir;
     private List<InstanceModel> _instances = new();
@@ -269,7 +270,7 @@ public partial class InstanceService : IInstanceService, IDisposable
                         var backup = Directory.CreateDirectory(Path.Combine(ZenithPaths.StagingParentFor(staged), ".zenith_backups", "profiles"));
                         FileRetry.MoveDirectory(staged, Path.Combine(backup.FullName, Guid.NewGuid().ToString("N")));
                     }
-                    else FileRetry.DeleteDirectory(staged, recursive: true);
+                    else DeleteStagedProfile(staged);
                 }
                 catch (Exception failure)
                 {

@@ -160,7 +160,7 @@
             <Setter Property="CornerRadius" Value="10"/>
             <Setter Property="Padding" Value="4"/>
             <Setter Property="FontFamily" Value="{DynamicResource AppFontFamily}"/>
-            <Setter Property="anim:ZenithMotion.RevealOnAttach" Value="True"/>
+            <Setter Property="anim:ZenithMotion.RevealOnAttach" Value="False"/>
         </Style>
         <Style Selector="ContextMenu /template/ Border">
             <Setter Property="Background" Value="{DynamicResource CardAltBrush}"/>

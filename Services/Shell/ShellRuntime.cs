@@ -166,8 +166,8 @@ internal sealed class ShellRuntime(ILaunchService launch, PluginManager plugins,
     private void OnSessionStarted(InstanceModel instance, string sessionId) =>
         _ = plugins.InvokeGameLaunchedAsync(instance, sessionId);
 
-    private void OnSessionEnded(InstanceModel instance, string sessionId, int code, string[] tail) =>
-        _ = plugins.InvokeGameExitedAsync(instance, code, sessionId, tail);
+    private void OnSessionEnded(InstanceModel instance, string sessionId, int code, string[] tail, bool userStopped) =>
+        _ = plugins.InvokeGameExitedAsync(instance, code, sessionId, tail, userStopped);
 
     private void OnGameStarted(InstanceModel instance, string accountType)
     {

@@ -60,58 +60,25 @@ public sealed class ReleaseAuditRegressionTests
         var lockedFile = Path.Combine(lockedDir, "z-locked.bin");
         File.WriteAllText(normalFile, "will-be-deleted");
         File.WriteAllText(lockedFile, "blocks-recursive-delete");
-        string? stagedLeftover = null;
-        var currentUser = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
-        var denyDeleteRule = new System.Security.AccessControl.FileSystemAccessRule(
-            currentUser,
-            System.Security.AccessControl.FileSystemRights.Delete | System.Security.AccessControl.FileSystemRights.DeleteSubdirectoriesAndFiles,
-            System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit,
-            System.Security.AccessControl.PropagationFlags.None,
-            System.Security.AccessControl.AccessControlType.Deny);
-        var lockedDirInfo = new DirectoryInfo(lockedDir);
-        var acl = lockedDirInfo.GetAccessControl();
-        acl.AddAccessRule(denyDeleteRule);
-        lockedDirInfo.SetAccessControl(acl);
-
-        try
+        // Model a partial failure deterministically. Inherited ACLs can change on rename.
+        using (var svc = new InstanceService
         {
-            using var svc = new InstanceService();
+            DeleteStagedProfile = staged =>
+            {
+                File.Delete(Path.Combine(staged, "a-deletable.bin"));
+                throw new UnauthorizedAccessException("Simulated failure after deleting the first file");
+            }
+        })
+        {
             var deletedEvents = new List<string>();
             svc.InstanceDeleted += deletedEvents.Add;
-
             Assert.Throws<UnauthorizedAccessException>(() => svc.DeleteInstance(created.Id));
-
             Assert.DoesNotContain(svc.GetInstances(), i => i.Id == created.Id);
             Assert.False(Directory.Exists(created.Path));
             Assert.Contains(created.Id, deletedEvents);
-
-            stagedLeftover = Directory.GetDirectories(scope.Dir, ".deleting-*").FirstOrDefault();
-            Assert.NotNull(stagedLeftover);
-            // Confirm recursive delete actually started and partially removed files before failing.
-            Assert.False(File.Exists(Path.Combine(stagedLeftover!, "a-deletable.bin")));
-        }
-        finally
-        {
-            if (stagedLeftover != null && Directory.Exists(stagedLeftover))
-            {
-                var leftoverLockedDir = Path.Combine(stagedLeftover, "z-locked-dir");
-                if (Directory.Exists(leftoverLockedDir))
-                {
-                    try
-                    {
-                        var di = new DirectoryInfo(leftoverLockedDir);
-                        var diAcl = di.GetAccessControl();
-                        diAcl.RemoveAccessRule(denyDeleteRule);
-                        di.SetAccessControl(diAcl);
-                    }
-                    catch { }
-                }
-                foreach (var f in Directory.GetFiles(stagedLeftover, "*", SearchOption.AllDirectories))
-                {
-                    try { File.SetAttributes(f, FileAttributes.Normal); } catch { }
-                }
-                try { Directory.Delete(stagedLeftover, recursive: true); } catch { }
-            }
+            var staged = Assert.Single(Directory.GetDirectories(scope.Dir, ".deleting-*"));
+            Assert.False(File.Exists(Path.Combine(staged, "a-deletable.bin")));
+            Assert.True(File.Exists(Path.Combine(staged, "z-locked-dir", "z-locked.bin")));
         }
 
         using var reopened = new InstanceService();

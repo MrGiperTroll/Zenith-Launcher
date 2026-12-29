@@ -241,6 +241,38 @@ public class CatalogAuditRegressionTests
         browser.CloseAddToInstance();
     }
 
+    [AvaloniaFact]
+    public async Task InterruptedPackContinuesFromSameCardAndPartialPath()
+    {
+        using var scope = new TempAppDataScope();
+        using var instances = new InstanceService();
+        using var browser = new ModpacksBrowserViewModel(instances, new ModLoaderService());
+        using var card = SelectProjectWithoutRemoteLoad(browser, new ModrinthProjectItemViewModel
+            { ProjectId = "pack", Title = "Pack", ProjectType = "modpack" });
+        var paths = new List<string>();
+        browser.DownloadService = new BlockingDownloadService((path, _, _) =>
+        {
+            paths.Add(path);
+            File.WriteAllText(path + ".part", "partial");
+            return Task.FromResult(false);
+        });
+        browser.InstallSelectedVersionCommand.Execute(new ModrinthProjectVersion
+        {
+            Id = "v1", VersionNumber = "1.2",
+            Files = [new() { Filename = "test.mrpack", Url = "https://example.org/test.mrpack", IsPrimary = true }]
+        });
+        Assert.Equal(L10n.T("pack_manual_continue"), card.InstallButtonText);
+        Assert.Equal(card.InstallButtonText, browser.ReinstallText);
+        var restored = PackResumeStore.Read(new CatalogHit { ProjectId = "pack", ProjectType = "modpack" });
+        Assert.NotNull(restored);
+        Assert.Equal(paths[0], Path.Combine(restored.Directory, restored.FileName));
+        browser.DeleteOrInstallCommand.Execute(card);
+        Assert.Equal(2, paths.Count);
+        Assert.Equal(paths[0], paths[1]);
+        Assert.True(File.Exists(paths[1] + ".part"));
+        Assert.False(card.IsInstalled);
+    }
+
     private sealed class BlockingDownloadService(Func<string, string, CancellationToken, Task<bool>> handler) : ICatalogDownloadService
     {
         public Task<bool> DownloadAsync(IReadOnlyList<string> urls, string destination, string fileName, string? sha256,

@@ -6,6 +6,16 @@ internal static class LocaleTr
 {
     public static readonly Dictionary<string, string> Strings = new()
     {
+        ["prep_repair"] = "Doğrula ve onar",
+        ["prep_play"] = "Çevrimdışı oyna",
+        ["prep_test"] = "Çevrimdışı hazırlığı denetle",
+        ["prep_pause"] = "Duraklat",
+        ["prep_paused"] = "İndirme duraklatıldı",
+        ["prep_checking"] = "Oyun dosyaları ve Java denetleniyor…",
+        ["prep_result"] = "Onarılan modlar — {0}, atlanan — {1}.",
+        ["prep_ready"] = "Oyun ve Java çevrimdışı kullanıma hazır.",
+        ["prep_unavailable"] = "Çevrimdışı oyun kullanılamıyor. {0}",
+        ["prep_account"] = "Çevrimdışı bir hesap seçin.",
         ["fl_import"] = "İçe Aktar",
         ["btn_delete"] = "Sil",
         ["btn_play"] = "Oyna",

@@ -6,6 +6,16 @@ internal static class LocaleEs
 {
     public static readonly Dictionary<string, string> Strings = new()
     {
+        ["prep_repair"] = "Verificar y reparar",
+        ["prep_play"] = "Jugar sin conexión",
+        ["prep_test"] = "Verificar disponibilidad sin conexión",
+        ["prep_pause"] = "Pausar",
+        ["prep_paused"] = "Descarga pausada",
+        ["prep_checking"] = "Verificando el juego y Java…",
+        ["prep_result"] = "Mods reparados — {0}, omitidos — {1}.",
+        ["prep_ready"] = "El juego y Java están listos sin conexión.",
+        ["prep_unavailable"] = "Juego sin conexión no disponible. {0}",
+        ["prep_account"] = "Selecciona una cuenta sin conexión.",
         ["fl_import"] = "Importar",
         ["btn_delete"] = "Eliminar",
         ["btn_play"] = "Jugar",

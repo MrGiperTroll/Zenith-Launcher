@@ -589,11 +589,9 @@ public sealed class ContentUpdateEnhancementsTests
         var previousBase = CurseForgeApiService.ApiBaseUrl;
         CurseForgeApiService.ClearMemoryCache();
 
-        using var listener = new HttpListener();
-        var port = GetFreeTcpPort();
-        var prefix = $"http://127.0.0.1:{port}/v1/";
-        listener.Prefixes.Add(prefix);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
+        var prefix = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/v1/";
 
         int filesHits = 0;
         int detailsHits = 0;
@@ -602,21 +600,13 @@ public sealed class ContentUpdateEnhancementsTests
         {
             while (!serverCts.IsCancellationRequested)
             {
-                HttpListenerContext ctx;
-                try
-                {
-                    ctx = await listener.GetContextAsync().WaitAsync(serverCts.Token);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-                catch (HttpListenerException)
-                {
-                    break;
-                }
-
-                var path = ctx.Request.Url?.AbsolutePath ?? "";
+                using var client = await listener.AcceptTcpClientAsync(serverCts.Token);
+                await using var stream = client.GetStream();
+                using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+                var line = await reader.ReadLineAsync(serverCts.Token);
+                if (line == null) continue;
+                var path = line.Split(' ')[1].Split('?')[0];
+                while (await reader.ReadLineAsync(serverCts.Token) is { Length: > 0 }) { }
                 string payload;
                 if (path.EndsWith("/files", StringComparison.OrdinalIgnoreCase))
                 {
@@ -659,11 +649,9 @@ public sealed class ContentUpdateEnhancementsTests
                 }
 
                 var bytes = Encoding.UTF8.GetBytes(payload);
-                ctx.Response.StatusCode = 200;
-                ctx.Response.ContentType = "application/json";
-                ctx.Response.ContentLength64 = bytes.Length;
-                await ctx.Response.OutputStream.WriteAsync(bytes, serverCts.Token);
-                ctx.Response.Close();
+                var headers = $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n";
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(headers), serverCts.Token);
+                await stream.WriteAsync(bytes, serverCts.Token);
             }
         }, serverCts.Token);
 
@@ -704,12 +692,5 @@ public sealed class ContentUpdateEnhancementsTests
             CurseForgeApiService.ClearMemoryCache();
             try { await serverTask; } catch { }
         }
-    }
-
-    private static int GetFreeTcpPort()
-    {
-        using var tcp = new TcpListener(IPAddress.Loopback, 0);
-        tcp.Start();
-        return ((IPEndPoint)tcp.LocalEndpoint).Port;
     }
 }

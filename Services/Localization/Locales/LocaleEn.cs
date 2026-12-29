@@ -6,6 +6,16 @@ internal static class LocaleEn
 {
     public static readonly Dictionary<string, string> Strings = new()
     {
+        ["prep_repair"] = "Check and repair",
+        ["prep_play"] = "Play offline",
+        ["prep_test"] = "Check offline readiness",
+        ["prep_pause"] = "Pause",
+        ["prep_paused"] = "Download paused",
+        ["prep_checking"] = "Checking game files and Java…",
+        ["prep_result"] = "Mods repaired — {0}, skipped — {1}.",
+        ["prep_ready"] = "Game and Java are ready for offline play.",
+        ["prep_unavailable"] = "Offline play unavailable. {0}",
+        ["prep_account"] = "Select an offline account.",
         ["fl_import"] = "Import",
         ["btn_delete"] = "Delete",
         ["btn_play"] = "Play",

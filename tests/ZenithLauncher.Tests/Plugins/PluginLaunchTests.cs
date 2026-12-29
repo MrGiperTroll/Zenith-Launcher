@@ -28,7 +28,7 @@ public class PluginLaunchTests
         var done = new ConcurrentDictionary<string, (string Session, string[] Tail)>();
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         service.GameLog += logs.Enqueue;
-        service.SessionEnded += (model, session, _, tail) =>
+        service.SessionEnded += (model, session, _, tail, _) =>
         {
             done[model.Id] = (session, tail);
             if (done.Count == 2) finished.TrySetResult();
@@ -53,6 +53,24 @@ public class PluginLaunchTests
             Assert.Contains(exit.Tail, l => l.Contains(profile.Name + "-fatal"));
             Assert.Contains(profile.Name + "-fatal", File.ReadAllText(Path.Combine(scope.Dir, profile.Name + ".log")));
         }
+    }
+
+    [AvaloniaFact]
+    public async Task ManualStopIsMarkedOnThatSession()
+    {
+        using var scope = new TempAppDataScope();
+        using var instances = new InstanceService();
+        var service = new LaunchService(instances);
+        var ct = TestContext.Current.CancellationToken;
+        var profile = (await instances.CreateInstanceAsync("Stop", "1.21.4"))!;
+        var stopped = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.SessionEnded += (_, _, _, _, manual) => stopped.TrySetResult(manual);
+        var cmd = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+            "/d /c ping -n 15 127.0.0.1 >nul") { CreateNoWindow = true };
+        service.StartMonitoredGameProcess(profile, new AccountModel(), new Process { StartInfo = cmd },
+            Path.Combine(scope.Dir, "stop.log"), ct);
+        service.KillProcess(profile.Id);
+        Assert.True(await stopped.Task.WaitAsync(TimeSpan.FromSeconds(8), ct));
     }
 
     [Fact]

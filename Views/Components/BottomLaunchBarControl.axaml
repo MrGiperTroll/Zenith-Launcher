@@ -39,13 +39,19 @@
                                     </ProgressBar.Transitions>
                                 </ProgressBar>
                             </Border>
-                            <TextBlock Text="{Binding StatusText}" ToolTip.Tip="{Binding StatusText}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
-                                       IsVisible="{Binding StatusText, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}" Margin="0,4,24,0" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding LaunchBarStatus}" ToolTip.Tip="{Binding LaunchBarStatus}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"
+                                       IsVisible="{Binding LaunchBarStatus, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}" Margin="0,4,24,0" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
 
-<Border Grid.Column="1" Padding="16,0,16,0" VerticalAlignment="Center">
+                        <Border Grid.Column="1" Padding="16,0,16,0" VerticalAlignment="Center">
                             <Button Classes="primaryBtn" Command="{Binding LaunchOrCancelCommand}" IsEnabled="{Binding CanLaunchOrCancel}" Height="42" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" VerticalAlignment="Center"
                                     controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="launch_game_btn">
+                                <Button.ContextMenu>
+                                    <ContextMenu Placement="TopEdgeAlignedRight">
+                                        <MenuItem Header="{l10n:Tr Key=prep_pause}" Command="{Binding Launch.PausePreparationCommand}" IsVisible="{Binding Launch.CanPause}"/>
+                                        <MenuItem Header="{l10n:Tr Key=prep_repair}" Command="{Binding Launch.RepairCommand}" IsEnabled="{Binding Launch.CanPrepare}"/>
+                                    </ContextMenu>
+                                </Button.ContextMenu>
                                 <TextBlock Text="{Binding LaunchButtonText}" FontSize="14" FontWeight="Bold"/>
                             </Button>
                         </Border>

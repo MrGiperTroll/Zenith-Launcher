@@ -10,7 +10,7 @@ internal interface IGameOutputSource
 {
     event Action<InstanceModel, string>? SessionStarted;
     event Action<PluginApi.PluginLogEntry>? GameLog;
-    event Action<InstanceModel, string, int, string[]>? SessionEnded;
+    event Action<InstanceModel, string, int, string[], bool>? SessionEnded;
 }
 
 public interface ILaunchService

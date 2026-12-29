@@ -403,7 +403,10 @@ public partial class ModpacksBrowserViewModel
         foreach (var r in Results) { try { r.Dispose(); } catch { } }
         Results.Clear();
         foreach (var item in items)
+        {
+            RestorePackTransfer(item);
             Results.Add(item);
+        }
         OnPropertyChanged(nameof(IsInitialLoading));
         OnPropertyChanged(nameof(IsEmpty));
     }
@@ -528,6 +531,7 @@ public partial class ModpacksBrowserViewModel
         {
             if (hit.Origin != null && !Providers.Active(hit.Origin)) continue;
             var item = CatalogFirstPageCache.Materialize(hit);
+            RestorePackTransfer(item);
             Results.Add(item);
             LoadIcon(item, gen);
         }

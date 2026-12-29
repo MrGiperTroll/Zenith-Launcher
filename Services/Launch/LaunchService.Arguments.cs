@@ -435,6 +435,8 @@ public partial class LaunchService
                 throw new InvalidDataException("authlib-injector.jar cannot be a reparse point.");
 
             bool hasExisting = File.Exists(authlibPath) && new FileInfo(authlibPath).Length > 0;
+            if (!hasExisting && Launch.Preparation.Current?.Offline == true)
+                throw new FileNotFoundException("authlib-injector.jar");
             if (!hasExisting)
             {
                 LauncherLog.Info("authlib-injector.jar missing or empty - downloading now...");
@@ -443,7 +445,7 @@ public partial class LaunchService
             else
             {
                 var installedBuild = TryReadAuthlibBuildNumber(authlibPath);
-                if (ShouldCheckAuthlibUpdate(installedBuild, File.GetLastWriteTimeUtc(authlibPath), DateTime.UtcNow))
+                if (Launch.Preparation.Current?.Offline != true && ShouldCheckAuthlibUpdate(installedBuild, File.GetLastWriteTimeUtc(authlibPath), DateTime.UtcNow))
                 {
                     LauncherLog.Info($"authlib-injector.jar update check triggered (installed build={installedBuild?.ToString() ?? "unknown"}, min={MinRecommendedAuthlibBuildNumber}).");
                     using var updateCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

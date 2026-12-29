@@ -294,8 +294,10 @@
                         <TextBlock Text="{Binding ModpacksBrowser.SearchError}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="4,4,4,8" TextWrapping="Wrap"
                                    IsVisible="{Binding ModpacksBrowser.SearchError, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}"/>
                     </Panel>
-                    <TextBlock Text="{Binding ModpacksBrowser.StatusText}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="4,4,4,8" TextWrapping="Wrap"
+                    <Panel IsVisible="{Binding !IsLaunchBarVisible}">
+                        <TextBlock Text="{Binding ModpacksBrowser.StatusText}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="4,4,4,8" TextWrapping="Wrap"
                                IsVisible="{Binding ModpacksBrowser.StatusText, Converter={x:Static converters:EditInstanceWindowConverters.IsNotEmpty}}"/>
+                    </Panel>
                 </StackPanel>
             </Grid>
         </Grid>

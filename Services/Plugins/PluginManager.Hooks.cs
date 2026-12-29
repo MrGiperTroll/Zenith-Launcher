@@ -402,7 +402,7 @@ public sealed partial class PluginManager
 
     public Task InvokeGameExitedAsync(InstanceModel instance, int exitCode) => InvokeGameExitedAsync(instance, exitCode, "", null);
 
-    internal Task InvokeGameExitedAsync(InstanceModel instance, int exitCode, string sessionId, string[]? tail)
+    internal Task InvokeGameExitedAsync(InstanceModel instance, int exitCode, string sessionId, string[]? tail, bool userStopped = false)
     {
         var hadLaunchTimestamp = _launchTimestamps.TryRemove(sessionId.Length == 0 ? instance.Id : sessionId, out var sessionStartUtc);
         var effectiveStartUtc = hadLaunchTimestamp ? sessionStartUtc : DateTime.UtcNow.AddMinutes(-5);
@@ -415,6 +415,7 @@ public sealed partial class PluginManager
         var exitInfo = new PluginGameExitInfo
         {
             Instance = info,
+            UserStopped = userStopped,
             ExitCode = exitCode,
             TailLogs = tail ?? ReadInstanceTailLogs(instance.Id, 120),
             CrashReportPath = scanSessionArtifacts ? FindRecentCrashReportPath(instance.Path, effectiveStartUtc) : null,

@@ -6,6 +6,16 @@ internal static class LocaleUk
 {
     public static readonly Dictionary<string, string> Strings = new()
     {
+        ["prep_repair"] = "Перевірити й відновити",
+        ["prep_play"] = "Грати офлайн",
+        ["prep_test"] = "Перевірити готовність до гри офлайн",
+        ["prep_pause"] = "Пауза",
+        ["prep_paused"] = "Завантаження призупинено",
+        ["prep_checking"] = "Перевіряємо файли гри та Java…",
+        ["prep_result"] = "Модів відновлено — {0}, пропущено — {1}.",
+        ["prep_ready"] = "Гра та Java готові до запуску офлайн.",
+        ["prep_unavailable"] = "Гра офлайн недоступна. {0}",
+        ["prep_account"] = "Виберіть офлайн-акаунт.",
         ["fl_import"] = "Імпорт",
         ["btn_delete"] = "Видалити",
         ["btn_play"] = "Грати",

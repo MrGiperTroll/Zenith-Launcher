@@ -1,0 +1,25 @@
+Prism Launcher logo (Assets/Import/prism.png)
+Credit: Prism Launcher contributors
+Source: https://github.com/PrismLauncher/PrismLauncher
+License: Creative Commons Attribution-ShareAlike 4.0 International
+https://creativecommons.org/licenses/by-sa/4.0/
+Used as a raster import icon to identify Prism Launcher profiles. The logo retains its own license. No endorsement is implied.
+
+Fabric logo (Assets/Loaders/fabric.png)
+Credit: unascribed
+https://github.com/FabricMC/community/tree/main/media/unascribed
+CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+
+Quilt branding (Assets/Loaders/quilt.png)
+Credit: QuiltMC and Prospector
+https://github.com/QuiltMC/art/tree/master/brand
+CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+
+NeoForge fox (Assets/Loaders/neoforge.png)
+Copyright NeoForged team. Branding by Ridanisaurus.
+https://github.com/neoforged/.github/tree/main/art
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+Shown as a scaled raster icon for loader selection.
+
+MultiMC, Minecraft Forge, OptiFine and Minecraft are identified in the interface to describe compatibility. Their names and artwork belong to their respective owners. No endorsement or transfer of trademark rights is implied.

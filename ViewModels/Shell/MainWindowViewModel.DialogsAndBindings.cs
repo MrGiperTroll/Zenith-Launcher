@@ -195,6 +195,7 @@ public partial class MainWindowViewModel
                 OnPropertyChanged(nameof(CurrentWeatherContextKey));
                 OnPropertyChanged(nameof(IsProfilesView));
                 OnPropertyChanged(nameof(IsModpacksView));
+                OnPropertyChanged(nameof(LaunchBarStatus));
                 OnPropertyChanged(nameof(IsEditInstanceView));
                 OnPropertyChanged(nameof(IsSettingsView));
                 OnPropertyChanged(nameof(IsServerManagerView));

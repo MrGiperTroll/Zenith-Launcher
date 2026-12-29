@@ -225,6 +225,7 @@ public class PluginUiComplianceTests
             window.Show();
 
             contextMenu.Open(hostBorder);
+            Assert.False(ZenithMotion.GetRevealOnAttach(contextMenu));
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             submenuParent.ApplyTemplate();
             submenuParent.IsSubMenuOpen = true;

@@ -1,0 +1,12 @@
+Zenith Launcher privacy notice
+
+Zenith stores profiles, settings and logs on this computer. Account tokens are protected with Windows DPAPI. Uninstallation keeps your game data and settings. Zenith does not collect usage analytics.
+
+Discord Rich Presence is optional. Leave it unchecked for a new installation to keep activity private. If enabled, the Discord desktop client can display your profile name, version, account type and launcher activity. Upgrades keep your saved preference. Change it in Settings > System.
+
+Cloud Crash Doctor starts off. If you enable it, a filtered log excerpt and details about mods, Minecraft, Java and memory are sent through the project's Cloudflare Worker for analysis. Manage this in Settings > Launcher > Integrations.
+
+Zenith checks GitHub for updates. Signing in, refreshing accounts, browsing content and preparing games may contact Microsoft, Mojang, Ely.by, Modrinth, CurseForge, loader providers and Java distributors. The project proxy handles selected account and catalog requests. Network services receive connection details such as your IP address. Approved plugins can use the permissions you grant them.
+
+Details and service policies
+https://github.com/MrGiperTroll/Zenith-Launcher/blob/main/SECURITY.md#privacy--local-data

@@ -6,6 +6,16 @@ internal static class LocaleRu
 {
     public static readonly Dictionary<string, string> Strings = new()
     {
+        ["prep_repair"] = "Проверить и восстановить",
+        ["prep_play"] = "Играть офлайн",
+        ["prep_test"] = "Проверить готовность офлайн",
+        ["prep_pause"] = "Пауза",
+        ["prep_paused"] = "Загрузка приостановлена",
+        ["prep_checking"] = "Проверяем файлы игры и Java…",
+        ["prep_result"] = "Модов восстановлено — {0}, пропущено — {1}.",
+        ["prep_ready"] = "Игра и Java готовы к запуску офлайн.",
+        ["prep_unavailable"] = "Офлайн-запуск недоступен. {0}",
+        ["prep_account"] = "Выберите офлайн-аккаунт.",
         ["fl_import"] = "Импорт",
         ["btn_delete"] = "Удалить",
         ["btn_play"] = "Играть",

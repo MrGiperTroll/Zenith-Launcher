@@ -36,3 +36,7 @@ Report actual checks, failures and skipped manual checks separately. Never infer
 After successful verification, commit completed changes unless instructed otherwise. Inspect git status and git diff --stat, stage only task-owned changes, then review git diff --cached. Preserve unrelated staging. One logical change per commit, no empty commits. Use English Conventional Commits per CONTRIBUTING.md (lowercase imperative, ≤72 characters, no final period).
 
 Push, tag or publish only on explicit request. Hard resets, rebases and force operations require explicit authorization.
+
+## Windows release signing
+
+Use [Code signing policy](docs/CODE_SIGNING.md). Version 1.8.0 may ship before enrollment with an explicit unsigned warning and SHA256SUMS.txt. Once signing is enabled, build public Windows releases only through .github/workflows/signed-windows.yml from reviewed main. Require green Release tests, signed launcher before packaging, signed installer after Inno Setup, trusted publisher and timestamp validation, then final SHA256SUMS.txt. Publish only verified-windows-release with explicit authorization. Never distribute local builds, unsigned intermediates or self-signed substitutes. If signing is unavailable, stop the release and report the missing credential or approval. Never put signing secrets in chat or Git.

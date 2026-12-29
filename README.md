@@ -9,7 +9,7 @@ Import your Minecraft profiles from Prism Launcher or MultiMC, or start with a f
 </p>
 
 <p align="center">
-  <sub>Unsigned open-source installer — if Windows SmartScreen warns on first run, click <strong>More info → Run anyway</strong> or verify the file with <a href="SECURITY.md">SHA256SUMS.txt</a>.</sub>
+  <sub><a href="docs/CODE_SIGNING.md">Code signing policy</a> · Version 1.8.0 is unsigned. Verify SHA256SUMS.txt before running it.</sub>
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@ Import your Minecraft profiles from Prism Launcher or MultiMC, or start with a f
 
 ## Get started on Windows 10 or 11 (x64)
 
-1. Open the [latest release (`v1.7.7`)](https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest). Under **Assets**, download `ZenithLauncher_Setup_v1.7.7.exe`. You can [verify the download](SECURITY.md) with `SHA256SUMS.txt`.
+1. Open the [latest release](https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest). Under **Assets**, download `ZenithLauncher_Setup_v1.8.0.exe`. You can [verify the download](SECURITY.md) with `SHA256SUMS.txt`.
 2. Run the installer. It installs for your Windows account without administrator rights.
 3. In **Profiles**, choose **Create Profile** to pick a Minecraft version or **Import** to open an existing folder, `.mrpack` or `.zip` file.
 
@@ -54,7 +54,7 @@ No. Zenith downloads and manages the right Adoptium/Temurin Java runtime (Java 8
 <details>
 <summary>Windows SmartScreen shows a warning</summary>
 
-The installer is unsigned, so Windows SmartScreen may show a warning on first run. [Check the installer’s SHA-256 hash](SECURITY.md) against `SHA256SUMS.txt` from the same [release](https://github.com/MrGiperTroll/Zenith-Launcher/releases).
+Check the publisher and the [Code signing policy](docs/CODE_SIGNING.md) before running any installer.
 
 </details>
 
@@ -82,7 +82,7 @@ Yes. With a plugin that adds a catalog source, you can search it alongside Modri
 <details>
 <summary>Does it collect any telemetry?</summary>
 
-No. There is no analytics, tracking, or telemetry of any kind. The launcher only talks to the game and content services you use (Mojang/Microsoft, Modrinth, CurseForge, Adoptium, and GitHub for update checks).
+Zenith does not collect analytics or tracking data. Discord Rich Presence is optional and can display your launcher and game activity. You can turn it off in system settings. See [Privacy & Local Data](SECURITY.md#privacy--local-data) for network services and optional crash analysis.
 
 </details>
 

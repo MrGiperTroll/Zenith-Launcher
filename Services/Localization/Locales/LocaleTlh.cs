@@ -6,6 +6,16 @@ internal static class LocaleTlh
 {
     public static readonly Dictionary<string, string> Strings = new()
     {
+        ["prep_repair"] = "yInuD 'ej yItI'",
+        ["prep_play"] = "rarHa'lu'DI' yIQuj",
+        ["prep_test"] = "rarHa'lu'DI' Quj yInuD",
+        ["prep_pause"] = "yIleS",
+        ["prep_paused"] = "De' tlhaplu' 'e' mevlu'",
+        ["prep_checking"] = "Quj Java je nuDlu'lI'…",
+        ["prep_result"] = "{0} choHmey tI'lu', {1} choHmey buSHa'lu'.",
+        ["prep_ready"] = "rarHa'lu'DI' Suvrup Quj Java je.",
+        ["prep_unavailable"] = "rarHa'lu'DI' QujlaHbe'. {0}",
+        ["prep_account"] = "rarHa'lu'DI' lo'wI' yIwIv.",
         ["fl_import"] = "tlhap",
         ["btn_delete"] = "Qaw'",
         ["btn_play"] = "Quj",

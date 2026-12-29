@@ -1,0 +1,61 @@
+name: Release 1.8.0 before signing enrollment
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-1.8.0.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    if: >-
+      github.repository == 'MrGiperTroll/Zenith-Launcher' && github.event.before == '303d68ffc6693d7876b0880c9d10f19321891dba' && github.event.head_commit.message == 'chore(release): version 1.8.0'
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: choco install innosetup --version=6.7.1 --yes --no-progress
+      - run: dotnet build ZenithLauncher.csproj -c Debug --no-incremental -warnaserror --disable-build-servers -nr:false
+      - run: dotnet test tests/ZenithLauncher.Tests/ZenithLauncher.Tests.csproj --disable-build-servers -nr:false
+      - run: dotnet build ZenithLauncher.csproj -c Release --no-incremental -warnaserror --disable-build-servers -nr:false
+      - run: ./installer/Build-Installer.ps1
+      - name: Verify portable launcher and generate checksums
+        shell: pwsh
+        run: |
+          Set-Location bin/unsigned-local
+          Expand-Archive ZenithLauncher_Portable_v1.8.0.zip ../check
+          if ((Get-FileHash '../check/Zenith Launcher.exe').Hash -ne (Get-FileHash '../../publish/win-x64-singlefile/Zenith Launcher.exe').Hash) { throw 'Portable mismatch' }
+          if (!(Test-Path ../check/Licenses/packages.txt)) { throw 'Missing notices' }
+          @('ZenithLauncher_Setup_v1.8.0.exe','ZenithLauncher_Portable_v1.8.0.zip') | ForEach-Object {
+            (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_
+          } | Set-Content SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-180
+          path: bin/unsigned-local/*
+          if-no-files-found: error
+          retention-days: 3
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-180
+          path: dist
+      - name: Publish only v1.8.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' tag -a v1.8.0 "$GITHUB_SHA" -m 'Zenith Launcher 1.8.0'
+          git push origin refs/tags/v1.8.0
+          gh release create v1.8.0 --verify-tag --latest --title 'Zenith Launcher 1.8.0' --notes-file docs/RELEASE_NOTES_v1.8.0.md dist/ZenithLauncher_Setup_v1.8.0.exe dist/ZenithLauncher_Portable_v1.8.0.zip dist/SHA256SUMS.txt

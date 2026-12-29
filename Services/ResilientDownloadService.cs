@@ -287,6 +287,7 @@ public static class ResilientDownloadService
                         throw new HttpRequestException("Download exceeds advertised size");
                     await target.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
                     written += read;
+                    Launch.Preparation.Current?.Receiving(Path.GetFileNameWithoutExtension(partPath), read);
                     if (progress != null && totalLength > 0)
                         progress.Report(Math.Min(1.0, (existing + written) / (double)totalLength));
                 }

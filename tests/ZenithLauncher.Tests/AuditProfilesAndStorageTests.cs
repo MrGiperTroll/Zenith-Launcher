@@ -363,6 +363,22 @@ public class AuditProfilesAndStorageTests
         Assert.True(Directory.Exists(realWorld));
     }
 
+    [Fact]
+    public void InterruptedWorldCopyCanBeRetried()
+    {
+        using var scope = new TempAppDataScope();
+        var source = Directory.CreateDirectory(Path.Combine(scope.Dir, "source")).FullName;
+        var target = Path.Combine(scope.Dir, "saves", "test");
+        var region = Directory.CreateDirectory(Path.Combine(source, "region")).FullName;
+        File.WriteAllText(Path.Combine(source, "level.dat"), "world");
+        var file = Path.Combine(region, "r.mca");
+        using (File.Open(file, FileMode.Create, FileAccess.Write, FileShare.None))
+            Assert.ThrowsAny<IOException>(() => FileListViewModel.PublishWorld(source, target));
+        Assert.False(Directory.Exists(target));
+        FileListViewModel.PublishWorld(source, target);
+        Assert.True(File.Exists(Path.Combine(target, "region", "r.mca")));
+    }
+
     [AvaloniaFact]
     public async Task FileListViewModel_BlocksExternalDelete_AndPreservesExistingBackups()
     {
@@ -382,8 +398,8 @@ public class AuditProfilesAndStorageTests
         Assert.True(File.Exists(outside));
 
         var worldEntry = new InstanceFileEntry { Name = "MyWorld", FullPath = worldDir, IsDirectory = true, Kind = InstanceFileKind.World };
-        vm.BackupFileCommand.Execute(worldEntry);
-        vm.BackupFileCommand.Execute(worldEntry);
+        await vm.BackupFileCommand.ExecuteAsync(worldEntry);
+        await vm.BackupFileCommand.ExecuteAsync(worldEntry);
 
         var backupsDir = Path.Combine(scope.Dir, "backups");
         var zips = Directory.GetFiles(backupsDir, "*.zip");

@@ -5,6 +5,24 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2026-12-29
+
+### Privacy
+
+- New installations keep Discord activity sharing off unless you opt in. Upgrades keep your saved choice. The Windows installer now displays a privacy notice.
+
+### Downloads and offline play
+
+- After an interrupted Modrinth or CurseForge pack download, reopen the pack and select **Continue**. Zenith can reuse partial downloads after a restart when the server confirms the file is unchanged.
+- Use **Launch Game** without a connection after preparing the profile online. Zenith checks local game files, libraries, assets, Java and the loader.
+- Check and repair a profile without replacing worlds or settings. Zenith backs up damaged mods before replacing files it can verify.
+
+### Profiles and plugins
+
+- World imports appear in the saves list once copying finishes. Large pack archives now unpack in the background.
+- Stopping the game from Zenith no longer triggers a crash diagnosis.
+- Unchanged bundled plugins keep their approval across launcher updates. Crash Doctor 2.7.1 contains new code and may ask for approval once.
+
 ## [1.7.7] - 2026-12-28
 
 ### Fixed
@@ -536,7 +554,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial release of Zenith Launcher for Windows with Microsoft, Ely.by, and Offline accounts, Modrinth & CurseForge browsing, Fabric/Forge/NeoForge/Quilt/OptiFine support, automatic Java management, Discord Rich Presence, crash analysis, auto-updates, 6 languages, and a dark-mode Windows installer.
 
-[Unreleased]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.7...HEAD
+[Unreleased]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.7...v1.8.0
+[1.8.0]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.7...HEAD
 [1.7.7]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.6...v1.7.7
 [1.7.6]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.5...v1.7.6
 [1.7.5]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.4...v1.7.5

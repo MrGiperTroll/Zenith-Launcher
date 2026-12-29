@@ -10,7 +10,7 @@
 
 #define MyAppName "Zenith Launcher"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.7.7"
+  #define MyAppVersion "1.8.0"
 #endif
 #define MyAppPublisher "MrGiperTroll"
 #define MyAppExeName "Zenith Launcher.exe"
@@ -18,6 +18,7 @@
 #define MyAppId "{{B4E7A3F1-7D2C-4A8E-9F0B-3C6D5E8A1F2B}"
 
 [Setup]
+InfoBeforeFile=Privacy.txt
 AppId={#MyAppId}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
@@ -30,7 +31,8 @@ DefaultDirName={localappdata}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-OutputDir=..\Output
+OutputDir=..\bin\unsigned-local
+VersionInfoProductName={#MyAppName}
 OutputBaseFilename=ZenithLauncher_Setup_v{#MyAppVersion}
 SetupIconFile=..\Assets\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
@@ -57,7 +59,13 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; Flags: unchecked
 Name: "startmenu";  Description: "Create a &Start Menu shortcut"
 
+Name: "discord"; Description: "Share game activity with Discord on first setup (existing preferences take priority)"; Flags: unchecked checkedonce
+
+[InstallDelete]
+Type: files; Name: "{app}\discord-first-run.opt-in"
+
 [Files]
+Source: "Privacy.txt"; DestDir: "{app}"; DestName: "discord-first-run.opt-in"; Tasks: discord; Flags: ignoreversion
 ; Includes single-file binary, ZenithLauncher.PluginApi.dll, PLUGINS_AI_GUIDE.md, and BundledPlugins\*.
 ; BundledPlugins stay in {app}\BundledPlugins and are seeded once into %AppData%\.zenith\plugins by PluginManager.SeedBundledPlugins()
 ; so deleted built-in plugins are never resurrected across installer upgrades.

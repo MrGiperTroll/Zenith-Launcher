@@ -101,7 +101,7 @@ public partial class LaunchViewModel : ViewModelBase
             if (IsLaunching) return L10n.T("cancel");
             var inst = GetSelectedInstance?.Invoke();
             if (inst?.IsRunning == true) return L10n.T("status_running");
-            return L10n.T("btn_launch_game");
+            return L10n.T(HasContinuation ? "pack_manual_continue" : "btn_launch_game");
         }
     }
 
@@ -265,6 +265,7 @@ public partial class LaunchViewModel : ViewModelBase
             return accepted;
         }
 
+        if (_optiFineConfirmTcs != null) return false;
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _optiFineConfirmTcs = tcs;
         IsOptiFineConfirmOpen = true;
@@ -308,8 +309,16 @@ public partial class LaunchViewModel : ViewModelBase
 
     partial void OnCustomJavaPathChanged(string value) => UpdateJavaDisplay();
 
-    private void OnProgress(int value) => Dispatcher.UIThread.Post(() => LaunchProgress = value);
-    private void OnCurrentFile(string file) => Dispatcher.UIThread.Post(() => CurrentDownloadFile = file);
+    private void OnProgress(int value)
+    {
+        if (Services.Plugins.PluginServiceRegistry.Original(_launchService) is not LaunchService)
+            Dispatcher.UIThread.Post(() => LaunchProgress = value);
+    }
+    private void OnCurrentFile(string file)
+    {
+        if (Services.Plugins.PluginServiceRegistry.Original(_launchService) is not LaunchService)
+            Dispatcher.UIThread.Post(() => CurrentDownloadFile = file);
+    }
 
     internal void DetachServiceEvents()
     {
@@ -349,6 +358,7 @@ public partial class LaunchViewModel : ViewModelBase
     public void NotifyInstanceChanged()
     {
         IsLaunching = (GetSelectedInstance?.Invoke() ?? _instanceService.GetSelectedInstance()) is { } current && IsInstanceLaunching(current.Id);
+        RefreshTransfer();
         OnPropertyChanged(nameof(CanLaunch));
         OnPropertyChanged(nameof(CanLaunchOrCancel));
         OnPropertyChanged(nameof(LaunchButtonText));
@@ -365,6 +375,10 @@ public partial class LaunchViewModel : ViewModelBase
             catch (ObjectDisposedException) { /* CTS disposed concurrently as launch exited. */ }
         }
         _launchService.KillProcess(inst.Id);
+        _jobs.Remove(inst.Id);
+        _names.Remove(inst.Id);
+        _states.Remove(inst.Id);
+        _resume.Remove(inst.Id);
         inst.IsLaunching = false;
         inst.IsRunning = false;
         NotifyInstanceChanged();
@@ -380,6 +394,12 @@ public partial class LaunchViewModel : ViewModelBase
             StatusText = L10n.T("mw_status_launch_cancelled");
             return;
         }
+        if (instance != null && _resume.TryGetValue(instance.Id, out var pending))
+        {
+            if (pending == Work.Repair) await RepairAsync();
+            else await LaunchGameWithArgsCoreAsync(null, pending == Work.Offline);
+            return;
+        }
         await LaunchGameAsync();
     }
 
@@ -389,7 +409,7 @@ public partial class LaunchViewModel : ViewModelBase
     public async Task LaunchGameWithArgsAsync(string? extraArgs) =>
         _ = await LaunchGameWithArgsCoreAsync(extraArgs);
 
-    internal async Task<bool> LaunchGameWithArgsCoreAsync(string? extraArgs)
+    internal async Task<bool> LaunchGameWithArgsCoreAsync(string? extraArgs, bool offline = false)
     {
         var instance = GetSelectedInstance?.Invoke() ?? _instanceService.GetSelectedInstance();
         if (instance == null) return false;
@@ -408,6 +428,12 @@ public partial class LaunchViewModel : ViewModelBase
         using var launchCts = new CancellationTokenSource();
         if (!_launchCtsMap.TryAdd(instance.Id, launchCts)) return false;
         var ct = launchCts.Token;
+        var work = offline ? Work.Offline : Work.Play;
+        _jobs[instance.Id] = work;
+        _names[instance.Id] = instance.Name;
+        _resume.Remove(instance.Id);
+        _states.Remove(instance.Id);
+        using var job = Track(instance.Id, launchCts, offline);
         try
         {
             using var usage = _instanceService.BeginProfileUse(instance);
@@ -415,9 +441,17 @@ public partial class LaunchViewModel : ViewModelBase
 
             NotifyInstanceChanged();
             LaunchProgress = 0;
+            StatusText = L10n.T("prep_checking");
             DiscordPresenceService.SetLaunchingGame(instance.Name);
 
             ct.ThrowIfCancellationRequested();
+            if (Services.Plugins.PluginServiceRegistry.Original(_launchService) is LaunchService)
+            {
+                await job.DetectOfflineAsync(instance, ct);
+                offline = job.Offline;
+                if (offline) _jobs[instance.Id] = Work.Offline;
+                RefreshTransfer();
+            }
             var javaMode = instance.JavaMode;
             if (string.IsNullOrWhiteSpace(javaMode))
                 javaMode = string.IsNullOrWhiteSpace(instance.CustomJavaPath) ? GetSelectedJavaMode?.Invoke() : "Custom";
@@ -428,7 +462,7 @@ public partial class LaunchViewModel : ViewModelBase
                 return false;
             }
 
-            if (!await EnsureOptiFineMirrorAcceptedAsync(instance, ct))
+            if (!offline && !await EnsureOptiFineMirrorAcceptedAsync(instance, ct))
             {
                 StatusText = L10n.T("mw_status_launch_cancelled");
                 return false;
@@ -438,7 +472,7 @@ public partial class LaunchViewModel : ViewModelBase
             IReadOnlyDictionary<string, string>? pluginEnvVars = null;
             var combinedGameArgs = extraArgs;
 
-            if (account.Type is AccountType.Microsoft or AccountType.ElyBy &&
+            if (!offline && (account.Type is AccountType.Microsoft or AccountType.ElyBy) &&
                 !string.IsNullOrWhiteSpace(account.RefreshToken))
             {
                 bool backgroundPending = IsStartupRefreshCompleted is { } check && !check();
@@ -488,8 +522,10 @@ public partial class LaunchViewModel : ViewModelBase
             }
 
             ct.ThrowIfCancellationRequested();
+            if (!offline) _resume[instance.Id] = work;
             var process = await Task.Run(() => _launchService.LaunchAsync(instance, account, combinedGameArgs, ct, pluginJvmArgs, pluginEnvVars), ct);
             ct.ThrowIfCancellationRequested();
+            _resume.Remove(instance.Id);
             StatusText = string.Format(L10n.T("mw_status_launched"), instance.Name);
             ApplyLaunchBehavior(process);
             return true;
@@ -498,6 +534,13 @@ public partial class LaunchViewModel : ViewModelBase
         catch (OperationCanceledException)
         {
             StatusText = L10n.T("mw_status_launch_cancelled");
+            return false;
+        }
+        catch (Exception ex) when (offline)
+        {
+            LauncherLog.Error("Offline launch failed", ex);
+            StatusText = string.Format(L10n.T("prep_unavailable"), ex.Message);
+            _resume.Remove(instance.Id);
             return false;
         }
         catch (HttpRequestException ex)
@@ -533,6 +576,9 @@ public partial class LaunchViewModel : ViewModelBase
         {
             if (_launchCtsMap.TryRemove(new KeyValuePair<string, CancellationTokenSource>(instance.Id, launchCts)))
             {
+                _jobs.Remove(instance.Id);
+                _names.Remove(instance.Id);
+                _states.Remove(instance.Id);
                 instance.IsLaunching = false;
                 NotifyInstanceChanged();
                 if (!instance.IsRunning) DiscordPresenceService.SetBrowsingProfiles();
@@ -643,6 +689,7 @@ public partial class LaunchViewModel : ViewModelBase
         try
         {
             var path = await _launchService.ResolveJavaForDisplayAsync(mcVersion);
+            if (GetSelectedInstance?.Invoke() is { } current && current.Version != mcVersion) return;
             if ((GetSelectedJavaMode?.Invoke() ?? "Recommended") != "Recommended") return;
             ResolvedJavaPath = path ?? "";
             EffectiveJavaPath = ResolvedJavaPath;

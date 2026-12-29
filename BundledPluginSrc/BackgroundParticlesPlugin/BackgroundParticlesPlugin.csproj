@@ -4,6 +4,12 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>BackgroundParticlesPlugin</AssemblyName>
+    <!-- Identical plugin sources must produce identical approval hashes across launcher releases. -->
+    <Version>1.0.1</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Deterministic>true</Deterministic>
+    <DebugType>none</DebugType>
+    <PathMap>$(MSBuildProjectDirectory)=/BackgroundParticlesPlugin</PathMap>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ZenithLauncher.Tests" />

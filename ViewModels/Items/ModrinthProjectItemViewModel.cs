@@ -198,9 +198,17 @@ public partial class ModrinthProjectItemViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(ProjectTypeDisplay));
     }
 
+    private Services.Catalog.PackTransfer? _interruptedPack;
+    internal Services.Catalog.PackTransfer? InterruptedPack
+    {
+        get => _interruptedPack;
+        set { _interruptedPack = value; OnPropertyChanged(nameof(InstallButtonText)); }
+    }
+
     public string InstallButtonText =>
         IsInstalling
             ? (IsHovered ? L10n.T("btn_cancel") : L10n.T("mi_installing"))
+            : InterruptedPack != null ? L10n.T("pack_manual_continue")
             : IsInstalled
                 ? (IsHovered ? L10n.T("mi_delete") : L10n.T("mi_installed"))
                 : (ProjectType == "modpack" ? L10n.T("mi_install") : L10n.T("mi_add_to_instance"));

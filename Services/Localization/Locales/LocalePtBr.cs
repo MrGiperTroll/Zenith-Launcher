@@ -6,6 +6,16 @@ internal static class LocalePtBr
 {
     public static readonly Dictionary<string, string> Strings = new()
     {
+        ["prep_repair"] = "Verificar e reparar",
+        ["prep_play"] = "Jogar offline",
+        ["prep_test"] = "Verificar disponibilidade offline",
+        ["prep_pause"] = "Pausar",
+        ["prep_paused"] = "Download pausado",
+        ["prep_checking"] = "Verificando o jogo e Java…",
+        ["prep_result"] = "Mods reparados — {0}, ignorados — {1}.",
+        ["prep_ready"] = "O jogo e o Java estão prontos offline.",
+        ["prep_unavailable"] = "Jogo offline indisponível. {0}",
+        ["prep_account"] = "Selecione uma conta offline.",
         ["fl_import"] = "Importar",
         ["btn_delete"] = "Excluir",
         ["btn_play"] = "Jogar",

@@ -11,7 +11,11 @@ light wizard (no custom skins, no external theming DLLs).
   `%LOCALAPPDATA%\Programs\Inno Setup 6`). Install with:
   `winget install --id JRSoftware.InnoSetup --exact`
 
-## Build
+## Signed releases
+
+Follow the [signing policy](../docs/CODE_SIGNING.md). Use the Signed Windows release workflow on reviewed main. Distribute only verified-windows-release after approval. The Authenticode publisher is determined by the signing certificate.
+
+## Local test builds
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File installer\Build-Installer.ps1
@@ -25,14 +29,20 @@ What it does:
 2. `dotnet publish` → `publish\win-x64-singlefile\` (self-contained, single-file,
    x64, via `Properties\PublishProfiles\win-x64-singlefile.pubxml`), then stages
    `PLUGINS_AI_GUIDE.md`, `ZenithLauncher.PluginApi.dll`, and `BundledPlugins\`.
-3. Compiles the installer → `Output\ZenithLauncher_Setup_v1.7.7.exe`.
+3. Compiles the installer → `bin\unsigned-local\ZenithLauncher_Setup_v1.8.0.exe`.
+
+## Privacy and license checks
+
+The installer displays Privacy.txt before installation. On a clean installation leave the Discord task unchecked and verify that Rich Presence stays off. Repeat with explicit opt-in. Upgrade with both saved settings and verify the existing choice wins. Portable starts with sharing off on a fresh configuration.
+
+Write-Notices.ps1 checks the Windows dependency list against installer/licenses/packages.txt, then stages the notices for both formats. Review [third-party components](../docs/SIGNPATH_REVIEW.md) when a package or asset changes.
 
 ## Installer behaviour (`installer\setup.iss`)
 
 - **Clean standard Modern wizard** — `WizardStyle=modern`, native light background,
   standard Windows controls and system text. No custom styling code, VCL styles or
   wizard images.
-- **Publisher**: `MrGiperTroll`.
+- **Installer metadata publisher**: `MrGiperTroll`.
 - **Icon**: the launcher icon (`Assets\app.ico`) is used for both the installer file
   (`SetupIconFile`) and the app shortcuts. No image in the wizard header.
 - **Destination**: `%LOCALAPPDATA%\Zenith Launcher`
@@ -51,12 +61,12 @@ What it does:
 | `setup.iss` | Inno Setup script (standard Modern install logic) |
 | `Build-Installer.ps1` | One-shot test, publish &amp; installer build |
 
-## Dry-run silent install / uninstall (CLI test)
+## Silent install and uninstall in a disposable Windows VM
 
 ```powershell
 # install silently (with both shortcut tasks)
-Output\ZenithLauncher_Setup_v1.7.7.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS=desktopicon,startmenu
+bin\unsigned-local\ZenithLauncher_Setup_v1.8.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS=desktopicon,startmenu
 
 # uninstall silently
-"%LOCALAPPDATA%\Zenith Launcher\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+& "$env:LOCALAPPDATA\Zenith Launcher\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```

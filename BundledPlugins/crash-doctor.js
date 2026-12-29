@@ -1,7 +1,7 @@
 export const manifest = {
   id: "crash-doctor",
   name: "Crash Doctor",
-  version: "2.7.0",
+  version: "2.7.1",
   author: "MrGiperTroll",
   description: "Diagnoses Minecraft launch and mod crashes in a guided modal with automatic dependency and version fixes.",
   permissions: ["fs.instances", "network", "jvm.advanced"]
@@ -4461,7 +4461,7 @@ export function register(api) {
       delete activeSessions[instance.id];
     }
     const suppressUntil = instance && instance.id ? suppressRelaunchUntil[instance.id] : 0;
-    if ((session && session.suppressedByRelaunch) || (suppressUntil && Date.now() < suppressUntil && exitCode !== 0)) {
+    if (d.userStopped || (session && session.suppressedByRelaunch) || (suppressUntil && Date.now() < suppressUntil && exitCode !== 0)) {
       if (instance && instance.id) delete suppressRelaunchUntil[instance.id];
       return;
     }

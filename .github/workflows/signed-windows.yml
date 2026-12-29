@@ -1,0 +1,69 @@
+name: Signed Windows release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main'
+    environment: windows-signing
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      ZENITH_SIGNER: ${{ vars.SIGNPATH_SIGNER_SUBJECT }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Check configuration
+        shell: pwsh
+        run: |
+          if (!$env:ZENITH_SIGNER) { throw 'Set SIGNPATH_SIGNER_SUBJECT in windows-signing' }
+      - name: Install Inno Setup
+        run: choco install innosetup --version=6.7.1 --yes --no-progress
+      - run: ./installer/Build-Installer.ps1 -Stage Prepare
+      - uses: actions/upload-artifact@v4
+        id: app
+        with:
+          name: unsigned-app-internal
+          path: publish/win-x64-singlefile/Zenith Launcher.exe
+          if-no-files-found: error
+          retention-days: 1
+      - uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_APP_CONFIG_SLUG }}
+          github-artifact-id: ${{ steps.app.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: bin/signed-app
+      - run: ./installer/Build-Installer.ps1 -Stage Package
+      - uses: actions/upload-artifact@v4
+        id: installer
+        with:
+          name: unsigned-installer-internal
+          path: bin/signing/ZenithLauncher_Setup_v*.exe
+          if-no-files-found: error
+          retention-days: 1
+      - uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_INSTALLER_CONFIG_SLUG }}
+          github-artifact-id: ${{ steps.installer.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: bin/signed-installer
+      - run: ./installer/Build-Installer.ps1 -Stage Finalize
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-windows-release
+          path: Output/*
+          if-no-files-found: error

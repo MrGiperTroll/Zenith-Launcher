@@ -26,6 +26,7 @@ public partial class ModpacksBrowserViewModel
     [ObservableProperty] private bool _isDetailsInstallButtonHovered;
 
     private CancellationTokenSource? _reinstallCts;
+    private readonly ConcurrentDictionary<(string Source, string ProjectId), Services.Catalog.PackTransfer> _interruptedPacks = new();
     private readonly ConcurrentDictionary<(string Source, string ProjectId), CancellationTokenSource> _installCts = new();
     private int _installedFlagsGeneration;
     private string? _pendingPackInstanceId;
@@ -62,6 +63,8 @@ public partial class ModpacksBrowserViewModel
         {
             try
             {
+                _interruptedPacks.TryRemove(InstallKey(project), out _);
+                project.InterruptedPack = null;
                 cts.Cancel();
             }
             catch (ObjectDisposedException) { }
@@ -72,7 +75,9 @@ public partial class ModpacksBrowserViewModel
     }
 
     // The header reflects project status at rest. Hover exposes the selected version's action.
-    public string ReinstallText => SelectedProject is { IsInstalled: true, IsInstalling: false } && !IsDetailsInstallButtonHovered
+    public string ReinstallText => SelectedProject is { InterruptedPack: not null, IsInstalling: false } && TargetInstance == null
+        ? L10n.T("pack_manual_continue")
+        : SelectedProject is { IsInstalled: true, IsInstalling: false } && !IsDetailsInstallButtonHovered
         ? L10n.T("mi_installed")
         : SelectedVersionActionText;
 
@@ -114,6 +119,15 @@ public partial class ModpacksBrowserViewModel
         });
     }
 
+    private void RestorePackTransfer(ModrinthProjectItemViewModel item)
+    {
+        var key = InstallKey(item);
+        if (TargetInstance == null && !_interruptedPacks.ContainsKey(key) && PackResumeStore.Read(Snapshot(item)) is { } saved)
+            _interruptedPacks.TryAdd(key, saved);
+        item.InterruptedPack = TargetInstance == null && _interruptedPacks.TryGetValue(key, out var pack)
+            && pack.Project.Origin == item.Origin ? pack : null;
+    }
+
     public void UpdateInstalledFlags()
     {
         _ = UpdateInstalledFlagsAsync();
@@ -147,6 +161,7 @@ public partial class ModpacksBrowserViewModel
                 if (state.Pack != null || !state.Installed)
                     item.InstalledVersion = state.Pack ?? "";
                 item.IsInstalled = state.Installed;
+                RestorePackTransfer(item);
             }
         }
 
@@ -163,6 +178,11 @@ public partial class ModpacksBrowserViewModel
         if (project.IsInstalling)
         {
             CancelInstall(project);
+            return;
+        }
+        if (project.InterruptedPack != null && TargetInstance == null)
+        {
+            _ = InstallLatestAsync(project);
             return;
         }
         if (project.IsInstalled)
@@ -204,6 +224,11 @@ public partial class ModpacksBrowserViewModel
             return;
         }
 
+        if (SelectedProject.InterruptedPack != null && TargetInstance == null)
+        {
+            _ = InstallLatestAsync(SelectedProject);
+            return;
+        }
         if (TargetInstance != null)
         {
             if (SelectedVersionForDetails != null)

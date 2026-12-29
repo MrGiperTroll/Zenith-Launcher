@@ -394,6 +394,7 @@ internal sealed class JsPluginInstance : IPluginInstance
             var details = new JsObject(_engine);
             var tailArr = new JsArray(_engine, exitInfo.TailLogs.Select(l => (JsValue)new JsString(l ?? string.Empty)).ToArray());
             details.Set("launchSessionId", exitInfo.Instance.LaunchSessionId);
+            details.Set("userStopped", exitInfo.UserStopped);
             details.Set("tailLogs", tailArr);
             details.Set("crashReportPath", string.IsNullOrWhiteSpace(exitInfo.CrashReportPath)
                 ? JsValue.Null

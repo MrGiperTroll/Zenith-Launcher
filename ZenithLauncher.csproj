@@ -14,9 +14,9 @@
     <PackageId>ZenithLauncher</PackageId>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <Version>1.7.7</Version>
-    <AssemblyVersion>1.7.7.0</AssemblyVersion>
-    <FileVersion>1.7.7.0</FileVersion>
+    <Version>1.8.0</Version>
+    <AssemblyVersion>1.8.0.0</AssemblyVersion>
+    <FileVersion>1.8.0.0</FileVersion>
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <NoWarn>AVLN3001</NoWarn>
@@ -88,10 +88,12 @@
   <Target Name="BuildAndStageBundledPlugins" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
     <MSBuild Projects="BundledPluginSrc\BackgroundParticlesPlugin\BackgroundParticlesPlugin.csproj"
              Targets="Restore;Build"
+             RemoveProperties="Version;VersionPrefix;VersionSuffix;AssemblyVersion;FileVersion;InformationalVersion;SourceRevisionId;PublishProfile;PublishDir;PublishSingleFile;RuntimeIdentifier;SelfContained"
              Properties="Configuration=$(Configuration)"
              Condition="!Exists('BundledPluginSrc\BackgroundParticlesPlugin\obj\project.assets.json')" />
     <MSBuild Projects="BundledPluginSrc\BackgroundParticlesPlugin\BackgroundParticlesPlugin.csproj"
              Targets="Build"
+             RemoveProperties="Version;VersionPrefix;VersionSuffix;AssemblyVersion;FileVersion;InformationalVersion;SourceRevisionId;PublishProfile;PublishDir;PublishSingleFile;RuntimeIdentifier;SelfContained"
              Properties="Configuration=$(Configuration)" />
     <MakeDir Directories="$(OutDir)BundledPlugins\background-particles" />
     <Copy SourceFiles="BundledPluginSrc\BackgroundParticlesPlugin\bin\$(Configuration)\net10.0-windows\BackgroundParticlesPlugin.dll"
@@ -101,10 +103,12 @@
   <Target Name="PublishBundledPlugins" AfterTargets="Publish" Condition="'$(DesignTimeBuild)' != 'true'">
     <MSBuild Projects="BundledPluginSrc\BackgroundParticlesPlugin\BackgroundParticlesPlugin.csproj"
              Targets="Restore;Build"
+             RemoveProperties="Version;VersionPrefix;VersionSuffix;AssemblyVersion;FileVersion;InformationalVersion;SourceRevisionId;PublishProfile;PublishDir;PublishSingleFile;RuntimeIdentifier;SelfContained"
              Properties="Configuration=$(Configuration)"
              Condition="!Exists('BundledPluginSrc\BackgroundParticlesPlugin\obj\project.assets.json')" />
     <MSBuild Projects="BundledPluginSrc\BackgroundParticlesPlugin\BackgroundParticlesPlugin.csproj"
              Targets="Build"
+             RemoveProperties="Version;VersionPrefix;VersionSuffix;AssemblyVersion;FileVersion;InformationalVersion;SourceRevisionId;PublishProfile;PublishDir;PublishSingleFile;RuntimeIdentifier;SelfContained"
              Properties="Configuration=$(Configuration)" />
     <MakeDir Directories="$(PublishDir)BundledPlugins\background-particles" />
     <Copy SourceFiles="BundledPluginSrc\BackgroundParticlesPlugin\bin\$(Configuration)\net10.0-windows\BackgroundParticlesPlugin.dll"

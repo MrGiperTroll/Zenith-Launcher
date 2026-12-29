@@ -44,23 +44,29 @@ public static class ModpackInstallerService
         try
         {
             var extractDir = Path.Combine(tempDir, "extracted");
-            ZipHelper.SafeExtractZip(zipPath, extractDir, overwriteFiles: true);
-
-            // 1. Check for Modrinth index (modrinth.index.json)
-            var modrinthIndexPath = Path.Combine(extractDir, "modrinth.index.json");
-            if (!File.Exists(modrinthIndexPath))
+            var (modrinthIndexPath, curseforgeManifestPath) = await Task.Run(() =>
             {
-                var indexFiles = Directory.GetFiles(extractDir, "modrinth.index.json", SearchOption.AllDirectories);
-                if (indexFiles.Length > 0) modrinthIndexPath = indexFiles[0];
-            }
+                ZipHelper.SafeExtractZip(zipPath, extractDir, overwriteFiles: true);
 
-            // 2. Check for CurseForge manifest (manifest.json)
-            var curseforgeManifestPath = Path.Combine(extractDir, "manifest.json");
-            if (!File.Exists(curseforgeManifestPath))
-            {
-                var manifestFiles = Directory.GetFiles(extractDir, "manifest.json", SearchOption.AllDirectories);
-                if (manifestFiles.Length > 0) curseforgeManifestPath = manifestFiles[0];
-            }
+                // 1. Check for Modrinth index (modrinth.index.json)
+                var modrinthIndexPath = Path.Combine(extractDir, "modrinth.index.json");
+                if (!File.Exists(modrinthIndexPath))
+                {
+                    var indexFiles = Directory.GetFiles(extractDir, "modrinth.index.json", SearchOption.AllDirectories);
+                    if (indexFiles.Length > 0) modrinthIndexPath = indexFiles[0];
+                }
+
+                // 2. Check for CurseForge manifest (manifest.json)
+                var curseforgeManifestPath = Path.Combine(extractDir, "manifest.json");
+                if (!File.Exists(curseforgeManifestPath))
+                {
+                    var manifestFiles = Directory.GetFiles(extractDir, "manifest.json", SearchOption.AllDirectories);
+                    if (manifestFiles.Length > 0) curseforgeManifestPath = manifestFiles[0];
+                }
+
+                token.ThrowIfCancellationRequested();
+                return (modrinthIndexPath, curseforgeManifestPath);
+            }, token);
 
             if (File.Exists(modrinthIndexPath))
             {
@@ -88,7 +94,7 @@ public static class ModpackInstallerService
         }
         finally
         {
-            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); }
+            try { await Task.Run(() => { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); }); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 LauncherLog.Warn($"Failed to delete modpack temp directory '{tempDir}': {ex.Message}");
@@ -215,15 +221,15 @@ public static class ModpackInstallerService
         var baseDir = Path.GetDirectoryName(indexPath) ?? extractDir;
         var overridesDir = Path.Combine(baseDir, "overrides");
         if (Directory.Exists(overridesDir))
-            CopyDirectoryRecursiveCore(overridesDir, inst.Path, inst.Path, skipProtected: true, token);
+            await Task.Run(() => CopyDirectoryRecursiveCore(overridesDir, inst.Path, inst.Path, skipProtected: true, token), token);
 
         var clientOverridesDir = Path.Combine(baseDir, "client-overrides");
         if (Directory.Exists(clientOverridesDir))
-            CopyDirectoryRecursiveCore(clientOverridesDir, inst.Path, inst.Path, skipProtected: true, token);
+            await Task.Run(() => CopyDirectoryRecursiveCore(clientOverridesDir, inst.Path, inst.Path, skipProtected: true, token), token);
 
         var downloadedMr = await RequiredPackFiles.ModrinthAsync(root, inst.Path, token, setStatus, packName: packName);
         var trackedMr = ModpackUpdateService.EnumerateRelativeFiles(inst.Path).Concat(downloadedMr);
-        ModpackUpdateService.SaveTrackedFiles(inst.Path, inst.ModpackVersion, trackedMr);
+        await Task.Run(() => ModpackUpdateService.SaveTrackedFiles(inst.Path, inst.ModpackVersion, trackedMr), token);
         stage.Publish(instanceService, token);
         return inst;
     }
@@ -364,11 +370,11 @@ public static class ModpackInstallerService
             overridesDir = RequiredPackFiles.Under(baseDir, ovProp.GetString()!);
 
         if (Directory.Exists(overridesDir))
-            CopyDirectoryRecursiveCore(overridesDir, inst.Path, inst.Path, skipProtected: true, token);
+            await Task.Run(() => CopyDirectoryRecursiveCore(overridesDir, inst.Path, inst.Path, skipProtected: true, token), token);
 
         var downloadedCf = await RequiredPackFiles.CurseForgeAsync(manifest, inst.Path, getCurseForgeApiKey?.Invoke(), token, setStatus, packName: packName);
         var trackedCf = ModpackUpdateService.EnumerateRelativeFiles(inst.Path).Concat(downloadedCf);
-        ModpackUpdateService.SaveTrackedFiles(inst.Path, inst.ModpackVersion, trackedCf);
+        await Task.Run(() => ModpackUpdateService.SaveTrackedFiles(inst.Path, inst.ModpackVersion, trackedCf), token);
         stage.Publish(instanceService, token);
         return inst;
     }

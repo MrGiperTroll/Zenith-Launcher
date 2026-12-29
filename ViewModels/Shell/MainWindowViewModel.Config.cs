@@ -43,7 +43,7 @@ public partial class MainWindowViewModel
     [ObservableProperty] private bool _isSearchJvmArgsVisible = true;
     [ObservableProperty] private bool _isSearchLanguageVisible = true;
     [ObservableProperty] private bool _isSearchDiscordVisible = true;
-    [ObservableProperty] private bool _discordRpcEnabled = true;
+    [ObservableProperty] private bool _discordRpcEnabled;
 
     partial void OnDiscordRpcEnabledChanged(bool value)
     {
@@ -272,6 +272,11 @@ public partial class MainWindowViewModel
                 LauncherSettingsVm?.SyncLanguageFromStartup(SelectedLanguage);
                 if (!_configQueue.HasLoadFailure)
                 {
+                    if (System.IO.File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "discord-first-run.opt-in")))
+                    {
+                        DiscordRpcEnabled = true;
+                        if (LauncherSettingsVm != null) LauncherSettingsVm.DiscordRpcEnabled = true;
+                    }
                     shouldSaveConfig = true;
                     LauncherLog.Info($"First run: system language '{L10n.CurrentDisplay}' stored as default.");
                 }

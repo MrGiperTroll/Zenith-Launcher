@@ -54,6 +54,7 @@ internal static class LegacyAuthlibCompatibility
                 ModLoaderInstaller.VerifyFileDigest(target, Sha1, "SHA1"))
                 return updated;
 
+            if (Preparation.Current?.Offline == true) return arguments;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
             var token = timeout.Token;

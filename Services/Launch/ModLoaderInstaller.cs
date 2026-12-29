@@ -329,7 +329,7 @@ internal static class ModLoaderInstaller
     {
         cancellationToken.ThrowIfCancellationRequested();
         ValidateArtifactToken(instance.Version, "Minecraft version");
-        log?.Invoke("Fetching Fabric Loader profile...");
+        log?.Invoke("Checking Fabric Loader profile...");
 
         string loaderVer;
         if (!string.IsNullOrEmpty(instance.LoaderVersion) && instance.LoaderVersion != "Latest (Auto)")
@@ -344,10 +344,8 @@ internal static class ModLoaderInstaller
         }
 
         ValidateArtifactToken(loaderVer, "Fabric loader version");
-        var profileJson = await FetchFabricProfileJsonAsync(instance.Version, loaderVer, cancellationToken).ConfigureAwait(false)
-                          ?? throw new Exception($"Failed to fetch Fabric profile json for {loaderVer} (all mirrors failed).");
-        var targetVersion = $"fabric-loader-{loaderVer}-{instance.Version}";
-        return await WriteProfileAndInstallAsync(zenithRoot, targetVersion, profileJson, cancellationToken).ConfigureAwait(false);
+        return await InstallLoaderProfileAsync(zenithRoot, "fabric", instance.Version, loaderVer,
+            FabricProfileUrls(instance.Version, loaderVer), cancellationToken).ConfigureAwait(false);
     }
 
     public static async Task<string> InstallNeoForgeAsync(
@@ -517,7 +515,7 @@ internal static class ModLoaderInstaller
     {
         cancellationToken.ThrowIfCancellationRequested();
         ValidateArtifactToken(instance.Version, "Minecraft version");
-        log?.Invoke("Fetching Quilt Loader profile...");
+        log?.Invoke("Checking Quilt Loader profile...");
 
         string loaderVer;
         if (!string.IsNullOrEmpty(instance.LoaderVersion) && instance.LoaderVersion != "Latest (Auto)")
@@ -532,10 +530,8 @@ internal static class ModLoaderInstaller
         }
 
         ValidateArtifactToken(loaderVer, "Quilt loader version");
-        var profileJson = await FetchQuiltProfileJsonAsync(instance.Version, loaderVer, cancellationToken).ConfigureAwait(false)
-                          ?? throw new Exception($"Failed to fetch Quilt profile json for {loaderVer} (all mirrors failed).");
-        var targetVersion = $"quilt-loader-{loaderVer}-{instance.Version}";
-        return await WriteProfileAndInstallAsync(zenithRoot, targetVersion, profileJson, cancellationToken).ConfigureAwait(false);
+        return await InstallLoaderProfileAsync(zenithRoot, "quilt", instance.Version, loaderVer,
+            QuiltProfileUrls(instance.Version, loaderVer), cancellationToken).ConfigureAwait(false);
     }
 
     public static async Task<string> InstallOptiFineAsync(
@@ -768,13 +764,70 @@ internal static class ModLoaderInstaller
         return firstVersion ?? throw new Exception($"Failed to resolve {loaderName} loader version.");
     }
 
-    private static async Task<string> WriteProfileAndInstallAsync(string zenithRoot, string targetVersion, string profileJson, CancellationToken cancellationToken)
+    internal static async Task EnsureLoaderProfileAsync(string path, string loader, string gameVersion,
+        string loaderVersion, string[] urls, Func<string, CancellationToken, Task<string?>> fetch, CancellationToken token)
     {
+        var id = $"{loader}-loader-{loaderVersion}-{gameVersion}";
+        var group = loader == "fabric" ? "net.fabricmc" : "org.quiltmc";
+        var coordinate = $"{group}:{loader}-loader:{loaderVersion}";
+
+        bool Matches(string json)
+        {
+            if (Encoding.UTF8.GetByteCount(json) > MaxLaunchJsonBytes) return false;
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+                return root.ValueKind == JsonValueKind.Object
+                    && root.TryGetProperty("id", out var version) && version.ToString() == id
+                    && root.TryGetProperty("inheritsFrom", out var parent) && parent.ValueKind == JsonValueKind.String
+                    && parent.GetString() == gameVersion
+                    && root.TryGetProperty("mainClass", out var main) && main.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(main.GetString())
+                    && root.TryGetProperty("libraries", out var libs) && libs.ValueKind == JsonValueKind.Array
+                    && libs.EnumerateArray().Any(lib => lib.ValueKind == JsonValueKind.Object
+                        && lib.TryGetProperty("name", out var name) && name.ToString() == coordinate);
+            }
+            catch (JsonException ex)
+            {
+                LauncherLog.Warn($"Invalid JSON for {id}: {ex.Message}");
+                return false;
+            }
+        }
+
+        token.ThrowIfCancellationRequested();
+        var file = new FileInfo(path);
+        if (file.Exists && file.Length <= MaxLaunchJsonBytes
+            && Matches(await File.ReadAllTextAsync(path, token).ConfigureAwait(false)))
+            return;
+
+        foreach (var url in urls)
+        {
+            token.ThrowIfCancellationRequested();
+            var json = await fetch(url, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (json == null) continue;
+            if (!Matches(json))
+            {
+                LauncherLog.Warn($"Unexpected profile for {id} from {url}, trying next mirror.");
+                continue;
+            }
+            Directory.CreateDirectory(file.DirectoryName!);
+            await AtomicFileWriter.WriteAllTextAsync(path, json, cancellationToken: token).ConfigureAwait(false);
+            return;
+        }
+        throw new InvalidDataException($"No mirror provided a valid loader profile for {id}.");
+    }
+
+    private static async Task<string> InstallLoaderProfileAsync(string zenithRoot, string loader,
+        string gameVersion, string loaderVersion, string[] urls, CancellationToken cancellationToken)
+    {
+        var targetVersion = $"{loader}-loader-{loaderVersion}-{gameVersion}";
         ValidateArtifactToken(targetVersion, "loader target version");
         var verDir = EnsureSubPath(zenithRoot, "versions", targetVersion);
-        Directory.CreateDirectory(verDir);
-        await AtomicFileWriter.WriteAllTextAsync(EnsureSubPath(verDir, $"{targetVersion}.json"), profileJson,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        var path = EnsureSubPath(verDir, $"{targetVersion}.json");
+        await EnsureLoaderProfileAsync(path, loader, gameVersion, loaderVersion, urls,
+            (url, token) => WebFallback.GetStringFirstAsync([url], token), cancellationToken).ConfigureAwait(false);
         var launcher = MinecraftGameInstaller.CreateLauncher(new MinecraftPath(zenithRoot) { BasePath = zenithRoot });
         await LaunchService.WithManifestRetryAsync(() => launcher.InstallAsync(targetVersion, cancellationToken).AsTask(), cancellationToken).ConfigureAwait(false);
         return targetVersion;
@@ -1185,13 +1238,11 @@ internal static class ModLoaderInstaller
         return matching[0];
     }
 
-    private static Task<string?> FetchFabricProfileJsonAsync(string gameVersion, string loaderVer, CancellationToken cancellationToken = default) =>
-        WebFallback.GetStringFirstAsync(
-            [
-                $"https://meta.fabricmc.net/v2/versions/loader/{gameVersion}/{loaderVer}/profile/json",
-                $"https://bmclapi2.bangbang93.com/fabric-meta/v2/versions/loader/{gameVersion}/{loaderVer}/profile/json"
-            ],
-            cancellationToken);
+    private static string[] FabricProfileUrls(string gameVersion, string loaderVer) =>
+        [
+            $"https://meta.fabricmc.net/v2/versions/loader/{gameVersion}/{loaderVer}/profile/json",
+            $"https://bmclapi2.bangbang93.com/fabric-meta/v2/versions/loader/{gameVersion}/{loaderVer}/profile/json"
+        ];
 
     private static Task<string?> FetchFabricLoaderListAsync(string gameVersion, CancellationToken cancellationToken = default) =>
         WebFallback.GetStringFirstAsync(
@@ -1201,14 +1252,12 @@ internal static class ModLoaderInstaller
             ],
             cancellationToken);
 
-    private static Task<string?> FetchQuiltProfileJsonAsync(string gameVersion, string loaderVer, CancellationToken cancellationToken = default) =>
-        WebFallback.GetStringFirstAsync(
-            [
-                $"https://meta.quiltmc.org/v3/versions/loader/{gameVersion}/{loaderVer}/profile/json",
-                $"https://meta.quiltmc.org/v2/versions/loader/{gameVersion}/{loaderVer}/profile/json",
-                $"https://bmclapi2.bangbang93.com/quilt-meta/v3/versions/loader/{gameVersion}/{loaderVer}/profile/json"
-            ],
-            cancellationToken);
+    private static string[] QuiltProfileUrls(string gameVersion, string loaderVer) =>
+        [
+            $"https://meta.quiltmc.org/v3/versions/loader/{gameVersion}/{loaderVer}/profile/json",
+            $"https://meta.quiltmc.org/v2/versions/loader/{gameVersion}/{loaderVer}/profile/json",
+            $"https://bmclapi2.bangbang93.com/quilt-meta/v3/versions/loader/{gameVersion}/{loaderVer}/profile/json"
+        ];
 
     private static Task<string?> FetchQuiltLoaderListAsync(string gameVersion, CancellationToken cancellationToken = default) =>
         WebFallback.GetStringFirstAsync(

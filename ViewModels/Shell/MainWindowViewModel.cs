@@ -43,6 +43,19 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
     private EditInstanceViewModel? _observedEditInstanceForContext;
 
+    public string LaunchBarStatus
+    {
+        get
+        {
+            if (Navigation?.IsModpacksView == true && !string.IsNullOrWhiteSpace(ModpacksBrowser?.StatusText))
+                return ModpacksBrowser.StatusText;
+            if (Launch?.IsLaunching == true && !string.IsNullOrEmpty(Launch.CurrentDownloadFile))
+                return $"{Launch.CurrentDownloadFile}   {Launch.TransferSummary}";
+            return StatusText;
+        }
+    }
+
+    [NotifyPropertyChangedFor(nameof(LaunchBarStatus))]
     [ObservableProperty] private string _statusText = string.Empty;
 
     [ObservableProperty] private bool _isToastVisible;
@@ -165,6 +178,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         Launch = CreateLaunchViewModel();
         Launch.PropertyChanged += (_, e) =>
         {
+            if (e.PropertyName is nameof(Launch.TransferSummary) or nameof(Launch.IsLaunching) or nameof(Launch.CurrentDownloadFile))
+                OnPropertyChanged(nameof(LaunchBarStatus));
             if (e.PropertyName != null)
                 OnPropertyChanged(e.PropertyName);
         };
@@ -425,6 +440,8 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         ModpacksBrowser.DownloadService = PluginServices.RegisterPipeline<ICatalogDownloadService>(new CatalogDownloadService());
         ModpacksBrowser.PropertyChanged += (_, e) =>
         {
+            if (e.PropertyName == nameof(ModpacksBrowserViewModel.StatusText))
+                OnPropertyChanged(nameof(LaunchBarStatus));
             if (e.PropertyName == nameof(ModpacksBrowserViewModel.WeatherContextKey))
                 OnPropertyChanged(nameof(CurrentWeatherContextKey));
             else if (e.PropertyName == nameof(ModpacksBrowserViewModel.HasTargetInstance))

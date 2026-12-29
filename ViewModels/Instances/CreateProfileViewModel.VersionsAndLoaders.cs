@@ -92,7 +92,7 @@ public partial class CreateProfileViewModel
 
     private void SaveVersionCache()
     {
-        try { File.WriteAllText(VersionCachePath, JsonSerializer.Serialize(_cachedVersions, LauncherJsonContext.Compact.ListCachedVersionEntry)); }
+        try { AtomicFileWriter.WriteAllText(VersionCachePath, JsonSerializer.Serialize(_cachedVersions, LauncherJsonContext.Compact.ListCachedVersionEntry)); }
         catch (Exception ex) { LauncherLog.Error("Failed to save the version cache", ex); }
     }
 

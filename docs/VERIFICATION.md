@@ -2,6 +2,10 @@
 
 Start with the revision you want to check. The [Windows CI history](https://github.com/MrGiperTroll/Zenith-Launcher/actions/workflows/ci.yml) shows which commits were built. Open a run for the matching commit, select **build-and-test (Debug)** or **build-and-test (Release)**, then expand **Run test suite** to see failures, passes and skips.
 
+### Published result: v1.8.4
+
+The [release](https://github.com/MrGiperTroll/Zenith-Launcher/releases/tag/v1.8.4) points to [commit `c12da33`](https://github.com/MrGiperTroll/Zenith-Launcher/commit/c12da33fdab8938274e957ca9a5f22d9457ee194). Its [CI run](https://github.com/MrGiperTroll/Zenith-Launcher/actions/runs/52728690096) passed all three jobs. Local release checks on that revision passed 865 of 865 launcher tests in Debug, the same 865 in Release, and 9 of 9 Worker tests. These checks do not establish publisher identity or malware safety.
+
 ### Published result: v1.8.3
 
 [CI run for commit `158d55e`](https://github.com/MrGiperTroll/Zenith-Launcher/actions/runs/52646915949) on [the tagged source](https://github.com/MrGiperTroll/Zenith-Launcher/tree/v1.8.3):

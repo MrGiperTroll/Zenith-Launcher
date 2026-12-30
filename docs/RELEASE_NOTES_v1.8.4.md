@@ -24,4 +24,6 @@ Verify your download with [SHA256SUMS.txt](https://github.com/MrGiperTroll/Zenit
 
 Worker changes require a separate deployment.
 
+**Deployment follow-up (2026-12-30, about 10:16 UTC):** Production Worker version `423652c5-782d-49dc-b208-bf10031baf38` returned HTTP 404 for GET requests to both retired routes (`/ai/status` and `/ai/diagnose`). The health and CurseForge probes returned 200, and a malformed OAuth request still returned 400. No live account sign-in was tested.
+
 [Full changelog](https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.8.3...v1.8.4)

@@ -1,10 +1,10 @@
-# Zenith Launcher 1.8.0 signing review
+# Zenith Launcher signing review: v1.8.4
 
 ## Evidence for the application
 
 Zenith Launcher is an MIT-licensed Windows launcher for Minecraft. The repository owner is [MrGiperTroll](https://github.com/MrGiperTroll). Users can manage profiles and modpacks, prepare games for offline use and review plugin permissions.
 
-- [Source history](https://github.com/MrGiperTroll/Zenith-Launcher/commits/main/) and [existing releases](https://github.com/MrGiperTroll/Zenith-Launcher/releases). The public repository showed 758 commits and six stars at the 2026-12-29 review. The latest published release was [1.7.7](https://github.com/MrGiperTroll/Zenith-Launcher/releases/tag/v1.7.7).
+- [Release v1.8.4 and checksums](https://github.com/MrGiperTroll/Zenith-Launcher/releases/tag/v1.8.4), [exact source](https://github.com/MrGiperTroll/Zenith-Launcher/tree/c12da33fdab8938274e957ca9a5f22d9457ee194), [CI for that revision](https://github.com/MrGiperTroll/Zenith-Launcher/actions/runs/52728690096), and [verification details](VERIFICATION.md#published-result-v184). The installer and portable application in this release were unsigned. This review is preparation for an application, not an approval or signature.
 - [Windows CI](https://github.com/MrGiperTroll/Zenith-Launcher/actions/workflows/ci.yml), [security reporting and privacy](../SECURITY.md), [license](../LICENSE), [code signing policy](CODE_SIGNING.md).
 - The owner should add verifiable external coverage or release download statistics if available. Git tags are not a download count. SignPath decides whether the project has sufficient reputation.
 
@@ -15,7 +15,7 @@ The Windows x64 dependency manifest lists 30 NuGet packages plus the .NET runtim
 For each dependency change, compare the published manifest and the package metadata before updating the list. Check upstream notices beyond the NuGet metadata. Confirm the installed tree and ZIP both include the notices and no unexpected payload.
 
 - [Acornima](https://github.com/adams85/acornima/blob/6261d94091f18d6ab31eebc149916b6ba070d427/LICENSE) and [Jint](https://github.com/sebastienros/jint/blob/f170b5d52a802d8988cd0d19e4ec9ecaa0e6474a/LICENSE.txt) use the upstream licenses at the package source revisions.
-- [Inter](https://github.com/rsms/inter), [Monocraft](https://github.com/IdreesInc/Monocraft) and pIqaD qolqoS include their OFL texts.
+- Inter, pIqaD qolqoS and Monocraft include their OFL notices. The bundled [Minecraft.otf](../Assets/Fonts/Minecraft.otf) identifies itself as Monocraft Regular 4.2 by Idrees Hassan. Its [license text](../Assets/Fonts/Monocraft-LICENSE.txt) matches upstream. The binary differs in 42 bytes from the [upstream v4.2 font](https://github.com/IdreesInc/Monocraft/tree/v4.2): glyph outlines and character mapping match, but some metrics and metadata differ. The source of those changes has not been established.
 - [Prism Launcher](https://github.com/PrismLauncher/PrismLauncher) licenses its logo under CC BY-SA 4.0. See the distributed artwork notice.
 - Fabric and Quilt publish the relevant branding under CC0. NeoForged licenses its official art under CC BY 4.0. See [credits and sources](../installer/licenses/Artwork.txt). The source licenses do not establish the exact provenance of every local PNG.
 - The [MultiMC license](https://github.com/MultiMC/Launcher/blob/develop/COPYING.md) excludes logo rights. A [Forge maintainer](https://forums.minecraftforge.net/topic/70488-can-i-use-forge-logo/) discouraged third-party logo use. [OptiFine copyright](https://optifine.net/copyright) covers the mod and does not establish a separate icon license. Review the [Minecraft usage guidelines](https://www.minecraft.net/en-us/usage-guidelines) for the grass block. The owner chose to retain the original images. Their permissions remain unverified; seek documented permission before the signing application. The project root MIT license does not establish rights to these images.
@@ -23,4 +23,6 @@ For each dependency change, compare the published manifest and the package metad
 
 ## Owner checks
 
-The repository owner confirmed GitHub 2FA. Confirm MFA for all other GitHub team members and enable SignPath MFA after enrollment. Name reviewers and approvers and verify the protected signing environment. Never attach secrets or recovery codes. Review [SignPath conditions](https://signpath.org/terms) and [apply](https://signpath.org/apply). Application approval and release approval are separate steps.
+The repository owner confirmed GitHub 2FA. [Private vulnerability reporting](https://github.com/MrGiperTroll/Zenith-Launcher/security/advisories/new) is enabled. As of 2026-12-30 the main branch ruleset blocks deletion and force pushes without bypasses. It allows ordinary direct pushes and does not require passing CI before a push. These controls do not approve production signing.
+
+Confirm MFA for all other GitHub team members and enable SignPath MFA after enrollment. Name reviewers and approvers and verify the protected signing environment. Never attach secrets or recovery codes. Review [SignPath conditions](https://signpath.org/terms) and [apply](https://signpath.org/apply). Application approval and release approval are separate steps.

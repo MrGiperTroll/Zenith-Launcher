@@ -20,7 +20,7 @@ Zenith Launcher manages Minecraft: Java Edition profiles on Windows. Import a pr
 Open the [latest release](https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest) and choose a file under **Assets**:
 
 - **Installer:** download `ZenithLauncher_Setup_v<version>.exe`. It installs for your Windows account without administrator rights.
-- **Portable:** download `ZenithLauncher_Portable_v<version>.zip`, extract the entire archive to a writable folder, then run `ZenithLauncher.exe` there.
+- **Portable:** download `ZenithLauncher_Portable_v<version>.zip`, extract the entire archive to a writable folder, then run `Zenith Launcher.exe` there.
 
 ## Code signing policy
 
@@ -89,7 +89,7 @@ Zenith does not collect analytics or tracking data. Discord Rich Presence is opt
 
 ## For developers
 
-Start with the [architecture map](ARCHITECTURE.md) to find the code behind each feature. The [verification guide](docs/VERIFICATION.md) explains how to reproduce the checks and links to [published v1.8.3 results](docs/VERIFICATION.md#published-result-v183).
+Start with the [architecture map](ARCHITECTURE.md) to find the code behind each feature. The [verification guide](docs/VERIFICATION.md) explains how to reproduce the checks and links to [published v1.8.4 results](docs/VERIFICATION.md#published-result-v184).
 
 [Architecture](ARCHITECTURE.md) · [Plugin Guide](PLUGINS_AI_GUIDE.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/MrGiperTroll/Zenith-Launcher/issues)
 

@@ -5,6 +5,17 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.7] - 2026-12-30
+
+### First launch
+
+- Choose a theme, data folder, language and bundled plugins on a new profile. Preview colors immediately or skip setup to use the recommendations. The Discord switch follows the installer choice.
+- Start with the violet Zenith palette and Material You enabled. Existing profiles keep their settings and skip setup.
+
+### Startup animation
+
+- Watch the Zenith logo settle into the title bar before setup opens. Turn the animation off independently in settings. It also respects the global animation switch and Windows reduced motion.
+
 ## [1.8.6] - 2026-12-30
 
 ### Launcher updates
@@ -653,7 +664,8 @@ Worker changes require a separate deployment.
 ### Added
 - Initial release of Zenith Launcher for Windows with Microsoft, Ely.by, and Offline accounts, Modrinth & CurseForge browsing, Fabric/Forge/NeoForge/Quilt/OptiFine support, automatic Java management, Discord Rich Presence, crash analysis, auto-updates, 6 languages, and a dark-mode Windows installer.
 
-[Unreleased]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.8.1...HEAD
+[Unreleased]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.8.7...HEAD
+[1.8.7]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.8.6...v1.8.7
 [1.8.1]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.7...v1.8.0
 [1.7.7]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.6...v1.7.7

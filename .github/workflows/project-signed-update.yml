@@ -78,7 +78,16 @@ jobs:
           foreach ($exe in @($app, $setup)) {
             $signature = Get-AuthenticodeSignature -LiteralPath $exe
             if ($signature.Status -ne 'NotSigned' -or $signature.SignatureType -ne 'None' -or $signature.SignerCertificate -or $signature.TimeStamperCertificate) { throw 'Unexpected Windows signature state' }
-            if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -ne $version) { throw 'Wrong binary version' }
+            $metadata = (Get-Item -LiteralPath $exe).VersionInfo
+            # Inno Setup pads PE string resources with trailing spaces. Only normalize that padding;
+            # both independent numeric version resources must also match the reviewed release exactly.
+            $productVersion = "$($metadata.ProductMajorPart).$($metadata.ProductMinorPart).$($metadata.ProductBuildPart).$($metadata.ProductPrivatePart)"
+            $fileVersion = "$($metadata.FileMajorPart).$($metadata.FileMinorPart).$($metadata.FileBuildPart).$($metadata.FilePrivatePart)"
+            if ($metadata.ProductVersion.TrimEnd([char]32) -cne $version -or
+                $metadata.ProductName.TrimEnd([char]32) -cne 'Zenith Launcher' -or
+                $productVersion -cne "$version.0" -or $fileVersion -cne "$version.0") {
+              throw "Wrong product or binary version on $exe (text='$($metadata.ProductVersion.TrimEnd([char]32))', product=$productVersion, file=$fileVersion)"
+            }
           }
           $portableCheck = Join-Path $env:RUNNER_TEMP ('zenith-portable-check-' + [guid]::NewGuid().ToString('N'))
           Expand-Archive -LiteralPath $portable -DestinationPath $portableCheck

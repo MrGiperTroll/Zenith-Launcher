@@ -9,7 +9,7 @@ Import your Minecraft profiles from Prism Launcher or MultiMC, or start with a f
 </p>
 
 <p align="center">
-  <sub><a href="docs/CODE_SIGNING.md">Code signing policy</a> · Versions 1.8.0, 1.8.1 and 1.8.2 are unsigned. Verify SHA256SUMS.txt before running them. Stop on antivirus warnings and report the exact detection.</sub>
+  <sub><a href="docs/CODE_SIGNING.md">Code signing policy</a> · Versions 1.8.0, 1.8.1, 1.8.2 and 1.8.3 are unsigned. Verify SHA256SUMS.txt before running them. Stop on antivirus warnings and report the exact detection.</sub>
 </p>
 
 <p align="center">

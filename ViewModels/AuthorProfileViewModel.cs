@@ -1,6 +1,7 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Threading;
 using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -56,9 +57,26 @@ public partial class AuthorProfileViewModel : ViewModelBase, IDisposable
     public Action? OnCloseRequested { get; set; }
     private System.Threading.CancellationTokenSource? _loadCts;
     private volatile bool _disposed;
+    private readonly Func<string, System.Threading.CancellationToken, Task<ModrinthAuthorData?>> _getProfile;
+    private readonly Func<string, System.Threading.CancellationToken, Task<List<CatalogHit>>> _getProjects;
+    private readonly Func<string, Task<byte[]?>> _getImage;
+
+    public AuthorProfileViewModel() : this(ModrinthApiService.GetUserProfileAsync,
+        ModrinthApiService.GetUserProjectsAsync, ModrinthApiService.GetIconAsync) { }
+
+    internal AuthorProfileViewModel(
+        Func<string, System.Threading.CancellationToken, Task<ModrinthAuthorData?>> getProfile,
+        Func<string, System.Threading.CancellationToken, Task<List<CatalogHit>>> getProjects,
+        Func<string, Task<byte[]?>> getImage)
+    {
+        _getProfile = getProfile;
+        _getProjects = getProjects;
+        _getImage = getImage;
+    }
 
     public async Task LoadAuthorAsync(string usernameOrId)
     {
+        if (_disposed) return;
         _loadCts?.Cancel();
         _loadCts?.Dispose();
         _loadCts = new System.Threading.CancellationTokenSource();
@@ -71,37 +89,67 @@ public partial class AuthorProfileViewModel : ViewModelBase, IDisposable
 
         try
         {
-            var user = await ModrinthApiService.GetUserProfileAsync(usernameOrId, token);
+            var user = await _getProfile(usernameOrId, token);
             if (_disposed || token.IsCancellationRequested)
             {
-                user?.Dispose();
+
                 return;
             }
             Profile?.Dispose();
-            Profile = user ?? new ModrinthUserProfile { Username = usernameOrId };
+            var author = user ?? new ModrinthAuthorData { Username = usernameOrId };
+            var profile = new ModrinthUserProfile
+            {
+                Id = author.Id, Username = author.Username, Name = author.Name, Bio = author.Bio,
+                AvatarUrl = author.AvatarUrl, Created = author.Created, Role = author.Role
+            };
 
-            var projects = await ModrinthApiService.GetUserProjectsAsync(usernameOrId, token);
+            Profile = profile;
+            var projects = await _getProjects(usernameOrId, token);
             if (_disposed || token.IsCancellationRequested)
             {
-                foreach (var p in projects) p.Dispose();
+
                 return;
             }
             foreach (var p in projects.OrderByDescending(x => x.Downloads))
             {
-                AllProjects.Add(p);
+                AllProjects.Add(CatalogCardMapper.Materialize(p));
             }
             ApplyFilter();
             OnPropertyChanged(nameof(ProjectsCount));
             OnPropertyChanged(nameof(ProjectsCountDisplay));
             OnPropertyChanged(nameof(TotalDownloadsDisplay));
+            _ = LoadImagesAsync(profile, AllProjects.ToArray(), token);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { LauncherLog.Error("Failed to load catalog author", ex); }
         finally
         {
-            if (!_disposed)
+            if (!_disposed && !token.IsCancellationRequested)
                 IsLoading = false;
         }
+    }
+
+    private async Task LoadImagesAsync(ModrinthUserProfile profile, ModrinthProjectItemViewModel[] cards,
+        System.Threading.CancellationToken token)
+    {
+        try
+        {
+            var targets = new List<(string Url, Action<byte[]?> Publish)> { (profile.AvatarUrl, profile.SetAvatar) };
+            targets.AddRange(cards.Select(card => (card.IconUrl, (Action<byte[]?>)card.SetIcon)));
+            await Parallel.ForEachAsync(targets.Where(x => !string.IsNullOrWhiteSpace(x.Url)),
+                new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = token },
+                async (target, cancellation) =>
+                {
+                    try
+                    {
+                        var bytes = await _getImage(target.Url).WaitAsync(cancellation).ConfigureAwait(false);
+                        if (!cancellation.IsCancellationRequested) target.Publish(bytes);
+                    }
+                    catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+                    catch (Exception ex) { LauncherLog.Error("Author image load failed", ex); }
+                });
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
     [RelayCommand]

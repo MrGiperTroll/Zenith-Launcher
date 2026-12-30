@@ -18,7 +18,8 @@ internal sealed record CatalogInstallation(CatalogDestination Destination, strin
 internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func<string>? getApiKey,
     Func<string> selectedVersion, Func<string> projectType, Action<string> status,
     Action started, Action<CatalogInstallation> installed, ContentProviders? providers = null, ICatalogDownloadService? downloads = null,
-    Func<string, string, IReadOnlyList<string>, CancellationToken, Task<ModrinthVersionDownload?>>? resolveModrinthLatest = null)
+    Func<string, string, IReadOnlyList<string>, CancellationToken, Task<ModrinthVersionDownload?>>? resolveModrinthLatest = null,
+    IReadOnlyList<string>? selectedLoaders = null)
 {
     internal PackTransfer? Interrupted { get; private set; }
     private readonly ICatalogDownloadService _downloads = downloads ?? new CatalogDownloadService();
@@ -138,7 +139,9 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             if (project.ProjectType == "modpack")
             {
                 using var linked = providers.Link(project, token);
-                var pack = await ProviderInstall.ResolveAsync(providers, project, selected?.Id, selectedVersion(), null, linked.Token);
+                var pack = await ProviderInstall.ResolveAsync(providers, project, selected?.Id,
+                    selected == null ? selectedVersion() : null,
+                    selected == null ? selectedLoaders?.FirstOrDefault() : null, linked.Token);
                 var file = pack.Files.Single();
                 await DownloadAndInstallModpackArchiveAsync(project, file.Url, file.Filename, pack.VersionNumber, linked.Token,
                     sha256: file.Sha256, sha512: file.Sha512, sha1: file.Sha1);
@@ -225,11 +228,7 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             if (IsModpackProject(project))
             {
                 status(string.Format(L10n.T("mp_fetching_modpack"), project.Title));
-                var fileInfo = await CurseForgeApiService.GetLatestProjectFileAsync(project.ProjectId, selectedVersion(), null, apiKey, token);
-                if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
-                {
-                    fileInfo = await CurseForgeApiService.GetLatestProjectFileAsync(project.ProjectId, null, null, apiKey, token);
-                }
+                var fileInfo = await CurseForgeApiService.GetStrictProjectFileAsync(project.ProjectId, selectedVersion(), selectedLoaders?.FirstOrDefault(), apiKey, token);
                 if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
                 {
                     status(string.Format(L10n.T("cb_no_download_file"), project.Title));
@@ -295,7 +294,7 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             started();
             status(string.Format(L10n.T("mp_fetching_modpack"), project.Title));
         }
-        var version = await ResolveModrinthLatestAsync(project.ProjectId, selectedVersion(), Array.Empty<string>(), token);
+        var version = await ResolveModrinthLatestAsync(project.ProjectId, selectedVersion(), IsModpackProject(project) ? selectedLoaders ?? Array.Empty<string>() : Array.Empty<string>(), token);
         token.ThrowIfCancellationRequested();
         if (version == null)
         {
@@ -467,7 +466,7 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             return;
         }
         status(L10n.T("cb_fetching_map"));
-        var fileInfo = await CurseForgeApiService.GetLatestMapFileAsync(project.ProjectId, selectedVersion(), apiKey, token);
+        var fileInfo = await CurseForgeApiService.GetStrictProjectFileAsync(project.ProjectId, selectedVersion(), null, apiKey, token);
         if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
         {
             status(string.Format(L10n.T("cb_no_map_file"), project.Title));
@@ -516,11 +515,7 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         }
 
         status(string.Format(L10n.T("cb_fetching_details"), project.Title));
-        var fileInfo = await CurseForgeApiService.GetLatestProjectFileAsync(project.ProjectId, targetInstance.Version, targetInstance.LoaderType, apiKey, token);
-        if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
-            fileInfo = await CurseForgeApiService.GetLatestProjectFileAsync(project.ProjectId, targetInstance.Version, null, apiKey, token);
-        if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
-            fileInfo = await CurseForgeApiService.GetLatestProjectFileAsync(project.ProjectId, null, null, apiKey, token);
+        var fileInfo = await CurseForgeApiService.GetStrictProjectFileAsync(project.ProjectId, targetInstance.Version, null, apiKey, token);
         if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
         {
             status(string.Format(L10n.T("mp_no_compat_file"), project.Title));
@@ -728,7 +723,7 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         started();
         status(L10n.T("cb_fetching_map"));
 
-        var fileInfo = await CurseForgeApiService.GetLatestMapFileAsync(project.ProjectId, gameVersion, apiKey, token);
+        var fileInfo = await CurseForgeApiService.GetStrictProjectFileAsync(project.ProjectId, gameVersion, null, apiKey, token);
         if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
         {
             status(string.Format(L10n.T("cb_no_map_file"), project.Title));
@@ -760,7 +755,7 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         status(string.Format(L10n.T("cb_fetching_details"), project.Title));
 
         var loader = itemType == ContentType.Mod ? target.LoaderType : null;
-        var fileInfo = await CurseForgeApiService.GetLatestProjectFileAsync(project.ProjectId, gameVersion, loader, apiKey, token);
+        var fileInfo = await CurseForgeApiService.GetStrictProjectFileAsync(project.ProjectId, gameVersion, loader, apiKey, token);
         if (fileInfo == null || string.IsNullOrWhiteSpace(fileInfo.DownloadUrl))
         {
             status(string.Format(L10n.T("cb_no_download_file"), project.Title));

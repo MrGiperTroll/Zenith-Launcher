@@ -27,4 +27,6 @@ description: Build and modify Avalonia AXAML views, styles, compiled bindings, a
 4. **Localization and checks**
    - Follow PROJECT.md for control patterns and locale parity. Update every dictionary covered by ReleaseLocalizationTests. Check real translations as well as format arguments.
    - Inspect the diff for literal colors and static brush references. Report existing exceptions separately. Reuse sibling styles and keep the change focused.
+   - Trace each changed action from the displayed choice and its command parameter to the service input and actual saved/downloaded/launched result. A result list matching a filter does not prove a subsequent install uses the selected version. Test both when relevant.
+   - Capture the intended target before asynchronous work; cancel or invalidate stale requests when context changes. A slow completion must not overwrite the newer view or act on a new target.
    - Follow AGENTS.md for builds and tests and zenith-ui-review for visual checks.

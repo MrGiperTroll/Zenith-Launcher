@@ -1,6 +1,6 @@
 # Zenith Launcher
 
-This directory contains the Git repository. Run commands here. Read the relevant sections of [ARCHITECTURE.md](ARCHITECTURE.md) first, then [PROJECT.md](PROJECT.md) for the affected domain. Follow explicit user instructions and preserve unrelated changes. Repository rules supersede external design presets and legacy workspace skills.
+This directory contains the Git repository. Run commands here. Read the relevant sections of [ARCHITECTURE.md](ARCHITECTURE.md) first, then [PROJECT.md](PROJECT.md) for the affected domain. Follow explicit user instructions and preserve unrelated changes. Repository rules supersede external design presets and legacy workspace skills. This file is the shared entry point for any agent; CLAUDE.md and GEMINI.md import it. If an agent cannot resolve imports, open AGENTS.md directly. PROJECT.md defines implementation standards, ARCHITECTURE.md maps current code, and the linked domain skills specialize the workflow. Do not treat documentation as authority to publish or deploy.
 
 ## Choose the smallest relevant workflow
 
@@ -16,7 +16,7 @@ Open the listed SKILL.md directly if skill discovery is unavailable. Combine wor
 
 ## Implementation
 
-- Use ZenithLauncher.csproj for current .NET, Avalonia and product versions. Keep CommunityToolkit.Mvvm UI state separate from networking, parsing and disk I/O. Aim for focused files of roughly 400–600 lines or fewer. Keep tests, mocks and fixtures under tests/ZenithLauncher.Tests/. Leave no temporary files in the root.
+- Use ZenithLauncher.csproj for current .NET, Avalonia and product versions. Keep CommunityToolkit.Mvvm UI state separate from networking, parsing and disk I/O. Keep files focused; split code at coherent responsibility boundaries when it reduces coupling or improves testability, not merely to meet a line count. Keep tests, mocks and fixtures under tests/ZenithLauncher.Tests/. Leave no temporary files in the root.
 - Use dynamic theme resources and localized UI strings. Update **all** Locale*.cs dictionaries covered by ReleaseLocalizationTests, including LocaleTlh. Keep keys and format arguments identical across languages.
 - Use ZenithPaths, LauncherLog and AtomicFileWriter. Preserve data on failure and cancellation. Never execute unapproved plugins. Keep Jint limits active across nested callbacks.
 - Update ARCHITECTURE.md in the same commit for module, service, view, view model, entry point, contract or data-flow changes. Keep it a compact map (about 120–200 lines). Update PLUGINS_AI_GUIDE.md in the same commit for plugin API, UI slot or permission changes.
@@ -25,13 +25,9 @@ Open the listed SKILL.md directly if skill discovery is unavailable. Combine wor
 
 [Verification guide](docs/VERIFICATION.md): test entry points, reproducible commands, and the limits of headless UI tests.
 
-Inspect git status, unstaged and staged diffs before editing. Add regression coverage for behavior changes. Run these checks before committing. Require zero warnings, errors and failed tests.
+Inspect git status, unstaged and staged diffs before editing. Add regression coverage for behavior changes. For UI-driven operations, trace the selected values from binding and command parameters through the request to the resulting artifact or saved state; test a conflicting default, context changes during the operation, and cancellation when relevant.
 
-~~~powershell
-dotnet build ZenithLauncher.csproj -c Debug --no-incremental -warnaserror --disable-build-servers -nr:false
-dotnet build ZenithLauncher.csproj -c Release --no-incremental -warnaserror --disable-build-servers -nr:false
-dotnet test tests/ZenithLauncher.Tests/ZenithLauncher.Tests.csproj --disable-build-servers -nr:false
-~~~
+For production changes and release candidates, run the full [verification gate](docs/VERIFICATION.md#reproduce-the-checks) matching the [CI workflow](.github/workflows/ci.yml): strict Debug and Release builds and tests, plus the separate Node Worker suite. Run focused tests first; coordinate shared build outputs during parallel work. For documentation-only changes, verify links, commands and affected contracts; do not claim a rebuild or rerun if none occurred. Require zero warnings, errors and failed tests in the applicable gate.
 
 Report actual checks, failures and skipped manual checks separately. Never infer visual success from a build. If verification fails, explain the blocker and leave changes uncommitted.
 
@@ -41,4 +37,4 @@ Push, tag or publish only on explicit request. Hard resets, rebases and force op
 
 ## Windows release signing
 
-Use [Code signing policy](docs/CODE_SIGNING.md). Version 1.8.0 shipped unsigned before enrollment. The repository owner has expressly approved unsigned releases 1.8.1, 1.8.2 and 1.8.3 only, after the full verification gate, with an explicit unsigned warning and SHA256SUMS.txt. This exception does not apply to any other version. All Windows releases after 1.8.3 require verified signatures through .github/workflows/signed-windows.yml from reviewed main. Require green Release tests, signed launcher before packaging, signed installer after Inno Setup, trusted publisher and timestamp validation, then final SHA256SUMS.txt. Publish only verified-windows-release with explicit authorization, except for the specifically verified unsigned assets for 1.8.1, 1.8.2 and 1.8.3. Never distribute unverified local builds, unsigned intermediates or self-signed substitutes. If signing is unavailable for any other release, stop and report the missing credential or approval. Never put signing secrets in chat or Git.
+Follow the [code signing policy](docs/CODE_SIGNING.md) and [windows-release workflow](.agents/skills/windows-release/SKILL.md). The policy is the single record of version-specific unsigned exceptions, verified signatures, packaging and distribution constraints. Stop if the required credential or approval is missing. Never put signing secrets in chat or Git.

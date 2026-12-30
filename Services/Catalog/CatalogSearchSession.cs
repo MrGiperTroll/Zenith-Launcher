@@ -60,7 +60,7 @@ internal sealed class CatalogSearchSession(CatalogQuery query, Func<string>? api
     private readonly ICatalogSearchService _search = search ?? new CatalogSearchService(providers, apiKey);
     private readonly TimeSpan _sourceTimeout = sourceTimeout ?? DefaultSourceTimeout;
     private CatalogCursor _mrCursor = new(0, query.Source is ContentSource.All or ContentSource.Modrinth && query.ProjectType != "world");
-    private CatalogCursor _cfCursor = new(0, query.Source is ContentSource.All or ContentSource.CurseForge || query.Source == ContentSource.Modrinth && query.ProjectType == "world");
+    private CatalogCursor _cfCursor = new(0, query.Source is ContentSource.All or ContentSource.CurseForge);
     private readonly Dictionary<string, CatalogCursor> _custom = (providers?.Sources ?? [])
         .Where(p => query.ProjectType is "mod" or "modpack" && (query.Source == ContentSource.All ||
             query.Source == ContentSource.Plugin && p.Id == query.ProviderId))

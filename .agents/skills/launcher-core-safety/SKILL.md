@@ -21,7 +21,10 @@ description: Enforce async/concurrency safety, atomic file persistence, multi-so
 4. **Atomic Persistence & Bounded Streams**
    - Use `AtomicFileWriter` for config, instance metadata, and manifest writes so crashes never leave half-written JSON.
    - Bound stream/log reads on untrusted or huge files (e.g., `latest.log`, mod archives) and validate zip/archive extraction paths against directory traversal.
-5. **Process & Lifecycle Hygiene**
+5. **Operation context and selection**
+   - Pass explicit target identifiers, version, loader, provider and options through the service contract; do not silently substitute current/global/default values after an await. Resolve compatibility once against the intended target and validate the resulting artifact.
+   - Distinguish a provisional search match from a concrete installable version. Test selection retention at the actual operation boundary, including switching context or receiving a stale response.
+6. **Process & Lifecycle Hygiene**
    - Dispose `CancellationTokenSource`, `HttpResponseMessage`, and `Process` handles cleanly.
    - Keep game launch session IDs isolated so interleaved launches never mix logs or exit handlers.
 

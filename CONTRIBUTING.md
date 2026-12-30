@@ -24,18 +24,7 @@ Zenith Launcher is developed and maintained by **MrGiperTroll**. Bug reports, tr
 
 ## Before Opening a PR
 
-Make sure both Debug and Release build with **0 warnings and 0 errors**:
-
-```bash
-dotnet build ZenithLauncher.csproj -c Debug
-dotnet build ZenithLauncher.csproj -c Release
-```
-
-Run the test suite:
-
-```bash
-dotnet test tests/ZenithLauncher.Tests/ZenithLauncher.Tests.csproj
-```
+Follow the [verification gate](docs/VERIFICATION.md#reproduce-the-checks) for code changes: strict Windows builds and tests in both Debug and Release, and the independent Node Worker tests. These commands mirror CI. Documentation-only changes require checking affected links, commands and claims. Include actual results and note checks you could not run.
 
 ## Commit Messages
 
@@ -54,10 +43,10 @@ Use [Conventional Commits](https://www.conventionalcommits.org/) in English:
 
 ## Code & UI Rules
 
-- **Bindings:** Built on Avalonia 12 and `CommunityToolkit.Mvvm`. Declare `x:DataType` on Views, Windows, and DataTemplates.
+- **Bindings:** Built on Avalonia 12 and `CommunityToolkit.Mvvm`. Declare `x:DataType` on Views, Windows, and DataTemplates and verify compiled bindings are enabled.
 - **Themes:** Don't hardcode hex colors or brushes in AXAML or view code. Use `{DynamicResource *Brush}` and `{DynamicResource AppFontFamily}` so themes apply without restarting.
 - **Translations:** Use `{l10n:Tr <key>}` in AXAML and `L10n.T("<key>")` in C#. Keep all dictionaries in [Locales](Services/Localization/Locales/) in sync, including the extra Klingon dictionary. Check keys and format arguments with [ReleaseLocalizationTests](tests/ZenithLauncher.Tests/ReleaseLocalizationTests.cs).
-- **File size:** Keep files focused (around 400–600 lines max) inside their folders (`Services/`, `ViewModels/`, `Views/`, `Controls/`).
+- **File size:** Keep files focused on coherent responsibilities inside their folders (`Services/`, `ViewModels/`, `Views/`, `Controls/`). Do not split solely by line count.
 - **Keep docs in sync:**
   - Update [ARCHITECTURE.md](ARCHITECTURE.md) in the same commit if you add, move, or rename modules or entry points.
   - Update [PLUGINS_AI_GUIDE.md](PLUGINS_AI_GUIDE.md) in the same commit if you change `ZenithLauncher.PluginApi`, JS runtime APIs, UI slots, or plugin permissions.

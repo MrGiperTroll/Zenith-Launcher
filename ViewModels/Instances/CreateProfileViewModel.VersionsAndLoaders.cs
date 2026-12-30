@@ -347,17 +347,28 @@ public partial class CreateProfileViewModel
     // Live loader-support filter for the game-version selector (task: hide
     // versions unsupported by the currently chosen loader).
     private HashSet<string>? _loaderSupportedGames;
+    private int _filterRequestId;
+    internal Func<string, Task<HashSet<string>?>>? SupportedGamesProviderOverride { get; set; }
+    internal Func<string, string, Task<List<string>>>? LoaderBuildsProviderOverride { get; set; }
 
     private async Task RefreshLoaderGameFilterAsync()
     {
+        var requestId = ++_filterRequestId;
         var loader = SelectedLoader;
+        _loaderSupportedGames = null;
+        BuildVersionGroups();
         HashSet<string>? supported = null;
         if (!string.IsNullOrWhiteSpace(loader) && loader != "Vanilla")
         {
             try
             {
-                await _modLoaderService.InitializeDatabaseAsync().ConfigureAwait(true);
-                supported = _modLoaderService.GetCachedSupportedVersions(loader);
+                if (SupportedGamesProviderOverride != null)
+                    supported = await SupportedGamesProviderOverride(loader);
+                else
+                {
+                    await _modLoaderService.InitializeDatabaseAsync().ConfigureAwait(true);
+                    supported = _modLoaderService.GetCachedSupportedVersions(loader);
+                }
             }
             catch (Exception ex)
             {
@@ -365,8 +376,14 @@ public partial class CreateProfileViewModel
                 supported = null; // fail-open: show everything rather than an empty list
             }
         }
-        _loaderSupportedGames = supported;
-        Dispatcher.UIThread.Post(BuildVersionGroups);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (requestId != _filterRequestId || loader != SelectedLoader) return;
+            _loaderSupportedGames = supported;
+            BuildVersionGroups();
+            if (supported != null && !string.IsNullOrWhiteSpace(SelectedVersion) && !supported.Contains(SelectedVersion))
+                SelectedVersion = "";
+        });
     }
 
     private static string GetMajorVersion(string version)
@@ -436,10 +453,13 @@ public partial class CreateProfileViewModel
             return;
         }
         IsLoadingLoaders = true;
+        AvailableLoaderBuilds.Clear();
+        SelectedLoaderBuild = "";
+        OnPropertyChanged(nameof(CanCreate));
         List<string> builds;
         try
         {
-            builds = await _modLoaderService.GetLoaderBuildsAsync(version, loader).ConfigureAwait(true);
+            builds = await (LoaderBuildsProviderOverride ?? _modLoaderService.GetLoaderBuildsAsync)(version, loader).ConfigureAwait(true);
         }
         catch (Exception ex)
         {

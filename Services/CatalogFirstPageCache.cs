@@ -73,26 +73,6 @@ public static class CatalogFirstPageCache
         Description = item.Description, Downloads = item.Downloads, Created = item.Created, Updated = item.Updated, Follows = item.Follows
     };
 
-    internal static ModrinthProjectItemViewModel Materialize(CatalogHit c) => new()
-    {
-        Source = c.Source,
-        Origin = c.Origin,
-        ProjectId = c.ProjectId,
-        Slug = c.Slug,
-        Title = c.Title,
-        Author = c.Author,
-        Description = c.Description,
-        Downloads = c.Downloads,
-        Follows = c.Follows,
-        IconUrl = c.IconUrl,
-        GameVersions = c.GameVersions,
-        Categories = c.Categories,
-        Loaders = c.Loaders,
-        Created = c.Created,
-        Updated = c.Updated,
-        ProjectType = c.ProjectType
-    };
-
     public static void Clear()
     {
         lock (SyncLock)

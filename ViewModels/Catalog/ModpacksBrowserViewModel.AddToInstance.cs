@@ -213,7 +213,9 @@ public partial class ModpacksBrowserViewModel
             IsAuto: true);
         AvailableAddVersions.Clear();
         AvailableAddVersions.Add(autoOpt);
-        SelectedAddVersion = autoOpt;
+        var pinned = preselectVersion == null ? null : InstanceContentService.ToAddVersionOption(preselectVersion);
+        if (pinned != null) AvailableAddVersions.Add(pinned);
+        SelectedAddVersion = pinned ?? autoOpt;
 
         RefreshTargetInstances();
         OnPropertyChanged(nameof(ProjectSourceLabel));
@@ -224,10 +226,10 @@ public partial class ModpacksBrowserViewModel
         OnPropertyChanged(nameof(AddToInstanceSummaryText));
 
         IsAddToInstanceOpen = true;
-        _ = LoadAddVersionsAsync(project, preselectVersion, _addVersionCts.Token);
+        _ = LoadAddVersionsAsync(project, _addVersionCts.Token);
     }
 
-    private async Task LoadAddVersionsAsync(ModrinthProjectItemViewModel project, ModrinthProjectVersion? preselectVersion, CancellationToken ct)
+    private async Task LoadAddVersionsAsync(ModrinthProjectItemViewModel project, CancellationToken ct)
     {
         IsLoadingAddVersions = true;
         try
@@ -244,18 +246,11 @@ public partial class ModpacksBrowserViewModel
                 var auto = AvailableAddVersions.FirstOrDefault(a => a.IsAuto);
                 AvailableAddVersions.Clear();
                 if (auto != null) AvailableAddVersions.Add(auto);
-                foreach (var item in fetched) AvailableAddVersions.Add(item);
-
-                if (preselectVersion != null)
-                {
-                    var match = AvailableAddVersions.FirstOrDefault(v =>
-                        !v.IsAuto && string.Equals(v.Id, preselectVersion.Id, StringComparison.OrdinalIgnoreCase))
-                        ?? AvailableAddVersions.FirstOrDefault(v =>
-                            !v.IsAuto && !string.IsNullOrWhiteSpace(preselectVersion.VersionNumber) &&
-                            string.Equals(v.Label, preselectVersion.VersionNumber, StringComparison.OrdinalIgnoreCase));
-                    if (match != null)
-                        SelectedAddVersion = match;
-                }
+                if (prevSelected is { IsAuto: false }) AvailableAddVersions.Add(prevSelected);
+                foreach (var item in fetched)
+                    if (!AvailableAddVersions.Any(v => !v.IsAuto &&
+                        string.Equals(v.Id, item.Id, StringComparison.OrdinalIgnoreCase)))
+                        AvailableAddVersions.Add(item);
 
                 if (SelectedAddVersion == null && auto != null) SelectedAddVersion = auto;
                 if (ReferenceEquals(prevSelected, SelectedAddVersion))

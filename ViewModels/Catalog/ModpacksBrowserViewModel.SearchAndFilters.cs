@@ -87,7 +87,9 @@ public partial class ModpacksBrowserViewModel
     partial void OnSelectedProjectTypeChanged(string value)
     {
         BrowserSourceFilter.SetProviders(value is "mod" or "modpack" ? Providers.Sources : []);
-        if (SelectedSource == ContentSource.Plugin && BrowserSourceFilter.ProviderId == null)
+        if (value == "world" && SelectedSource != ContentSource.CurseForge)
+            ChangeSource(ContentSource.CurseForge, reload: false);
+        else if (SelectedSource == ContentSource.Plugin && BrowserSourceFilter.ProviderId == null)
             ChangeSource(ContentSource.Modrinth, reload: false);
     }
 
@@ -160,6 +162,7 @@ public partial class ModpacksBrowserViewModel
 
     private void ChangeSource(ContentSource newSource, bool reload = true)
     {
+        if (SelectedProjectType == "world") newSource = ContentSource.CurseForge;
         SelectedSource = newSource;
         BrowserSourceFilter?.SetSource(newSource);
         OnPropertyChanged(nameof(IsAllSource));
@@ -530,7 +533,7 @@ public partial class ModpacksBrowserViewModel
         foreach (var hit in hits)
         {
             if (hit.Origin != null && !Providers.Active(hit.Origin)) continue;
-            var item = CatalogFirstPageCache.Materialize(hit);
+            var item = CatalogCardMapper.Materialize(hit);
             RestorePackTransfer(item);
             // Merge later provider completions and pages into the same visible ordering.
             var index = Results.Count;

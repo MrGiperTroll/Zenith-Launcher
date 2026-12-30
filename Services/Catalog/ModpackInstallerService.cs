@@ -150,45 +150,8 @@ public static class ModpackInstallerService
         using var doc = JsonDocument.Parse(jsonText);
         var root = doc.RootElement;
 
-        var packName = project.Title;
-        if (root.TryGetProperty("name", out var nameProp) && !string.IsNullOrWhiteSpace(nameProp.GetString()))
-            packName = nameProp.GetString()!;
-        if (string.IsNullOrWhiteSpace(packName))
-            packName = project.Slug ?? "Modpack";
-
-        string mcVersion = "";
-        string loaderType = "Fabric";
-        string loaderVersion = "";
-
-        if (root.TryGetProperty("dependencies", out var deps))
-        {
-            if (deps.TryGetProperty("minecraft", out var mv))
-                mcVersion = mv.GetString() ?? "";
-
-            if (deps.TryGetProperty("fabric-loader", out var fl))
-            {
-                loaderType = "Fabric";
-                loaderVersion = fl.GetString() ?? "";
-            }
-            else if (deps.TryGetProperty("quilt-loader", out var ql))
-            {
-                loaderType = "Quilt";
-                loaderVersion = ql.GetString() ?? "";
-            }
-            else if (deps.TryGetProperty("forge", out var fg))
-            {
-                loaderType = "Forge";
-                loaderVersion = fg.GetString() ?? "";
-            }
-            else if (deps.TryGetProperty("neoforge", out var nf))
-            {
-                loaderType = "NeoForge";
-                loaderVersion = nf.GetString() ?? "";
-            }
-        }
-
-        if (string.IsNullOrWhiteSpace(mcVersion))
-            mcVersion = !string.IsNullOrWhiteSpace(fallbackGameVersion) ? fallbackGameVersion : "1.20.1";
+        var fallbackName = !string.IsNullOrWhiteSpace(project.Title) ? project.Title : project.Slug ?? "Modpack";
+        var (packName, mcVersion, loaderType, loaderVersion) = ModrinthPackImporter.ParseMetadata(root, fallbackName);
 
         var finalName = ResolveUniqueInstanceName(packName, instanceService);
 

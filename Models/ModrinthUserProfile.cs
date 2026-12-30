@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
@@ -63,25 +63,21 @@ public partial class ModrinthUserProfile : ObservableObject, IDisposable
 
     private volatile bool _disposed;
 
-    public void LoadAvatar()
+    public void SetAvatar(byte[]? bytes)
     {
-        if (_disposed || string.IsNullOrWhiteSpace(AvatarUrl) || AvatarBitmap != null) return;
-        Task.Run(async () =>
+        if (_disposed || bytes is not { Length: > 0 } || AvatarBitmap != null) return;
+        Task.Run(() =>
         {
             try
             {
-                var bytes = await ModrinthApiService.GetIconAsync(AvatarUrl);
-                if (bytes is { Length: > 0 })
-                {
-                    using var ms = new MemoryStream(bytes);
-                    var bmp = Bitmap.DecodeToWidth(ms, 96, BitmapInterpolationMode.MediumQuality);
-                    Dispatcher.UIThread.Post(() => PublishAvatar(bmp));
-                }
+                if (_disposed) return;
+                using var ms = new MemoryStream(bytes);
+                var bmp = Bitmap.DecodeToWidth(ms, 96, BitmapInterpolationMode.MediumQuality);
+                Dispatcher.UIThread.Post(() => PublishAvatar(bmp));
             }
-            catch { }
+            catch (Exception ex) { LauncherLog.Error("Author avatar decode failed", ex); }
         });
     }
-
     internal void PublishAvatar(Bitmap bitmap)
     {
         if (_disposed || AvatarBitmap != null)

@@ -262,10 +262,10 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
         if (world == null && resolvedType == ContentType.Mod)
         {
             ModrinthVersionDownload? selectedDownload = null;
-            if (version is { IsAuto: false } picked &&
-                !string.IsNullOrWhiteSpace(picked.FileUrl) &&
-                !string.IsNullOrWhiteSpace(picked.FileName))
+            if (version is { IsAuto: false } picked)
             {
+                if (string.IsNullOrWhiteSpace(picked.FileUrl) || string.IsNullOrWhiteSpace(picked.FileName))
+                    throw new InvalidOperationException(string.Format(L10n.T("cb_no_download_file"), project.Title));
                 selectedDownload = new ModrinthVersionDownload
                 {
                     Id = picked.Id,

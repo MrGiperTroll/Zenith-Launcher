@@ -434,7 +434,7 @@ public sealed class InstanceVersionMigrationService
         }
     }
 
-    private static void CopyProfileSettings(InstanceModel source, InstanceModel dest)
+    internal static void CopyProfileSettings(InstanceModel source, InstanceModel dest)
     {
         dest.Group = source.Group;
         dest.MinRamMb = source.MinRamMb;

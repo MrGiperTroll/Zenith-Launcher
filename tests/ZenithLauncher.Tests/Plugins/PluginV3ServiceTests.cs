@@ -252,6 +252,17 @@ public class PluginV3ServiceTests
         var instances = host.GetRequiredService<IInstanceService>();
         var target = Assert.Single(instances.GetInstances(), i => i.ModpackId == card.ProjectId);
         Assert.Equal(ContentSource.Plugin, target.ModpackSource);
+
+        // Explicit version IDs selected in the details view supersede the browser's original filter.
+        var selectedPack = Assert.Single(browser.FullProject!.Versions);
+        var completed = new List<CatalogInstallation>();
+        var explicitInstall = new CatalogInstallCoordinator(instances, null, () => "1.20.1", () => "modpack",
+            _ => { }, () => { }, completed.Add, browser.Providers, browser.DownloadService,
+            selectedLoaders: ["forge"]);
+        await explicitInstall.InstallAsync(CatalogFirstPageCache.Snapshot(card), selectedPack, TestContext.Current.CancellationToken);
+        Assert.Single(completed);
+        Assert.Equal(2, instances.GetInstances().Count(i => i.ModpackId == card.ProjectId));
+
         browser.SelectedProject = null;
         browser.EnterInstanceContext(target, "mod", null, () => { }, reload: false);
         await browser.ReloadAsync(TestContext.Current.CancellationToken);

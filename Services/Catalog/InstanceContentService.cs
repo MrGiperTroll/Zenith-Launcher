@@ -100,6 +100,16 @@ public static class InstanceContentService
         return fetched;
     }
 
+    internal static AddVersionOption ToAddVersionOption(ModrinthProjectVersion version)
+    {
+        var file = version.Files.FirstOrDefault(f => f.IsPrimary) ?? version.Files.FirstOrDefault();
+        return new AddVersionOption(version.Id,
+            string.IsNullOrWhiteSpace(version.VersionNumber) ? version.Name : version.VersionNumber,
+            string.Join(", ", version.GameVersions.Concat(version.Loaders)),
+            file?.Filename ?? "", file?.Url ?? "", version.GameVersions, version.Loaders,
+            Dependencies: version.Dependencies, Sha512: file?.Sha512, Sha1: file?.Sha1);
+    }
+
     public static bool IsInstanceCompatible(
         InstanceModel inst,
         ModrinthProjectItemViewModel project,
@@ -253,10 +263,10 @@ public static class InstanceContentService
         string? expectedSha512 = null;
         string? expectedSha1 = null;
 
-        if (selectedAddVersion is { IsAuto: false } picked &&
-            !string.IsNullOrWhiteSpace(picked.FileUrl) &&
-            !string.IsNullOrWhiteSpace(picked.FileName))
+        if (selectedAddVersion is { IsAuto: false } picked)
         {
+            if (string.IsNullOrWhiteSpace(picked.FileUrl) || string.IsNullOrWhiteSpace(picked.FileName))
+                throw new InvalidOperationException(string.Format(L10n.T("cb_no_download_file"), project.Title));
             fileUrl = picked.FileUrl;
             fileName = picked.FileName;
             expectedSha512 = picked.Sha512;

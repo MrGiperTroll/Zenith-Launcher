@@ -87,8 +87,8 @@ public partial class LaunchViewModel : ViewModelBase
     {
         get
         {
-            var inst = GetSelectedInstance?.Invoke();
-            return inst == null || (!inst.IsRunning && !_launchCtsMap.ContainsKey(inst.Id));
+            var inst = Selected;
+            return inst != null && !inst.IsRunning && !_launchCtsMap.ContainsKey(inst.Id);
         }
     }
 
@@ -99,7 +99,7 @@ public partial class LaunchViewModel : ViewModelBase
         get
         {
             if (IsLaunching) return L10n.T("cancel");
-            var inst = GetSelectedInstance?.Invoke();
+            var inst = Selected;
             if (inst?.IsRunning == true) return L10n.T("status_running");
             return L10n.T(HasContinuation ? "pack_manual_continue" : "btn_launch_game");
         }

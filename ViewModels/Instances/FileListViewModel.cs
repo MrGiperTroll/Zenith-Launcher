@@ -380,14 +380,15 @@ public partial class FileListViewModel : ObservableObject, IDisposable
         if (!string.IsNullOrWhiteSpace(q))
         {
             var ql = q.ToLowerInvariant();
-            items = items.Where(e => e.Name.ToLowerInvariant().Contains(ql));
+            items = items.Where(e => e.Name.Contains(ql, StringComparison.OrdinalIgnoreCase) ||
+                e.Title.Contains(ql, StringComparison.OrdinalIgnoreCase));
         }
 
         items = SelectedSortOption switch
         {
-            "Last modified" => items.OrderByDescending(e => e.ModifiedAt).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase),
-            "Name" => items.OrderBy(e => e.Name, StringComparer.OrdinalIgnoreCase),
-            _ => items.OrderByDescending(e => e.IsEnabled).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+            "Last modified" => items.OrderByDescending(e => e.ModifiedAt).ThenBy(e => e.Title, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase),
+            "Name" => items.OrderBy(e => e.Title, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase),
+            _ => items.OrderByDescending(e => e.IsEnabled).ThenBy(e => e.Title, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
         };
 
         Entries.Clear();

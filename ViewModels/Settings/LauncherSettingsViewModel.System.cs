@@ -145,6 +145,7 @@ public partial class LauncherSettingsViewModel
         if (!_isLoadingConfig)
         {
             LanguageChanged?.Invoke(value);
+            UpdateSearchVisibility();
             JavaModes = new ObservableCollection<string>(new[] { "Recommended", "System", "Custom" });
             DirectoryModes = new ObservableCollection<string>(new[] { "Separate directory for each instance", "Family", "Do not use separate directories" });
             OnPropertyChanged(nameof(FontStyleOptions));

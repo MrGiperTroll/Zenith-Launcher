@@ -379,6 +379,8 @@ public partial class ModpacksBrowserViewModel
 
     private void RefreshPagination()
     {
+        if (SelectedVersionForDetails is { } selected && !AllFilteredVersions.Contains(selected))
+            SelectedVersionForDetails = ResolveFallbackDetailsVersion();
         OnPropertyChanged(nameof(TotalVersionPages));
         OnPropertyChanged(nameof(HasMultipleVersionPages));
         OnPropertyChanged(nameof(CanGoNextVersionPage));
@@ -511,6 +513,9 @@ public partial class ModpacksBrowserViewModel
         OnPropertyChanged(nameof(InstallButtonVisible));
         OnPropertyChanged(nameof(ReinstallText));
         SelectedVersionForDetails = null;
+        _allVersions.Clear();
+        FullProject = null;
+        RefreshPagination();
         SelectedCompatibilityVersion = TargetInstance?.Version ?? "";
         if (value != null) UpdateInstalledFlags();
         if (value != null && !_isLoadingByProjectId) _ = LoadFullProjectAsync(value);
@@ -618,6 +623,16 @@ public partial class ModpacksBrowserViewModel
         CurrentVersionPage = 1;
         RefreshPagination();
         OnPropertyChanged(nameof(CompatibilityVersions));
+
+        if (TargetInstance == null && EffectiveLoaderFacets.Length > 0)
+        {
+            var loaders = EffectiveLoaderFacets.Select(ModrinthProjectVersion.FormatPlatformName).ToArray();
+            foreach (var item in PlatformFilterItems)
+                item.IsSelected = loaders.Contains(item.Name, StringComparer.OrdinalIgnoreCase);
+            if (!PlatformFilterItems.Any(item => item.IsSelected))
+                SelectedFilterPlatform = loaders[0];
+            RefreshPagination();
+        }
 
         // Table sorting must not change the default version offered for installation.
         SelectedVersionForDetails ??= AllFilteredVersions.FirstOrDefault();

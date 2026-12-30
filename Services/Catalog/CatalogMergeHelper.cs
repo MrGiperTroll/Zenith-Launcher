@@ -248,7 +248,7 @@ public static class CatalogMergeHelper
         else if (!gameVersionFilter.ShowAllVersions && !showAllVersions && !string.IsNullOrWhiteSpace(fallbackGameVersion))
         {
             filtered = filtered.Where(v => v.GameVersions != null && v.GameVersions.Any(gv =>
-                gv != null && gv.Contains(fallbackGameVersion, StringComparison.OrdinalIgnoreCase)));
+                gv != null && gv.Equals(fallbackGameVersion, StringComparison.OrdinalIgnoreCase)));
         }
 
         var selectedPlatforms = platformFilterItems.Where(p => p.IsSelected).Select(p => p.Name).ToList();

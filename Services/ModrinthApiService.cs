@@ -875,7 +875,7 @@ public static class ModrinthApiService
         return list.ToArray();
     }
 
-    public static async Task<Models.ModrinthUserProfile?> GetUserProfileAsync(string usernameOrId, CancellationToken token = default)
+    public static async Task<ModrinthAuthorData?> GetUserProfileAsync(string usernameOrId, CancellationToken token = default)
     {
         if (string.IsNullOrWhiteSpace(usernameOrId)) return null;
         try
@@ -888,7 +888,7 @@ public static class ModrinthApiService
             var r = doc.RootElement;
             DateTime.TryParse(GetString(r, "created"), out var created);
 
-            var profile = new Models.ModrinthUserProfile
+            var profile = new ModrinthAuthorData
             {
                 Id = GetString(r, "id") ?? "",
                 Username = GetString(r, "username") ?? usernameOrId,
@@ -898,7 +898,6 @@ public static class ModrinthApiService
                 Created = created,
                 Role = GetString(r, "role") ?? "developer"
             };
-            profile.LoadAvatar();
             return profile;
         }
         catch
@@ -907,9 +906,9 @@ public static class ModrinthApiService
         }
     }
 
-    public static async Task<List<ViewModels.Items.ModrinthProjectItemViewModel>> GetUserProjectsAsync(string usernameOrId, CancellationToken token = default)
+    public static async Task<List<CatalogHit>> GetUserProjectsAsync(string usernameOrId, CancellationToken token = default)
     {
-        var result = new List<ViewModels.Items.ModrinthProjectItemViewModel>();
+        var result = new List<CatalogHit>();
         if (string.IsNullOrWhiteSpace(usernameOrId)) return result;
         try
         {
@@ -934,7 +933,7 @@ public static class ModrinthApiService
 
                 DateTime.TryParse(GetString(item, "updated"), out var updated);
 
-                var vm = new ViewModels.Items.ModrinthProjectItemViewModel
+                var vm = new CatalogHit
                 {
                     ProjectId = id,
                     Slug = GetString(item, "slug") ?? id,
@@ -949,14 +948,7 @@ public static class ModrinthApiService
                     ProjectType = GetString(item, "project_type") ?? "mod",
                     Updated = updated
                 };
-                if (!string.IsNullOrWhiteSpace(vm.IconUrl))
-                {
-                    _ = Task.Run(async () =>
-                    {
-                        var bytes = await GetIconAsync(vm.IconUrl);
-                        if (bytes is { Length: > 0 }) vm.SetIcon(bytes);
-                    });
-                }
+
                 result.Add(vm);
             }
         }

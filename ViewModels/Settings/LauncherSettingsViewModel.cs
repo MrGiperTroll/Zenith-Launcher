@@ -140,18 +140,26 @@ public partial class LauncherSettingsViewModel : ViewModelBase
             return;
         }
 
-        IsSearchMemoryVisible = "memory ram allocated память выделить".Contains(q);
-        IsSearchResolutionVisible = "resolution window size разрешение экран".Contains(q);
-        IsSearchFullscreenVisible = "fullscreen mode полноэкранный".Contains(q);
-        IsSearchJavaVisible = "java runtime manage automatic download джава".Contains(q);
-        IsSearchDirectoryVisible = "directory strategy isolation директория папка".Contains(q);
-        IsSearchVersionFiltersVisible = "version filters releases snapshots версии фильтры".Contains(q);
-        IsSearchJvmArgsVisible = "jvm arguments flags аргументы jvm".Contains(q);
-        IsSearchLanguageVisible = "language localization english russian язык".Contains(q);
-        IsSearchDiscordVisible = "discord rich presence rpc дискорд статус".Contains(q);
-        IsSearchIntegrationsVisible = "curseforge api key proxy direct ключ прокси интеграции".Contains(q);
-        IsSearchAppearanceVisible = "appearance theme color accent name branding внешний вид тема цвет акцент оформление launcher лаунчер настройки scale масштаб интерфейс animations animation motion плавность анимации анимация анімації переходы particles snow leaves sakura image custom скролл прокрутка частицы снег листья сакура weather dynamic погода динамическая physics accumulation сугробы физика сніг material you materialu tonal материал".Contains(q);
-        IsSearchPluginsVisible = "plugins plugin beta script js dll dotnet .net extension плагины плагин скрипт скрипты расширения плагіни".Contains(q);
+        bool Matches(string aliases, params string[] keys) =>
+            aliases.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+            keys.Any(key => L10n.T(key).Contains(q, StringComparison.OrdinalIgnoreCase));
+
+        IsSearchMemoryVisible = Matches("memory ram allocated память выделить", "set_memory", "set_min_memory", "set_max_memory");
+        IsSearchResolutionVisible = Matches("resolution window size разрешение экран", "set_window_resolution", "set_resolution", "set_lock_aspect_ratio");
+        IsSearchFullscreenVisible = Matches("fullscreen mode полноэкранный", "set_fullscreen");
+        IsSearchJavaVisible = Matches("java runtime manage automatic download джава", "set_java", "set_autojava");
+        IsSearchDirectoryVisible = Matches("directory strategy isolation директория папка", "set_storage", "set_dirstrategy", "set_data_dir");
+        IsSearchVersionFiltersVisible = Matches("version filters releases snapshots версии фильтры", "set_versionfilters", "set_flat_version_list");
+        IsSearchJvmArgsVisible = Matches("jvm arguments flags аргументы jvm", "set_jvmargs");
+        IsSearchLanguageVisible = Matches("language localization english russian язык", "set_language");
+        IsSearchDiscordVisible = Matches("discord rich presence rpc дискорд статус", "set_discord");
+        IsSearchIntegrationsVisible = Matches("curseforge api key proxy direct ключ прокси интеграции", "set_cf_and_privacy", "set_cf_direct", "set_ai_crash_doctor", "set_cf_api_key");
+        IsSearchAppearanceVisible = Matches("appearance theme color accent name branding внешний вид тема цвет акцент оформление launcher лаунчер настройки scale масштаб интерфейс animations animation motion плавность анимации анимация анімації переходы particles snow leaves sakura image custom скролл прокрутка частицы снег листья сакура weather dynamic погода динамическая physics accumulation сугробы физика сніг material you materialu tonal материал", "set_font_style", "set_ui_scale", "set_ui_animations", "set_ui_anim_pages", "set_ui_anim_tabs", "set_ui_anim_modals", "set_ui_anim_sidebars", "set_ui_anim_popups", "set_ui_anim_scroll");
+        IsSearchPluginsVisible = Matches("plugins plugin beta script js dll dotnet .net extension плагины плагин скрипт скрипты расширения плагіни", "set_plugins", "plugins_subtitle", "plugins_install_short", "plugins_reload_btn");
+
+        // A matching child must not disappear behind its filtered parent.
+        IsSearchResolutionVisible |= IsSearchFullscreenVisible;
+        IsSearchAppearanceVisible |= IsSearchLanguageVisible;
     }
 
     // --- Tabs ---

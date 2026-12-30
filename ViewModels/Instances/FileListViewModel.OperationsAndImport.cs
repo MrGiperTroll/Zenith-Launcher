@@ -47,51 +47,33 @@ public partial class FileListViewModel
                 _reportError($"Refused to modify path outside '{Title}': {entry.Name}");
                 return;
             }
+            if (!File.Exists(currentPath) && !Directory.Exists(currentPath))
+                throw new FileNotFoundException("The selected file no longer exists.", currentPath);
+
             bool isCurrentlyDisabled = currentPath.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase);
+            if (!isCurrentlyDisabled && !_supportsDisable)
+                return;
 
-            if (!isCurrentlyDisabled && !File.Exists(currentPath) && !Directory.Exists(currentPath))
+            var target = isCurrentlyDisabled ? currentPath[..^9] : currentPath + ".disabled";
+            if (!IsDirectResolvedChildOfFolder(target, _folder))
             {
-                if (File.Exists(currentPath + ".disabled") || Directory.Exists(currentPath + ".disabled"))
-                {
-                    isCurrentlyDisabled = true;
-                    currentPath += ".disabled";
-                }
+                _reportError($"Refused to modify path outside '{Title}': {entry.Name}");
+                return;
             }
 
-            if (isCurrentlyDisabled)
-            {
-                var target = currentPath[..^9];
-                if (!IsDirectResolvedChildOfFolder(target, _folder))
-                {
-                    _reportError($"Refused to modify path outside '{Title}': {entry.Name}");
-                    return;
-                }
-                if (!File.Exists(target) && !Directory.Exists(target))
-                {
-                    if (Directory.Exists(currentPath)) Directory.Move(currentPath, target);
-                    else File.Move(currentPath, target);
-                }
-                entry.FullPath = target;
-                entry.Name = Path.GetFileName(target);
-                entry.IsEnabled = true;
-            }
-            else if (_supportsDisable)
-            {
-                var target = currentPath + ".disabled";
-                if (!IsDirectResolvedChildOfFolder(target, _folder))
-                {
-                    _reportError($"Refused to modify path outside '{Title}': {entry.Name}");
-                    return;
-                }
-                if (!File.Exists(target) && !Directory.Exists(target))
-                {
-                    if (Directory.Exists(currentPath)) Directory.Move(currentPath, target);
-                    else File.Move(currentPath, target);
-                }
-                entry.FullPath = target;
-                entry.Name = Path.GetFileName(target);
-                entry.IsEnabled = false;
-            }
+            // A row owns its original path. A sibling with the opposite enabled
+            // state is a different file, never an alias for the selected row.
+            if (File.Exists(target) || Directory.Exists(target))
+                throw new IOException("A file or directory with the target name already exists.");
+
+            if (Directory.Exists(currentPath)) Directory.Move(currentPath, target);
+            else File.Move(currentPath, target);
+
+            entry.FullPath = target;
+            entry.Name = Path.GetFileName(target);
+            entry.IsEnabled = isCurrentlyDisabled;
+            ClearPendingUpdates(); // Paths in the previously checked candidates are stale.
+
         }
         catch (Exception ex)
         {
@@ -620,7 +602,8 @@ public partial class FileListViewModel
                     }
                     if (_worldTarget && ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (ImportWorldZip(path)) imported++;
+                        if (ImportWorldZip(path, out var invalidWorld)) imported++;
+                        else if (invalidWorld) invalid++;
                         else ignored++;
                         continue;
                     }
@@ -672,8 +655,11 @@ public partial class FileListViewModel
         }
     }
 
-    internal bool ImportWorldZip(string zipPath)
+    internal bool ImportWorldZip(string zipPath) => ImportWorldZip(zipPath, out _);
+
+    private bool ImportWorldZip(string zipPath, out bool invalidWorld)
     {
+        invalidWorld = false;
         var temp = Path.Combine(Path.GetTempPath(), $"zenith_world_{Guid.NewGuid():N}");
         Directory.CreateDirectory(temp);
         try
@@ -687,18 +673,30 @@ public partial class FileListViewModel
             }
             else
             {
-                var candidates = Directory.GetDirectories(temp)
-                    .Where(d => !string.Equals(Path.GetFileName(d), "__MACOSX", StringComparison.OrdinalIgnoreCase))
-                    .OrderByDescending(d => File.Exists(Path.Combine(d, "level.dat")))
-                    .ThenBy(d => d, StringComparer.OrdinalIgnoreCase)
-                    .ToArray();
-
-                worldDir = candidates.FirstOrDefault(d => File.Exists(Path.Combine(d, "level.dat")))
-                    ?? candidates.FirstOrDefault();
+                // Allow wrapper directories but never guess between multiple worlds.
+                var pending = new Stack<string>();
+                pending.Push(temp);
+                var candidates = new List<string>();
+                while (pending.Count > 0 && candidates.Count < 2)
+                {
+                    foreach (var child in Directory.GetDirectories(pending.Pop()))
+                    {
+                        if (string.Equals(Path.GetFileName(child), "__MACOSX", StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        if (File.Exists(Path.Combine(child, "level.dat")))
+                            candidates.Add(child);
+                        else
+                            pending.Push(child);
+                    }
+                }
+                worldDir = candidates.Count == 1 ? candidates[0] : null;
             }
 
             if (worldDir == null || !Directory.Exists(worldDir))
+            {
+                invalidWorld = true;
                 return false;
+            }
 
             var worldName = WindowsPathSafety.SanitizeSegment(
                 worldDir != temp ? Path.GetFileName(worldDir) : Path.GetFileNameWithoutExtension(zipPath),

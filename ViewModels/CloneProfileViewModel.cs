@@ -110,6 +110,7 @@ public partial class CloneProfileViewModel : ObservableObject
                     created.IconPath = dest;
                 }
             });
+            ZenithLauncher.Services.Instances.InstanceVersionMigrationService.CopyProfileSettings(_source, created);
             stage.Publish(_instanceService, default, _source.Id);
         }
         catch (Exception ex)

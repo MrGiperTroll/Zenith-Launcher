@@ -39,7 +39,7 @@ public partial class InstancesViewModel
     [ObservableProperty] private bool _isNewInstanceNameDuplicate;
 
     public bool CanCreateInstance => !string.IsNullOrWhiteSpace(SelectedVersion) &&
-        (SelectedLoader == "Vanilla" || !string.IsNullOrWhiteSpace(SelectedLoaderBuild));
+        (SelectedLoader == "Vanilla" || (!IsLoadingLoaders && AvailableLoaderBuilds.Contains(SelectedLoaderBuild)));
 
     public ObservableCollection<string> AvailableLoaders { get; } = new();
 
@@ -51,6 +51,7 @@ public partial class InstancesViewModel
     }
 
     [ObservableProperty] private bool _isLoadingLoaders;
+    partial void OnIsLoadingLoadersChanged(bool value) => OnPropertyChanged(nameof(CanCreateInstance));
 
     public ObservableCollection<string> AvailableLoaderBuilds { get; } = new();
 
@@ -112,6 +113,7 @@ public partial class InstancesViewModel
         var loader = SelectedLoader;
         var version = SelectedVersion;
         AvailableLoaderBuilds.Clear();
+        SelectedLoaderBuild = "";
 
         if (string.IsNullOrWhiteSpace(loader) || loader == "Vanilla")
         {
@@ -119,9 +121,11 @@ public partial class InstancesViewModel
             OnPropertyChanged(nameof(SelectedLoaderBuild));
             LoaderErrorVisible = false;
             LoaderError = string.Empty;
+            IsLoadingLoaders = false;
             return;
         }
 
+        IsLoadingLoaders = true;
         List<string> builds;
         try
         {
@@ -144,6 +148,8 @@ public partial class InstancesViewModel
             OnPropertyChanged(nameof(SelectedLoaderBuild));
             LoaderErrorVisible = false;
             LoaderError = string.Empty;
+            IsLoadingLoaders = false;
+            OnPropertyChanged(nameof(CanCreateInstance));
         });
     }
 
@@ -234,7 +240,7 @@ public partial class InstancesViewModel
     [RelayCommand]
     public async Task ConfirmCreateInstanceAsync()
     {
-        if (string.IsNullOrWhiteSpace(SelectedVersion))
+        if (!CanCreateInstance)
         {
             OnStatusChanged?.Invoke(L10n.T("mw_status_need_version"));
             return;

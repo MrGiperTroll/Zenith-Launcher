@@ -47,32 +47,29 @@ internal static class ModrinthPackImporter
         catch { return null; }
     }
 
-    private static (string Name, string McVer, string Loader, string Build) ParseMetadata(JsonElement root, string fallbackName)
+    internal static (string Name, string McVer, string Loader, string Build) ParseMetadata(JsonElement root, string fallbackName)
     {
-        if (root.ValueKind != JsonValueKind.Object)
-            return (fallbackName, "", "Vanilla", "");
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("dependencies", out var deps) || deps.ValueKind != JsonValueKind.Object ||
+            !deps.TryGetProperty("minecraft", out var minecraft) || minecraft.ValueKind != JsonValueKind.String ||
+            string.IsNullOrWhiteSpace(minecraft.GetString()))
+            throw new InvalidDataException("Modrinth manifest is missing the Minecraft version.");
 
         var name = root.TryGetProperty("name", out var nEl) && nEl.ValueKind == JsonValueKind.String
-            ? nEl.GetString() ?? fallbackName
-            : fallbackName;
-        var mcVer = "";
+            ? nEl.GetString() : null;
         var loader = "Vanilla";
         var build = "";
-
-        if (root.TryGetProperty("dependencies", out var deps) && deps.ValueKind == JsonValueKind.Object)
+        foreach (var (key, type) in new[] { ("fabric-loader", "Fabric"), ("forge", "Forge"),
+                     ("neoforge", "NeoForge"), ("quilt-loader", "Quilt") })
         {
-            if (deps.TryGetProperty("minecraft", out var mcEl) && mcEl.ValueKind == JsonValueKind.String)
-                mcVer = mcEl.GetString() ?? "";
-            if (deps.TryGetProperty("fabric-loader", out var fEl) && fEl.ValueKind == JsonValueKind.String)
-                { loader = "Fabric"; build = fEl.GetString() ?? ""; }
-            else if (deps.TryGetProperty("forge", out var foEl) && foEl.ValueKind == JsonValueKind.String)
-                { loader = "Forge"; build = foEl.GetString() ?? ""; }
-            else if (deps.TryGetProperty("neoforge", out var nEl2) && nEl2.ValueKind == JsonValueKind.String)
-                { loader = "NeoForge"; build = nEl2.GetString() ?? ""; }
-            else if (deps.TryGetProperty("quilt-loader", out var qEl) && qEl.ValueKind == JsonValueKind.String)
-                { loader = "Quilt"; build = qEl.GetString() ?? ""; }
+            if (!deps.TryGetProperty(key, out var value)) continue;
+            if (loader != "Vanilla" || value.ValueKind != JsonValueKind.String ||
+                string.IsNullOrWhiteSpace(value.GetString()))
+                throw new InvalidDataException("Modrinth manifest has invalid or conflicting mod loaders.");
+            loader = type;
+            build = value.GetString()!;
         }
 
-        return (name, mcVer, loader, build);
+        return (string.IsNullOrWhiteSpace(name) ? fallbackName : name, minecraft.GetString()!, loader, build);
     }
 }

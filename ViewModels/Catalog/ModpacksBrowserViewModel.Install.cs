@@ -18,7 +18,7 @@ public partial class ModpacksBrowserViewModel
         var effectiveType = string.IsNullOrWhiteSpace(project.ProjectType) ? SelectedProjectType : project.ProjectType;
         if (TargetInstance == null &&
             string.Equals(effectiveType, "modpack", StringComparison.OrdinalIgnoreCase) &&
-            BrowserVersionFilter.SelectedVersions.Count > 1)
+            (BrowserVersionFilter.SelectedVersions.Count > 1 || EffectiveLoaderFacets.Length > 1))
         {
             OpenProjectVersionsForSelection(project);
             return;
@@ -82,8 +82,11 @@ public partial class ModpacksBrowserViewModel
         CatalogInstallCoordinator? operation = null;
         try
         {
+            var gameVersion = EffectiveVersion;
+            var projectType = SelectedProjectType;
+            var loaders = EffectiveLoaderFacets;
             operation = new CatalogInstallCoordinator(_instanceService, GetCurseForgeApiKey,
-                () => EffectiveVersion, () => SelectedProjectType,
+                () => gameVersion, () => projectType,
                 msg => { if (!token.IsCancellationRequested && _installCts.TryGetValue(installKey, out var live) && live == cts) StatusText = msg; },
                 () =>
                 {
@@ -94,7 +97,7 @@ public partial class ModpacksBrowserViewModel
                 {
                     if (!token.IsCancellationRequested)
                         ApplyInstallation(project, result);
-                }, Providers, DownloadService);
+                }, Providers, DownloadService, selectedLoaders: loaders);
             if (target == null && version == null && project.InterruptedPack is { } pack)
             {
                 project.IsInstalling = true;

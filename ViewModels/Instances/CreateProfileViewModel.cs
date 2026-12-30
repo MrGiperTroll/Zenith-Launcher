@@ -20,6 +20,7 @@ public partial class CreateProfileViewModel : ObservableObject, IDisposable
     private readonly IInstanceService _instanceService;
     private readonly ModLoaderService _modLoaderService;
     private readonly Func<int>? _getDefaultRamMb;
+    private readonly (bool Flat, bool Releases, bool Snapshots, bool Betas, bool Alphas) _initialFilters;
 
     [ObservableProperty] private int _currentStep = 1;
     public bool IsStep1 => CurrentStep == 1;
@@ -34,7 +35,7 @@ public partial class CreateProfileViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _loaderErrorVisible;
     [ObservableProperty] private bool _isLoadingLoaders;
 
-    public bool CanCreate => !string.IsNullOrWhiteSpace(SelectedVersion) && !IsNameDuplicate && !IsNameInvalid && (SelectedLoader == "Vanilla" || !string.IsNullOrWhiteSpace(SelectedLoaderBuild));
+    public bool CanCreate => !string.IsNullOrWhiteSpace(SelectedVersion) && !IsNameDuplicate && !IsNameInvalid && (SelectedLoader == "Vanilla" || (!IsLoadingLoaders && !string.IsNullOrWhiteSpace(SelectedLoaderBuild) && AvailableLoaderBuilds.Contains(SelectedLoaderBuild)));
     public bool CanNextStep1 => !string.IsNullOrWhiteSpace(ProfileName) && !IsNameDuplicate && !IsNameInvalid;
     public bool CanNextStep2 => !string.IsNullOrWhiteSpace(SelectedVersion);
     public bool IsLoaderTypesVisible => true;
@@ -66,6 +67,11 @@ public partial class CreateProfileViewModel : ObservableObject, IDisposable
         bool flatVersionList = false, bool showReleases = true, bool showSnapshots = false,
         bool showBetas = false, bool showAlphas = false,
         Func<int>? getDefaultRamMb = null)
+        : this(instanceService, modLoaderService, flatVersionList, showReleases, showSnapshots, showBetas, showAlphas, getDefaultRamMb, true) { }
+
+    internal CreateProfileViewModel(IInstanceService instanceService, ModLoaderService modLoaderService,
+        bool flatVersionList, bool showReleases, bool showSnapshots, bool showBetas, bool showAlphas,
+        Func<int>? getDefaultRamMb, bool initializeCatalog)
     {
         _instanceService = instanceService;
         _modLoaderService = modLoaderService;
@@ -75,6 +81,7 @@ public partial class CreateProfileViewModel : ObservableObject, IDisposable
         _showBetas = showBetas;
         _showAlphas = showAlphas;
         _getDefaultRamMb = getDefaultRamMb;
+        _initialFilters = (flatVersionList, showReleases, showSnapshots, showBetas, showAlphas);
         if (_getDefaultRamMb != null)
         {
             var defRam = _getDefaultRamMb();
@@ -85,8 +92,11 @@ public partial class CreateProfileViewModel : ObservableObject, IDisposable
         // renders it preselected on first open instead of an empty box.
         foreach (var l in _modLoaderService.GetSupportedLoaders(""))
             if (!AvailableLoaders.Contains(l)) AvailableLoaders.Add(l);
-        _ = LoadVersionsAsync();
-        _ = InitializeLoadersAsync();
+        if (initializeCatalog)
+        {
+            _ = LoadVersionsAsync();
+            _ = InitializeLoadersAsync();
+        }
         LoadIcons();
         InitializeResolutions();
         InitializeJavaOptions();
@@ -136,6 +146,7 @@ public partial class CreateProfileViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanCreate));
         OnPropertyChanged(nameof(CanNextStep1));
         OnPropertyChanged(nameof(IsNameDuplicate));
+        OnPropertyChanged(nameof(IsNameInvalid));
     }
 
     partial void OnSelectedVersionChanged(string value)
@@ -159,6 +170,7 @@ public partial class CreateProfileViewModel : ObservableObject, IDisposable
     }
 
     partial void OnSelectedLoaderBuildChanged(string value) => OnPropertyChanged(nameof(CanCreate));
+    partial void OnIsLoadingLoadersChanged(bool value) => OnPropertyChanged(nameof(CanCreate));
 
     [RelayCommand]
     private void NextStep()
@@ -186,8 +198,22 @@ public partial class CreateProfileViewModel : ObservableObject, IDisposable
     private void ResetWizard()
     {
         ProfileName = GenerateUniqueProfileName();
-        SelectedVersion = AvailableVersions.FirstOrDefault() ?? "";
         SelectedLoader = "Vanilla";
+        UseFlatVersionList = _initialFilters.Flat;
+        ShowReleases = _initialFilters.Releases;
+        ShowSnapshots = _initialFilters.Snapshots;
+        ShowBetas = _initialFilters.Betas;
+        ShowAlphas = _initialFilters.Alphas;
+        VersionSearchQuery = "";
+        BuildVersionGroups();
+        SelectedVersion = AvailableVersions.FirstOrDefault() ?? "";
+        SelectedRamMb = 4096;
+        InitializeResolutions();
+        IsFullscreen = false;
+        SelectedJavaOption = JavaOptions.FirstOrDefault(o => o.Id == "Recommended");
+        SelectedJavaMode = "Recommended";
+        CustomJavaPath = "";
+        InitializeJavaOptions();
         SelectedIconOption = null;
         IconPreview = null;
         IconPath = "";
@@ -215,25 +241,30 @@ public partial class CreateProfileViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task CreateAsync()
     {
-        if (string.IsNullOrWhiteSpace(SelectedVersion)) return;
+        if (!CanCreate) return;
         var name = ProfileName.Trim();
         if (string.IsNullOrWhiteSpace(name)) name = "My Minecraft Profile";
+        var ram = SelectedRamMb;
+        var fullscreen = IsFullscreen;
+        var javaMode = SelectedJavaMode;
+        var javaPath = EffectiveJavaPath;
+        var iconPath = _pickedIconPath;
+        ParseResolution(SelectedResolution, out var w, out var h);
         var inst = await _instanceService.CreateInstanceAsync(name, SelectedVersion, SelectedLoader, SelectedLoaderBuild);
         if (inst != null)
         {
-            inst.RamMb = SelectedRamMb;
-            ParseResolution(SelectedResolution, out var w, out var h);
+            inst.RamMb = ram;
             inst.GameWidth = w;
             inst.GameHeight = h;
-            inst.IsFullscreen = IsFullscreen;
-            inst.JavaMode = SelectedJavaMode;
-            if (SelectedJavaMode == "Custom" && !string.IsNullOrWhiteSpace(EffectiveJavaPath))
-                inst.CustomJavaPath = EffectiveJavaPath;
+            inst.IsFullscreen = fullscreen;
+            inst.JavaMode = javaMode;
+            if (javaMode == "Custom" && !string.IsNullOrWhiteSpace(javaPath))
+                inst.CustomJavaPath = javaPath;
 
-            if (!string.IsNullOrEmpty(_pickedIconPath) && File.Exists(_pickedIconPath))
+            if (!string.IsNullOrEmpty(iconPath) && File.Exists(iconPath))
             {
-                var dest = Path.Combine(inst.Path, $"icon{Path.GetExtension(_pickedIconPath)}");
-                try { File.Copy(_pickedIconPath, dest, true); inst.IconPath = dest; }
+                var dest = Path.Combine(inst.Path, $"icon{Path.GetExtension(iconPath)}");
+                try { File.Copy(iconPath, dest, true); inst.IconPath = dest; }
                 catch (Exception ex) { LauncherLog.Error("Failed to persist profile icon", ex); }
             }
             try { await _instanceService.SaveInstanceAsync(inst); }
@@ -247,6 +278,8 @@ public partial class CreateProfileViewModel : ObservableObject, IDisposable
         try { IconPreview?.Dispose(); } catch { }
         IconPreview = null;
         AvailableIcons.Clear();
+        ++_buildsRequestId;
+        ++_filterRequestId;
         _cachedVersions.Clear();
     }
 }

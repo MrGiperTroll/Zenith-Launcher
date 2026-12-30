@@ -201,7 +201,7 @@ public partial class ModpacksBrowserViewModel
             OpenAddToInstanceModal(project);
             return;
         }
-        if (BrowserVersionFilter.SelectedVersions.Count > 1)
+        if (BrowserVersionFilter.SelectedVersions.Count > 1 || EffectiveLoaderFacets.Length > 1)
         {
             OpenProjectVersionsForSelection(project);
             return;
@@ -227,6 +227,14 @@ public partial class ModpacksBrowserViewModel
         if (SelectedProject.InterruptedPack != null && TargetInstance == null)
         {
             _ = InstallLatestAsync(SelectedProject);
+            return;
+        }
+        if (FullProjectBusy) return;
+        if (SelectedVersionForDetails is { } selected && !AllFilteredVersions.Contains(selected))
+            SelectedVersionForDetails = ResolveFallbackDetailsVersion();
+        if (_allVersions.Count > 0 && AllFilteredVersions.Count == 0)
+        {
+            SelectTab("versions");
             return;
         }
         if (TargetInstance != null)
@@ -259,7 +267,7 @@ public partial class ModpacksBrowserViewModel
         var effectiveType = string.IsNullOrWhiteSpace(SelectedProject.ProjectType) ? SelectedProjectType : SelectedProject.ProjectType;
         if (string.Equals(effectiveType, "datapack", StringComparison.OrdinalIgnoreCase))
         {
-            OpenAddToInstanceModal(SelectedProject);
+            OpenAddToInstanceModalWithVersion(SelectedProject, SelectedVersionForDetails ?? ResolveFallbackDetailsVersion());
             return;
         }
 
@@ -353,6 +361,14 @@ public partial class ModpacksBrowserViewModel
         if (!CanConfirmReinstall || SelectedProject == null) return;
         CancelReinstall();
 
+        if (FullProjectBusy) return;
+        if (SelectedVersionForDetails is { } selected && !AllFilteredVersions.Contains(selected))
+            SelectedVersionForDetails = null;
+        if (_allVersions.Count > 0 && AllFilteredVersions.Count == 0)
+        {
+            SelectTab("versions");
+            return;
+        }
         if (SelectedVersionForDetails != null)
         {
             InstallSelectedVersion(SelectedVersionForDetails);

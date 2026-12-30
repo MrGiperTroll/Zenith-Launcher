@@ -135,6 +135,13 @@ public partial class InstancesViewModel
             if (stage.Profile.Path.StartsWith(source, StringComparison.OrdinalIgnoreCase))
                 throw new IOException(source);
             await Task.Run(() => CopyTree(source, stage.Profile.Path));
+            InstanceVersionMigrationService.CopyProfileSettings(inst, stage.Profile);
+            if (inst.HasModpackIdentity)
+            {
+                stage.Profile.ModpackId = inst.ModpackId;
+                stage.Profile.ModpackSource = inst.ModpackSource;
+                stage.Profile.ModpackVersion = inst.ModpackVersion;
+            }
             created = stage.Publish(_instanceService, default, inst.Id);
         }
         catch (Exception ex)

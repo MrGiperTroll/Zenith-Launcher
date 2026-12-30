@@ -1,0 +1,168 @@
+name: Project-signed update candidate
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_commit:
+        description: Exact reviewed main commit SHA
+        required: true
+        type: string
+      version:
+        description: Exact approved candidate version (major.minor.patch)
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'MrGiperTroll/Zenith-Launcher' && github.ref == 'refs/heads/main' && inputs.reviewed_commit == github.sha
+    runs-on: windows-2025
+    timeout-minutes: 40
+    outputs:
+      artifact_id: ${{ steps.artifact.outputs.artifact-id }}
+      setup_sha: ${{ steps.package.outputs.setup_sha }}
+      portable_sha: ${{ steps.package.outputs.portable_sha }}
+      version: ${{ steps.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Validate reviewed version and run strict checks
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $project = [xml](Get-Content -Raw -LiteralPath ZenithLauncher.csproj)
+          $version = @($project.Project.PropertyGroup.Version | Where-Object { $_ })[0]
+          if ($version -cne $env:EXPECTED_VERSION -or $version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Wrong candidate version' }
+          foreach ($config in 'Debug','Release') {
+            dotnet build ZenithLauncher.csproj -c $config --no-incremental -warnaserror --disable-build-servers -nr:false
+            if ($LASTEXITCODE -ne 0) { throw "Build failed: $config" }
+            dotnet test tests/ZenithLauncher.Tests/ZenithLauncher.Tests.csproj -c $config -warnaserror --disable-build-servers -nr:false
+            if ($LASTEXITCODE -ne 0) { throw "Tests failed: $config" }
+          }
+          node --test deploy/cloudflare-worker/worker.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Worker tests failed' }
+      - name: Install Inno Setup
+        run: choco install innosetup --version=6.7.1 --yes --no-progress
+      - name: Build unsigned Windows candidate
+        run: ./installer/Build-Installer.ps1 -Stage Local
+      - name: Exercise signed metadata and real Windows helper fixture
+        shell: pwsh
+        run: ./tools/Test-UpdateHelperFixture.ps1
+      - name: Verify actual Inno install and helper reinstall on disposable runner
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: ./tools/Test-HostedUpdateCandidate.ps1 -SetupPath "bin/unsigned-local/ZenithLauncher_Setup_v$env:VERSION.exe" -PublishedLauncher "publish/win-x64-singlefile/Zenith Launcher.exe"
+      - name: Prepare exact review artifact and digests
+        id: package
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:VERSION
+          $setupName = "ZenithLauncher_Setup_v$version.exe"
+          $portableName = "ZenithLauncher_Portable_v$version.zip"
+          $app = 'publish/win-x64-singlefile/Zenith Launcher.exe'
+          $setup = Join-Path 'bin/unsigned-local' $setupName
+          $portable = Join-Path 'bin/unsigned-local' $portableName
+          foreach ($exe in @($app, $setup)) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $exe
+            if ($signature.Status -ne 'NotSigned' -or $signature.SignatureType -ne 'None' -or $signature.SignerCertificate -or $signature.TimeStamperCertificate) { throw 'Unexpected Windows signature state' }
+            if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -ne $version) { throw 'Wrong binary version' }
+          }
+          $portableCheck = Join-Path $env:RUNNER_TEMP ('zenith-portable-check-' + [guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $portable -DestinationPath $portableCheck
+          $portableApp = Join-Path $portableCheck 'Zenith Launcher.exe'
+          if ((Get-FileHash -LiteralPath $portableApp -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash) { throw 'Portable launcher mismatch' }
+          New-Item -ItemType Directory -Path candidate | Out-Null
+          Copy-Item -LiteralPath $setup,$portable -Destination candidate
+          $setupHash = (Get-FileHash -Algorithm SHA256 -LiteralPath "candidate/$setupName").Hash.ToLowerInvariant()
+          $portableHash = (Get-FileHash -Algorithm SHA256 -LiteralPath "candidate/$portableName").Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path (Get-Location) 'candidate/SHA256SUMS.txt'),"$setupHash  $setupName`n$portableHash  $portableName`n",[Text.UTF8Encoding]::new($false))
+          "setup_sha=$setupHash" >> $env:GITHUB_OUTPUT
+          "portable_sha=$portableHash" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "Review commit $env:GITHUB_SHA, version $version, setup SHA256 $setupHash, portable SHA256 $portableHash" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: artifact
+        with:
+          name: reviewed-update-candidate
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 7
+  sign:
+    needs: build
+    if: github.repository == 'MrGiperTroll/Zenith-Launcher' && github.ref == 'refs/heads/main' && inputs.reviewed_commit == github.sha && vars.UPDATE_SIGNING_ENABLED == 'true'
+    environment: update-signing
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          merge-multiple: true
+          path: candidate
+      - name: Recheck reviewed artifact and independent pin
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          SETUP_SHA: ${{ needs.build.outputs.setup_sha }}
+          PORTABLE_SHA: ${{ needs.build.outputs.portable_sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = "candidate/ZenithLauncher_Setup_v$env:VERSION.exe"
+          $portable = "candidate/ZenithLauncher_Portable_v$env:VERSION.zip"
+          if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $env:SETUP_SHA -or (Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash -ne $env:PORTABLE_SHA) { throw 'Review digest mismatch' }
+          $checksums = "$env:SETUP_SHA  ZenithLauncher_Setup_v$env:VERSION.exe`n$env:PORTABLE_SHA  ZenithLauncher_Portable_v$env:VERSION.zip`n"
+          if ([IO.File]::ReadAllText((Join-Path (Get-Location) 'candidate/SHA256SUMS.txt')) -cne $checksums) { throw 'Review checksum file mismatch' }
+          $source = Get-Content -Raw -LiteralPath Services/SignedUpdateManifest.cs
+          $pin = [regex]::Matches($source, 'private const string ProductionPublicKeySpkiBase64 = "([A-Za-z0-9+/=]+)";')
+          if ($pin.Count -ne 1) { throw 'Production pin is not provisioned' }
+          "UPDATE_PUBLIC_KEY_BASE64=$($pin[0].Groups[1].Value)" >> $env:GITHUB_ENV
+      - name: Sign candidate metadata only
+        shell: pwsh
+        env:
+          ZENITH_UPDATE_SIGNING_KEY_PEM: ${{ secrets.ZENITH_UPDATE_SIGNING_KEY_PEM }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:ZENITH_UPDATE_SIGNING_KEY_PEM)) { throw 'Missing protected signing credential' }
+          $root = Join-Path $env:RUNNER_TEMP ('zenith-update-sign-' + [guid]::NewGuid().ToString('N'))
+          [void][IO.Directory]::CreateDirectory($root)
+          $private = Join-Path $root 'private.pem'
+          $public = Join-Path $root 'public.pem'
+          try {
+            [IO.File]::WriteAllText($private,$env:ZENITH_UPDATE_SIGNING_KEY_PEM,[Text.UTF8Encoding]::new($false))
+            Remove-Item Env:ZENITH_UPDATE_SIGNING_KEY_PEM
+            [IO.File]::WriteAllText($public,"-----BEGIN PUBLIC KEY-----`n$env:UPDATE_PUBLIC_KEY_BASE64`n-----END PUBLIC KEY-----`n",[Text.UTF8Encoding]::new($false))
+            ./tools/Sign-UpdateManifest.ps1 -Version $env:VERSION -Installer "candidate/ZenithLauncher_Setup_v$env:VERSION.exe" -PrivateKeyPem $private -PinnedPublicKeyPem $public -OutputDirectory candidate -ValidDays 30
+          } finally {
+            if (Test-Path -LiteralPath $private) { Remove-Item -LiteralPath $private -Force }
+            if (Test-Path -LiteralPath $public) { Remove-Item -LiteralPath $public -Force }
+            Remove-Item -LiteralPath $root -Force
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: project-signed-update-candidate
+          path: |
+            candidate/ZenithLauncher_Setup_v${{ needs.build.outputs.version }}.exe
+            candidate/ZenithLauncher_Portable_v${{ needs.build.outputs.version }}.zip
+            candidate/SHA256SUMS.txt
+            candidate/UpdateManifest.json
+            candidate/UpdateManifest.sig
+          if-no-files-found: error
+          retention-days: 7

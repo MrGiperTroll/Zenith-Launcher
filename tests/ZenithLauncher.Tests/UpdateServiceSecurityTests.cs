@@ -134,6 +134,84 @@ public class UpdateServiceSecurityTests
         Assert.Equal(hashLower, GitHubUpdateService.TryParseExpectedSha256(GitHubUpdateService.DecodeChecksumText(utf16BeBytes), fileName));
     }
 
+    [Theory]
+    [InlineData("valid", true)]
+    [InlineData("no-pin", false)]
+    [InlineData("authenticode-valid", true)]
+    [InlineData("not-genuinely-unsigned", false)]
+    [InlineData("foreign-key", false)]
+    [InlineData("changed-payload-and-checksum", false)]
+    [InlineData("wrong-version", false)]
+    [InlineData("wrong-repository", false)]
+    [InlineData("expired", false)]
+    [InlineData("no-signature", false)]
+    [InlineData("oversized-signature", false)]
+    public async Task DownloadAndApplyAsync_ProjectSignaturesRequirePinnedPublisherAndGenuineUnsignedStatus(
+        string scenario, bool expected)
+    {
+        const string release = "https://github.com/MrGiperTroll/Zenith-Launcher/releases/download/v9.9.9";
+        const string asset = "ZenithLauncher_Setup_v9.9.9.exe";
+        var original = "original installer fixture"u8.ToArray();
+        var payload = scenario == "changed-payload-and-checksum" ? "tampered installer fixture"u8.ToArray() : original;
+        var digest = Convert.ToHexStringLower(SHA256.HashData(original));
+        var expectedHash = Convert.ToHexStringLower(SHA256.HashData(payload));
+        var manifest = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schemaVersion = 1,
+            repository = scenario == "wrong-repository" ? "Other/Zenith-Launcher" : SignedUpdateManifest.Repository,
+            version = scenario == "wrong-version" ? "9.9.8" : "9.9.9",
+            asset, length = original.Length, sha256 = digest, issuedAt = "2026-12-30T14:00:00Z",
+            expiresAt = scenario == "expired" ? "2026-12-30T14:59:59Z" : "2027-01-01T14:00:00Z"
+        });
+        using var pinned = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var foreign = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var signer = scenario == "foreign-key" ? foreign : pinned;
+        var signature = signer.SignData(manifest, HashAlgorithmName.SHA256,
+            DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+        if (scenario == "oversized-signature") signature = [.. signature, 0];
+        var requests = new List<string>();
+        using var http = new HttpClient(new StubHandler(req =>
+        {
+            var url = req.RequestUri!.AbsoluteUri;
+            requests.Add(url);
+            HttpContent? content = url switch
+            {
+                release + "/SHA256SUMS.txt" => new StringContent($"{expectedHash}  {asset}\n"),
+                release + "/" + asset => new ByteArrayContent(payload),
+                release + "/UpdateManifest.json" => new ByteArrayContent(manifest),
+                release + "/UpdateManifest.sig" when scenario != "no-signature" => new ByteArrayContent(signature),
+                _ => null
+            };
+            return content == null
+                ? new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = req }
+                : new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = req, Content = content };
+        }));
+        ProcessStartInfo? started = null;
+        int unsignedChecks = 0;
+        var service = new GitHubUpdateService(http, http, psi => started = psi, () => true,
+            (_, _) => Task.FromResult(scenario == "authenticode-valid"),
+            projectUpdatePublicKey: scenario == "no-pin" ? [] : pinned.ExportSubjectPublicKeyInfo(),
+            bothGenuinelyUnsigned: (_, _) =>
+            {
+                unsignedChecks++;
+                return Task.FromResult(scenario != "not-genuinely-unsigned");
+            },
+            utcNow: () => new DateTimeOffset(2026, 12, 30, 15, 0, 0, TimeSpan.Zero));
+        try
+        {
+            var result = await service.DownloadAndApplyAsync(new UpdateCheckResult("v9.9.9", $"{release}/{asset}", "", true),
+                TestContext.Current.CancellationToken);
+            Assert.Equal(expected, result);
+            Assert.Equal(expected, started != null);
+            Assert.Equal(expected ? UpdateFailureKind.None : UpdateFailureKind.PublisherNotVerified, service.LastFailureKind);
+            if (scenario is "no-pin" or "authenticode-valid")
+                Assert.Equal(0, unsignedChecks);
+            if (scenario is "no-pin" or "authenticode-valid" or "not-genuinely-unsigned")
+                Assert.DoesNotContain($"{release}/UpdateManifest.json", requests);
+        }
+        finally { CleanupStartedTempFiles(started); }
+    }
+
     private static readonly string ExpectedPowerShellPath =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
 
@@ -413,7 +491,7 @@ public class UpdateServiceSecurityTests
         string? checkedPath = null;
         var started = false;
         var service = new GitHubUpdateService(http, http, _ => started = true, () => true,
-            (path, _) => { checkedPath = path; return Task.FromResult(false); });
+            (path, _) => { checkedPath = path; return Task.FromResult(false); }, projectUpdatePublicKey: []);
         Assert.False(await service.DownloadAndApplyAsync(TestRelease, TestContext.Current.CancellationToken));
         Assert.Equal(UpdateFailureKind.PublisherNotVerified, service.LastFailureKind);
         Assert.NotNull(checkedPath);

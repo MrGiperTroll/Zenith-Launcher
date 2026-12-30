@@ -337,7 +337,8 @@ public class AuditNetworkAndUpdatesTests
         var psi = GitHubUpdateService.BuildUpdaterProcessStartInfo(@"C:\temp\u.ps1", 10, @"C:\temp\s.exe", @"C:\app", @"C:\app\Zenith.exe", new string('b', 64));
         Assert.Equal(expectedPs, psi.FileName);
         Assert.Contains("-ExpectedSha256", psi.ArgumentList);
-        Assert.Contains("Get-FileHash -LiteralPath $InstallerPath -Algorithm SHA256", GitHubUpdateService.UpdaterHelperScriptBody, StringComparison.Ordinal);
+        Assert.Contains("SHA256]::Create()", GitHubUpdateService.UpdaterHelperScriptBody, StringComparison.Ordinal);
+        Assert.Contains("$sha.ComputeHash($lease)", GitHubUpdateService.UpdaterHelperScriptBody, StringComparison.Ordinal);
     }
 
     [Fact]

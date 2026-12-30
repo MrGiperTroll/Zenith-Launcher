@@ -51,10 +51,46 @@ internal static class WindowsUpdateTrust
         psi.ArgumentList.Add("-Command");
         psi.ArgumentList.Add("""
             $ErrorActionPreference = 'Stop'
+            $trustedModule = [IO.Path]::Combine($PSHOME, 'Modules', 'Microsoft.PowerShell.Security', 'Microsoft.PowerShell.Security.psd1')
+            Import-Module -Name $trustedModule -ErrorAction Stop
             $a = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $env:ZENITH_VERIFY_LAUNCHER
             $b = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $env:ZENITH_VERIFY_INSTALLER
             if ($a.Status -ne 'Valid' -or $b.Status -ne 'Valid' -or !$a.TimeStamperCertificate -or !$b.TimeStamperCertificate -or !$a.SignerCertificate -or !$b.SignerCertificate) { exit 1 }
             if ([Convert]::ToBase64String($a.SignerCertificate.RawData) -cne [Convert]::ToBase64String($b.SignerCertificate.RawData)) { exit 1 }
+            exit 0
+            """);
+        psi.Environment["ZENITH_VERIFY_LAUNCHER"] = launcherPath;
+        psi.Environment["ZENITH_VERIFY_INSTALLER"] = installerPath;
+        using var process = Process.Start(psi);
+        if (process == null) return false;
+        try { await process.WaitForExitAsync(ct).ConfigureAwait(false); }
+        catch (OperationCanceledException)
+        {
+            try { if (!process.HasExited) process.Kill(); }
+            catch (InvalidOperationException) { /* Exited between the check and cancellation. */ }
+            throw;
+        }
+        return process.ExitCode == 0;
+    }
+
+    // This is a separate classification, never a substitute for a valid but mismatched signature.
+    internal static async Task<bool> AreBothGenuinelyUnsignedAsync(string installerPath, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows() || Environment.ProcessPath is not string launcherPath) return false;
+        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
+        {
+            UseShellExecute = false, CreateNoWindow = true
+        };
+        psi.ArgumentList.Add("-NoProfile");
+        psi.ArgumentList.Add("-NonInteractive");
+        psi.ArgumentList.Add("-Command");
+        psi.ArgumentList.Add("""
+            $ErrorActionPreference = 'Stop'
+            $trustedModule = [IO.Path]::Combine($PSHOME, 'Modules', 'Microsoft.PowerShell.Security', 'Microsoft.PowerShell.Security.psd1')
+            Import-Module -Name $trustedModule -ErrorAction Stop
+            $a = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $env:ZENITH_VERIFY_LAUNCHER
+            $b = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $env:ZENITH_VERIFY_INSTALLER
+            if ($a.Status -ne 'NotSigned' -or $b.Status -ne 'NotSigned' -or $a.SignatureType -ne 'None' -or $b.SignatureType -ne 'None' -or $a.SignerCertificate -or $b.SignerCertificate -or $a.TimeStamperCertificate -or $b.TimeStamperCertificate) { exit 1 }
             exit 0
             """);
         psi.Environment["ZENITH_VERIFY_LAUNCHER"] = launcherPath;

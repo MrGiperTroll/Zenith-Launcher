@@ -5,6 +5,14 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.6] - 2026-12-30
+
+### Launcher updates
+
+- Prepare one-click updates for installed launchers that contain the project public key. Updates are accepted only after checking an authenticated release manifest, the exact version and installer digest, or the existing Windows publisher verification.
+- Preserve the verified manual update path for older versions and portable copies. Windows executable signing is not part of this release.
+- Keep the installer's read-only file lease from final checksum verification through process launch.
+
 ## [1.8.5] - 2026-12-30
 
 ### Interface and maintenance

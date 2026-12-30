@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -85,6 +85,9 @@ public sealed class GitHubUpdateService : IUpdateService
 
     private readonly Func<bool> _isInstalled;
     private readonly Func<string, CancellationToken, Task<bool>> _verifyPublisher;
+    private readonly Func<string, CancellationToken, Task<bool>> _bothGenuinelyUnsigned;
+    private readonly byte[] _projectUpdatePublicKey;
+    private readonly Func<DateTimeOffset> _utcNow;
     private readonly TimeSpan _downloadDeadline;
     public bool RequiresManualInstall => !_isInstalled();
     public UpdateFailureKind LastFailureKind { get; private set; }
@@ -93,10 +96,16 @@ public sealed class GitHubUpdateService : IUpdateService
     internal GitHubUpdateService(HttpClient http) : this(http, http, StartProcessOrThrow) { }
     internal GitHubUpdateService(HttpClient http, HttpClient downloadHttp, Action<ProcessStartInfo> startProcess,
         Func<bool>? isInstalled = null, Func<string, CancellationToken, Task<bool>>? verifyPublisher = null,
-        TimeSpan? downloadDeadline = null)
+        TimeSpan? downloadDeadline = null, byte[]? projectUpdatePublicKey = null,
+        Func<string, CancellationToken, Task<bool>>? bothGenuinelyUnsigned = null,
+        Func<DateTimeOffset>? utcNow = null)
     {
         _isInstalled = isInstalled ?? WindowsUpdateTrust.IsInstalledDistribution;
         _verifyPublisher = verifyPublisher ?? WindowsUpdateTrust.HasTrustedPublisherAsync;
+        _bothGenuinelyUnsigned = bothGenuinelyUnsigned ?? WindowsUpdateTrust.AreBothGenuinelyUnsignedAsync;
+        // Empty means not provisioned. No key from network, configuration, or installer is accepted.
+        _projectUpdatePublicKey = (byte[])(projectUpdatePublicKey ?? SignedUpdateManifest.ProductionPublicKey).Clone();
+        _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         _downloadDeadline = downloadDeadline ?? TimeSpan.FromMinutes(10);
         _http = http;
         _downloadHttp = downloadHttp;
@@ -350,7 +359,9 @@ public sealed class GitHubUpdateService : IUpdateService
             {
                 actualSha256 = Convert.ToHexStringLower(await SHA256.HashDataAsync(installerLease, ct).ConfigureAwait(false));
                 publisherVerified = string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase)
-                    && await _verifyPublisher(tempFile, ct).ConfigureAwait(false);
+                    && (await _verifyPublisher(tempFile, ct).ConfigureAwait(false) ||
+                        await VerifyPinnedProjectPublisherAsync(update.DownloadUrl, currentVersion, cleanTargetVer,
+                            expectedAssetName, actualSha256, installerLease.Length, tempFile, ct).ConfigureAwait(false));
             }
             if (!string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
             {
@@ -363,7 +374,7 @@ public sealed class GitHubUpdateService : IUpdateService
             {
                 TryDeleteFile(tempFile);
                 LastFailureKind = UpdateFailureKind.PublisherNotVerified;
-                LauncherLog.Warn("Automatic update refused: Windows did not verify matching timestamped launcher and installer signers.");
+                LauncherLog.Warn("Automatic update refused: no trusted publisher verification.");
                 return false;
             }
             ct.ThrowIfCancellationRequested();
@@ -450,21 +461,29 @@ public sealed class GitHubUpdateService : IUpdateService
                 Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
                 exit 2
             }
-            $actualHash = (Get-FileHash -LiteralPath $InstallerPath -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($actualHash -ne $ExpectedSha256.ToLowerInvariant()) {
-                Write-UpdateLog "SHA-256 mismatch before install (expected $ExpectedSha256, got $actualHash); aborting update."
-                Remove-Item -LiteralPath $InstallerPath -Force -ErrorAction SilentlyContinue
-                Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
-                exit 2
+            $lease = [System.IO.File]::Open($InstallerPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+            try {
+                $sha = [System.Security.Cryptography.SHA256]::Create()
+                try {
+                    $actualHash = [BitConverter]::ToString($sha.ComputeHash($lease)).Replace('-', '').ToLowerInvariant()
+                } finally {
+                    $sha.Dispose()
+                }
+                if ($actualHash -ne $ExpectedSha256.ToLowerInvariant()) {
+                    Write-UpdateLog "SHA-256 mismatch before install (expected $ExpectedSha256, got $actualHash); aborting update."
+                    exit 2
+                }
+                $installArgs = @(
+                    '/VERYSILENT',
+                    '/SUPPRESSMSGBOXES',
+                    '/SP-',
+                    '/NORESTART',
+                    "/DIR=""$InstallDir"""
+                )
+                $p = Start-Process -FilePath $InstallerPath -ArgumentList $installArgs -Wait -PassThru
+            } finally {
+                $lease.Dispose()
             }
-            $installArgs = @(
-                '/VERYSILENT',
-                '/SUPPRESSMSGBOXES',
-                '/SP-',
-                '/NORESTART',
-                "/DIR=""$InstallDir"""
-            )
-            $p = Start-Process -FilePath $InstallerPath -ArgumentList $installArgs -Wait -PassThru
             if ($null -eq $p) {
                 Write-UpdateLog 'Failed to launch installer process.'
                 exit 1
@@ -638,6 +657,42 @@ public sealed class GitHubUpdateService : IUpdateService
 
             return response;
         }
+    }
+
+    private async Task<bool> VerifyPinnedProjectPublisherAsync(string installerUrl, string currentVersion,
+        string targetVersion, string assetName, string sha256, long assetLength, string installerPath, CancellationToken ct)
+    {
+        // Never attempt the project path without an independently provisioned immutable pin.
+        if (_projectUpdatePublicKey.Length == 0 ||
+            !string.Equals(installerUrl, $"{Releases}/download/v{targetVersion}/{assetName}", StringComparison.Ordinal) ||
+            !await _bothGenuinelyUnsigned(installerPath, ct).ConfigureAwait(false))
+            return false;
+
+        var release = $"{Releases}/download/v{targetVersion}";
+        var manifest = await FetchBoundedUpdateBytesAsync($"{release}/UpdateManifest.json",
+            SignedUpdateManifest.MaxManifestBytes, ct).ConfigureAwait(false);
+        if (manifest == null) return false;
+        var signature = await FetchBoundedUpdateBytesAsync($"{release}/UpdateManifest.sig",
+            SignedUpdateManifest.SignatureBytes, ct).ConfigureAwait(false);
+        return signature != null && SignedUpdateManifest.Verify(manifest, signature, _projectUpdatePublicKey,
+            currentVersion, targetVersion, assetName, assetLength, sha256, _utcNow());
+    }
+
+    private async Task<byte[]?> FetchBoundedUpdateBytesAsync(string url, int limit, CancellationToken ct)
+    {
+        using var response = await SendTrustedGetAsync(url, ct).ConfigureAwait(false);
+        if (response == null || !response.IsSuccessStatusCode || response.Content.Headers.ContentLength > limit)
+            return null;
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var bytes = new MemoryStream();
+        var buffer = new byte[4096];
+        int read;
+        while ((read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+        {
+            if (bytes.Length + read > limit) return null;
+            bytes.Write(buffer, 0, read);
+        }
+        return bytes.ToArray();
     }
 
     private async Task<string?> FetchExpectedSha256Async(string sumsUrl, string expectedAssetName, CancellationToken ct)

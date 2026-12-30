@@ -18,6 +18,11 @@ $install = Join-Path $root 'install'
 $data = Join-Path $root 'data'
 [void][IO.Directory]::CreateDirectory($data)
 $env:ZENITH_APPDATA_DIR = $data
+# The disposable build runner has no representative client GPU. Select the application's
+# existing software-rendering setting and normal close behavior; never touch user settings.
+[IO.File]::WriteAllText((Join-Path $data 'launcher_config.json'),
+    '{"HardwareAcceleration":false,"MinimizeToTrayOnClose":false,"DiscordRpcEnabled":false,"UiAnimationsEnabled":false}',
+    [Text.UTF8Encoding]::new($false))
 $setup = (Get-Item -LiteralPath $SetupPath).FullName
 $app = Join-Path $install 'Zenith Launcher.exe'
 $expectedApp = (Get-FileHash -LiteralPath $PublishedLauncher -Algorithm SHA256).Hash
@@ -43,24 +48,56 @@ function Check-InstalledApp {
         throw 'Install registration points to a different path.'
     }
 }
-function Check-And-CloseLauncher([Diagnostics.Process]$Process) {
+function Write-ScratchDiagnostics {
+    foreach ($name in 'crash.log','launcher.log') {
+        $path = Join-Path $data $name
+        if (Test-Path -LiteralPath $path) {
+            Write-Host "--- fresh runner $name tail ---"
+            Get-Content -LiteralPath $path -Tail 30 | ForEach-Object { Write-Host $_ }
+        }
+    }
+}
+function Check-And-CloseLauncher([Diagnostics.Process]$Process, [string]$Stage) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
+    $stable = 0
+    $lastHandle = [IntPtr]::Zero
     try {
         do {
             $Process.Refresh()
-            if ($Process.HasExited) { throw 'Launcher exited before opening a main window.' }
-            if ($Process.MainWindowHandle -ne [IntPtr]::Zero) { break }
-            if ($timer.Elapsed.TotalSeconds -ge 90) { throw 'No main window in disposable runner.' }
-            Start-Sleep -Milliseconds 100
+            if ($Process.HasExited) { throw "$Stage launcher exited before requested close, code $($Process.ExitCode)." }
+            $handle = $Process.MainWindowHandle
+            $title = $Process.MainWindowTitle
+            if ($handle -ne [IntPtr]::Zero -and $title -eq 'Zenith Launcher' -and $handle -eq $lastHandle) { $stable++ } else { $stable=0 }
+            $lastHandle=$handle
+            if ($stable -ge 25) { break }
+            if ($timer.Elapsed.TotalSeconds -ge 90) { throw "$Stage no stable main window (last title '$title', handle $handle)." }
+            Start-Sleep -Milliseconds 200
         } while ($true)
-        if (-not $Process.CloseMainWindow() -or -not $Process.WaitForExit(20000) -or $Process.ExitCode -ne 0) {
-            throw 'Launcher did not close normally. Test does not force-close processes.'
+        $crashPath=Join-Path $data 'crash.log'
+        if ((Test-Path -LiteralPath $crashPath) -and (Select-String -LiteralPath $crashPath -Pattern 'DESKTOP STARTUP CRASH|FRAMEWORK INIT EXCEPTION|STARTUP EXCEPTION|CRITICAL UNHANDLED' -Quiet)) {
+            throw "$Stage startup logged a fatal error."
         }
+        Write-Host "$Stage main-window title=$title handle=$lastHandle responding=$($Process.Responding)"
+        # A regular WM_CLOSE only. If the OS refuses delivery to a changing window, bounded retry.
+        $closed=$false
+        for($attempt=0;$attempt -lt 4;$attempt++){
+            $Process.Refresh()
+            if($Process.HasExited){throw "$Stage exited without a delivered close request, code $($Process.ExitCode)."}
+            if($Process.CloseMainWindow()){$closed=$true;break}
+            Start-Sleep -Seconds 1
+        }
+        if(-not $closed){throw "$Stage CloseMainWindow returned false (handle $($Process.MainWindowHandle), responding $($Process.Responding))."}
+        if(-not $Process.WaitForExit(60000)){throw "$Stage launcher did not exit after ordinary close request; no force stop."}
+        if($Process.ExitCode -ne 0){throw "$Stage launcher exited after close with code $($Process.ExitCode)."}
+        Write-Host "$Stage main window closed normally (exit 0)."
+    } catch {
+        Write-ScratchDiagnostics
+        throw
     } finally { $Process.Dispose() }
 }
 Wait-Exit (Start-ExactProcess $setup @('/VERYSILENT','/SUPPRESSMSGBOXES','/SP-','/NORESTART',"/DIR=$install")) 180000
 Check-InstalledApp
-Check-And-CloseLauncher (Start-ExactProcess $app @())
+Check-And-CloseLauncher (Start-ExactProcess $app @()) "initial install"
 $profilePath = Join-Path $data 'instances'
 [void][IO.Directory]::CreateDirectory($profilePath)
 $sentinel = Join-Path $profilePath 'smoke-data-sentinel.txt'
@@ -87,5 +124,5 @@ Check-InstalledApp
 if ([IO.File]::ReadAllText($sentinel) -cne 'preserve this user-data fixture') { throw 'Upgrade changed scratch profile data.' }
 $found = @(Get-Process -Name 'Zenith Launcher' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $app })
 if ($found.Count -ne 1) { throw 'Helper did not relaunch exactly one installed launcher.' }
-Check-And-CloseLauncher $found[0]
+Check-And-CloseLauncher $found[0] "helper reinstall"
 Write-Host 'Actual Inno installer, registered installation, visible app, normal exit, helper reinstall/relaunch and scratch data retention passed.'

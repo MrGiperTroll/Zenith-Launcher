@@ -52,8 +52,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Worker tests failed' }
       - name: Install Inno Setup
         run: choco install innosetup --version=6.7.1 --yes --no-progress
-      - name: Build unsigned Windows candidate
-        run: ./installer/Build-Installer.ps1 -Stage Local
+      - name: Build unsigned Windows candidate after the strict tests above
+        run: ./installer/Build-Installer.ps1 -Stage Local -SkipTests
       - name: Exercise signed metadata and real Windows helper fixture
         shell: pwsh
         run: ./tools/Test-UpdateHelperFixture.ps1

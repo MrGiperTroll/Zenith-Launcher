@@ -30,12 +30,14 @@ public sealed record DownloadProgress(
 
 public enum UpdateCheckStatus { Available, UpToDate, NetworkError, HttpError, Timeout, InvalidResponse }
 
-public enum UpdateFailureKind { None, UntrustedUrl, ChecksumUnavailable, ChecksumMismatch, NetworkError, LaunchFailed }
+public enum UpdateFailureKind { None, UntrustedUrl, ChecksumUnavailable, ChecksumMismatch, NetworkError, LaunchFailed, ManualUpdateRequired, PublisherNotVerified }
 
 public sealed record UpdateCheckOutcome(UpdateCheckStatus Status, UpdateCheckResult? Release = null);
 
 public interface IUpdateService
 {
+    bool RequiresManualInstall => false;
+
     /// <summary>Only a valid release response can establish that the app is up to date.</summary>
     Task<UpdateCheckOutcome> CheckForUpdatesAsync(CancellationToken ct = default);
 
@@ -81,12 +83,21 @@ public sealed class GitHubUpdateService : IUpdateService
     private readonly HttpClient _downloadHttp;
     private readonly Action<ProcessStartInfo> _startProcess;
 
+    private readonly Func<bool> _isInstalled;
+    private readonly Func<string, CancellationToken, Task<bool>> _verifyPublisher;
+    private readonly TimeSpan _downloadDeadline;
+    public bool RequiresManualInstall => !_isInstalled();
     public UpdateFailureKind LastFailureKind { get; private set; }
 
     public GitHubUpdateService() : this(SharedHttp, DownloadHttp, StartProcessOrThrow) { }
     internal GitHubUpdateService(HttpClient http) : this(http, http, StartProcessOrThrow) { }
-    internal GitHubUpdateService(HttpClient http, HttpClient downloadHttp, Action<ProcessStartInfo> startProcess)
+    internal GitHubUpdateService(HttpClient http, HttpClient downloadHttp, Action<ProcessStartInfo> startProcess,
+        Func<bool>? isInstalled = null, Func<string, CancellationToken, Task<bool>>? verifyPublisher = null,
+        TimeSpan? downloadDeadline = null)
     {
+        _isInstalled = isInstalled ?? WindowsUpdateTrust.IsInstalledDistribution;
+        _verifyPublisher = verifyPublisher ?? WindowsUpdateTrust.HasTrustedPublisherAsync;
+        _downloadDeadline = downloadDeadline ?? TimeSpan.FromMinutes(10);
         _http = http;
         _downloadHttp = downloadHttp;
         _startProcess = startProcess;
@@ -230,6 +241,10 @@ public sealed class GitHubUpdateService : IUpdateService
     public async Task<bool> DownloadAndApplyAsync(UpdateCheckResult update, CancellationToken ct = default, IProgress<DownloadProgress>? progress = null)
     {
         LastFailureKind = UpdateFailureKind.None;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(_downloadDeadline);
+        var callerToken = ct;
+        ct = deadline.Token;
         string? tempFile = null;
         string? helperScript = null;
         try
@@ -254,6 +269,12 @@ public sealed class GitHubUpdateService : IUpdateService
             {
                 LastFailureKind = UpdateFailureKind.UntrustedUrl;
                 LauncherLog.Error($"Rejected update URL tag mismatch for version '{cleanTargetVer}': '{update.DownloadUrl}'.");
+                return false;
+            }
+
+            if (RequiresManualInstall)
+            {
+                LastFailureKind = UpdateFailureKind.ManualUpdateRequired;
                 return false;
             }
 
@@ -320,7 +341,15 @@ public sealed class GitHubUpdateService : IUpdateService
                 return false;
             }
 
-            var actualSha256 = await ComputeFileSha256Async(tempFile, ct).ConfigureAwait(false);
+            string actualSha256;
+            bool publisherVerified;
+            // Both checks must inspect the same immutable bytes. The helper later rechecks this digest.
+            await using (var installerLease = new FileStream(tempFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                actualSha256 = Convert.ToHexStringLower(await SHA256.HashDataAsync(installerLease, ct).ConfigureAwait(false));
+                publisherVerified = string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase)
+                    && await _verifyPublisher(tempFile, ct).ConfigureAwait(false);
+            }
             if (!string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
             {
                 TryDeleteFile(tempFile);
@@ -328,6 +357,14 @@ public sealed class GitHubUpdateService : IUpdateService
                 LauncherLog.Error($"Update installer SHA-256 mismatch for '{expectedAssetName}'. Expected {expectedSha256}, got {actualSha256}.");
                 return false;
             }
+            if (!publisherVerified)
+            {
+                TryDeleteFile(tempFile);
+                LastFailureKind = UpdateFailureKind.PublisherNotVerified;
+                LauncherLog.Warn("Automatic update refused: Windows did not verify matching timestamped launcher and installer signers.");
+                return false;
+            }
+            ct.ThrowIfCancellationRequested();
 
             LauncherLog.Info($"Update downloaded and verified (SHA-256: {actualSha256[..12]}...) to {tempFile}. Preparing silent installer runner...");
 
@@ -352,6 +389,14 @@ public sealed class GitHubUpdateService : IUpdateService
             _startProcess(psi);
 
             return true;
+        }
+        catch (OperationCanceledException) when (!callerToken.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            TryDeleteFile(tempFile);
+            TryDeleteFile(helperScript);
+            LastFailureKind = UpdateFailureKind.NetworkError;
+            LauncherLog.Warn("Update download or verification exceeded its deadline.");
+            return false;
         }
         catch (OperationCanceledException)
         {
@@ -665,13 +710,6 @@ public sealed class GitHubUpdateService : IUpdateService
                 return false;
         }
         return true;
-    }
-
-    private static async Task<string> ComputeFileSha256Async(string path, CancellationToken ct)
-    {
-        await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var hash = await SHA256.HashDataAsync(fs, ct).ConfigureAwait(false);
-        return Convert.ToHexStringLower(hash);
     }
 
     private static string SanitizeVersionToken(string version)

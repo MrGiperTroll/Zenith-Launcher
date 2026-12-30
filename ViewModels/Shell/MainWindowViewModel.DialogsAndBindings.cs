@@ -55,6 +55,7 @@ public partial class MainWindowViewModel
     public bool IsLockAspectRatio { get => Launch.IsLockAspectRatio; set => Launch.IsLockAspectRatio = value; }
     public bool IsElyByErrorOpen { get => Launch.IsElyByErrorOpen; set => Launch.IsElyByErrorOpen = value; }
     public bool IsOptiFineConfirmOpen { get => Launch.IsOptiFineConfirmOpen; set => Launch.IsOptiFineConfirmOpen = value; }
+    public string OptiFineArtifactDetails => Launch.OptiFineArtifactDetails;
     public IRelayCommand ConfirmOptiFineMirrorCommand => Launch.ConfirmOptiFineMirrorCommand;
     public IRelayCommand CancelOptiFineMirrorCommand => Launch.CancelOptiFineMirrorCommand;
     public string ElyByErrorMessage { get => Launch.ElyByErrorMessage; set => Launch.ElyByErrorMessage = value; }

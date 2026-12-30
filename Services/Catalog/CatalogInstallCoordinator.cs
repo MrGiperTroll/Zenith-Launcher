@@ -53,14 +53,7 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         }
         finally
         {
-            if (verifyHash && File.Exists(downloadTarget))
-            {
-                try { File.Delete(downloadTarget); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    LauncherLog.Warn($"[Catalog] Failed cleaning temp download '{downloadTarget}': {ex.Message}");
-                }
-            }
+            if (verifyHash) ContentInstalledRegistry.CleanScratch(downloadTarget);
         }
     }
 
@@ -462,8 +455,7 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         }
         finally
         {
-            try { if (File.Exists(tempZip)) File.Delete(tempZip); }
-            catch (Exception ex) { LauncherLog.Error($"Failed to clean temp map archive '{tempZip}': {ex.Message}"); }
+            ContentInstalledRegistry.CleanScratch(tempZip);
         }
     }
 
@@ -575,8 +567,9 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             throw new InvalidDataException($"Invalid target file name: '{fileName}'");
         Directory.CreateDirectory(targetDir);
         var destPath = Path.Combine(targetDir, fileName);
-        var downloaded = await StreamDownloadAsync(new[] { downloadUrl }, destPath, fileName, token,
-            sha512: sha512, sha1: sha1, sha256: sha256);
+        var downloaded = await ContentInstalledRegistry.InstallFileAsync(targetInstance.Path, destPath, project.ProjectId,
+            project.Source, "", stage => StreamDownloadAsync([downloadUrl], stage, fileName, token,
+                sha512: sha512, sha1: sha1, sha256: sha256), token);
         if (token.IsCancellationRequested) return;
         if (!downloaded)
         {
@@ -588,7 +581,6 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         {
             await CatalogDownloadHelper.CacheProjectIconAsync(project.IconUrl, project.ProjectId, destPath, includeFileNameKey: true, token);
         }
-        ContentInstalledRegistry.MarkInstalled(targetInstance.Path, project.ProjectId, Path.GetFileName(destPath), project.Source);
         var msg = string.Format(L10n.T("mp_installed_to"), project.Title, targetInstance.Name);
         installed(new(CatalogDestination.SelectedProfile, version, Message: msg));
         status(msg);
@@ -709,8 +701,9 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         var dest = Path.Combine(targetFolder, fileName);
 
         if (announce) status(string.Format(L10n.T("mp_downloading"), fileName));
-        var downloaded = await StreamDownloadAsync(new[] { version.FileUrl }, dest, fileName, token,
-            sha512: version.Sha512, sha1: version.Sha1, sha256: version.Sha256);
+        var downloaded = await ContentInstalledRegistry.InstallFileAsync(target.Path, dest, project.ProjectId, project.Source,
+            itemType == ContentType.DataPack ? world : "", stage => StreamDownloadAsync([version.FileUrl], stage, fileName, token,
+                sha512: version.Sha512, sha1: version.Sha1, sha256: version.Sha256), token);
         if (token.IsCancellationRequested) return;
         if (!downloaded)
         {
@@ -721,8 +714,6 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         if (itemType is ContentType.Shader or ContentType.DataPack)
             await CatalogDownloadHelper.CacheProjectIconAsync(project.IconUrl, project.ProjectId, dest, includeFileNameKey: false, token);
 
-        ContentInstalledRegistry.MarkInstalled(target.Path, project.ProjectId, Path.GetFileName(dest), project.Source,
-            itemType == ContentType.DataPack ? world : "");
         installed(new(CatalogDestination.TargetFile, version.VersionNumber,
             string.Format(L10n.T("cb_installed_file"), project.Title, version.FileName)));
     }
@@ -784,8 +775,9 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
             throw new InvalidDataException($"Invalid target file name: '{fileInfo.FileName}'");
         var destPath = Path.Combine(targetDir, safeFileName);
 
-        var downloaded = await StreamDownloadAsync(new[] { fileInfo.DownloadUrl }, destPath, safeFileName, token,
-            sha1: fileInfo.Sha1);
+        var downloaded = await ContentInstalledRegistry.InstallFileAsync(target.Path, destPath, project.ProjectId, project.Source,
+            itemType == ContentType.DataPack ? world : "", stage => StreamDownloadAsync([fileInfo.DownloadUrl], stage,
+                safeFileName, token, sha1: fileInfo.Sha1), token);
         if (token.IsCancellationRequested || !downloaded)
         {
             if (!token.IsCancellationRequested)
@@ -796,8 +788,6 @@ internal sealed class CatalogInstallCoordinator(IInstanceService instances, Func
         if (itemType is ContentType.Shader or ContentType.DataPack)
             await CatalogDownloadHelper.CacheProjectIconAsync(project.IconUrl, project.ProjectId, destPath, includeFileNameKey: false, token);
 
-        ContentInstalledRegistry.MarkInstalled(target.Path, project.ProjectId, Path.GetFileName(destPath), project.Source,
-                itemType == ContentType.DataPack ? world : "");
         installed(new(CatalogDestination.TargetContent, Message: string.Format(L10n.T("cb_installed_item"), project.Title)));
     }
 

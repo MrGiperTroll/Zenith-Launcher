@@ -425,7 +425,7 @@ public class AuditFixRegressionTests
         using var scope = new TempAppDataScope();
         var dest = Path.Combine(scope.Dir, "file.bin");
         File.WriteAllBytes(dest + ".part", "abc"u8.ToArray());
-        File.WriteAllText(dest + ".part.validator", "\"v1\"");
+        File.WriteAllText(dest + ".part.validator", ResilientDownloadService.ResourceKey(new Uri("https://example.test/file.bin")) + "\n\"v1\"");
 
         int hit = 0;
         using var http = new HttpClient(new ContentIntegrityTests.Handler(req =>
@@ -433,6 +433,8 @@ public class AuditFixRegressionTests
             hit++;
             if (hit == 1)
             {
+                Assert.Equal(3L, req.Headers.Range?.Ranges.Single().From);
+                Assert.Equal("\"v1\"", req.Headers.IfRange?.EntityTag?.Tag);
                 return new HttpResponseMessage(HttpStatusCode.PartialContent)
                 {
                     Content = new ByteArrayContent("def"u8.ToArray())

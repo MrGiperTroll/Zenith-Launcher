@@ -123,7 +123,7 @@ public partial class AccountsViewModel : ViewModelBase, IDisposable
         var activeAcc = _accountService.GetActiveAccount();
         ActiveAccountName = activeAcc?.Username ?? "Steve";
         ActiveAccountType = activeAcc?.Type.ToString() ?? "Offline";
-        SelectedAccount = activeAcc;
+        SelectedAccount = Accounts.FirstOrDefault(a => a.Id == activeAcc?.Id);
 
         foreach (var r in AccountRows)
         {

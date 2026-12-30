@@ -246,7 +246,7 @@ public static class InstanceContentService
         Func<string>? getCurseForgeApiKey,
         Action<string> setStatus,
         Func<string, string> resolveDestPath,
-        CancellationToken ct = default, ICatalogDownloadService? downloads = null)
+        CancellationToken ct = default, ICatalogDownloadService? downloads = null, string? registryWorld = null)
     {
         string fileUrl;
         string fileName;
@@ -315,42 +315,36 @@ public static class InstanceContentService
             Directory.CreateDirectory(dir);
 
         var verifyHash = !string.IsNullOrWhiteSpace(expectedSha512) || !string.IsNullOrWhiteSpace(expectedSha1);
-        var downloadTarget = verifyHash
-            ? Path.Combine(dir ?? string.Empty, $".{resolvedName}.{Guid.NewGuid():N}.tmp")
-            : destPath;
-        try
+        async Task<bool> Fetch(string path)
         {
             if (downloads != null)
             {
-                if (!await downloads.DownloadAsync([fileUrl], downloadTarget, fileName, null, setStatus, ct))
-                    throw new IOException(string.Format(L10n.T("cb_download_failed"), fileName));
+                if (!await downloads.DownloadAsync([fileUrl], path, fileName, null, setStatus, ct))
+                    return false;
             }
-            else await ResilientDownloadService.DownloadFileAsync([fileUrl], downloadTarget, ct: ct,
+            else await ResilientDownloadService.DownloadFileAsync([fileUrl], path, ct: ct,
                 progress: CatalogDownloadHelper.CreateDownloadProgress(fileName, setStatus, ct), maxRounds: 2);
-
-            if (verifyHash)
-            {
-                if (!File.Exists(downloadTarget) || new FileInfo(downloadTarget).Length == 0 ||
-                    !CatalogDownloadHelper.VerifyExpectedDigest(downloadTarget, expectedSha512, expectedSha1))
-                    throw new InvalidDataException($"Hash verification failed for '{fileName}'.");
-                File.Move(downloadTarget, destPath, overwrite: true);
-            }
+            if (verifyHash && !CatalogDownloadHelper.VerifyExpectedDigest(path, expectedSha512, expectedSha1))
+                throw new InvalidDataException($"Hash verification failed for '{fileName}'.");
+            return true;
         }
-        catch (OperationCanceledException)
+        if (registryWorld != null)
         {
-            try { if (File.Exists(downloadTarget + ".part")) File.Delete(downloadTarget + ".part"); } catch { }
-            throw;
+            if (!await ContentInstalledRegistry.InstallFileAsync(instance.Path, destPath, project.ProjectId, project.Source,
+                    registryWorld, Fetch, ct))
+                throw new IOException(string.Format(L10n.T("cb_download_failed"), fileName));
         }
-        finally
+        else
         {
-            if (verifyHash && File.Exists(downloadTarget))
+            var stage = Path.Combine(dir ?? string.Empty, $".zenith-{Guid.NewGuid():N}.tmp");
+            try
             {
-                try { File.Delete(downloadTarget); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    LauncherLog.Warn($"[Catalog] Failed cleaning temp file '{downloadTarget}': {ex.Message}");
-                }
+                if (!await Fetch(stage) || new FileInfo(stage) is not { Exists: true, Length: > 0 })
+                    throw new IOException(string.Format(L10n.T("cb_download_failed"), fileName));
+                ct.ThrowIfCancellationRequested();
+                File.Move(stage, destPath, overwrite: true);
             }
+            finally { ContentInstalledRegistry.CleanScratch(stage); }
         }
 
         if (!File.Exists(destPath) || new FileInfo(destPath).Length == 0)

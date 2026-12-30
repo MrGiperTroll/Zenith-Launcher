@@ -9,7 +9,7 @@ Import your Minecraft profiles from Prism Launcher or MultiMC, or start with a f
 </p>
 
 <p align="center">
-  <sub><a href="docs/CODE_SIGNING.md">Code signing policy</a> · Versions 1.8.0 and 1.8.1 are unsigned. Verify SHA256SUMS.txt before running them.</sub>
+  <sub><a href="docs/CODE_SIGNING.md">Code signing policy</a> · Versions 1.8.0, 1.8.1 and 1.8.2 are unsigned. Verify SHA256SUMS.txt before running them. Stop on antivirus warnings and report the exact detection.</sub>
 </p>
 
 <p align="center">
@@ -54,7 +54,7 @@ No. Zenith downloads and manages the right Adoptium/Temurin Java runtime (Java 8
 <details>
 <summary>Windows SmartScreen shows a warning</summary>
 
-Check the publisher and the [Code signing policy](docs/CODE_SIGNING.md) before running any installer.
+Check the publisher and the [Code signing policy](docs/CODE_SIGNING.md) before running any installer. A Defender threat detection is different: keep the file blocked and check the [download verification guidance](SECURITY.md#verifying-downloads).
 
 </details>
 
@@ -87,6 +87,8 @@ Zenith does not collect analytics or tracking data. Discord Rich Presence is opt
 </details>
 
 ## For developers
+
+[How Zenith is tested](docs/VERIFICATION.md): inspect keyboard and theme checks, find the Windows CI run for a release, or run the suite yourself.
 
 [Architecture](ARCHITECTURE.md) · [Plugin Guide](PLUGINS_AI_GUIDE.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/MrGiperTroll/Zenith-Launcher/issues)
 

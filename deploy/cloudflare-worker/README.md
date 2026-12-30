@@ -39,6 +39,20 @@ Providers are tried sequentially. Any provider returning `401`, `403`, `429`, `5
 ]
 ```
 
+## Test and configure quotas
+
+From the repository root, run `node --test deploy/cloudflare-worker/worker.test.mjs` with Node.js 22. This suite does not require production credentials or deploy a Worker.
+
+Before rollout, configure the `REQUEST_QUOTA` Durable Object binding and apply the SQLite class migration `v1-request-quota` for `RequestQuota` from [wrangler.toml](wrangler.toml). The public API is not authenticated by the launcher binary. Per-client and service-wide limits bound how much upstream quota callers can consume; they are not proof of the caller's identity.
+
+| Service | Default per IP | Default across callers | Global setting |
+| --- | --- | --- | --- |
+| CurseForge | 120/min | 1,000/min | `CF_GLOBAL_RATE_LIMIT_MAX` |
+| AI diagnosis | 10/hour | 120/hour | `AI_GLOBAL_RATE_LIMIT_MAX` |
+| OAuth | 30/min | 300/min | `OAUTH_GLOBAL_RATE_LIMIT_MAX` |
+
+Metered routes return 429 when a limit is reached and 503 if the quota binding is unavailable. Configure AI providers with an HTTPS hostname, not a raw IP or a URL with user information or a query string. Requests do not follow provider redirects.
+
 ## Deploy
 
 From `ZenithLauncher/deploy/cloudflare-worker`:

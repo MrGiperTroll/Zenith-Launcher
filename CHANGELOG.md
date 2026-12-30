@@ -5,6 +5,25 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.2] - 2026-12-30
+
+### Files, accounts and launching
+
+- Preserve folders when a plugin move fails and protect account and configuration backups.
+- Open file locations without executing the selected mod. Preserve valid JVM module options on Java 9–11.
+- Return account snapshots rather than sharing mutable account state during refresh.
+- Require official Fabric and Quilt profile metadata; OptiFine mirror downloads require approval of the exact version and fingerprint.
+
+### Downloads and updates
+
+- Prevent catalog files with conflicting owners from overwriting each other. Recover when registering a downloaded file fails.
+- Resume downloads only for the same final resource and strong validator; improve transfer estimates and time out stalled response bodies.
+- Keep portable updates manual. Automatic installer execution requires a trusted matching signed publisher; unsigned installations must update manually.
+
+### Verification
+
+- Document reproducible test commands and CI evidence. Add Worker quota, route and upstream error tests. Worker changes require a separate deployment.
+
 ## [1.8.1] - 2026-12-30
 
 ### Modpacks and profiles

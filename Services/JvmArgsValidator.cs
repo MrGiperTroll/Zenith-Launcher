@@ -46,6 +46,27 @@ public static class JvmArgsValidator
         "--illegal-access"
     };
 
+    internal static bool RequiresSeparateOperand(string flag) =>
+        ModernOnlyPrefixes.Contains(flag, StringComparer.OrdinalIgnoreCase);
+
+    internal static bool IsIncompatible(string flag, int javaMajor)
+    {
+        if (javaMajor <= 0) return false;
+        if (javaMajor >= 14 && (ObsoleteModernFlags.Contains(flag, StringComparer.OrdinalIgnoreCase) ||
+            ObsoleteModernPrefixes.Any(prefix => flag.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))))
+            return true;
+        if (javaMajor < 9 && ModernOnlyPrefixes.Any(option =>
+            flag.Equals(option, StringComparison.OrdinalIgnoreCase) ||
+            flag.StartsWith(option + "=", StringComparison.OrdinalIgnoreCase)))
+            return true;
+        // JEP 12 and JEP 333 landed in Java 12 and 11 respectively.
+        if (javaMajor < 12 && flag.Equals("--enable-preview", StringComparison.OrdinalIgnoreCase)) return true;
+        if (javaMajor < 11 && (flag.Equals("-XX:+UseZGC", StringComparison.OrdinalIgnoreCase) ||
+            flag.Equals("-XX:-UseZGC", StringComparison.OrdinalIgnoreCase))) return true;
+        // Shenandoah is also available in vendor backports; do not reject it by major alone.
+        return false;
+    }
+
     public static JvmValidationResult Validate(string? jvmArgs, int javaMajor)
     {
         if (string.IsNullOrWhiteSpace(jvmArgs))
@@ -57,40 +78,14 @@ public static class JvmArgsValidator
         var incompatible = new List<string>();
         var tokensToRemove = new HashSet<int>();
 
-        if (javaMajor >= 14)
+        for (int i = 0; i < tokens.Count; i++)
         {
-            for (int i = 0; i < tokens.Count; i++)
-            {
-                var token = tokens[i];
-                if (ObsoleteModernFlags.Any(f => string.Equals(f, token, StringComparison.OrdinalIgnoreCase)) ||
-                    ObsoleteModernPrefixes.Any(p => token.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
-                {
-                    incompatible.Add(token);
-                    tokensToRemove.Add(i);
-                }
-            }
-        }
-        else if (javaMajor > 0 && javaMajor <= 8)
-        {
-            for (int i = 0; i < tokens.Count; i++)
-            {
-                var token = tokens[i];
-                var matchedPrefix = ModernOnlyPrefixes.FirstOrDefault(p =>
-                    token.Equals(p, StringComparison.OrdinalIgnoreCase) ||
-                    token.StartsWith(p + "=", StringComparison.OrdinalIgnoreCase));
-
-                if (matchedPrefix != null)
-                {
-                    incompatible.Add(token);
-                    tokensToRemove.Add(i);
-
-                    // Handle separate value argument: e.g. --add-opens java.base/java.lang=ALL-UNNAMED
-                    if (token.Equals(matchedPrefix, StringComparison.OrdinalIgnoreCase) && i + 1 < tokens.Count && !tokens[i + 1].StartsWith("-"))
-                    {
-                        tokensToRemove.Add(i + 1);
-                    }
-                }
-            }
+            var token = tokens[i].Trim('"');
+            if (!IsIncompatible(token, javaMajor)) continue;
+            incompatible.Add(token);
+            tokensToRemove.Add(i);
+            if (RequiresSeparateOperand(token) && i + 1 < tokens.Count && !tokens[i + 1].TrimStart('"').StartsWith('-'))
+                tokensToRemove.Add(++i);
         }
 
         if (incompatible.Count == 0)

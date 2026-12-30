@@ -14,7 +14,7 @@ namespace ZenithLauncher.Services.Catalog;
 /// Persists and queries per-instance installed content mappings in a portable profile-local file
 /// and resolves installed/deleted artifacts inside an instance folder.
 /// </summary>
-public static class ContentInstalledRegistry
+public static partial class ContentInstalledRegistry
 {
     private static readonly object Gate = new();
     internal const string FileName = ".zenith-installed.json";

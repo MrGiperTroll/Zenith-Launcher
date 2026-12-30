@@ -23,6 +23,8 @@ Open the listed SKILL.md directly if skill discovery is unavailable. Combine wor
 
 ## Verification and Git
 
+[Verification guide](docs/VERIFICATION.md): test entry points, reproducible commands, and the limits of headless UI tests.
+
 Inspect git status, unstaged and staged diffs before editing. Add regression coverage for behavior changes. Run these checks before committing. Require zero warnings, errors and failed tests.
 
 ~~~powershell
@@ -39,4 +41,4 @@ Push, tag or publish only on explicit request. Hard resets, rebases and force op
 
 ## Windows release signing
 
-Use [Code signing policy](docs/CODE_SIGNING.md). Version 1.8.0 shipped unsigned before enrollment. The repository owner has expressly approved one further unsigned release, 1.8.1 only, after the full verification gate, with an explicit unsigned warning and SHA256SUMS.txt. This exception does not apply to any other version. All later Windows releases require verified signatures through .github/workflows/signed-windows.yml from reviewed main. Require green Release tests, signed launcher before packaging, signed installer after Inno Setup, trusted publisher and timestamp validation, then final SHA256SUMS.txt. Publish only verified-windows-release with explicit authorization, except for the specifically verified 1.8.1 unsigned assets. Never distribute unverified local builds, unsigned intermediates or self-signed substitutes. If signing is unavailable for any other release, stop and report the missing credential or approval. Never put signing secrets in chat or Git.
+Use [Code signing policy](docs/CODE_SIGNING.md). Version 1.8.0 shipped unsigned before enrollment. The repository owner has expressly approved unsigned releases 1.8.1, 1.8.2 and 1.8.3 only, after the full verification gate, with an explicit unsigned warning and SHA256SUMS.txt. This exception does not apply to any other version. All Windows releases after 1.8.3 require verified signatures through .github/workflows/signed-windows.yml from reviewed main. Require green Release tests, signed launcher before packaging, signed installer after Inno Setup, trusted publisher and timestamp validation, then final SHA256SUMS.txt. Publish only verified-windows-release with explicit authorization, except for the specifically verified unsigned assets for 1.8.1, 1.8.2 and 1.8.3. Never distribute unverified local builds, unsigned intermediates or self-signed substitutes. If signing is unavailable for any other release, stop and report the missing credential or approval. Never put signing secrets in chat or Git.

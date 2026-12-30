@@ -211,15 +211,18 @@ internal static class PluginHostFsOperations
             Directory.Delete(full, recursive);
     }
 
-    public static void MovePath(string sourcePath, string destPath, bool overwrite = true)
+    public static void MovePath(string sourcePath, string destPath, bool overwrite = true) =>
+        MovePath(sourcePath, destPath, overwrite, Directory.Move);
+
+    internal static void MovePath(string sourcePath, string destPath, bool overwrite, Action<string, string> publishDirectory)
     {
         if (string.IsNullOrWhiteSpace(sourcePath))
             throw new ArgumentException("Source path cannot be empty.", nameof(sourcePath));
         if (string.IsNullOrWhiteSpace(destPath))
             throw new ArgumentException("Destination path cannot be empty.", nameof(destPath));
 
-        var fullSource = Path.GetFullPath(sourcePath.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var fullDest = Path.GetFullPath(destPath.Trim()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var fullSource = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourcePath.Trim()));
+        var fullDest = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destPath.Trim()));
 
         if (string.Equals(fullSource, fullDest, StringComparison.OrdinalIgnoreCase))
             return;
@@ -235,24 +238,59 @@ internal static class PluginHostFsOperations
 
         if (Directory.Exists(fullSource))
         {
-            if (fullDest.StartsWith(fullSource + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Cannot move a directory into itself or its subdirectory.");
+            if (Directory.GetParent(fullSource) == null || Directory.GetParent(fullDest) == null)
+                throw new InvalidOperationException("Cannot move or replace a filesystem root.");
+            RejectRelatedDirectories(fullSource, fullDest);
+            RejectRelatedDirectories(PluginScopedHost.ResolveLinkTargetIfPresent(fullSource) ?? fullSource,
+                PluginScopedHost.ResolveLinkTargetIfPresent(fullDest) ?? fullDest);
 
-            if (Directory.Exists(fullDest))
+            var destParent = Path.GetDirectoryName(fullDest)!;
+            Directory.CreateDirectory(destParent);
+            if (!Directory.Exists(fullDest))
             {
-                if (!overwrite)
-                    throw new IOException($"Destination directory already exists: {fullDest}");
-                Directory.Delete(fullDest, recursive: true);
+                publishDirectory(fullSource, fullDest);
+                return;
+            }
+            if (!overwrite)
+                throw new IOException($"Destination directory already exists: {fullDest}");
+
+            // Rename the old tree on the same volume. Never delete it to make room
+            // for an operation which can still fail (cross-volume, sharing, permissions).
+            var backup = Path.Combine(destParent, $".zenith-move-{Guid.NewGuid():N}.bak");
+            Directory.Move(fullDest, backup);
+            try
+            {
+                publishDirectory(fullSource, fullDest);
+            }
+            catch (Exception moveError)
+            {
+                try { Directory.Move(backup, fullDest); }
+                catch (Exception rollbackError) when (rollbackError is IOException or UnauthorizedAccessException)
+                {
+                    throw new IOException($"Could not restore the previous directory. Its backup is at '{backup}'.",
+                        new AggregateException(moveError, rollbackError));
+                }
+                throw;
             }
 
-            var destParent = Path.GetDirectoryName(fullDest);
-            if (!string.IsNullOrEmpty(destParent))
-                Directory.CreateDirectory(destParent);
-            Directory.Move(fullSource, fullDest);
+            // Replacement committed. A cleanup failure must not imply that the move failed.
+            try { Directory.Delete(backup, recursive: true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                LauncherLog.Warn($"Plugin directory move succeeded; backup cleanup failed at '{backup}': {ex.Message}");
+            }
             return;
         }
 
         throw new FileNotFoundException($"Source path not found: {fullSource}");
+    }
+
+    private static void RejectRelatedDirectories(string source, string destination)
+    {
+        if (string.Equals(source, destination, StringComparison.OrdinalIgnoreCase) ||
+            source.StartsWith(destination + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+            destination.StartsWith(source + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Cannot replace a directory with itself, an ancestor or a descendant.");
     }
 
     public static void UnzipArchive(string zipPath, string destDir, bool overwrite = true) =>

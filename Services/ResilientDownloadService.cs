@@ -122,6 +122,10 @@ public static class ResilientDownloadService
         throw lastError ?? new InvalidOperationException("Download failed for an unknown reason.");
     }
 
+    // Hash the resource identity, including its query, without storing signed URLs on disk.
+    internal static string ResourceKey(Uri uri) => "resource-v2:" +
+        Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(uri.GetLeftPart(UriPartial.Query))));
+
     private static Uri ValidateInitialDownloadUri(string rawUrl)
     {
         if (NetworkUrlSafety.IsSafePublicHttpsUrl(rawUrl, out var httpsUri, allowLoopback: false) && httpsUri != null)
@@ -170,15 +174,16 @@ public static class ResilientDownloadService
         long existing = !restart && File.Exists(partPath) ? new FileInfo(partPath).Length : 0;
         var validatorPath = partPath + ".validator";
         // A strong ETag identifies a representation only within the same resource.
-        var sourceKey = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(url)));
+        string? savedResource = null;
         EntityTagHeaderValue? resumeTag = null;
         if (existing > 0)
         {
             var saved = File.Exists(validatorPath) ? File.ReadAllLines(validatorPath) : [];
-            if (saved.Length == 2 && saved[0] == sourceKey &&
+            if (saved.Length == 2 && saved[0].StartsWith("resource-v2:", StringComparison.Ordinal) &&
                 EntityTagHeaderValue.TryParse(saved[1], out var previous) && !previous.IsWeak)
             {
                 resumeTag = previous;
+                savedResource = saved[0];
             }
             else existing = 0;
         }
@@ -189,7 +194,7 @@ public static class ResilientDownloadService
             for (var hop = 0; ; hop++)
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
-                if (existing > 0 && resumeTag != null)
+                if (existing > 0 && resumeTag != null && savedResource == ResourceKey(currentUri))
                 {
                     request.Headers.Range = new RangeHeaderValue(existing, null);
                     request.Headers.IfRange = new RangeConditionHeaderValue(resumeTag);
@@ -229,10 +234,11 @@ public static class ResilientDownloadService
             }
 
             response.EnsureSuccessStatusCode();
+            var finalResource = ResourceKey(response.RequestMessage?.RequestUri ?? currentUri);
             var resume = response.StatusCode == HttpStatusCode.PartialContent;
             var range = response.Content.Headers.ContentRange;
             var tag = response.Headers.ETag;
-            if (resume && (existing == 0 || range?.From != existing || range.Unit != "bytes" || range.To == null || range.Length == null ||
+            if (resume && (existing == 0 || savedResource != finalResource || range?.From != existing || range.Unit != "bytes" || range.To == null || range.Length == null ||
                 range.To != range.Length - 1 ||
                 tag == null || tag.IsWeak || resumeTag == null || !resumeTag.Equals(tag)))
             {
@@ -270,7 +276,7 @@ public static class ResilientDownloadService
             {
                 if (!resume)
                 {
-                    if (tag is { IsWeak: false }) AtomicFileWriter.WriteAllText(validatorPath, $"{sourceKey}\n{tag}");
+                    if (tag is { IsWeak: false }) AtomicFileWriter.WriteAllText(validatorPath, $"{finalResource}\n{tag}");
                     else File.Delete(validatorPath);
                 }
                 var buffer = new byte[81920];
@@ -287,7 +293,7 @@ public static class ResilientDownloadService
                         throw new HttpRequestException("Download exceeds advertised size");
                     await target.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
                     written += read;
-                    Launch.Preparation.Current?.Receiving(Path.GetFileNameWithoutExtension(partPath), read);
+                    Launch.Preparation.Current?.Receiving(partPath[..^5], read, existing + written);
                     if (progress != null && totalLength > 0)
                         progress.Report(Math.Min(1.0, (existing + written) / (double)totalLength));
                 }

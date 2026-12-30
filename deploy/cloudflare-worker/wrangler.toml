@@ -7,6 +7,9 @@ RATE_LIMIT_MAX = "30"
 RATE_LIMIT_WINDOW_MS = "60000"
 AI_RATE_LIMIT_MAX = "10"
 AI_RATE_LIMIT_WINDOW_MS = "3600000"
+CF_GLOBAL_RATE_LIMIT_MAX = "1000"
+AI_GLOBAL_RATE_LIMIT_MAX = "120"
+OAUTH_GLOBAL_RATE_LIMIT_MAX = "300"
 
 # Configure sensitive values as Cloudflare Secrets (never commit keys here):
 #   npx wrangler secret put CURSEFORGE_API_KEY
@@ -14,3 +17,12 @@ AI_RATE_LIMIT_WINDOW_MS = "3600000"
 #   npx wrangler secret put ELY_CLIENT_SECRET
 #   npx wrangler secret put AI_ENABLED
 #   npx wrangler secret put AI_PROVIDERS_JSON
+
+# Required: fail closed on metered paths until this binding and migration are deployed.
+[[durable_objects.bindings]]
+name = "REQUEST_QUOTA"
+class_name = "RequestQuota"
+
+[[migrations]]
+tag = "v1-request-quota"
+new_sqlite_classes = ["RequestQuota"]

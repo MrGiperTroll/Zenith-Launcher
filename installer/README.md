@@ -13,7 +13,7 @@ light wizard (no custom skins, no external theming DLLs).
 
 ## Signed releases
 
-Follow the [signing policy](../docs/CODE_SIGNING.md). Use the Signed Windows release workflow on reviewed main. Distribute only verified-windows-release after approval. The one-time owner-approved unsigned 1.8.1 exception requires fully verified final packages and SHA256SUMS.txt; it does not apply to later versions. The Authenticode publisher is determined by the signing certificate.
+Follow the [signing policy](../docs/CODE_SIGNING.md). Use the Signed Windows release workflow on reviewed main. Distribute only verified-windows-release after approval. The owner-approved unsigned exception for 1.8.1, 1.8.2 and 1.8.3 only requires fully verified final packages and SHA256SUMS.txt; it does not apply to later versions. The Authenticode publisher is determined by the signing certificate.
 
 ## Local test builds
 
@@ -29,7 +29,7 @@ What it does:
 2. `dotnet publish` → `publish\win-x64-singlefile\` (self-contained, single-file,
    x64, via `Properties\PublishProfiles\win-x64-singlefile.pubxml`), then stages
    `PLUGINS_AI_GUIDE.md`, `ZenithLauncher.PluginApi.dll`, and `BundledPlugins\`.
-3. Compiles the installer → `bin\unsigned-local\ZenithLauncher_Setup_v1.8.1.exe`.
+3. Compiles the installer → `bin\unsigned-local\ZenithLauncher_Setup_v1.8.2.exe`.
 
 ## Privacy and license checks
 
@@ -65,7 +65,7 @@ Write-Notices.ps1 checks the Windows dependency list against installer/licenses/
 
 ```powershell
 # install silently (with both shortcut tasks)
-bin\unsigned-local\ZenithLauncher_Setup_v1.8.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS=desktopicon,startmenu
+bin\unsigned-local\ZenithLauncher_Setup_v1.8.2.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS=desktopicon,startmenu
 
 # uninstall silently
 & "$env:LOCALAPPDATA\Zenith Launcher\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART

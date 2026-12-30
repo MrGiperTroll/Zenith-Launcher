@@ -328,7 +328,7 @@
                                                       Width="14" Height="14"/>
                                         </Button>
                                         <Button Classes="rowActionBtn"
-                                                Command="{Binding $parent[UserControl].((vm:FileListViewModel)DataContext).OpenFileCommand}" CommandParameter="{Binding}"
+                                                Command="{Binding $parent[UserControl].((vm:FileListViewModel)DataContext).LocateFileCommand}" CommandParameter="{Binding}"
                                                 ToolTip.Tip="{l10n:Tr Key=fl_reveal_tip}" VerticalAlignment="Center">
                                             <PathIcon Data="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"
                                                       Width="14" Height="14"/>

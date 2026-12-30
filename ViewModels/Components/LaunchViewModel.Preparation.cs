@@ -93,11 +93,6 @@ public partial class LaunchViewModel
             instance.IsLaunching = true;
             NotifyInstanceChanged();
             StatusText = L10n.T("prep_checking");
-            if (!offline && !await EnsureOptiFineMirrorAcceptedAsync(instance, owner.Token))
-            {
-                StatusText = L10n.T("mw_status_launch_cancelled");
-                return;
-            }
             var account = _accountService.GetActiveAccount();
             if (offline && account == null) { StatusText = L10n.T("mw_status_account_required"); return; }
             var result = await Task.Run(() => service.PrepareOnlyAsync(instance, owner.Token, account?.Type), owner.Token);

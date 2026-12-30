@@ -74,7 +74,7 @@ internal sealed class MinecraftGameInstaller(HttpClient? client = null) : IGameI
             {
                 gate.Release();
             }
-            job?.Done(file.Size);
+            job?.Done(file.Size, group.Key);
             var bytes = Interlocked.Add(ref completedBytes, Math.Max(0, file.Size));
             var count = Interlocked.Increment(ref completed);
             byteProgress?.Report(new(totalBytes, bytes));

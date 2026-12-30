@@ -20,6 +20,7 @@ namespace ZenithLauncher.Services;
 public partial class LaunchService : ILaunchService, IGameOutputSource
 {
     private readonly IInstanceService _instanceService;
+    internal Func<string, string, CancellationToken, Task<bool>>? ConfirmOptiFineArtifact { get; set; }
     private sealed record RunningGame(Process Process, TaskCompletionSource Exit)
     {
         internal bool UserStopped { get; set; }
@@ -435,7 +436,7 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
                         }
                         else if (instance.LoaderType.Equals("OptiFine", StringComparison.OrdinalIgnoreCase))
                         {
-                            targetVersion = await ModLoaderInstaller.InstallOptiFineAsync(instance, zenithRoot, javaExeToUse, log, cancellationToken).ConfigureAwait(false);
+                            targetVersion = await ModLoaderInstaller.InstallOptiFineAsync(instance, zenithRoot, javaExeToUse, log, cancellationToken, ConfirmOptiFineArtifact).ConfigureAwait(false);
                         }
                     }
                 }

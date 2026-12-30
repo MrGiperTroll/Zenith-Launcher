@@ -540,7 +540,8 @@ internal static class ModLoaderInstaller
         string zenithRoot,
         string javaExe,
         Action<string>? log,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<string, string, CancellationToken, Task<bool>>? confirmArtifact = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ValidateArtifactToken(instance.Version, "Minecraft version");
@@ -590,6 +591,9 @@ internal static class ModLoaderInstaller
                 log?.Invoke(optiFineTrustWarning);
                 LauncherLog.Warn(optiFineTrustWarning);
 
+                // Hold a read-only Windows lease from hashing through execution to bind the consent to these bytes.
+                await using var approvedArtifact = await OpenApprovedOptiFineArtifactAsync(
+                    tempInstaller, ofEdition, confirmArtifact, cancellationToken).ConfigureAwait(false);
                 log?.Invoke("Patching Minecraft with OptiFine (headless)...");
                 await JavaRuntimeService.RunJavaInstallerAsync(
                     javaExe,
@@ -654,6 +658,27 @@ internal static class ModLoaderInstaller
         var finalLauncher = MinecraftGameInstaller.CreateLauncher(new MinecraftPath(zenithRoot) { BasePath = zenithRoot });
         await LaunchService.WithManifestRetryAsync(() => finalLauncher.InstallAsync(targetVersion, cancellationToken).AsTask(), cancellationToken).ConfigureAwait(false);
         return targetVersion;
+    }
+
+    internal static async Task<FileStream> OpenApprovedOptiFineArtifactAsync(string path, string edition,
+        Func<string, string, CancellationToken, Task<bool>>? confirmArtifact, CancellationToken token)
+    {
+        if (confirmArtifact == null)
+            throw new UnauthorizedAccessException("OptiFine mirror artifacts require interactive approval.");
+        var lease = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            var fingerprint = Convert.ToHexStringLower(await SHA256.HashDataAsync(lease, token).ConfigureAwait(false));
+            if (!await confirmArtifact(edition, fingerprint, token).ConfigureAwait(false))
+                throw new OperationCanceledException("OptiFine installation declined.", token);
+            token.ThrowIfCancellationRequested();
+            return lease;
+        }
+        catch
+        {
+            await lease.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     internal static string BuildOptiFineFallbackJson(
@@ -772,6 +797,21 @@ internal static class ModLoaderInstaller
         var group = loader == "fabric" ? "net.fabricmc" : "org.quiltmc";
         var coordinate = $"{group}:{loader}-loader:{loaderVersion}";
 
+        // A profile supplies executable code and JVM arguments. A mirror is not an authority for either.
+        var sourceHost = loader switch
+        {
+            "fabric" => "meta.fabricmc.net",
+            "quilt" => "meta.quiltmc.org",
+            _ => throw new ArgumentException("Unsupported loader.", nameof(loader))
+        };
+        bool IsOfficialProfileUrl(string address) => Uri.TryCreate(address, UriKind.Absolute, out var uri)
+            && uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && uri.UserInfo.Length == 0
+            && string.Equals(uri.Host, sourceHost, StringComparison.OrdinalIgnoreCase)
+            && (uri.AbsolutePath == $"/v2/versions/loader/{gameVersion}/{loaderVersion}/profile/json"
+                || loader == "quilt" && uri.AbsolutePath == $"/v3/versions/loader/{gameVersion}/{loaderVersion}/profile/json")
+            && uri.Query.Length == 0 && uri.Fragment.Length == 0;
+        static string Fingerprint(string json) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
+
         bool Matches(string json)
         {
             if (Encoding.UTF8.GetByteCount(json) > MaxLaunchJsonBytes) return false;
@@ -798,15 +838,21 @@ internal static class ModLoaderInstaller
 
         token.ThrowIfCancellationRequested();
         var file = new FileInfo(path);
-        if (file.Exists && file.Length <= MaxLaunchJsonBytes
-            && Matches(await File.ReadAllTextAsync(path, token).ConfigureAwait(false)))
-            return;
+        var receipt = new FileInfo(path + ".zenith-official.sha256");
+        if (file.Exists && file.Length <= MaxLaunchJsonBytes && receipt.Exists && receipt.Length == 64)
+        {
+            var cached = await File.ReadAllTextAsync(path, token).ConfigureAwait(false);
+            if (Matches(cached) && string.Equals(Fingerprint(cached),
+                    await File.ReadAllTextAsync(receipt.FullName, token).ConfigureAwait(false), StringComparison.Ordinal))
+                return;
+        }
 
         bool receivedContent = false;
         foreach (var url in urls)
         {
             token.ThrowIfCancellationRequested();
             string? json;
+            if (!IsOfficialProfileUrl(url)) continue;
             try { json = await fetch(url, token).ConfigureAwait(false); }
             catch (HttpRequestException) { continue; }
             catch (OperationCanceledException) when (!token.IsCancellationRequested) { continue; }
@@ -820,10 +866,22 @@ internal static class ModLoaderInstaller
             }
             Directory.CreateDirectory(file.DirectoryName!);
             await AtomicFileWriter.WriteAllTextAsync(path, json, cancellationToken: token).ConfigureAwait(false);
+            await AtomicFileWriter.WriteAllTextAsync(receipt.FullName, Fingerprint(json), cancellationToken: token).ConfigureAwait(false);
             return;
         }
         if (!receivedContent) throw new HttpRequestException($"All loader profile mirrors unavailable for {id}.");
         throw new InvalidDataException($"No mirror provided a valid loader profile for {id}.");
+    }
+
+    private static async Task<string?> FetchOfficialProfileAsync(string url, CancellationToken token)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        // SharedHttp has automatic redirects disabled. Never delegate an executable profile to another origin.
+        using var response = await LaunchService.SharedHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxLaunchJsonBytes) return null;
+        await response.Content.LoadIntoBufferAsync(MaxLaunchJsonBytes, deadline.Token).ConfigureAwait(false);
+        return await response.Content.ReadAsStringAsync(deadline.Token).ConfigureAwait(false);
     }
 
     private static async Task<string> InstallLoaderProfileAsync(string zenithRoot, string loader,
@@ -834,7 +892,7 @@ internal static class ModLoaderInstaller
         var verDir = EnsureSubPath(zenithRoot, "versions", targetVersion);
         var path = EnsureSubPath(verDir, $"{targetVersion}.json");
         await EnsureLoaderProfileAsync(path, loader, gameVersion, loaderVersion, urls,
-            (url, token) => WebFallback.GetStringFirstAsync([url], token), cancellationToken).ConfigureAwait(false);
+            FetchOfficialProfileAsync, cancellationToken).ConfigureAwait(false);
         var launcher = MinecraftGameInstaller.CreateLauncher(new MinecraftPath(zenithRoot) { BasePath = zenithRoot });
         await LaunchService.WithManifestRetryAsync(() => launcher.InstallAsync(targetVersion, cancellationToken).AsTask(), cancellationToken).ConfigureAwait(false);
         return targetVersion;
@@ -1247,8 +1305,7 @@ internal static class ModLoaderInstaller
 
     private static string[] FabricProfileUrls(string gameVersion, string loaderVer) =>
         [
-            $"https://meta.fabricmc.net/v2/versions/loader/{gameVersion}/{loaderVer}/profile/json",
-            $"https://bmclapi2.bangbang93.com/fabric-meta/v2/versions/loader/{gameVersion}/{loaderVer}/profile/json"
+            $"https://meta.fabricmc.net/v2/versions/loader/{gameVersion}/{loaderVer}/profile/json"
         ];
 
     private static Task<string?> FetchFabricLoaderListAsync(string gameVersion, CancellationToken cancellationToken = default) =>
@@ -1262,8 +1319,7 @@ internal static class ModLoaderInstaller
     private static string[] QuiltProfileUrls(string gameVersion, string loaderVer) =>
         [
             $"https://meta.quiltmc.org/v3/versions/loader/{gameVersion}/{loaderVer}/profile/json",
-            $"https://meta.quiltmc.org/v2/versions/loader/{gameVersion}/{loaderVer}/profile/json",
-            $"https://bmclapi2.bangbang93.com/quilt-meta/v3/versions/loader/{gameVersion}/{loaderVer}/profile/json"
+            $"https://meta.quiltmc.org/v2/versions/loader/{gameVersion}/{loaderVer}/profile/json"
         ];
 
     private static Task<string?> FetchQuiltLoaderListAsync(string gameVersion, CancellationToken cancellationToken = default) =>

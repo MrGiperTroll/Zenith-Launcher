@@ -86,6 +86,7 @@ public partial class UpdateNotificationViewModel : ObservableObject
         {
             UpdateFailureKind.ChecksumUnavailable or UpdateFailureKind.ChecksumMismatch => L10n.T("update_failed_checksum"),
             UpdateFailureKind.LaunchFailed => L10n.T("update_failed_launch"),
+            UpdateFailureKind.PublisherNotVerified => L10n.T("update_failed_publisher"),
             UpdateFailureKind.UntrustedUrl => L10n.T("update_failed_untrusted"),
             _ => L10n.T("update_failed")
         };
@@ -156,6 +157,13 @@ public partial class UpdateNotificationViewModel : ObservableObject
             {
                 if (ReferenceEquals(_downloadCts, mockCts)) _downloadCts = null;
             }
+            return;
+        }
+
+        // Portable and unregistered copies must not silently acquire an uninstaller or shortcuts.
+        if (Updates.RequiresManualInstall)
+        {
+            OpenReleasePage();
             return;
         }
 

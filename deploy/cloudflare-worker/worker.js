@@ -79,29 +79,77 @@ const AI_SYSTEM_PROMPT = [
 	"- If the root cause cannot be determined reliably, return an empty actions array and set confidence to \"low\".",
 ].join("\n");
 
-// Per-isolate sliding-window rate limiters, AI provider cooldown tracking, and detected wire API cache.
-const oauthHits = new Map(); // ip -> number[]
-const cfHits = new Map(); // ip -> number[]
-const aiHits = new Map(); // ip -> number[]
-const providerCooldowns = new Map(); // providerKey -> cooldownUntilMs
-const providerWireApis = new Map(); // providerKey -> "responses" | "chat_completions"
+// Provider health is best-effort, but charged traffic is governed by a single
+// durable, transactional quota object, not by per-isolate counters.
+const providerCooldowns = new Map();
+const providerWireApis = new Map();
 
-function rateLimited(store, ip, max, windowMs) {
-	const now = Date.now();
-	let arr = store.get(ip);
-	if (!arr) {
-		arr = [];
-		store.set(ip, arr);
+function boundedInteger(value, fallback, min, max) {
+	const n = Number(value ?? fallback);
+	return Number.isSafeInteger(n) && n >= min && n <= max ? n : fallback;
+}
+
+async function quotaResponse(env, service, ip, perIp, globalMax, windowMs) {
+	try {
+		const binding = env.REQUEST_QUOTA;
+		if (!binding) return json(503, { error: "quota_unavailable" });
+		const stub = binding.get(binding.idFromName(service));
+		const result = await stub.fetch("https://quota.internal/consume", {
+			method: "POST",
+			body: JSON.stringify({ ip: ip.slice(0, 64), perIp, globalMax, windowMs }),
+		});
+		if (result.status === 204) return null;
+		if (result.status === 429) return json(429, { error: "rate_limited", retry_after_ms: windowMs });
+	} catch {
+		// Never fall back to unbounded spending when the binding is unavailable.
 	}
-	while (arr.length && now - arr[0] > windowMs) arr.shift();
-	if (arr.length >= max) return true;
-	arr.push(now);
-	if (store.size > 10000) {
-		for (const [k, v] of store) {
-			if (!v.length || now - v[v.length - 1] > windowMs) store.delete(k);
-		}
+	return json(503, { error: "quota_unavailable" });
+}
+
+export class RequestQuota {
+	constructor(state) { this.state = state; }
+	async fetch(request) {
+		if (request.method !== "POST") return new Response(null, { status: 405 });
+		const { ip, perIp, globalMax, windowMs } = await request.json();
+		if (typeof ip !== "string" || ip.length > 64 ||
+			!Number.isSafeInteger(perIp) || perIp < 1 || perIp > 1000 ||
+			!Number.isSafeInteger(globalMax) || globalMax < 1 || globalMax > 1000 ||
+			!Number.isSafeInteger(windowMs) || windowMs < 1000 || windowMs > 86400000)
+			return new Response(null, { status: 400 });
+		// Prefix the key to avoid prototype names. The global bound limits the
+		// number of stored IPs, including a distributed abuse attempt.
+		const key = "ip:" + ip;
+		const allowed = await this.state.storage.transaction(async tx => {
+			const start = Math.floor(Date.now() / windowMs) * windowMs;
+			let record = await tx.get("window");
+			if (!record || record.start !== start || record.windowMs !== windowMs)
+				record = { start, windowMs, total: 0, clients: {} };
+			const count = record.clients[key] || 0;
+			if (record.total >= globalMax || count >= perIp) return false;
+			record.total++;
+			record.clients[key] = count + 1;
+			await tx.put("window", record);
+			return true;
+		});
+		return new Response(null, { status: allowed ? 204 : 429 });
 	}
-	return false;
+}
+
+function allowedCurseForgeRoute(method, pathname) {
+	if (method === "GET" || method === "HEAD")
+		return pathname === "/v1/mods/search" || pathname === "/v1/categories" ||
+			/^\/v1\/mods\/\d+(?:\/(?:description|files))?$/.test(pathname);
+	return method === "POST" && ["/v1/mods", "/v1/mods/files", "/v1/fingerprints/432"].includes(pathname);
+}
+
+function validCurseForgeBatch(pathname, data) {
+	const field = pathname === "/v1/mods" ? "modIds" :
+		pathname === "/v1/mods/files" ? "fileIds" : "fingerprints";
+	const list = data[field];
+	return Object.keys(data).length === 1 && Array.isArray(list) && list.length > 0 &&
+		list.length <= (field === "fingerprints" ? 100 : 50) &&
+		list.every(n => Number.isSafeInteger(n) && n >= (field === "fingerprints" ? 0 : 1) &&
+			(field !== "fingerprints" || n <= 4294967295));
 }
 
 function json(status, body, extraHeaders) {
@@ -190,6 +238,7 @@ async function exchange(params) {
 		method: "POST",
 		headers: { "Content-Type": "application/x-www-form-urlencoded" },
 		body: new URLSearchParams(params).toString(),
+		redirect: "error",
 	});
 	const body = await upstream.text();
 	return new Response(body, {
@@ -217,15 +266,9 @@ async function proxyCurseForge(request, url, env, ip) {
 		return json(403, { error: "forbidden" });
 	}
 
-	const cfMax = parseInt(env.CF_RATE_LIMIT_MAX || String(CURSEFORGE_DEFAULT_RATE_LIMIT_MAX), 10)
-		|| CURSEFORGE_DEFAULT_RATE_LIMIT_MAX;
-	const cfWindowMs = parseInt(
-		env.CF_RATE_LIMIT_WINDOW_MS || env.RATE_LIMIT_WINDOW_MS || String(CURSEFORGE_DEFAULT_RATE_LIMIT_WINDOW_MS),
-		10
-	) || CURSEFORGE_DEFAULT_RATE_LIMIT_WINDOW_MS;
-	if (rateLimited(cfHits, ip, cfMax, cfWindowMs)) {
-		return json(429, { error: "rate_limited", retry_after_ms: cfWindowMs });
-	}
+	if (!allowedCurseForgeRoute(method, url.pathname)) return json(404, { error: "not_found" });
+	if (url.search.length > 4096) return json(400, { error: "invalid_request" });
+
 
 	const apiKey = clipStr(
 		request.headers.get("x-api-key") || env.CURSEFORGE_API_KEY || env.CF_API_KEY || env.API_KEY,
@@ -239,13 +282,20 @@ async function proxyCurseForge(request, url, env, ip) {
 	}
 
 	let requestBody = null;
-	if (method !== "GET" && method !== "HEAD") {
-		const { tooLarge, bytes } = await readBoundedBytes(request, CURSEFORGE_MAX_BODY_BYTES);
-		if (tooLarge) {
-			return json(413, { error: "payload_too_large" });
+	if (method === "POST") {
+		try {
+			const body = await readJsonBody(request, CURSEFORGE_MAX_BODY_BYTES);
+			if (!validCurseForgeBatch(url.pathname, body)) return json(400, { error: "invalid_request" });
+			requestBody = JSON.stringify(body);
+		} catch (err) {
+			return json(err.message === "body_too_large" ? 413 : 400, { error: "invalid_request" });
 		}
-		requestBody = bytes;
 	}
+	const limit = await quotaResponse(env, "curseforge", ip,
+		boundedInteger(env.CF_RATE_LIMIT_MAX, CURSEFORGE_DEFAULT_RATE_LIMIT_MAX, 1, 1000),
+		boundedInteger(env.CF_GLOBAL_RATE_LIMIT_MAX, 1000, 1, 1000),
+		boundedInteger(env.CF_RATE_LIMIT_WINDOW_MS || env.RATE_LIMIT_WINDOW_MS, CURSEFORGE_DEFAULT_RATE_LIMIT_WINDOW_MS, 1000, 86400000));
+	if (limit) return limit;
 
 	const upstreamUrl = CURSEFORGE_UPSTREAM_ORIGIN + url.pathname + url.search;
 	const headers = new Headers();
@@ -276,6 +326,8 @@ async function proxyCurseForge(request, url, env, ip) {
 		}
 		const upstream = await fetch(upstreamUrl, init);
 		const respHeaders = new Headers();
+		if (upstream.status >= 400)
+			return json(upstream.status, { error: "curseforge_upstream_error" });
 		if (upstream.status >= 300 && upstream.status < 400) {
 			const rawLocation = upstream.headers.get("Location");
 			if (rawLocation) {
@@ -335,7 +387,7 @@ function parseAiProviders(env) {
 	}
 
 	const providers = [];
-	for (let i = 0; i < list.length; i++) {
+	for (let i = 0; i < list.length && providers.length < 8; i++) {
 		const entry = list[i];
 		if (!entry || typeof entry !== "object") continue;
 		const rawBaseUrl = typeof entry.baseUrl === "string" ? entry.baseUrl.trim() : "";
@@ -357,7 +409,9 @@ function parseAiProviders(env) {
 		} catch {
 			continue;
 		}
-		if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
+		if (parsedUrl.protocol !== "https:" || parsedUrl.username || parsedUrl.password || parsedUrl.search || parsedUrl.hash ||
+			parsedUrl.hostname === "localhost" || /\.(?:localhost|local|internal)$/.test(parsedUrl.hostname) ||
+			/^\d+(?:\.\d+){3}$/.test(parsedUrl.hostname) || parsedUrl.hostname.startsWith("[")) {
 			continue;
 		}
 		providers.push({
@@ -613,17 +667,7 @@ function normalizeDiagnosisResponse(parsed) {
 	return { summary, confidence, actions };
 }
 
-function sanitizeLogSnippet(rawText) {
-	if (typeof rawText !== "string" || !rawText) return "";
-	return rawText
-		.replace(/\bsk-[A-Za-z0-9_-]{8,}/g, "[REDACTED_KEY]")
-		.replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1[REDACTED]")
-		.replace(/\s+/g, " ")
-		.trim()
-		.slice(0, 220);
-}
-
-function logProviderFailure(provider, wireApi, status, elapsedMs, reason, detail) {
+function logProviderFailure(provider, wireApi, status, elapsedMs, reason) {
 	console.warn(
 		JSON.stringify({
 			tag: "ai_provider_error",
@@ -633,7 +677,7 @@ function logProviderFailure(provider, wireApi, status, elapsedMs, reason, detail
 			status,
 			elapsedMs,
 			reason,
-			detail: sanitizeLogSnippet(detail),
+			// Never log arbitrary upstream bodies, even sanitized: a provider can echo credentials or input.
 		})
 	);
 }
@@ -771,10 +815,16 @@ async function invokeUpstreamAi(provider, userPrompt, wireApi, options = {}, tim
 				Authorization: `Bearer ${provider.apiKey}`,
 			},
 			body: JSON.stringify(payload),
+			redirect: "error",
 			signal: controller.signal,
 		});
 
-		const rawText = await resp.text();
+		const responseBody = await readBoundedBytes(resp, 1024 * 1024);
+		if (responseBody.tooLarge) {
+			logProviderFailure(provider, wireApi, resp.status, Date.now() - t0, "response_too_large");
+			return { ok: false, cooldown: true };
+		}
+		const rawText = new TextDecoder().decode(responseBody.bytes);
 		const elapsedMs = Date.now() - t0;
 
 		if (
@@ -922,15 +972,11 @@ async function handleAiDiagnose(request, env, ip) {
 		return json(400, { error: "invalid_request", detail: "missing crash diagnostics input" });
 	}
 
-	const aiMax = parseInt(env.AI_RATE_LIMIT_MAX || String(AI_DEFAULT_RATE_LIMIT_MAX), 10)
-		|| AI_DEFAULT_RATE_LIMIT_MAX;
-	const aiWindowMs = parseInt(
-		env.AI_RATE_LIMIT_WINDOW_MS || String(AI_DEFAULT_RATE_LIMIT_WINDOW_MS),
-		10
-	) || AI_DEFAULT_RATE_LIMIT_WINDOW_MS;
-	if (rateLimited(aiHits, ip, aiMax, aiWindowMs)) {
-		return json(429, { error: "rate_limited", retry_after_ms: aiWindowMs });
-	}
+	const limit = await quotaResponse(env, "ai", ip,
+		boundedInteger(env.AI_RATE_LIMIT_MAX, AI_DEFAULT_RATE_LIMIT_MAX, 1, 1000),
+		boundedInteger(env.AI_GLOBAL_RATE_LIMIT_MAX, 120, 1, 1000),
+		boundedInteger(env.AI_RATE_LIMIT_WINDOW_MS, AI_DEFAULT_RATE_LIMIT_WINDOW_MS, 1000, 86400000));
+	if (limit) return limit;
 
 	const timeoutMsRaw = parseInt(env.AI_TIMEOUT_MS || String(AI_REQUEST_TIMEOUT_MS), 10);
 	const timeoutMs = Number.isFinite(timeoutMsRaw)
@@ -960,8 +1006,6 @@ async function handleAiDiagnose(request, env, ip) {
 export default {
 	async fetch(request, env, ctx) {
 		const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-		const max = parseInt(env.RATE_LIMIT_MAX || "30", 10) || 30;
-		const windowMs = parseInt(env.RATE_LIMIT_WINDOW_MS || "60000", 10) || 60000;
 
 		const url = new URL(request.url);
 		const path = url.pathname.replace(/\/+$/, "");
@@ -981,13 +1025,17 @@ export default {
 			return proxyCurseForge(request, url, env, ip);
 		}
 
+		if (path !== "/token" && path !== "/refresh") return json(404, { error: "not_found" });
 		if (request.method !== "POST") return json(405, { error: "method_not_allowed" });
 
 		// Reject calls from browsers that set an Origin header.
 		if (request.headers.get("Origin")) return json(403, { error: "forbidden" });
 
-		if (rateLimited(oauthHits, ip, max, windowMs))
-			return json(429, { error: "rate_limited", retry_after_ms: windowMs });
+		const limit = await quotaResponse(env, "oauth", ip,
+			boundedInteger(env.RATE_LIMIT_MAX, 30, 1, 1000),
+			boundedInteger(env.OAUTH_GLOBAL_RATE_LIMIT_MAX, 300, 1, 1000),
+			boundedInteger(env.RATE_LIMIT_WINDOW_MS, 60000, 1000, 86400000));
+		if (limit) return limit;
 
 		// Secrets live exclusively in the Worker's environment.
 		const clientId = env.ELY_CLIENT_ID;

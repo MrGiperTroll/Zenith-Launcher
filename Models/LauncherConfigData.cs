@@ -49,7 +49,6 @@ public class LauncherConfigData
     public bool UseDirectCurseForgeApi { get; set; } = false;
     public bool AiCrashDoctorEnabled { get; set; } = false;
     public bool AiCrashDoctorConsentAsked { get; set; } = false;
-    public bool OptiFineMirrorWarningAccepted { get; set; } = false;
 
     public bool MinimizeToTrayOnClose { get; set; } = false;
     public bool HardwareAcceleration { get; set; } = true;

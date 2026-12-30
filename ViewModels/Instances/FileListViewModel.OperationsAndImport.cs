@@ -229,17 +229,42 @@ public partial class FileListViewModel
         if (entry == null || string.IsNullOrEmpty(entry.FullPath)) return;
         try
         {
-            if (!File.Exists(entry.FullPath))
+            if (_kind != InstanceFileKind.Screenshot || !CanOpenScreenshot(_folder, entry.FullPath))
             {
                 _reportError($"File not found: {entry.FullPath}");
                 return;
             }
-            Process.Start(new ProcessStartInfo { FileName = entry.FullPath, UseShellExecute = true });
+            using var viewer = Process.Start(new ProcessStartInfo { FileName = Path.GetFullPath(entry.FullPath), UseShellExecute = true });
         }
         catch (Exception ex)
         {
             _reportError($"Failed to open {entry.Name}: {ex.Message}");
         }
+    }
+
+    private static bool IsRevealableChild(string folder, string path) =>
+        IsDirectResolvedChildOfFolder(path, folder) &&
+        (File.Exists(path) || Directory.Exists(path)) &&
+        (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0;
+
+    internal static bool CanOpenScreenshot(string folder, string path) =>
+        IsRevealableChild(folder, path) && File.Exists(path) &&
+        Path.GetExtension(path).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg";
+
+    internal static ProcessStartInfo? BuildRevealRequest(string folder, string path)
+    {
+        if (!IsRevealableChild(folder, path)) return null;
+        var fullPath = Path.GetFullPath(path);
+        // Never shell-open a file on a Reveal action; only Explorer receives the path.
+        var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
+        {
+            UseShellExecute = false
+        };
+        if (Directory.Exists(fullPath))
+            start.ArgumentList.Add(fullPath);
+        else
+            start.Arguments = $"/select,\"{fullPath}\""; // Explorer expects /select,"path", not a quoted switch.
+        return start;
     }
 
     [RelayCommand]
@@ -248,14 +273,9 @@ public partial class FileListViewModel
         if (entry == null || string.IsNullOrEmpty(entry.FullPath)) return;
         try
         {
-            var path = entry.FullPath;
-            if (Directory.Exists(path))
-            {
-                Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true, Verb = "open" });
-                return;
-            }
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = false });
-            _reportError($"Opened location of {entry.Title}.");
+            var start = BuildRevealRequest(_folder, entry.FullPath);
+            if (start == null) return;
+            using var explorer = Process.Start(start);
         }
         catch (Exception ex)
         {

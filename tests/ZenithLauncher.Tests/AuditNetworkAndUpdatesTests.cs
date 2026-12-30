@@ -317,7 +317,7 @@ public class AuditNetworkAndUpdatesTests
             return new(HttpStatusCode.OK) { RequestMessage = req };
         }));
 
-        var svc = new GitHubUpdateService(http, http, psi => started = psi);
+        var svc = new GitHubUpdateService(http, http, psi => started = psi, () => true);
 
         var downgradeOk = await svc.DownloadAndApplyAsync(
             new UpdateCheckResult("v1.0.0", "https://github.com/MrGiperTroll/Zenith-Launcher/releases/download/v1.0.0/ZenithLauncher_Setup_v1.0.0.exe", "", true),

@@ -304,8 +304,7 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
                 if (string.IsNullOrWhiteSpace(safe) || !WindowsPathSafety.IsSinglePathSegment(safe))
                     throw new InvalidDataException($"Invalid target file name: '{name}'");
                 return Path.Combine(targetFolder, safe);
-            }, ct, downloads);
-        ContentInstalledRegistry.MarkInstalled(instance.Path, project.ProjectId, Path.GetFileName(dest), project.Source, world ?? "");
+            }, ct, downloads, registryWorld: world ?? "");
         TrackInstalledFile(targetFolder, project.ProjectId, Path.GetFileName(dest));
         if (world == null)
             await CatalogDownloadHelper.CacheProjectIconAsync(project.IconUrl, project.ProjectId, dest,

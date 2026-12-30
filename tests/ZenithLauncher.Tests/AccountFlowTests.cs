@@ -315,12 +315,13 @@ public class AccountFlowTests
 
         // 3. Expired token also refreshes before launch even when background refresh is done
         refreshDone = true;
-        reloaded.GetActiveAccount()!.AccessTokenExpiresAtUtc = DateTimeOffset.UtcNow.AddMinutes(-5);
-        reloaded.GetActiveAccount()!.AccessToken = "stale-token";
-        // Simulate new refresh window by using a fresh AccountService instance with expired persisted expiry
+        // Seed a genuine expired session via the public sign-in path, then reload from disk.
+        // Returned accounts are snapshots: mutating one must never change the stored token.
+        auth.Browser = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        auth.Browser.SetResult(new Result("Alex", "1", "stale-token", "refresh-expired", DateTimeOffset.UtcNow.AddMinutes(-5)));
+        await reloaded.AuthenticateMicrosoftAsync(TestContext.Current.CancellationToken);
         var service2 = new AccountService(auth);
-        service2.GetActiveAccount()!.AccessToken = "stale-token";
-        service2.GetActiveAccount()!.AccessTokenExpiresAtUtc = DateTimeOffset.UtcNow.AddMinutes(-5);
+        Assert.True(service2.GetActiveAccount()!.IsSessionExpiredOrExpiring());
         var launchVm2 = new LaunchViewModel(fakeLaunch, service2, instances, new ConsoleViewModel())
         {
             GetSelectedInstance = () => profile,

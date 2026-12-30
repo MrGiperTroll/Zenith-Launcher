@@ -853,7 +853,10 @@ internal sealed class PluginScopedHost : IPluginHost
 
         foreach (var protectedFile in protectedFiles)
         {
-            if (MatchesProtectedPath(fullPath, protectedFile, isDirectoryContainerOp))
+            if (MatchesProtectedPath(fullPath, protectedFile, isDirectoryContainerOp) ||
+                (fullPath.StartsWith(protectedFile + ".", StringComparison.OrdinalIgnoreCase) &&
+                 fullPath.EndsWith(".bak", StringComparison.OrdinalIgnoreCase) &&
+                 string.Equals(Path.GetDirectoryName(fullPath), Path.GetDirectoryName(protectedFile), StringComparison.OrdinalIgnoreCase)))
                 return true;
         }
 

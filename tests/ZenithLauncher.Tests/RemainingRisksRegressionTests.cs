@@ -90,54 +90,32 @@ public sealed class RemainingRisksRegressionTests
     }
 
     [AvaloniaFact]
-    public async Task OptiFineMirrorConfirmation_PromptsOnceAndPersistsAcceptance()
+    public async Task OptiFineMirrorConfirmation_BindsEveryApprovalToDownloadedBytes()
     {
         using var scope = new TempAppDataScope();
-        var instances = new InstanceService();
-        var accounts = new FakeAccountService();
-        accounts.AddOfflineAccount("Tester");
-        var inst = await instances.CreateInstanceAsync("OptiFineTest", "1.20.1", "OptiFine");
-        Assert.NotNull(inst);
+        var vm = new LaunchViewModel(new FakeLaunchService(), new FakeAccountService(), new InstanceService(), new ConsoleViewModel());
+        var path = Path.Combine(scope.Dir, "fixture.jar");
+        var token = TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(path, "fixture", token);
+        var fingerprint = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData("fixture"u8));
+        var first = vm.ConfirmOptiFineArtifactAsync("1.20.1_HD_U_I6", fingerprint, token);
+        Assert.True(vm.IsOptiFineConfirmOpen);
+        Assert.Contains(fingerprint, vm.OptiFineArtifactDetails, StringComparison.Ordinal);
+        vm.ConfirmOptiFineMirror();
+        Assert.True(await first);
+        var next = vm.ConfirmOptiFineArtifactAsync("1.20.1_HD_U_I6", fingerprint, token);
+        Assert.False(next.IsCompleted);
+        vm.CancelOptiFineMirror();
+        Assert.False(await next);
+        Assert.False(vm.IsOptiFineConfirmOpen);
 
-        var launchSvc = new FakeLaunchService { CompleteImmediately = true };
-        var console = new ConsoleViewModel();
-        var vm = new LaunchViewModel(launchSvc, accounts, instances, console)
-        {
-            GetSelectedInstance = () => inst,
-            GetSelectedJavaMode = () => "Recommended"
-        };
-
-        int prompts = 0;
-        vm.ConfirmOptiFineMirrorOverride = (_, _) =>
-        {
-            prompts++;
-            return Task.FromResult(false);
-        };
-
-        Assert.False(await vm.LaunchGameWithArgsCoreAsync(null));
-        Assert.Equal(1, prompts);
-        Assert.False(vm.OptiFineMirrorWarningAccepted);
-        Assert.Equal(0, launchSvc.LaunchCalls);
-
-        vm.ConfirmOptiFineMirrorOverride = (_, _) =>
-        {
-            prompts++;
-            return Task.FromResult(true);
-        };
-
-        Assert.True(await vm.LaunchGameWithArgsCoreAsync(null));
-        Assert.Equal(2, prompts);
-        Assert.True(vm.OptiFineMirrorWarningAccepted);
-        Assert.Equal(1, launchSvc.LaunchCalls);
-
-        // Second launch must not prompt again.
-        Assert.True(await vm.LaunchGameWithArgsCoreAsync(null));
-        Assert.Equal(2, prompts);
-        Assert.Equal(2, launchSvc.LaunchCalls);
-
-        var saved = new LauncherConfigData();
-        vm.ApplyToConfig(saved);
-        Assert.True(saved.OptiFineMirrorWarningAccepted);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            Services.Launch.ModLoaderInstaller.OpenApprovedOptiFineArtifactAsync(path, "edition", null, token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Services.Launch.ModLoaderInstaller.OpenApprovedOptiFineArtifactAsync(path, "edition", (_, _, _) => Task.FromResult(false), token));
+        await using var lease = await Services.Launch.ModLoaderInstaller.OpenApprovedOptiFineArtifactAsync(
+            path, "edition", (edition, hash, _) => Task.FromResult(edition == "edition" && hash == fingerprint), token);
+        Assert.True(lease.CanRead);
     }
 
     [Fact]

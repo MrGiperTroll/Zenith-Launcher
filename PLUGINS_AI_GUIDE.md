@@ -121,7 +121,7 @@ export function register(api) {
 | `"accounts.manage"` | `api.accounts.list()`, `api.accounts.addOffline(username)`, `api.accounts.setActive(idOrUsername)`, `api.accounts.removeOffline(idOrUsername)`. |
 
 **Неприкосновенные пути (заблокированы ВСЕГДА для `.js` плагинов даже с `fs.full`)**:
-- `accounts.json` (`ZenithPaths.AccountsFilePath`)
+- `accounts.json` (`ZenithPaths.AccountsFilePath`) и резервные копии защищённых файлов рядом с оригиналами (например, `accounts.json.<id>.bak`).
 - `plugins_state.json` (`ZenithPaths.PluginsStateFilePath`)
 - `PLUGINS_AI_GUIDE.md`, корень `plugins/`, чужие папки плагинов и любые исполняемые/конфигурационные артефакты плагинов (`.dll`, `.deps.json`, `.runtimeconfig.json`, `.plugin.json`, `.js`, `.mjs`, `.cjs`, `.pdb`, `.exe`, `.so`, `.dylib`) при записи/перемещении/удалении/распаковке.
 - NTFS ADS (`:` / `::$DATA`), raw device-пути (`\\.\`), сегменты с хвостовыми точками/пробелами, цепочки > 8 reparse-point переходов, а также любые операции над родительскими каталогами (например, `copyDir`/`zipDir`/`move`/`deleteDir`), содержащими защищённые файлы, или дочерними симлинками/junction, ведущими на них, немедленно отклоняются `UnauthorizedAccessException`.
@@ -289,7 +289,7 @@ export function register(api) {
 - `api.fs.zipDir(sourceDir, zipFilePath)` -> `void`
 - `api.fs.deleteFile(path)` -> `void`
 - `api.fs.deleteDir(path, recursive = true)` -> `void`
-- `api.fs.move(sourcePath, destPath, overwrite = true)` -> `void` (перемещает/переименовывает файл или папку; поддерживается перенос между томами)
+- `api.fs.move(sourcePath, destPath, overwrite = true)` -> `void` (перемещает или переименовывает файл или папку. Для папки запрещено указывать её родителя или потомка как назначение. При замене существующую папку сначала перемещают в резервную; если перенос не удался, её восстанавливают. Перенос папок между томами не гарантируется)
 - `api.fs.unzip(zipPath, destDir, overwrite = true)` -> `void` (использует `ZipHelper.SafeExtractZip` с защитой от Zip-Slip)
 
 ### 3.10. `api.timers`

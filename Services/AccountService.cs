@@ -79,8 +79,6 @@ public class AccountService : IAccountService
     {
         var undecAccess = _undecryptableAccessTokens.Contains(account.Id);
         var undecRefresh = _undecryptableRefreshTokens.Contains(account.Id);
-        if (!undecAccess && !undecRefresh)
-            return account;
 
         return new AccountModel
         {
@@ -190,6 +188,7 @@ public class AccountService : IAccountService
     {
         var op = Operations?.Begin(PluginApi.PluginOperationKind.AccountSwitch, subject: GetActiveAccount()?.Id ?? "", value: account.Id);
         string active;
+        AccountModel snapshot;
         lock (_lock)
         {
             EnsureAccountsWritableLocked();
@@ -237,9 +236,10 @@ public class AccountService : IAccountService
                     _lastRefreshedUtc.TryRemove(id, out _);
                 }
             }
+            snapshot = SanitizeAccountForReturnLocked(account);
         }
         if (op != null) Operations?.Complete(op with { Value = active });
-        return account;
+        return snapshot;
     }
 
     private static bool MatchesExistingNonOffline(AccountModel existing, AccountModel incoming)
@@ -316,7 +316,7 @@ public class AccountService : IAccountService
             if (current.Type == AccountType.Offline || string.IsNullOrWhiteSpace(current.RefreshToken) || refreshUndecryptable)
                 return SanitizeAccountForReturnLocked(current);
             if (!forceRefresh && !accessUndecryptable && !current.IsSessionExpiredOrExpiring())
-                return current;
+                return SanitizeAccountForReturnLocked(current);
         }
 
         var gate = _refreshLocks.GetOrAdd(accountId, static _ => new SemaphoreSlim(1, 1));
@@ -332,6 +332,7 @@ public class AccountService : IAccountService
                 refreshUndecryptable = _undecryptableRefreshTokens.Contains(accountId);
                 if (current.Type == AccountType.Offline || string.IsNullOrWhiteSpace(current.RefreshToken) || refreshUndecryptable)
                     return SanitizeAccountForReturnLocked(current);
+                current = SanitizeAccountForReturnLocked(current);
             }
 
             if (!forceRefresh && !accessUndecryptable &&
@@ -394,6 +395,7 @@ public class AccountService : IAccountService
                 {
                     return false;
                 }
+                acc = SanitizeAccountForReturnLocked(acc);
             }
 
             return await RefreshSingleAccountLockedAsync(acc.Id, acc.Type, acc.RefreshToken, ct).ConfigureAwait(false);

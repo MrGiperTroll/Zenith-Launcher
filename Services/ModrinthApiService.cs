@@ -438,13 +438,15 @@ public static class ModrinthApiService
             return null;
         try
         {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(DownloadHttp.Timeout);
             var currentUri = initialUri;
             HttpResponseMessage? response = null;
             try
             {
                 for (int hop = 0; ; hop++)
                 {
-                    response = await DownloadHttp.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+                    response = await DownloadHttp.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
                     if (NetworkUrlSafety.IsRedirectStatus(response.StatusCode))
                     {
                         var loc = response.Headers.Location;
@@ -473,11 +475,11 @@ public static class ModrinthApiService
                 if (contentLength.HasValue && contentLength.Value > MaxDownloadBytes)
                     return null;
 
-                await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+                await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false);
                 using var ms = new MemoryStream();
                 var buffer = new byte[81920];
                 int read;
-                while ((read = await stream.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+                while ((read = await stream.ReadAsync(buffer, deadline.Token).ConfigureAwait(false)) > 0)
                 {
                     if (ms.Length + read > MaxDownloadBytes)
                         return null;
@@ -544,20 +546,22 @@ public static class ModrinthApiService
     internal static bool IsSafePublicHttpsUrl(string? url, out Uri? uri) =>
         NetworkUrlSafety.IsSafePublicHttpsUrl(url, out uri, allowLoopback: false);
 
-    private static async Task<byte[]?> FetchAndCacheIconAsync(string url)
+    internal static async Task<byte[]?> FetchAndCacheIconAsync(string url, HttpClient? client = null)
     {
         if (!IsSafePublicHttpsUrl(url, out var initialUri) || initialUri == null)
             return null;
 
         try
         {
+            client ??= IconHttp;
+            using var deadline = new CancellationTokenSource(client.Timeout);
             var currentUri = initialUri;
             HttpResponseMessage? response = null;
             try
             {
                 for (var hop = 0; ; hop++)
                 {
-                    response = await IconHttp.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+                    response = await client.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
                     if (NetworkUrlSafety.IsRedirectStatus(response.StatusCode))
                     {
                         var location = response.Headers.Location;
@@ -587,11 +591,11 @@ public static class ModrinthApiService
                 if (contentLength.HasValue && contentLength.Value > MaxIconBytes)
                     return null;
 
-                await using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+                await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false);
                 using var ms = new MemoryStream();
                 var buffer = new byte[8192];
                 int read;
-                while ((read = await stream.ReadAsync(buffer).ConfigureAwait(false)) > 0)
+                while ((read = await stream.ReadAsync(buffer, deadline.Token).ConfigureAwait(false)) > 0)
                 {
                     if (ms.Length + read > MaxIconBytes)
                         return null;
@@ -635,7 +639,7 @@ public static class ModrinthApiService
                 response?.Dispose();
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
         {
             return null;
         }

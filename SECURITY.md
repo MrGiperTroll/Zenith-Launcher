@@ -14,11 +14,17 @@ Get-FileHash .\ZenithLauncher_Setup_vX.Y.Z.exe -Algorithm SHA256
 
 Compare the printed hash with the line in `SHA256SUMS.txt` on the same [GitHub Release](https://github.com/MrGiperTroll/Zenith-Launcher/releases). They should match exactly.
 
+A matching checksum identifies the published asset; it is not a malware verdict. GitHub's automatic **Source code (zip)** download is a snapshot of the tagged source, not the portable package or installer. Do not compare it to their checksums.
+
+If antivirus software detects a threat, keep the file blocked. Record the alert name, affected file and download URL for investigation. Do not allow the detection or disable protection to run the file. A threat detection is different from a SmartScreen reputation warning.
+
 ## Windows SmartScreen
 
 Windows Defender SmartScreen may show a **"Windows protected your PC"** warning the first time you run the installer.
 
-The 1.8.0 installer and portable launcher are unsigned. For signed releases, check the publisher as well. See the [Code signing policy](docs/CODE_SIGNING.md). Verify the expected publisher in File Properties → Digital Signatures and compare the file hash against the release checksums. If verification fails, stop.
+The 1.8.0, 1.8.1 and 1.8.2 installers and portable launchers are unsigned. For signed releases, check the publisher as well. See the [Code signing policy](docs/CODE_SIGNING.md). Verify the expected publisher in File Properties → Digital Signatures and compare the file hash against the release checksums. If verification fails, stop.
+
+The update path in the current source requires a registered installation and a matching, valid, timestamped signing certificate on both the launcher and updater. Unsigned bootstrap installations, changed certificates and portable copies require manual installation or replacement after verification; a checksum alone does not prove publisher identity. The release policy and historical unsigned status above are unchanged.
 
 If you'd rather not run prebuilt binaries, you can build Zenith Launcher yourself with the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (see [README.md](README.md#for-developers)).
 

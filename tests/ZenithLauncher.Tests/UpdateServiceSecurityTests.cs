@@ -169,7 +169,7 @@ public class UpdateServiceSecurityTests
             return new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = req };
         }));
 
-        var svc = new GitHubUpdateService(http, http, psi => started = psi);
+        var svc = new GitHubUpdateService(http, http, psi => started = psi, () => true, (_, _) => Task.FromResult(true));
         try
         {
             var ok = await svc.DownloadAndApplyAsync(
@@ -197,7 +197,7 @@ public class UpdateServiceSecurityTests
             return new HttpResponseMessage(HttpStatusCode.OK);
         }));
 
-        var svc = new GitHubUpdateService(http, http, psi => started = psi);
+        var svc = new GitHubUpdateService(http, http, psi => started = psi, () => true, (_, _) => Task.FromResult(true));
         var ok = await svc.DownloadAndApplyAsync(
             new UpdateCheckResult("v9.9.8", "https://evil.example.com/ZenithLauncher_Setup_v9.9.8.exe", "", true),
             TestContext.Current.CancellationToken);
@@ -241,7 +241,7 @@ public class UpdateServiceSecurityTests
 
         var beforeTempFiles = new HashSet<string>(Directory.GetFiles(Path.GetTempPath(), "Zenith_Setup_9.9.8_*.exe"), StringComparer.OrdinalIgnoreCase);
 
-        var svc = new GitHubUpdateService(http, http, psi => started = psi);
+        var svc = new GitHubUpdateService(http, http, psi => started = psi, () => true, (_, _) => Task.FromResult(true));
         var ok = await svc.DownloadAndApplyAsync(
             new UpdateCheckResult("v9.9.8", exeUrl, "", true),
             TestContext.Current.CancellationToken);
@@ -286,7 +286,7 @@ public class UpdateServiceSecurityTests
             return new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = req };
         }));
 
-        var svc = new GitHubUpdateService(http, http, psi => started = psi);
+        var svc = new GitHubUpdateService(http, http, psi => started = psi, () => true, (_, _) => Task.FromResult(true));
         try
         {
             var ok = await svc.DownloadAndApplyAsync(
@@ -348,7 +348,7 @@ public class UpdateServiceSecurityTests
             seenScript = psi.ArgumentList[psi.ArgumentList.IndexOf("-File") + 1];
             seenInstaller = psi.ArgumentList[psi.ArgumentList.IndexOf("-InstallerPath") + 1];
             throw new InvalidOperationException("Simulated start failure");
-        });
+        }, () => true, (_, _) => Task.FromResult(true));
 
         var ok = await svc.DownloadAndApplyAsync(
             new UpdateCheckResult("v9.9.9", exeUrl, "", true),
@@ -384,6 +384,64 @@ public class UpdateServiceSecurityTests
         Assert.Contains(trickyInstaller, psi.ArgumentList);
         Assert.Contains("4242", psi.ArgumentList);
         Assert.Contains("\"/DIR=\"\"$InstallDir\"\"\"", GitHubUpdateService.UpdaterHelperScriptBody, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task UnregisteredCopiesNeverDownloadAnInstaller()
+    {
+        using var http = new HttpClient(new StubHandler(_ => throw new InvalidOperationException("No transfer expected.")));
+        var service = new GitHubUpdateService(http, http, _ => throw new InvalidOperationException("No process expected."), () => false);
+        Assert.True(service.RequiresManualInstall);
+        Assert.False(await service.DownloadAndApplyAsync(TestRelease, TestContext.Current.CancellationToken));
+        Assert.Equal(UpdateFailureKind.ManualUpdateRequired, service.LastFailureKind);
+    }
+
+    private static readonly UpdateCheckResult TestRelease = new("v9.9.9",
+        "https://github.com/MrGiperTroll/Zenith-Launcher/releases/download/v9.9.9/ZenithLauncher_Setup_v9.9.9.exe", "", true);
+
+    [Fact]
+    public async Task MatchingReleaseChecksumDoesNotOverridePublisherRejection()
+    {
+        var payload = "not a signed executable"u8.ToArray();
+        var hash = Convert.ToHexStringLower(SHA256.HashData(payload));
+        using var http = new HttpClient(new StubHandler(request => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = request.RequestUri!.AbsolutePath.EndsWith(".exe", StringComparison.Ordinal)
+                ? new ByteArrayContent(payload) : new StringContent($"{hash}  ZenithLauncher_Setup_v9.9.9.exe"),
+            RequestMessage = request
+        }));
+        string? checkedPath = null;
+        var started = false;
+        var service = new GitHubUpdateService(http, http, _ => started = true, () => true,
+            (path, _) => { checkedPath = path; return Task.FromResult(false); });
+        Assert.False(await service.DownloadAndApplyAsync(TestRelease, TestContext.Current.CancellationToken));
+        Assert.Equal(UpdateFailureKind.PublisherNotVerified, service.LastFailureKind);
+        Assert.NotNull(checkedPath);
+        Assert.False(File.Exists(checkedPath));
+        Assert.False(started);
+    }
+
+    private sealed class NoBodyStream : MemoryStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+    }
+
+    [Fact]
+    public async Task ChecksumBodyStallExpiresWithoutCallerCancellation()
+    {
+        using var http = new HttpClient(new StubHandler(request => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(new NoBodyStream()), RequestMessage = request
+        }));
+        var service = new GitHubUpdateService(http, http, _ => throw new InvalidOperationException(),
+            () => true, downloadDeadline: TimeSpan.FromMilliseconds(120));
+        Assert.False(await service.DownloadAndApplyAsync(TestRelease, TestContext.Current.CancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+        Assert.Equal(UpdateFailureKind.NetworkError, service.LastFailureKind);
     }
 
     private static byte[] Combine(byte[] first, byte[] second)

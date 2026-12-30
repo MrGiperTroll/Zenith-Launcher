@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.IO;
 using System.Net.Http;
 using System.Threading;
@@ -57,6 +58,7 @@ internal sealed class Preparation(bool offline, Action<TransferState> report) : 
 
     private readonly Stopwatch _clock = new();
     private long _received, _next, _pending, _sent;
+    private readonly Dictionary<string, long> _transferred = new(StringComparer.OrdinalIgnoreCase);
     private int _finished, _total;
     private string _file = "";
     private readonly object _gate = new();
@@ -69,34 +71,41 @@ internal sealed class Preparation(bool offline, Action<TransferState> report) : 
             _finished = 0;
             _received = _next = _sent = 0;
             _pending = bytes;
+            _transferred.Clear();
             _clock.Restart();
             _file = "";
             Publish();
         }
     }
 
-    internal void Receiving(string name, int bytes)
+    internal void Receiving(string name, int bytes, long transferred = 0)
     {
         lock (_gate)
         {
             if (_total <= 0 || _finished >= _total) return;
-            _file = name;
+            _file = Path.GetFileName(name);
             _received += bytes;
-            _sent += bytes;
+            if (_pending > 0)
+            {
+                _sent += transferred - _transferred.GetValueOrDefault(name);
+                _transferred[name] = transferred;
+            }
             Publish();
         }
     }
 
-    internal void Done(long size)
+    internal void Done(long size, string? path = null)
     {
         lock (_gate)
         {
             _finished++;
             _pending -= Math.Max(0, size);
-            _sent = Math.Max(0, _sent - size);
+            if (path != null && _transferred.Remove(path, out var transferred)) _sent -= transferred;
             Publish();
         }
     }
+
+    internal long RemainingBytes { get { lock (_gate) return Math.Max(0, _pending - _sent); } }
 
     private void Publish()
     {
@@ -104,7 +113,7 @@ internal sealed class Preparation(bool offline, Action<TransferState> report) : 
         if (elapsed < _next && _finished < _total) return;
         _next = elapsed + 180;
         var speed = _received * 1000d / Math.Max(1, elapsed);
-        report(new(_file, _finished, _total, speed, speed > 0 ? Math.Max(0, _pending - _sent) / speed : 0));
+        report(new(_file, _finished, _total, speed, speed > 0 ? RemainingBytes / speed : 0));
     }
 
     internal static string RecordPath(InstanceModel instance)

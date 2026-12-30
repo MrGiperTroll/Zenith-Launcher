@@ -2,7 +2,17 @@
 
 Start with the revision you want to check. The [Windows CI history](https://github.com/MrGiperTroll/Zenith-Launcher/actions/workflows/ci.yml) shows which commits were built. Open a run for the matching commit, select **build-and-test (Debug)** or **build-and-test (Release)**, then expand **Run test suite** to see failures, passes and skips.
 
-For [v1.8.1](https://github.com/MrGiperTroll/Zenith-Launcher/tree/v1.8.1), commit `585d196942940c887483aee6294e436ce69e0a5a`, [both Windows jobs](https://github.com/MrGiperTroll/Zenith-Launcher/actions/runs/52635339846) reported **810 passed, 0 failed, 0 skipped**. This is one suite run in two configurations, not 1,620 different tests. These results do not apply to a later commit or attest to the contents of a downloaded file.
+### Published result: v1.8.3
+
+[CI run for commit `158d55e`](https://github.com/MrGiperTroll/Zenith-Launcher/actions/runs/52646915949) on [the tagged source](https://github.com/MrGiperTroll/Zenith-Launcher/tree/v1.8.3):
+
+| Job | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: |
+| [Windows / Debug](https://github.com/MrGiperTroll/Zenith-Launcher/actions/runs/52646915949/job/162922354553) | 860 | 0 | 0 |
+| [Windows / Release](https://github.com/MrGiperTroll/Zenith-Launcher/actions/runs/52646915949/job/162922354644) | 860 | 0 | 0 |
+| [Worker / Node](https://github.com/MrGiperTroll/Zenith-Launcher/actions/runs/52646915949/job/162922354007) | 7 | 0 | 0 |
+
+Debug and Release run the same launcher suite. These counts describe this commit, not later working trees, coverage percentages or a malware scan.
 
 ## Look up a check
 
@@ -19,6 +29,8 @@ For [v1.8.1](https://github.com/MrGiperTroll/Zenith-Launcher/tree/v1.8.1), commi
 | How are language files checked? | [ReleaseLocalizationTests](../tests/ZenithLauncher.Tests/ReleaseLocalizationTests.cs) compares keys and format arguments. It does not judge the wording of translations. |
 
 These are examples, not a coverage percentage. Browse the [complete test project](../tests/ZenithLauncher.Tests/) for the assertions and fixtures. The [Avalonia test host](../tests/ZenithLauncher.Tests/TestAppBuilder.cs) runs headless; it does not exercise the Windows compositor, measure real animation frame times, or sign into a live Minecraft account.
+
+The [plugin manager](../Services/Plugins/PluginManager.cs) has dedicated [discovery and trust](../tests/ZenithLauncher.Tests/Plugins/PluginDiscoveryAndTrustTests.cs), [retirement](../tests/ZenithLauncher.Tests/Plugins/ManagerRetirementTests.cs) and [managed callback drain](../tests/ZenithLauncher.Tests/Plugins/ManagedPluginDrainTests.cs) tests. These check host behavior; they do not certify arbitrary DLLs as safe.
 
 ## Reproduce the checks
 
@@ -44,4 +56,16 @@ For the Cloudflare Worker, run `node --test deploy/cloudflare-worker/worker.test
 
 A Worker rollout requires the `REQUEST_QUOTA` Durable Object binding and its SQLite-backed `RequestQuota` migration in [wrangler.toml](../deploy/cloudflare-worker/wrangler.toml). Review the configured limits and HTTPS provider endpoints before deploying. Metered requests return HTTP 503 if the quota binding is unavailable. See the [Worker deployment guide](../deploy/cloudflare-worker/README.md).
 
-The [v1.8.1 release](https://github.com/MrGiperTroll/Zenith-Launcher/releases/tag/v1.8.1) also received a separate Windows portable startup check: a fresh data directory, a visible main window, both bundled plugins present on disk and a normal exit. This was not a full gameplay or installer test. A real signed-to-signed update, including certificate rotation and Windows trust-chain validation, requires separate end-to-end verification with actual signed release artifacts; this guide does not attest to such a run. For release checksums and publisher verification, see [Security](../SECURITY.md) and the [code signing policy](CODE_SIGNING.md).
+The [v1.8.3 release](https://github.com/MrGiperTroll/Zenith-Launcher/releases/tag/v1.8.3) also received a separate Windows portable startup check: a fresh data directory, a visible main window, both bundled plugins present on disk and a normal exit. This was not a full gameplay or installer test. A real signed-to-signed update, including certificate rotation and Windows trust-chain validation, requires separate end-to-end verification with actual signed release artifacts; this guide does not attest to such a run. For release checksums and publisher verification, see [Security](../SECURITY.md) and the [code signing policy](CODE_SIGNING.md).
+
+The [v1.8.0 release workflow snapshot](archived-release-1.8.0.yml.txt) is historical text, not a runnable release workflow. For the current OAuth relay, run its [Node tests](../deploy/cloudflare-worker/worker.test.mjs) on Node 22 or later; local fixtures do not authenticate against Microsoft or deploy a Worker.
+
+### Portable startup measurement
+
+In a disposable, disconnected Windows VM, run from the repository root:
+
+```powershell
+./tools/Measure-PortableStartup.ps1 -PortableExe 'C:\bench\Zenith Launcher.exe' -Runs 5 -SampleSeconds 5
+```
+
+The [measurement script](../tools/Measure-PortableStartup.ps1) records the executable hash/version, hardware, OS and raw samples. Startup ends at the first nonzero main-window handle (polled about every 25 ms), not when the UI becomes interactive. CPU time covers the sampled interval; private working set is sampled at its end. Run one uses fresh temporary data; later runs reuse it. Neither mode clears the Windows file cache. Compare like machines, artifact builds and run conditions; this procedure alone is not a performance result.

@@ -1038,8 +1038,6 @@ internal static class LocalePl
         ["set_cf_api_key_ph"] = "Wklej swój klucz API CurseForge",
         ["set_show"] = "Pokaż",
         ["set_hide"] = "Ukryj",
-        ["set_ai_crash_doctor"] = "AI Crash Doctor",
-        ["set_ai_crash_doctor_hint"] = "W razie awarii wyślij oczyszczoną końcówkę logu (maks. 8 KB), listę modów i metadane wersji do serwera pośredniczącego.",
         ["cf_error_key_required"] = "Tryb bezpośredni CurseForge wymaga podania własnego klucza API w sekcji Ustawienia -> Launcher.",
         ["cf_error_invalid_key"] = "CurseForge odrzucił Twój klucz API (401/403). Sprawdź klucz w sekcji Ustawienia -> Launcher.",
         ["cf_error_proxy_failed"] = "Serwer proxy CurseForge jest niedostępny lub przekroczono limit zapytań. Możesz wpisać własny klucz API i przełączyć się na tryb bezpośredni w sekcji Ustawienia -> Launcher.",

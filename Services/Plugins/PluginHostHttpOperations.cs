@@ -4,7 +4,6 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
-using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -38,7 +37,7 @@ internal static class PluginHostHttpOperations
             allowLoopbackProvider: () => AllowLoopbackForTests,
             decompression: DecompressionMethods.None,
             useCookies: false);
-        var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(70) };
+        var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("ZenithLauncher-PluginHost/1.0");
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("*/*"));
         return client;
@@ -53,7 +52,7 @@ internal static class PluginHostHttpOperations
         cts.CancelAfter(TimeSpan.FromSeconds(15));
         using var response = SendWithSafeRedirects(HttpMethod.Get, uri, null, null, null, cts.Token);
         response.EnsureSuccessStatusCode();
-        return ReadBoundedResponseString(response);
+        return ReadBoundedResponseString(response, cts.Token);
     }
 
     public static string HttpPostJson(string url, string jsonBody) => HttpPostJson(url, jsonBody, CancellationToken.None);
@@ -66,7 +65,7 @@ internal static class PluginHostHttpOperations
         var payloadBytes = Encoding.UTF8.GetBytes(jsonBody ?? "{}");
         using var response = SendWithSafeRedirects(HttpMethod.Post, uri, payloadBytes, "application/json", null, cts.Token);
         response.EnsureSuccessStatusCode();
-        return ReadBoundedResponseString(response);
+        return ReadBoundedResponseString(response, cts.Token);
     }
 
     public static async Task<PluginHttpResponse> SendHttpAsync(PluginHttpRequestOptions options, CancellationToken ct = default)
@@ -127,7 +126,7 @@ internal static class PluginHostHttpOperations
             bodyBytes = Encoding.UTF8.GetBytes(options.Body);
         }
 
-        using var response = await SendWithSafeRedirectsAsync(method, uri, bodyBytes, mediaType, extraHeaders, cts.Token)
+        using var response = await SendWithSafeRedirectsAsync(SharedHttp, method, uri, bodyBytes, mediaType, extraHeaders, cts.Token)
             .ConfigureAwait(false);
         var body = await ReadBoundedResponseStringAsync(response, cts.Token).ConfigureAwait(false);
         return new PluginHttpResponse
@@ -138,8 +137,16 @@ internal static class PluginHostHttpOperations
         };
     }
 
-    public static async Task DownloadFileAsync(string url, string destPath, CancellationToken ct = default)
+    public static Task DownloadFileAsync(string url, string destPath, CancellationToken ct = default) =>
+        DownloadFileAsync(SharedHttp, url, destPath, TimeSpan.FromSeconds(70), TimeSpan.FromSeconds(60),
+            TimeSpan.FromMinutes(30), ct);
+
+    internal static async Task DownloadFileAsync(HttpClient client, string url, string destPath,
+        TimeSpan headerBudget, TimeSpan readIdleBudget, TimeSpan totalBudget, CancellationToken ct)
     {
+        using var total = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        total.CancelAfter(totalBudget);
+        var token = total.Token;
         var uri = ValidateHttpUrl(url);
         if (string.IsNullOrWhiteSpace(destPath))
             throw new ArgumentException("Destination path cannot be empty.", nameof(destPath));
@@ -149,7 +156,11 @@ internal static class PluginHostHttpOperations
         if (!string.IsNullOrEmpty(parentDir))
             Directory.CreateDirectory(parentDir);
 
-        using var response = await SendWithSafeRedirectsAsync(HttpMethod.Get, uri, null, null, null, ct).ConfigureAwait(false);
+        // ResponseHeadersRead leaves body reads outside the header deadline.
+        using var headers = CancellationTokenSource.CreateLinkedTokenSource(token);
+        headers.CancelAfter(headerBudget);
+        using var response = await SendWithSafeRedirectsAsync(client, HttpMethod.Get, uri, null, null, null, headers.Token).ConfigureAwait(false);
+        headers.CancelAfter(Timeout.InfiniteTimeSpan);
         response.EnsureSuccessStatusCode();
 
         var contentLength = response.Content.Headers.ContentLength;
@@ -159,18 +170,24 @@ internal static class PluginHostHttpOperations
         var partPath = $"{fullDest}.{Guid.NewGuid():N}.part";
         try
         {
-            await using (var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+            using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
+            idle.CancelAfter(readIdleBudget);
+            await using (var source = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false))
             await using (var target = new FileStream(partPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
             {
                 var buffer = new byte[81920];
                 long totalRead = 0;
                 int read;
-                while ((read = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false)) > 0)
+                while (true)
                 {
+                    idle.CancelAfter(readIdleBudget);
+                    read = await source.ReadAsync(buffer.AsMemory(), idle.Token).ConfigureAwait(false);
+                    idle.CancelAfter(Timeout.InfiniteTimeSpan);
+                    if (read == 0) break;
                     totalRead += read;
                     if (totalRead > MaxDownloadBytes)
                         throw new InvalidOperationException($"Download exceeds the {MaxDownloadBytes / (1024 * 1024)} MB limit.");
-                    await target.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                    await target.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
                 }
 
                 if (totalRead == 0)
@@ -179,7 +196,7 @@ internal static class PluginHostHttpOperations
                     throw new EndOfStreamException("Incomplete HTTP download.");
             }
 
-            ct.ThrowIfCancellationRequested();
+            token.ThrowIfCancellationRequested();
             FileRetry.MoveFile(partPath, fullDest, overwrite: true);
         }
         finally
@@ -272,133 +289,115 @@ internal static class PluginHostHttpOperations
         IReadOnlyList<KeyValuePair<string, string>>? headers,
         CancellationToken ct)
     {
-        var currentUri = initialUri;
-        var currentMethod = method;
-        var currentBody = bodyBytes;
-        bool crossOrigin = false;
-
-        for (int redirectCount = 0; redirectCount <= MaxRedirects; redirectCount++)
+        var chain = new RedirectChain(method, initialUri, bodyBytes, mediaType, headers);
+        while (true)
         {
-            using var request = BuildRequest(currentMethod, currentUri, currentBody, mediaType, headers, crossOrigin);
+            using var request = chain.CreateRequest();
             var response = SharedHttp.Send(request, HttpCompletionOption.ResponseHeadersRead, ct);
-            if (!IsRedirectStatus(response.StatusCode) || response.Headers.Location == null)
-                return response;
-
-            var location = response.Headers.Location;
-            var status = response.StatusCode;
-            response.Dispose();
-
-            if (redirectCount == MaxRedirects)
-                throw new HttpRequestException($"Exceeded maximum redirect count ({MaxRedirects}).");
-
-            var nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
-            ValidateRedirectTarget(initialUri, currentUri, nextUri);
-
-            if (!IsSameOrigin(initialUri, nextUri))
-                crossOrigin = true;
-
-            if (status == HttpStatusCode.SeeOther ||
-                ((status == HttpStatusCode.MovedPermanently || status == HttpStatusCode.Found) &&
-                 currentMethod != HttpMethod.Get && currentMethod != HttpMethod.Head))
-            {
-                currentMethod = HttpMethod.Get;
-                currentBody = null;
-            }
-
-            currentUri = nextUri;
+            if (!chain.FollowRedirect(response)) return response;
         }
-
-        throw new HttpRequestException($"Exceeded maximum redirect count ({MaxRedirects}).");
     }
 
     private static async Task<HttpResponseMessage> SendWithSafeRedirectsAsync(
-        HttpMethod method,
-        Uri initialUri,
-        byte[]? bodyBytes,
-        string? mediaType,
-        IReadOnlyList<KeyValuePair<string, string>>? headers,
-        CancellationToken ct)
+        HttpClient client, HttpMethod method, Uri initialUri, byte[]? bodyBytes, string? mediaType,
+        IReadOnlyList<KeyValuePair<string, string>>? headers, CancellationToken ct)
     {
-        var currentUri = initialUri;
-        var currentMethod = method;
-        var currentBody = bodyBytes;
-        bool crossOrigin = false;
-
-        for (int redirectCount = 0; redirectCount <= MaxRedirects; redirectCount++)
+        var chain = new RedirectChain(method, initialUri, bodyBytes, mediaType, headers);
+        while (true)
         {
-            using var request = BuildRequest(currentMethod, currentUri, currentBody, mediaType, headers, crossOrigin);
-            var response = await SharedHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-            if (!IsRedirectStatus(response.StatusCode) || response.Headers.Location == null)
-                return response;
-
-            var location = response.Headers.Location;
-            var status = response.StatusCode;
-            response.Dispose();
-
-            if (redirectCount == MaxRedirects)
-                throw new HttpRequestException($"Exceeded maximum redirect count ({MaxRedirects}).");
-
-            var nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
-            ValidateRedirectTarget(initialUri, currentUri, nextUri);
-
-            if (!IsSameOrigin(initialUri, nextUri))
-                crossOrigin = true;
-
-            if (status == HttpStatusCode.SeeOther ||
-                ((status == HttpStatusCode.MovedPermanently || status == HttpStatusCode.Found) &&
-                 currentMethod != HttpMethod.Get && currentMethod != HttpMethod.Head))
-            {
-                currentMethod = HttpMethod.Get;
-                currentBody = null;
-            }
-
-            currentUri = nextUri;
+            using var request = chain.CreateRequest();
+            var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!chain.FollowRedirect(response)) return response;
         }
-
-        throw new HttpRequestException($"Exceeded maximum redirect count ({MaxRedirects}).");
     }
 
-    private static string ReadBoundedResponseString(HttpResponseMessage response)
+    // Both public protocol shapes use exactly the same redirect and credential policy.
+    private sealed class RedirectChain(HttpMethod method, Uri initialUri, byte[]? body, string? mediaType,
+        IReadOnlyList<KeyValuePair<string, string>>? headers)
     {
-        var contentLength = response.Content.Headers.ContentLength;
-        if (contentLength.HasValue && contentLength.Value > MaxNetworkResponseBytes)
-            throw new InvalidOperationException($"HTTP response exceeds the {MaxNetworkResponseBytes / (1024 * 1024)} MB limit.");
+        private readonly Uri _initialUri = initialUri;
+        private Uri _uri = initialUri;
+        private HttpMethod _method = method;
+        private byte[]? _body = body;
+        private bool _stripSensitive;
+        private int _count;
 
-        using var stream = response.Content.ReadAsStream();
+        public HttpRequestMessage CreateRequest() => BuildRequest(_method, _uri, _body, mediaType, headers, _stripSensitive);
+
+        // A redirect response belongs to the chain; a terminal response belongs to the caller.
+        public bool FollowRedirect(HttpResponseMessage response)
+        {
+            var status = response.StatusCode;
+            if (!IsRedirectStatus(status) || response.Headers.Location is not { } location) return false;
+            using (response)
+            {
+                if (++_count > MaxRedirects)
+                    throw new HttpRequestException($"Exceeded maximum redirect count ({MaxRedirects}).");
+
+                var next = location.IsAbsoluteUri ? location : new Uri(_uri, location);
+                ValidateRedirectTarget(_initialUri, _uri, next);
+                _stripSensitive |= !IsSameOrigin(_initialUri, next);
+
+                if (status == HttpStatusCode.SeeOther ||
+                    ((status == HttpStatusCode.MovedPermanently || status == HttpStatusCode.Found) &&
+                     _method != HttpMethod.Get && _method != HttpMethod.Head))
+                {
+                    _method = HttpMethod.Get;
+                    _body = null;
+                }
+                _uri = next;
+                return true;
+            }
+        }
+    }
+
+    private static void CheckTextLength(long? length)
+    {
+        if (length > MaxNetworkResponseBytes)
+            throw new InvalidOperationException($"HTTP response exceeds the {MaxNetworkResponseBytes / (1024 * 1024)} MB limit.");
+    }
+
+    private static void AppendTextChunk(MemoryStream target, byte[] buffer, int read)
+    {
+        CheckTextLength(target.Length + read);
+        target.Write(buffer, 0, read);
+    }
+
+    private static string ReadBoundedResponseString(HttpResponseMessage response, CancellationToken ct)
+    {
+        CheckTextLength(response.Content.Headers.ContentLength);
+        using var stream = response.Content.ReadAsStream(ct);
+        // The legacy API is synchronous. Disposing its HTTP stream interrupts a blocked
+        // network read on timeout/unload without synchronously waiting on an async task.
+        using var abort = ct.Register(static s => ((Stream)s!).Dispose(), stream);
         using var ms = new MemoryStream();
         var buffer = new byte[8192];
-        int totalRead = 0;
-        int read;
-        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        try
         {
-            totalRead += read;
-            if (totalRead > MaxNetworkResponseBytes)
-                throw new InvalidOperationException($"HTTP response exceeds the {MaxNetworkResponseBytes / (1024 * 1024)} MB limit.");
-            ms.Write(buffer, 0, read);
+            int read;
+            while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                AppendTextChunk(ms, buffer, read);
+            }
+            ct.ThrowIfCancellationRequested();
         }
-
+        catch (Exception ex) when (ct.IsCancellationRequested && ex is IOException or ObjectDisposedException)
+        {
+            throw new OperationCanceledException("Plugin HTTP read cancelled.", ex, ct);
+        }
         return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
     }
 
     private static async Task<string> ReadBoundedResponseStringAsync(HttpResponseMessage response, CancellationToken ct)
     {
-        var contentLength = response.Content.Headers.ContentLength;
-        if (contentLength.HasValue && contentLength.Value > MaxNetworkResponseBytes)
-            throw new InvalidOperationException($"HTTP response exceeds the {MaxNetworkResponseBytes / (1024 * 1024)} MB limit.");
-
+        CheckTextLength(response.Content.Headers.ContentLength);
         await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         using var ms = new MemoryStream();
         var buffer = new byte[8192];
-        int totalRead = 0;
         int read;
         while ((read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
-        {
-            totalRead += read;
-            if (totalRead > MaxNetworkResponseBytes)
-                throw new InvalidOperationException($"HTTP response exceeds the {MaxNetworkResponseBytes / (1024 * 1024)} MB limit.");
-            ms.Write(buffer, 0, read);
-        }
-
+            AppendTextChunk(ms, buffer, read);
         return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
     }
 }

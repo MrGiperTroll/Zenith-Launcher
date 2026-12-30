@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 
@@ -16,13 +15,6 @@ public static class ZipHelper
     public const long DefaultMaxTotalExtractedBytes = 4L * 1024 * 1024 * 1024;
     public const double DefaultMaxCompressionRatio = 200.0;
     private const long RatioCheckThresholdBytes = 1024L * 1024;
-
-    private static readonly HashSet<string> ReservedWindowsNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
-        "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
-    };
 
     public static void SafeExtractZip(string zipPath, string destDir, bool overwriteFiles = true) =>
         SafeExtractZip(zipPath, destDir, overwriteFiles, DefaultMaxEntries, DefaultMaxSingleEntryBytes, DefaultMaxTotalExtractedBytes, DefaultMaxCompressionRatio);

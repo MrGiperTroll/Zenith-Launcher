@@ -2,14 +2,10 @@
   <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest"><img src="docs/assets/hero-banner.png" width="100%" alt="Zenith Launcher for Minecraft on Windows"/></a>
 </p>
 
-Import your Minecraft profiles from Prism Launcher or MultiMC, or start with a fresh installation. Browse Modrinth and CurseForge together and choose which profile gets each mod.
+Zenith Launcher manages Minecraft: Java Edition profiles on Windows. Import a profile from Prism Launcher or MultiMC, or start with a fresh installation. Browse Modrinth and CurseForge together and choose which profile gets each mod.
 
 <p align="center">
   <a href="https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest"><img src="docs/assets/download-windows.svg" width="264" alt="Download for Windows"/></a>
-</p>
-
-<p align="center">
-  <sub><a href="docs/CODE_SIGNING.md">Code signing policy</a> · Versions 1.8.0, 1.8.1, 1.8.2 and 1.8.3 are unsigned. Verify SHA256SUMS.txt before running them. Stop on antivirus warnings and report the exact detection.</sub>
 </p>
 
 <p align="center">
@@ -21,11 +17,16 @@ Import your Minecraft profiles from Prism Launcher or MultiMC, or start with a f
 
 ## Get started on Windows 10 or 11 (x64)
 
-1. Open the [latest release](https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest). Under **Assets**, download `ZenithLauncher_Setup_v<version>.exe`. You can [verify the download](SECURITY.md) with `SHA256SUMS.txt`.
-2. Run the installer. It installs for your Windows account without administrator rights.
-3. In **Profiles**, choose **Create Profile** to pick a Minecraft version or **Import** to open an existing folder, `.mrpack` or `.zip` file.
+Open the [latest release](https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest) and choose a file under **Assets**:
 
-Zenith checks for updates automatically and downloads the Java version your profile needs.
+- **Installer:** download `ZenithLauncher_Setup_v<version>.exe`. It installs for your Windows account without administrator rights.
+- **Portable:** download `ZenithLauncher_Portable_v<version>.zip`, extract the entire archive to a writable folder, then run `ZenithLauncher.exe` there.
+
+## Code signing policy
+
+Versions 1.8.0 through 1.8.4 are unsigned. Before opening a download, [compare its SHA-256 checksum](SECURITY.md#verifying-downloads) with the entry in the same release’s `SHA256SUMS.txt`. A match confirms the file matches the published checksum, not that it is safe. If antivirus reports a threat, leave the file blocked and [report the detection](SECURITY.md#reporting-a-security-issue). See the [code signing policy](docs/CODE_SIGNING.md) for the signing status of releases.
+
+On first launch, open **Profiles** and choose **Create Profile** to pick a Minecraft version, or **Import** to use an existing folder, `.mrpack` or `.zip` file. Zenith downloads the Java runtime your profile needs.
 
 ## Screenshots
 
@@ -82,13 +83,13 @@ Yes. With a plugin that adds a catalog source, you can search it alongside Modri
 <details>
 <summary>Does it collect any telemetry?</summary>
 
-Zenith does not collect analytics or tracking data. Discord Rich Presence is optional and can display your launcher and game activity. You can turn it off in system settings. See [Privacy & Local Data](SECURITY.md#privacy--local-data) for network services and optional crash analysis.
+Zenith does not collect analytics or tracking data. Discord Rich Presence is optional and can display your launcher and game activity. You can turn it off in system settings. See [Privacy & Local Data](SECURITY.md#privacy--local-data) for network services and local crash diagnosis. Crash Doctor does not upload diagnostic reports.
 
 </details>
 
 ## For developers
 
-[How Zenith is tested](docs/VERIFICATION.md): inspect keyboard and theme checks, find the Windows CI run for a release, or run the suite yourself.
+Start with the [architecture map](ARCHITECTURE.md) to find the code behind each feature. The [verification guide](docs/VERIFICATION.md) explains how to reproduce the checks and links to [published v1.8.3 results](docs/VERIFICATION.md#published-result-v183).
 
 [Architecture](ARCHITECTURE.md) · [Plugin Guide](PLUGINS_AI_GUIDE.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/MrGiperTroll/Zenith-Launcher/issues)
 

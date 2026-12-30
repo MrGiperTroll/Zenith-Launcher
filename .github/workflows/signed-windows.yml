@@ -21,8 +21,21 @@ jobs:
           dotnet-version: 10.0.x
       - name: Check configuration
         shell: pwsh
+        env:
+          ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          APP_CONFIG: ${{ vars.SIGNPATH_APP_CONFIG_SLUG }}
+          SETUP_CONFIG: ${{ vars.SIGNPATH_INSTALLER_CONFIG_SLUG }}
         run: |
-          if (!$env:ZENITH_SIGNER) { throw 'Set SIGNPATH_SIGNER_SUBJECT in windows-signing' }
+          foreach ($key in 'ZENITH_SIGNER','ORG','PROJECT','POLICY','APP_CONFIG','SETUP_CONFIG') {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($key))) { throw "Missing signing setting: $key" }
+          }
+          if ($env:APP_CONFIG -eq $env:SETUP_CONFIG) { throw 'Use distinct app and setup artifact configurations' }
+          $project = [xml](Get-Content -Raw -LiteralPath ZenithLauncher.csproj)
+          $version = @($project.Project.PropertyGroup.Version | Where-Object { $_ })[0]
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version' }
+          "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
       - name: Install Inno Setup
         run: choco install innosetup --version=6.7.1 --yes --no-progress
       - run: ./installer/Build-Installer.ps1 -Stage Prepare
@@ -48,7 +61,7 @@ jobs:
         id: installer
         with:
           name: unsigned-installer-internal
-          path: bin/signing/ZenithLauncher_Setup_v*.exe
+          path: bin/signing/ZenithLauncher_Setup_v${{ env.RELEASE_VERSION }}.exe
           if-no-files-found: error
           retention-days: 1
       - uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
@@ -65,5 +78,8 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: verified-windows-release
-          path: Output/*
+          path: |
+            Output/ZenithLauncher_Setup_v${{ env.RELEASE_VERSION }}.exe
+            Output/ZenithLauncher_Portable_v${{ env.RELEASE_VERSION }}.zip
+            Output/SHA256SUMS.txt
           if-no-files-found: error

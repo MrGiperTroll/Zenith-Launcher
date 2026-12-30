@@ -474,33 +474,20 @@ public partial class MainWindowViewModel
     [RelayCommand]
     public async Task CopyActiveUsernameAsync()
     {
-        if (string.IsNullOrWhiteSpace(ActiveAccountName)) return;
+        var username = ActiveAccountName;
+        if (string.IsNullOrWhiteSpace(username)) return;
         try
         {
-            if (await TryCopyTextToClipboardAsync(ActiveAccountName))
-                ShowToast(string.Format(L10n.T("acc_copied_toast"), ActiveAccountName));
+            if (await TryCopyTextToClipboardAsync(username))
+                ShowToast(string.Format(L10n.T("acc_copied_toast"), username));
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"Failed to copy username: {ex.Message}");
+            LauncherLog.Error("Failed to copy username to clipboard", ex);
         }
     }
 
-    private static async Task<bool> TryCopyTextToClipboardAsync(string text)
-    {
-        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } window })
-        {
-            var topLevel = TopLevel.GetTopLevel(window);
-            if (topLevel?.Clipboard != null)
-            {
-                var transfer = new DataTransfer();
-                transfer.Add(DataTransferItem.CreateText(text));
-                await topLevel.Clipboard.SetDataAsync(transfer);
-                return true;
-            }
-        }
-        return false;
-    }
+    private Task<bool> TryCopyTextToClipboardAsync(string text) => _copyText(text);
 
     [ObservableProperty] private bool _isDeleteAccountConfirmOpen;
     [ObservableProperty] private string _pendingDeleteAccountName = string.Empty;

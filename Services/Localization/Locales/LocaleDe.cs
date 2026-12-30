@@ -1033,8 +1033,6 @@ internal static class LocaleDe
         ["set_cf_api_key_ph"] = "CurseForge-API-Schlüssel einfügen",
         ["set_show"] = "Zeigen",
         ["set_hide"] = "Verbergen",
-        ["set_ai_crash_doctor"] = "AI Crash Doctor",
-        ["set_ai_crash_doctor_hint"] = "Sendet bei einem Absturz einen bereinigten Log-Auszug (max. 8 KB), Modliste und Versionsdaten an den Proxy-Worker.",
         ["cf_error_key_required"] = "Der direkte CurseForge-Modus erfordert einen eigenen API-Schlüssel unter Einstellungen -> Launcher.",
         ["cf_error_invalid_key"] = "CurseForge hat den API-Schlüssel abgelehnt (401/403). Prüfe ihn unter Einstellungen -> Launcher.",
         ["cf_error_proxy_failed"] = "CurseForge-Proxy ist nicht erreichbar oder hat das Anfragelimit erreicht. Hinterlege deinen eigenen Schlüssel und aktiviere den Direktmodus unter Einstellungen -> Launcher.",

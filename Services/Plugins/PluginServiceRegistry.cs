@@ -219,8 +219,6 @@ internal sealed class PluginScopedServiceProvider : IServiceProvider
     private readonly IPluginJavaService? _javaService;
     private readonly IPluginModAuditService? _modAuditService;
     private readonly bool _isFullTrust;
-    private readonly bool _isBuiltInAiFullTrust;
-    private readonly Func<AiCrashDoctorService?>? _resolveAiCrashDoctor;
     private readonly PluginServiceRegistry? _scopedRegistry;
     private PluginUiComposition? _composition;
 
@@ -233,9 +231,7 @@ internal sealed class PluginScopedServiceProvider : IServiceProvider
         bool isFullTrust,
         IPluginCatalogService? catalogService = null,
         IPluginJavaService? javaService = null,
-        IPluginModAuditService? modAuditService = null,
-        bool isBuiltInAiFullTrust = false,
-        Func<AiCrashDoctorService?>? resolveAiCrashDoctor = null)
+        IPluginModAuditService? modAuditService = null)
     {
         _scopedHost = scopedHost;
         _rootRegistry = rootRegistry;
@@ -246,8 +242,6 @@ internal sealed class PluginScopedServiceProvider : IServiceProvider
         _catalogService = catalogService;
         _javaService = javaService;
         _modAuditService = modAuditService;
-        _isBuiltInAiFullTrust = isBuiltInAiFullTrust;
-        _resolveAiCrashDoctor = resolveAiCrashDoctor;
         if (isFullTrust && rootRegistry != null && scopedHost is PluginScopedHost { LifecycleScope: { } owner })
             _scopedRegistry = new PluginServiceRegistry(rootRegistry, owner, this);
     }
@@ -277,9 +271,6 @@ internal sealed class PluginScopedServiceProvider : IServiceProvider
 
         if (serviceType == typeof(IPluginModAuditService))
             return _modAuditService;
-
-        if (serviceType == typeof(AiCrashDoctorService))
-            return _isFullTrust || _isBuiltInAiFullTrust ? _resolveAiCrashDoctor?.Invoke() : null;
 
         if (_rootRegistry != null && _scopedHost is PluginScopedHost { LifecycleScope: { } owner })
         {

@@ -756,7 +756,7 @@ public class BundledPluginsTests
     }
 
     [Fact]
-    public async Task BundledPlugins_SameVersionDifferentSha256_OverwritesStaleFileAndPassesBundledHashCheck()
+    public async Task BundledPlugins_SameVersionDifferentSha256_ReplacesStaleFileWithExactBundledCopy()
     {
         using var scope = new TempAppDataScope();
         var bundledDir = ResolveBundledPluginsDir();
@@ -776,7 +776,6 @@ public class BundledPluginsTests
             await File.WriteAllTextAsync(staleStageFile, staleText, TestContext.Current.CancellationToken);
             var staleHash = JsPluginRuntime.ComputeFileSha256(staleStageFile);
             Assert.NotEqual(bundledHash, staleHash);
-            Assert.False(PluginManager.IsAuthenticBundledCrashDoctorHash("crash-doctor", PluginRuntimeKind.Js, staleHash));
 
             using (var mgr1 = new PluginManager())
             {
@@ -808,7 +807,6 @@ public class BundledPluginsTests
 
                 var syncedHash = JsPluginRuntime.ComputeFileSha256(installedCrashDoctor);
                 Assert.Equal(bundledHash, syncedHash);
-                Assert.True(PluginManager.IsAuthenticBundledCrashDoctorHash("crash-doctor", PluginRuntimeKind.Js, syncedHash));
 
                 var cdEntry = Assert.Single(mgr2.Plugins, p => p.Id == "crash-doctor");
                 Assert.Equal(PluginLoadStatus.Loaded, cdEntry.Status);

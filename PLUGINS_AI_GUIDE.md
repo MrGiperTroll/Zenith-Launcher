@@ -231,6 +231,8 @@ export function register(api) {
   - `removeOffline(idOrUsername)` -> `boolean` (удаляет только offline-аккаунты)
 
 ### 3.7. `api.http` *(требует `network`)*
+
+Ограничения HTTP-хоста: текстовый ответ до 2 МиБ, файл до 256 МиБ. При скачивании файла запрос заголовков вместе с перенаправлениями ограничен 70 секундами; во время чтения допускается до 60 секунд без поступления данных, общий предел операции — 30 минут. Это разные таймеры: передача большого файла не обязана завершиться за 70 секунд. Проверки адресов действуют и при перенаправлениях.
 Ограничение на протокол: только `http://` и `https://`. Лимит текстового ответа: **2 МБ**.
 - **Рекомендуемый неблокирующий метод**:  
   `api.http.request(optionsOrUrl, callback?)` -> `Promise<{ ok: boolean, status: number, body: string }>`
@@ -478,14 +480,6 @@ export function register(api) {
 `api.bus.subscribe(topic, fn)`, `api.bus.export(topic, fn)`, `api.commands.register(id, fn, hotkey?)`, `api.hooks.before(kind, fn, order=100)` и `api.hooks.after(kind, fn, order=100)` возвращают `{remove()}`. `api.events` и `api.hooks` указывают на один объект. `api.bus.publish(topic, data?)` возвращает Promise завершения рассылки. `api.bus.request(topic, data?)` и `api.commands.execute(id, data?)` возвращают Promise результата или отклоняются при ошибке либо отсутствии обработчика. `api.commands.list()` возвращает массив `{id,owner,hotkey}`. Аргументы сообщений и команд — `(data, sender, topic)`. Допустимы синхронный ответ и Promise. Подробности общих лимитов и порядка в §4.8.
 
 Хуки операций синхронны. Поля контекста `kind`, `instanceId`, `subject`, `value` — строки. В `before` редактируйте `value` либо задайте `cancel=true` и необязательный `cancelReason`. В `after` передаётся копия. Для `AccountSwitch` требуется `accounts.manage` даже для чтения. Для изменения `value` или отмены (`cancel=true`) в `.js`-плагинах требуется соответствующее право: `fs.instances` для профилей/модов/модпаков, `jvm.advanced` для Java, `accounts.manage` для аккаунтов; изменение `ConfigSave` доступно только `FullTrust`-плагинам. Цепочка `before`-хуков ограничена общим бюджетом 2 с, рассылка `publish` — 10 с. Для `.js`-плагинов действуют лимит 16 хоткеев на плагин и запрет системных/редакторских сочетаний (`Alt+F4`, `Alt+Tab`, `Ctrl+Alt+Delete`, `Win+*`, `Ctrl+C/V/X/A/Z/S`). Передавайте через шину только данные, предназначенные для других плагинов. Экспортируемые обработчики работают с правами своего владельца.
-
-### 3.19. Встроенный AI-прокси диагностики (`api.ai`, только для встроенного `crash-doctor`)
-Для сторонних `.js`-плагинов свойство `api.ai` равно `undefined`. Объект `api.ai` (сервис `AiCrashDoctorService` / `JsAiCrashApi`) предоставляется **только** управляемым `FullTrust`-плагинам и оригинальному встроенному `crash-doctor.js`, чей `id` и SHA-256 совпадают с эталонной копией в дистрибутиве:
-- `api.ai.getConsent()` -> `{ asked: boolean, enabled: boolean }` — возвращает текущее состояние пользовательского согласия на отправку очищенных логов в AI-диагностику.
-- `api.ai.setConsent(enabled)` -> `void` — сохраняет решение пользователя (включает или отключает облачный AI-анализ) и сбрасывает кэш `/ai/status`.
-- `api.ai.getCachedAvailable()` -> `boolean | null` — мгновенное чтение 5-минутного кэша `/ai/status`.
-- `api.ai.checkStatus(forceRefresh?)` -> `Promise<boolean>` — запрос `GET /ai/status` с кэшем на 5 минут.
-- `api.ai.diagnose({ locale, minecraftVersion, loader, loaderVersion, javaMajor, ramMb, exitCode, signalName, crashSummary, logTail, mods })` -> `Promise<{ available, success, error?, diagnosis: { summary, confidence, actions } | null }>` — перед отправкой на клиенте удаляются PII-пути, токены, JWT, email, IPv4 и брендинг лаунчера (`AiCrashDoctorService.SanitizeLogText`), хвост лога ограничивается `<= 8 КБ` UTF-8, список модов `<= 400`, а возвращённые AI действия проходят строгий белый список (`install_mod`, `update_mod`, `disable_mod`, `update_loader`, `change_java`, `change_ram`). При `available: false` или `503` UI плагина тихо откатывается на офлайн-анализ.
 
 ## 4. Управляемые .NET-плагины (`.dll`, Full Trust)
 

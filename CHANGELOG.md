@@ -5,6 +5,24 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.4] - 2026-12-30
+
+### Downloads, accounts and plugins
+
+- Bound account, catalog and update metadata requests in size and time. Keep OAuth error messages limited and do not cache token responses in the Worker.
+- Apply JVM argument permissions consistently and settle cancelled plugin dialogs.
+- Limit plugin HTTP request duration, redirect handling and download stalls, preserving existing files on failure.
+- Write update-helper diagnostics to the selected launcher data directory.
+
+### Interface and maintenance
+
+- Make theme-save cancellation and scheduling more dependable, and route clipboard commands through a testable desktop service.
+- Crash Doctor now runs locally only. Remove AI settings, cloud requests and built-in AI analysis; retain local crash diagnostics. The retired cloud routes are also removed from the Worker source but require a separate deployment.
+- Clarify privacy, release verification, plugin trust and signing requirements. Signing enrollment is still pending.
+
+Worker changes require a separate deployment.
+
+
 ## [1.8.3] - 2026-12-30
 
 ### Catalog and profiles
@@ -640,3 +658,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [1.0.2]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/MrGiperTroll/Zenith-Launcher/commits/v1.0.0
+
+[1.8.4]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.8.3...v1.8.4

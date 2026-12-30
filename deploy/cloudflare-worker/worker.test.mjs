@@ -87,27 +87,6 @@ test("legitimate catalog reads and batches share quotas across IPs", async () =>
 	} finally { globalThis.fetch = oldFetch; }
 });
 
-test("AI refuses insecure or credential-bearing configured provider URLs", async () => {
-	const env = fixture();
-	env.AI_ENABLED = "true";
-	for (const baseUrl of ["http://api.example/v1", "https://user:pw@api.example/v1", "https://api.example/v1?secret=x", "https://localhost/v1"]) {
-		env.AI_PROVIDERS_JSON = JSON.stringify([{ baseUrl, apiKey: "fixture", model: "fixture" }]);
-		assert.deepEqual(await (await call(env, "/ai/status")).json(), { available: false });
-	}
-	env.AI_PROVIDERS_JSON = JSON.stringify([{ baseUrl: "https://api.example/v1", apiKey: "fixture", model: "fixture" }]);
-	assert.deepEqual(await (await call(env, "/ai/status")).json(), { available: true });
-});
-
-test("upstream AI is never reached without quota binding", async () => {
-	const env = fixture();
-	env.AI_ENABLED = "true";
-	env.AI_PROVIDERS_JSON = JSON.stringify([{ baseUrl: "https://api.example/v1", apiKey: "fixture", model: "fixture" }]);
-	delete env.REQUEST_QUOTA;
-	const result = await call(env, "/ai/diagnose", "POST", "192.0.2.1", '{"exitCode":1}', { "Content-Type": "application/json" });
-	assert.equal(result.status, 503);
-	assert.deepEqual(await result.json(), { error: "quota_unavailable" });
-});
-
 test("CurseForge errors never relay server keys or arbitrary upstream response bodies", async () => {
 	const env = fixture();
 	const oldFetch = globalThis.fetch;
@@ -119,27 +98,103 @@ test("CurseForge errors never relay server keys or arbitrary upstream response b
 	} finally { globalThis.fetch = oldFetch; }
 });
 
-test("AI requests do not follow redirects or log upstream response bodies", async () => {
-	const env = fixture();
-	env.AI_ENABLED = "true";
-	env.AI_PROVIDERS_JSON = JSON.stringify([{ baseUrl: "https://provider.example/v1", apiKey: "ai-secret-fixture", model: "fixture" }]);
-	const oldFetch = globalThis.fetch;
-	const oldWarn = console.warn;
-	const logs = [];
-	try {
-		console.warn = message => logs.push(message);
-		globalThis.fetch = async (url, init) => {
-			assert.ok(url.startsWith("https://provider.example/"));
-			assert.equal(init.redirect, "error");
-			assert.equal(init.headers.Authorization, "Bearer ai-secret-fixture");
-			return new Response("ai-secret-fixture raw provider payload", { status: 401 });
-		};
-		const result = await call(env, "/ai/diagnose", "POST", "192.0.2.1", '{"exitCode":1}', { "Content-Type": "application/json" });
-		assert.equal(result.status, 503);
-		assert.ok(logs.length > 0);
-		assert.doesNotMatch(logs.join("\n"), /ai-secret-fixture|raw provider payload/);
-	} finally {
-		globalThis.fetch = oldFetch;
-		console.warn = oldWarn;
+test("retired crash endpoints return 404 without reading the crash report, bindings or upstream", async t => {
+	const upstream = t.mock.method(globalThis, "fetch", () => { throw Error("unexpected upstream"); });
+	const env = new Proxy({}, { get() { throw Error("unexpected binding access"); } });
+	for (const [path, method] of [["/ai/status", "GET"], ["/ai/diagnose", "POST"]]) {
+		const request = new Request("https://launcher.example" + path, {
+			method, body: method === "POST" ? '{"exitCode":1}' : undefined,
+		});
+		const response = await worker.fetch(request, env, {});
+		assert.equal(response.status, 404);
+		assert.deepEqual(await response.json(), { error: "not_found" });
+		assert.equal(request.bodyUsed, false);
+	}
+	assert.equal(upstream.mock.callCount(), 0);
+});
+
+function oauthEnv() {
+	return { ...fixture(), ELY_CLIENT_ID: "test-client", ELY_CLIENT_SECRET: "never-echo-this-secret" };
+}
+
+function postGrant(env, path = "/token") {
+	const body = path === "/token" ? { code: "test-code" } : { refresh_token: "test-refresh" };
+	return call(env, path, "POST", "192.0.2.1", JSON.stringify(body), { "Content-Type": "application/json" });
+}
+
+test("both OAuth grants issue bounded, non-cacheable token envelopes", async t => {
+	const env = oauthEnv();
+	const calls = [];
+	t.mock.method(globalThis, "fetch", async (url, init) => {
+		assert.equal(new URL(url).protocol, "https:");
+		assert.equal(init.redirect, "error");
+		assert.ok(init.signal instanceof AbortSignal);
+		calls.push(new URLSearchParams(init.body).get("grant_type"));
+		return Response.json({ access_token: "access", refresh_token: "refresh", token_type: "Bearer", expires_in: 60, details: "never-echo-this-secret" });
+	});
+	for (const path of ["/token", "/refresh"]) {
+		const res = await postGrant(env, path);
+		assert.equal(res.status, 200);
+		assert.equal(res.headers.get("Cache-Control"), "no-store");
+		assert.equal(res.headers.get("Pragma"), "no-cache");
+		assert.deepEqual(await res.json(), { access_token: "access", refresh_token: "refresh", token_type: "Bearer", expires_in: 60 });
+	}
+	assert.deepEqual(calls, ["authorization_code", "refresh_token"]);
+});
+
+test("OAuth errors keep standard error codes without proxying provider diagnostics", async t => {
+	const env = oauthEnv();
+	t.mock.method(globalThis, "fetch", async () => Response.json({ error: "invalid_grant", error_description: "never-echo-this-secret" }, { status: 400 }));
+	const res = await postGrant(env);
+	assert.equal(res.status, 400);
+	assert.equal(res.headers.get("Cache-Control"), "no-store");
+	assert.equal(res.headers.get("Pragma"), "no-cache");
+	assert.deepEqual(await res.json(), { error: "invalid_grant" });
+});
+
+test("OAuth rejects oversized responses with and without declared length and malformed successes", async t => {
+	const env = oauthEnv();
+	const responses = [
+		new Response("", { headers: { "Content-Length": String(256 * 1024 + 1) } }),
+		new Response(new Uint8Array(256 * 1024 + 1)),
+		new Response("<invalid>"),
+		Response.json({ invalid: "never-echo-this-secret" }),
+	];
+	t.mock.method(globalThis, "fetch", async () => responses.shift());
+	for (let i = 0; i < 4; i++) {
+		const res = await postGrant(env);
+		assert.equal(res.status, 502);
+		assert.deepEqual(await res.json(), { error: "invalid_upstream_response" });
+	}
+});
+
+test("OAuth deadline covers waiting for headers and body", async t => {
+	const env = oauthEnv();
+	let timerCallback;
+	t.mock.method(globalThis, "setTimeout", (cb, ms) => {
+		assert.equal(ms, 12000);
+		timerCallback = cb;
+		return 1;
+	});
+	t.mock.method(globalThis, "clearTimeout", () => {});
+	let phase = "headers";
+	t.mock.method(globalThis, "fetch", async (_url, { signal }) => {
+		if (phase === "headers") {
+			return new Promise((_resolve, reject) => {
+				signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+				queueMicrotask(timerCallback);
+			});
+		}
+		return new Response(new ReadableStream({
+			pull(controller) {
+				signal.addEventListener("abort", () => controller.error(signal.reason), { once: true });
+				queueMicrotask(timerCallback);
+			},
+		}));
+	});
+	for (phase of ["headers", "body"]) {
+		const res = await postGrant(env);
+		assert.equal(res.status, 504);
+		assert.deepEqual(await res.json(), { error: "upstream_timeout" });
 	}
 });

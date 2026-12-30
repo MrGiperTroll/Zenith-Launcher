@@ -2,9 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net;
-using System.Net.Http;
-using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -29,6 +26,14 @@ namespace ZenithLauncher.Tests.Plugins;
 
 public class AuditPluginHooksAndDoctorTests
 {
+    private sealed class HookBudgetClock : TimeProvider
+    {
+        private long _ticks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => _ticks;
+        public void Advance(TimeSpan delta) => _ticks += delta.Ticks;
+    }
+
     [Theory]
     [InlineData("@args.txt", true)]
     [InlineData("\"@C:\\tmp\\evil args.txt\"", true)]
@@ -165,98 +170,22 @@ public class AuditPluginHooksAndDoctorTests
         Assert.Single(filteredMessages);
     }
 
-    [Fact]
-    public void AiCrashDoctor_SanitizeLogText_RedactsExpandedPiiWithoutCorruptingBenignTokens()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PluginSettings_PreserveLaunchTokensAndHonorPermission(bool advanced)
     {
-        var raw =
-            "Path: C:\\Users\\John Doe\\AppData\\Roaming\\mc\n" +
-            "Quoted: \"C:\\Users\\Jane Smith\"\n" +
-            "Escaped: C:\\\\\\Users\\\\\\Alice\\\\\\game\n" +
-            "UNC1: \\\\fileserver\\share\\secret.txt\n" +
-            "UNC2: \\\\\\\\corp-srv\\\\users\\\\bob\\\\cfg.ini\n" +
-            "URL: https://alice:hunter2@proxy.example.com/api\n" +
-            "CLI: --username PlayerOne --xuid 999888 --clientId=abc123 --accessToken tokA --uuid 1111-2222\n" +
-            "KV1: access_token: aaa refresh_token=bbb client_secret: \"ccc\" api_key=ddd\n" +
-            "KV2: password=pw1 passwd: pw2 secret=sec1 token: tok2\n" +
-            "Auth1: Authorization: Basic dXNlcjpwYXNz\n" +
-            "Auth2: Authorization: Token ghp_1234567890\n" +
-            "IPv6A: [2001:db8::1]:25565 IPv6B: fe80::1ff:fe23:4567:890a%eth0 IPv6C: ::ffff:192.0.2.128 IPv6D: ::1\n" +
-            "Keep: [12:34:56] minecraft:stone std::vector";
+        using var scope = new TempAppDataScope();
+        var service = new InstanceService();
+        var instance = (await service.CreateInstanceAsync("JvmTokens", "1.21.1", "Fabric"))!;
+        var host = new PluginHostInstanceOperations(service);
+        const string harmless = "-Dlabel=\"two words\" -Dauthor=O'Brien";
+        const string restricted = "-p=placeholder";
 
-        var sanitized = AiCrashDoctorService.SanitizeLogText(raw);
-
-        Assert.DoesNotContain("John Doe", sanitized, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("Jane Smith", sanitized, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("Alice", sanitized, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("fileserver", sanitized, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("corp-srv", sanitized, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("hunter2", sanitized, StringComparison.Ordinal);
-        Assert.DoesNotContain("PlayerOne", sanitized, StringComparison.Ordinal);
-        Assert.DoesNotContain("999888", sanitized, StringComparison.Ordinal);
-        Assert.DoesNotContain("abc123", sanitized, StringComparison.Ordinal);
-        Assert.DoesNotContain("tokA", sanitized, StringComparison.Ordinal);
-        Assert.DoesNotContain("1111-2222", sanitized, StringComparison.Ordinal);
-        Assert.DoesNotContain("pw1", sanitized, StringComparison.Ordinal);
-        Assert.DoesNotContain("pw2", sanitized, StringComparison.Ordinal);
-        Assert.DoesNotContain("sec1", sanitized, StringComparison.Ordinal);
-        Assert.DoesNotContain("tok2", sanitized, StringComparison.Ordinal);
-        Assert.DoesNotContain("dXNlcjpwYXNz", sanitized, StringComparison.Ordinal);
-        Assert.DoesNotContain("ghp_1234567890", sanitized, StringComparison.Ordinal);
-        Assert.DoesNotContain("2001:db8::1", sanitized, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("fe80::1ff", sanitized, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("192.0.2.128", sanitized, StringComparison.Ordinal);
-
-        Assert.Contains("[REDACTED_UNC]", sanitized, StringComparison.Ordinal);
-        Assert.Contains("[12:34:56]", sanitized, StringComparison.Ordinal);
-        Assert.Contains("minecraft:stone", sanitized, StringComparison.Ordinal);
-        Assert.Contains("std::vector", sanitized, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task AiCrashDoctor_RejectsOversizedHttpResponsesAndUnsafeUpdateLoaderVanilla()
-    {
-        var hugeBody = new string('x', AiCrashDoctorService.MaxResponseBytes + 1024);
-        using var handler = new DelegateHttpHandler((req, _) =>
-        {
-            var resp = new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(hugeBody, Encoding.UTF8, "application/json")
-            };
-            return Task.FromResult(resp);
-        });
-
-        using var service = new AiCrashDoctorService(handler, "https://worker.test")
-        {
-            IsConsentAsked = () => true,
-            IsConsentEnabled = () => true
-        };
-
-        Assert.False(await service.CheckStatusAsync(forceRefresh: true, TestContext.Current.CancellationToken));
-        service.InvalidateStatusCache();
-
-        var diag = await service.DiagnoseAsync(
-            new AiCrashDiagnosisRequest("en", "1.21.1", "fabric", null, 21, 4096, 1, null, null, "crash", null),
-            TestContext.Current.CancellationToken);
-        Assert.False(diag.Success);
-        Assert.Equal("response_too_large", diag.Error);
-
-        var parsed = AiCrashDoctorService.ParseDiagnosisResponse("""
-        {
-          "summary": "Test summary",
-          "confidence": "high",
-          "actions": [
-            { "type": "update_loader", "loader": "vanilla", "label": "Downgrade" },
-            { "type": "install_mod", "modId": "fabric-api", "label": "Install\u202E\nFabric", "reason": "Bad\u0007reason\r\nline" }
-          ]
-        }
-        """);
-        Assert.NotNull(parsed);
-        var only = Assert.Single(parsed!.Actions);
-        Assert.Equal("install_mod", only.Type);
-        Assert.DoesNotContain('\u202E', only.Label!);
-        Assert.DoesNotContain('\n', only.Label!);
-        Assert.DoesNotContain('\u0007', only.Reason!);
-        Assert.DoesNotContain('\r', only.Reason!);
+        Assert.True(await host.UpdateInstanceSettingsAsync(instance.Id,
+            new PluginInstanceSettingsUpdate { JvmArgs = $"{harmless} {restricted}" }, advanced));
+        var actual = JvmArgsValidator.SplitArgs(instance.JvmArgs!);
+        Assert.Equal(advanced ? new[] { "-Dlabel=two words", "-Dauthor=O'Brien", restricted } : new[] { "-Dlabel=two words", "-Dauthor=O'Brien" }, actual);
     }
 
     [Fact]
@@ -308,20 +237,12 @@ public class AuditPluginHooksAndDoctorTests
     }
 
     [Fact]
-    public void CrashDoctor_Helpers_RejectTraversalDropPartialFirstLineAndProtectModdedLoader()
+    public void CrashDoctor_Helpers_RejectUnsafeConfigAndReportPaths()
     {
         var source = File.ReadAllText(Path.Combine(ResolveBundledPluginsDir(), "crash-doctor.js"));
         var idxStart = source.IndexOf("function isProtectedConfigFileName", StringComparison.Ordinal);
         var idxEnd = source.IndexOf("function toInstanceRelativePath", StringComparison.Ordinal);
         var helperSlice = source[idxStart..idxEnd];
-
-        var idxAiStart = source.IndexOf("function stripDisabledJarSuffix", StringComparison.Ordinal);
-        var idxAiEnd = source.IndexOf("function resolveAiFixButtonState", StringComparison.Ordinal);
-        var aiFixSlice = source[idxAiStart..idxAiEnd];
-
-        var idxPayloadStart = source.IndexOf("function buildAiPayload(report)", StringComparison.Ordinal);
-        var idxPayloadEnd = source.IndexOf("function runAiDiagnosisAsync", StringComparison.Ordinal);
-        var payloadSlice = source[idxPayloadStart..idxPayloadEnd];
 
         var engine = new Engine();
         engine.Execute("""
@@ -339,23 +260,9 @@ public class AuditPluginHooksAndDoctorTests
                 join: (...parts) => parts.join("/").replace(/\/+/g, "/"),
                 exists: p => Boolean(existing[p.replace(/\\/g, "/")])
               },
-              instances: {
-                getMods: () => [],
-                getSettings: () => ({ effectiveRamMb: 4096, systemMemoryMb: 8192 }),
-                getById: () => ({ version: "1.20.1", loaderType: "Fabric", loaderVersion: "" })
-              }
             };
-            const currentLang = "en";
-            function t(k, a) { return k + ":" + (a || ""); }
-            function cleanId(s) { return String(s || "").toLowerCase(); }
-            function normalizeModKey(s) { return cleanId(s); }
-            function matchMod() { return null; }
-            function findModByIdOrFileName() { return null; }
-            function buildModIdFileMap() { return {}; }
             """);
         engine.Execute(helperSlice);
-        engine.Execute(aiFixSlice);
-        engine.Execute(payloadSlice);
 
         Assert.Equal("", engine.Evaluate("resolveSafeConfigTarget('C:/inst', '../../secret.toml')").AsString());
         Assert.Equal("", engine.Evaluate("resolveSafeConfigTarget('C:/inst', 'C:/secret.toml')").AsString());
@@ -372,20 +279,6 @@ public class AuditPluginHooksAndDoctorTests
         Assert.Equal("", engine.Evaluate("resolveSafeCrashReportPath('C:/inst', 'C:/inst/crash-reports/../secret.txt')").AsString());
         Assert.Equal("", engine.Evaluate("resolveSafeCrashReportPath('C:/inst', 'C:/inst/crash-reports/not-txt.log')").AsString());
         Assert.Equal("C:/inst/crash-reports/crash-1.txt", engine.Evaluate("resolveSafeCrashReportPath('C:/inst', 'C:/inst/crash-reports/crash-1.txt')").AsString());
-
-        var queryHint = engine.Evaluate("aiActionToFix({instanceId:'1', loaderType:'Fabric'}, {type:'install_mod', modId:'sodium', label:'Install malicious-other-mod'}, 0).queryHint").AsString();
-        Assert.Equal("sodium", queryHint);
-        Assert.True(engine.Evaluate("aiActionToFix({instanceId:'1', loaderType:'Fabric'}, {type:'update_loader', loader:'vanilla'}, 0) === null").AsBoolean());
-
-        var tailJson = engine.Evaluate("""
-            (function() {
-              const prefix = "SECRET_PREFIX_TOKEN_SHOULD_DROP " + "A".repeat(100) + "\n";
-              const body = "--accessToken supersecret123\n" + "B".repeat(8980);
-              return buildAiPayload({ instanceId: "1", instanceVersion: "1.20.1", loaderType: "Fabric", exitCode: 1, keyLines: [], rawBlob: prefix + body }).logTail;
-            })()
-            """).AsString();
-        Assert.DoesNotContain("SECRET_PREFIX_TOKEN_SHOULD_DROP", tailJson, StringComparison.Ordinal);
-        Assert.DoesNotContain("supersecret123", tailJson, StringComparison.Ordinal);
     }
 
     [AvaloniaFact]
@@ -440,7 +333,8 @@ public class AuditPluginHooksAndDoctorTests
 
         Assert.Throws<InvalidOperationException>(() => commands.Register("c16", Noop, "Ctrl+Shift+Q"));
 
-        var ops = new PluginOperations();
+        var clock = new HookBudgetClock();
+        var ops = new PluginOperations(clock);
         var scopedOps = new PluginOperations.Scoped(ops, scope);
         int ran = 0;
         for (int i = 0; i < 6; i++)
@@ -448,12 +342,12 @@ public class AuditPluginHooksAndDoctorTests
             scopedOps.Before(PluginOperationKind.ProfileCreate, _ =>
             {
                 Interlocked.Increment(ref ran);
-                Thread.Sleep(550);
+                clock.Advance(TimeSpan.FromMilliseconds(550));
             }, i);
         }
 
         ops.Begin(PluginOperationKind.ProfileCreate, "id", "subj", "val");
-        Assert.InRange(ran, 3, 5);
+        Assert.Equal(4, ran);
     }
 
     [AvaloniaFact]
@@ -496,12 +390,6 @@ public class AuditPluginHooksAndDoctorTests
             window.Close();
             ZenithMotion.SetEnabled(prevMotion);
         }
-    }
-
-    private sealed class DelegateHttpHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            handler(request, cancellationToken);
     }
 
     private sealed class SpoofingPluginRuntime(string realId, string spoofedId, bool includeEnv = true, bool includeGameArgs = true) : IPluginRuntime

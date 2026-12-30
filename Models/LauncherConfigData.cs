@@ -47,8 +47,6 @@ public class LauncherConfigData
     public string RemovedCoreLanguages { get; set; } = string.Empty;
     public string CurseForgeApiKey { get; set; } = string.Empty;
     public bool UseDirectCurseForgeApi { get; set; } = false;
-    public bool AiCrashDoctorEnabled { get; set; } = false;
-    public bool AiCrashDoctorConsentAsked { get; set; } = false;
 
     public bool MinimizeToTrayOnClose { get; set; } = false;
     public bool HardwareAcceleration { get; set; } = true;

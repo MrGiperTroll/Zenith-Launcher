@@ -62,28 +62,6 @@ public sealed class ReviewFixesTests
     }
 
     [Fact]
-    public async Task AiCrashDoctorService_DefaultAndCustomDisposeSafely()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        using (var first = new AiCrashDoctorService())
-        {
-            Assert.False(await first.CheckStatusAsync(forceRefresh: true, ct));
-        }
-
-        using (var second = new AiCrashDoctorService())
-        {
-            Assert.False(await second.CheckStatusAsync(forceRefresh: true, ct));
-        }
-
-        var handler = new StubHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = new StringContent("""{"available":false}""", Encoding.UTF8, "application/json")
-        }));
-        using var custom = new AiCrashDoctorService(handler, "https://worker.test");
-        Assert.False(await custom.CheckStatusAsync(forceRefresh: true, ct));
-    }
-
-    [Fact]
     public void ContentMetadataReader_DirectoryPack_SkipsOversizedFilesSafely()
     {
         using var scope = new TempAppDataScope();

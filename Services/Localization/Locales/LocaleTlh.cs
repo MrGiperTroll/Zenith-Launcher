@@ -1033,8 +1033,6 @@ internal static class LocaleTlh
         ["set_cf_api_key_ph"] = "CurseForge API ngoqlIj yIlan",
         ["set_show"] = "cha'",
         ["set_hide"] = "So'",
-        ["set_ai_crash_doctor"] = "AI Crash Doctor",
-        ["set_ai_crash_doctor_hint"] = "HeghDI' ta Qav 'ay' (8 KB juSbe'), choHwI' tetlh, Segh mI' De' je proxy jabwI'Daq ngeH.",
         ["cf_error_key_required"] = "CurseForge mIw naQvaD DuHmey -> taghwI'-Daq API ngoqlIj poQlu'.",
         ["cf_error_invalid_key"] = "API ngoqlIj qIl CurseForge (401/403). DuHmey -> taghwI'-Daq ngoq yI'ol.",
         ["cf_error_proxy_failed"] = "CurseForge proxy Qapbe' pagh botlu'pu'. DuHmey -> taghwI'-Daq API ngoqlIj yIghItlh 'ej mIw naQDaq yIchoH.",

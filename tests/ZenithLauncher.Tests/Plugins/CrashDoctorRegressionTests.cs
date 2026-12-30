@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Headless.XUnit;
+using Jint;
 using Xunit;
 using ZenithLauncher.Models;
 using ZenithLauncher.PluginApi;
@@ -56,6 +57,39 @@ public class CrashDoctorRegressionTests
             .ToArray();
     }
 
+
+    [Fact]
+    public void LocalDiagnosisDoesNotConsultLegacyReportOrNetworkBeforeShowingFixes()
+    {
+        var engine = new Jint.Engine();
+        var script = File.ReadAllText(Path.Combine(ResolveBundledPluginsDir(), "crash-doctor.js"));
+        engine.Execute(script.Replace("export const ", "const ", StringComparison.Ordinal).Replace("export function ", "function ", StringComparison.Ordinal));
+        engine.Execute("""
+            const calls = [], inst = {id:"fixture", name:"Demo", path:"fixture", version:"1.20.1", loaderType:"Fabric"};
+            let exitHook, modal, report, oldReads = 0;
+            const unexpected = key => { calls.push(key); throw new Error(key); };
+            const api = {
+              launcher:{getLanguage:()=>"en"}, onGameLaunched:()=>{}, onGameLog:()=>{},
+              onGameExited:fn=>{exitHook=fn;}, onLanguageChanged:()=>{},
+              fs:{join:(...a)=>a.join("/"), exists:()=>false, dirExists:()=>false,
+                  dataDir:()=>"plugin", readText:()=>{oldReads++; return '{"aiMode":true,"aiDiagnosis":{"summary":"obsolete"}}';},
+                  writeText:(_,json)=>{report=JSON.parse(json);}},
+              config:{get:(key,d)=>({saveHistory:true,autoModalOnCrash:true}[key] ?? unexpected(key))},
+              instances:{getMods:()=>[], getSettings:()=>({effectiveRamMb:4096,systemMemoryMb:8192}), auditMods:()=>null, getById:()=>inst},
+              java:{getRecommendedMajor:()=>17, listInstalled:()=>[], download:()=>unexpected("java.download")},
+              ui:{showModal:m=>{modal=m; return {result:new Promise(()=>{})};}},
+              get ai(){return unexpected("ai");}, get catalog(){return unexpected("catalog");}, get http(){return unexpected("http");}
+            };
+            register(api);
+            exitHook(inst,1,{tailLogs:["Caused by: java.lang.OutOfMemoryError: Java heap space"]});
+            """);
+        Assert.Equal("[]", engine.Evaluate("JSON.stringify(calls)").AsString());
+        Assert.Equal(0d, engine.Evaluate("oldReads").AsNumber());
+        Assert.Equal("oom_heap", engine.Evaluate("report.causes[0].ruleId").AsString());
+        Assert.True(engine.Evaluate("modal.actions.some(a=>a.id==='fix_all')").AsBoolean());
+        Assert.False(engine.Evaluate("modal.actions.some(a=>a.id==='mode_ai' || a.id==='mode_offline')").AsBoolean());
+        Assert.False(engine.Evaluate("Object.keys(report).some(k=>/^ai[A-Z]/.test(k))").AsBoolean());
+    }
 
     [AvaloniaFact]
     public async Task OfflineDoctor_IgnoresPreviousLaunchAndJvmFlags()

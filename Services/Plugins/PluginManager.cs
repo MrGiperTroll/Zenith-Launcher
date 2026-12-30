@@ -213,7 +213,7 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
         });
     }
 
-    private IPluginHost CreateScopedHost(string pluginId, PluginRuntimeKind runtimeKind, PluginLifecycleScope? scope = null, string? fileHash = null)
+    private IPluginHost CreateScopedHost(string pluginId, PluginRuntimeKind runtimeKind, PluginLifecycleScope? scope = null)
     {
         if (_host is PluginHostBridge bridge)
         {
@@ -224,14 +224,10 @@ public sealed partial class PluginManager : ObservableObject, IDisposable
                 RecordAudit,
                 _slotRegistry,
                 isFullTrust: runtimeKind == PluginRuntimeKind.ManagedDll,
-                scope: scope,
-                isBuiltInAiFullTrust: IsAuthenticBundledCrashDoctorHash(pluginId, runtimeKind, fileHash));
+                scope: scope);
         }
         return _host!;
     }
-
-    internal void AttachAiCrashDoctorService(AiCrashDoctorService? service) =>
-        (_host as PluginHostBridge)?.AttachAiCrashDoctorService(service);
 
     private sealed record Retirement(string Id, PluginLifecycleScope? Scope, IPluginInstance? Instance, Task Drain)
     {

@@ -157,7 +157,7 @@ public static class LoopbackCodeListener
         return result;
     }
 
-    private static bool FixedTimeStateEquals(string actual, string expected)
+    internal static bool FixedTimeStateEquals(string actual, string expected)
     {
         var a = Encoding.UTF8.GetBytes(actual);
         var b = Encoding.UTF8.GetBytes(expected);

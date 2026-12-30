@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
@@ -19,11 +19,10 @@ class Program
 
     public static void ReleaseSingleInstanceMutexForRestart()
     {
-        var mutex = _singleInstanceMutex;
-        _singleInstanceMutex = null;
+        var mutex = Interlocked.Exchange(ref _singleInstanceMutex, null);
         if (mutex == null) return;
-        try { mutex.ReleaseMutex(); } catch { }
-        try { mutex.Dispose(); } catch { }
+        try { mutex.ReleaseMutex(); } catch (Exception ex) { TraceFallback("release instance mutex", ex); }
+        try { mutex.Dispose(); } catch (Exception ex) { TraceFallback("dispose instance mutex", ex); }
     }
 
     [System.Runtime.InteropServices.DllImport("shell32.dll", SetLastError = true)]
@@ -38,20 +37,11 @@ class Program
             {
                 SetCurrentProcessExplicitAppUserModelID("Zenith.Launcher");
             }
-            catch
-            {
-            }
+            catch (Exception ex) { TraceFallback("set Windows app identity", ex); }
         }
 
-        // Headless Discord RPC validation: connects to the real desktop client,
-        // performs the handshake, sends a presence and requires the echo
-        // acknowledgement. Exit code 0 = PASS, 3 = FAIL.
         if (args != null && args.Any(a => a.Equals("--rpc-selftest", StringComparison.OrdinalIgnoreCase)))
-        {
-            var ok = Task.Run(() => DiscordPresenceService.RunSelfTestAsync()).GetAwaiter().GetResult();
-            Console.WriteLine(ok ? "RPC-SELFTEST RESULT: PASS" : "RPC-SELFTEST RESULT: FAIL");
-            return ok ? 0 : 3;
-        }
+            return RunHeadlessRpcSelfTest();
 
         if (args != null && args.Length >= 2 &&
             args[0].Equals("--restart", StringComparison.OrdinalIgnoreCase) &&
@@ -72,7 +62,8 @@ class Program
                         oldProc.WaitForExit(4000);
                 }
             }
-            catch { }
+            catch (ArgumentException) { /* Previous process already exited. */ }
+            catch (Exception ex) { TraceFallback("wait for previous instance", ex); }
         }
 
         {
@@ -133,13 +124,25 @@ class Program
             // Guaranteed resource release: watchdog and event-pump threads are
             // signalled to stop and the IPC pipe is disposed even if the UI
             // lifetime ended through an unexpected path.
-            try { LauncherLog.Flush(); } catch { }
-            try { DiscordPresenceService.Shutdown(); } catch { }
+            try { LauncherLog.Flush(); } catch (Exception ex) { TraceFallback("flush logger", ex); }
+            try { DiscordPresenceService.Shutdown(); } catch (Exception ex) { TraceFallback("stop Discord presence", ex); }
             ReleaseSingleInstanceMutexForRestart();
         }
 
         return 0;
     }
+
+    // CLI only; completes before acquiring the desktop mutex or creating the UI.
+    // Keep Main synchronous so normal Avalonia startup stays on the original STA.
+    private static int RunHeadlessRpcSelfTest()
+    {
+        var ok = Task.Run(() => DiscordPresenceService.RunSelfTestAsync()).GetAwaiter().GetResult();
+        Console.WriteLine(ok ? "RPC-SELFTEST RESULT: PASS" : "RPC-SELFTEST RESULT: FAIL");
+        return ok ? 0 : 3;
+    }
+
+    private static void TraceFallback(string operation, Exception error) =>
+        System.Diagnostics.Trace.TraceWarning($"Startup: {operation}: {error.GetType().Name}");
 
     internal static bool NotifyExistingInstance(string[] args, string pipeName = SingleInstancePipeName)
     {
@@ -222,7 +225,7 @@ class Program
     {
         if (string.IsNullOrEmpty(logFile)) return;
         try { File.AppendAllText(logFile, text); }
-        catch { }
+        catch (Exception ex) { TraceFallback("append crash log", ex); }
     }
 
     public static AppBuilder BuildAvaloniaApp()
@@ -251,7 +254,7 @@ class Program
                 MaxGpuResourceSizeBytes = cfg.HardwareAcceleration ? 8L * 1024 * 1024 : 4L * 1024 * 1024
             });
         }
-        catch { }
+        catch (Exception ex) { TraceFallback("configure rendering from preferences", ex); }
 
         return builder;
     }

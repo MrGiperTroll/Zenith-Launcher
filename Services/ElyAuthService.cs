@@ -123,7 +123,7 @@ public class ElyAuthService : IElySignIn
                 {
                     try
                     {
-                        Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+                        using var browser = Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
                     }
                     catch (Exception ex)
                     {
@@ -157,7 +157,7 @@ public class ElyAuthService : IElySignIn
         });
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
 
-        using var response = await _httpClient.PostAsync($"{_workerBaseUrl}/token", content, ct).ConfigureAwait(false);
+        using var response = await BoundedHttpText.PostAsync(_httpClient, $"{_workerBaseUrl}/token", content, BoundedHttpText.AuthLimit, ct).ConfigureAwait(false);
         var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
@@ -193,7 +193,7 @@ public class ElyAuthService : IElySignIn
         });
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
 
-        using var response = await _httpClient.PostAsync($"{_workerBaseUrl}/refresh", content, ct).ConfigureAwait(false);
+        using var response = await BoundedHttpText.PostAsync(_httpClient, $"{_workerBaseUrl}/refresh", content, BoundedHttpText.AuthLimit, ct).ConfigureAwait(false);
         var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
@@ -226,7 +226,7 @@ public class ElyAuthService : IElySignIn
         using var req = new HttpRequestMessage(HttpMethod.Get, UserInfoUrl);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
 
-        using var response = await _httpClient.SendAsync(req, ct).ConfigureAwait(false);
+        using var response = await BoundedHttpText.SendAsync(_httpClient, req, BoundedHttpText.AuthLimit, ct).ConfigureAwait(false);
         var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
@@ -267,14 +267,11 @@ public class ElyAuthService : IElySignIn
             if (!doc.RootElement.TryGetProperty("error", out var errEl) || errEl.ValueKind != JsonValueKind.String)
                 return null;
             var err = errEl.GetString()?.Trim();
-            if (string.IsNullOrEmpty(err) || err.Length > 64)
-                return null;
-            foreach (var ch in err)
-            {
-                if (!char.IsAsciiLetterOrDigit(ch) && ch is not ('_' or '-' or '.'))
-                    return null;
-            }
-            return err;
+            // Only protocol error codes are safe to display; an arbitrary token can
+            // also consist entirely of letters and digits.
+            return err is "invalid_request" or "invalid_client" or "invalid_grant" or
+                "unauthorized_client" or "unsupported_grant_type" or "invalid_scope" or
+                "access_denied" or "server_error" or "temporarily_unavailable" ? err : null;
         }
         catch (JsonException)
         {

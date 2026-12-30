@@ -166,8 +166,6 @@ public partial class LauncherSettingsViewModel
     [ObservableProperty] private string _scalePercentText = "100";
     [ObservableProperty] private string _curseForgeApiKey = string.Empty;
     [ObservableProperty] private bool _useDirectCurseForgeApi;
-    [ObservableProperty] private bool _aiCrashDoctorEnabled;
-    [ObservableProperty] private bool _aiCrashDoctorConsentAsked;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EffectiveDataDirDisplay))]
     [NotifyPropertyChangedFor(nameof(HasCustomDataDir))]
@@ -321,33 +319,6 @@ public partial class LauncherSettingsViewModel
         CurseForgeApiService.UseDirectApi = value;
         if (!_isLoadingConfig)
             SaveConfigRequested?.Invoke();
-    }
-
-    private bool _isApplyingAiConsent;
-
-    partial void OnAiCrashDoctorEnabledChanged(bool value)
-    {
-        if (!_isLoadingConfig && !_isApplyingAiConsent)
-        {
-            AiCrashDoctorConsentAsked = true;
-            AiCrashDoctorChanged?.Invoke(value);
-            SaveConfigRequested?.Invoke();
-        }
-    }
-
-    public void ApplyAiCrashDoctorConsent(bool enabled)
-    {
-        _isApplyingAiConsent = true;
-        try
-        {
-            AiCrashDoctorConsentAsked = true;
-            AiCrashDoctorEnabled = enabled;
-        }
-        finally
-        {
-            _isApplyingAiConsent = false;
-        }
-        SaveConfigRequested?.Invoke();
     }
 
     partial void OnPendingLauncherScaleChanged(double value)

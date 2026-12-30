@@ -364,30 +364,6 @@ public class AuditFixRegressionTests
     }
 
     [Fact]
-    public void P1_27_AiCrashDoctor_SerializedUnicodePayloadFitsWithin64Kb()
-    {
-        var mods = Enumerable.Range(0, 400)
-            .Select(i => new AiCrashModEntry($"mod_{i}", $"Мод номер {i}", "1.0.0", true))
-            .ToArray();
-        var request = new AiCrashDiagnosisRequest(
-            "ru",
-            "1.21.4",
-            "fabric",
-            "0.16.9",
-            17,
-            4096,
-            1,
-            null,
-            new string('Я', 900),
-            new string('Ж', 12000),
-            mods);
-
-        var payload = AiCrashDoctorService.SanitizeRequestPayload(request);
-        var serialized = AiCrashDoctorService.SerializePayloadWithinLimit(payload);
-        Assert.True(Encoding.UTF8.GetByteCount(serialized) <= AiCrashDoctorService.MaxRequestBytes);
-    }
-
-    [Fact]
     public void P2_8_P2_9_LogReaderAndServerPingerValidation()
     {
         using var scope = new TempAppDataScope();

@@ -128,7 +128,8 @@ public sealed class GitHubUpdateService : IUpdateService
             req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
             req.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
 
-            using var response = await _http.SendAsync(req, ct).ConfigureAwait(false);
+            using var deadline = BoundedHttpText.CreateDeadline(_http, ct);
+            using var response = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 LauncherLog.Warn($"Update check returned HTTP {response.StatusCode}");
@@ -137,7 +138,8 @@ public sealed class GitHubUpdateService : IUpdateService
                 return new(UpdateCheckStatus.HttpError);
             }
 
-            var json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            await response.Content.LoadIntoBufferAsync(1024 * 1024, deadline.Token).ConfigureAwait(false);
+            var json = await response.Content.ReadAsStringAsync(deadline.Token).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
 
@@ -422,10 +424,10 @@ public sealed class GitHubUpdateService : IUpdateService
             [Parameter(Mandatory=$true)][string]$InstallerPath,
             [Parameter(Mandatory=$true)][string]$InstallDir,
             [Parameter(Mandatory=$true)][string]$RelaunchExePath,
-            [Parameter(Mandatory=$true)][string]$ExpectedSha256
+            [Parameter(Mandatory=$true)][string]$ExpectedSha256,
+            [Parameter(Mandatory=$true)][string]$LogPath
         )
         $ErrorActionPreference = 'Stop'
-        $logPath = Join-Path (Join-Path $env:APPDATA '.zenith') 'launcher.log'
         function Write-UpdateLog([string]$msg) {
             try {
                 $dir = Split-Path -Parent $logPath
@@ -529,6 +531,8 @@ public sealed class GitHubUpdateService : IUpdateService
             psi.ArgumentList.Add("-ExpectedSha256");
             psi.ArgumentList.Add(expectedSha256);
         }
+        psi.ArgumentList.Add("-LogPath");
+        psi.ArgumentList.Add(Path.Combine(ZenithPaths.AppDataDir, "launcher.log"));
         return psi;
     }
 

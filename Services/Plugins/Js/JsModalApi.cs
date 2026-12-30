@@ -266,7 +266,12 @@ internal static class JsModalApi
                         return;
                     }
 
-                    var res = t.Result;
+                    // The built-in coordinator normally returns a cancelled result. An
+                    // alternate host may instead return a cancelled Task; both must
+                    // settle the live JS handle and deliver the same onClose event.
+                    var res = t.IsCanceled
+                        ? new PluginModalResult { ClosedBy = PluginModalClosedBy.Cancelled }
+                        : t.Result;
                     var resObj = ctx.ExecuteWhileHoldingLock(() =>
                     {
                         var obj = new JsObject(ctx.Engine);

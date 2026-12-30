@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using ZenithLauncher.Models;
@@ -11,6 +10,10 @@ namespace ZenithLauncher.Services.Plugins;
 
 internal sealed class PluginOperations
 {
+    private readonly TimeProvider _clock;
+    public PluginOperations() : this(TimeProvider.System) { }
+    internal PluginOperations(TimeProvider clock) => _clock = clock;
+
     private sealed record Hook(PluginLifecycleScope Owner, PluginOperationKind Kind, int Order,
         Action<BeforeOperationContext>? Before, Action<PluginOperation>? After);
     private readonly List<Hook> _hooks = [];
@@ -58,10 +61,10 @@ internal sealed class PluginOperations
             throw new InvalidOperationException($"Recursive {operation.Kind}");
         try
         {
-            var elapsed = Stopwatch.StartNew();
+            var started = _clock.GetTimestamp();
             foreach (var hook in snapshot)
             {
-                if (elapsed.Elapsed >= MaxDispatchDuration)
+                if (_clock.GetElapsedTime(started) >= MaxDispatchDuration)
                 {
                     LauncherLog.Warn($"[Plugins] {operation.Kind} hook budget ({MaxDispatchDuration.TotalSeconds:0.#}s) exceeded; skipping remaining hooks.");
                     break;

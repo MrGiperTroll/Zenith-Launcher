@@ -177,22 +177,6 @@ public partial class MainWindowViewModel
         pluginHost.AttachV2Services(PluginServices, PluginModals, PluginThemeService, VisualPatchService);
         Services.Instances.PackInstallPrompts.SelectOptionalFilesAsync = PackPrompts.PromptOptionalFilesAsync;
         Services.Instances.PackInstallPrompts.ResolveManualDownloadsAsync = PackPrompts.PromptManualDownloadsAsync;
-        if (LauncherSettingsVm != null)
-            LauncherSettingsVm.AiCrashDoctorChanged = _ => pluginHost.AiCrashDoctor.NotifySettingsConsentChanged();
-        pluginHost.AiCrashDoctor.IsConsentAsked = () => LauncherSettingsVm?.AiCrashDoctorConsentAsked ?? false;
-        pluginHost.AiCrashDoctor.IsConsentEnabled = () => LauncherSettingsVm?.AiCrashDoctorEnabled ?? false;
-        pluginHost.AiCrashDoctor.SaveConsentDecision = enabled =>
-        {
-            var seq = pluginHost.AiCrashDoctor.ConsentVersion;
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (pluginHost.AiCrashDoctor.ConsentVersion != seq)
-                    return;
-                if (LauncherSettingsVm != null)
-                    LauncherSettingsVm.ApplyAiCrashDoctorConsent(enabled);
-                pluginHost.AiCrashDoctor.ClearPendingConsent(seq);
-            });
-        };
         PluginsManager.Initialize(pluginHost, seedBundledPlugins);
     }
 
@@ -377,9 +361,9 @@ public partial class MainWindowViewModel
             Dispatcher.UIThread.Post(Sync);
     }
 
-    private static void CopyPluginTextToClipboard(string text) => _ = CopyPluginTextToClipboardAsync(text);
+    private void CopyPluginTextToClipboard(string text) => _ = CopyPluginTextToClipboardAsync(text);
 
-    private static async Task CopyPluginTextToClipboardAsync(string text)
+    private async Task CopyPluginTextToClipboardAsync(string text)
     {
         try
         {

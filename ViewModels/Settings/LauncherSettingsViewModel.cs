@@ -28,7 +28,6 @@ public partial class LauncherSettingsViewModel : ViewModelBase
     public Action<string>? LanguageChanged { get; set; }
     public Action? OpenAddLanguageModalRequested { get; set; }
     public Action<bool>? DiscordRpcChanged { get; set; }
-    public Action<bool>? AiCrashDoctorChanged { get; set; }
     public Action<double>? ScaleChanged { get; set; }
     public Action<bool>? HardwareAccelRestartRequested { get; set; }
     public Action? OpenJavaInstallerRequested { get; set; }
@@ -153,7 +152,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         IsSearchJvmArgsVisible = Matches("jvm arguments flags аргументы jvm", "set_jvmargs");
         IsSearchLanguageVisible = Matches("language localization english russian язык", "set_language");
         IsSearchDiscordVisible = Matches("discord rich presence rpc дискорд статус", "set_discord");
-        IsSearchIntegrationsVisible = Matches("curseforge api key proxy direct ключ прокси интеграции", "set_cf_and_privacy", "set_cf_direct", "set_ai_crash_doctor", "set_cf_api_key");
+        IsSearchIntegrationsVisible = Matches("curseforge api key proxy direct ключ прокси интеграции", "set_cf_and_privacy", "set_cf_direct", "set_cf_api_key");
         IsSearchAppearanceVisible = Matches("appearance theme color accent name branding внешний вид тема цвет акцент оформление launcher лаунчер настройки scale масштаб интерфейс animations animation motion плавность анимации анимация анімації переходы particles snow leaves sakura image custom скролл прокрутка частицы снег листья сакура weather dynamic погода динамическая physics accumulation сугробы физика сніг material you materialu tonal материал", "set_font_style", "set_ui_scale", "set_ui_animations", "set_ui_anim_pages", "set_ui_anim_tabs", "set_ui_anim_modals", "set_ui_anim_sidebars", "set_ui_anim_popups", "set_ui_anim_scroll");
         IsSearchPluginsVisible = Matches("plugins plugin beta script js dll dotnet .net extension плагины плагин скрипт скрипты расширения плагіни", "set_plugins", "plugins_subtitle", "plugins_install_short", "plugins_reload_btn");
 
@@ -267,8 +266,6 @@ public partial class LauncherSettingsViewModel : ViewModelBase
                 CurseForgeApiKey = LauncherConfigData.UnprotectSecret(cfg.CurseForgeApiKey);
             UseDirectCurseForgeApi = cfg.UseDirectCurseForgeApi;
             CurseForgeApiService.UseDirectApi = cfg.UseDirectCurseForgeApi;
-            AiCrashDoctorEnabled = cfg.AiCrashDoctorEnabled;
-            AiCrashDoctorConsentAsked = cfg.AiCrashDoctorConsentAsked;
             CustomDataDir = ZenithPaths.IsDataDirOverridden
                 ? string.Empty
                 : (ZenithPaths.ReadConfiguredDataRoot() ?? string.Empty);
@@ -390,8 +387,6 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         cfg.HardwareAcceleration = HardwareAcceleration;
         cfg.CurseForgeApiKey = CurseForgeApiKey;
         cfg.UseDirectCurseForgeApi = UseDirectCurseForgeApi;
-        cfg.AiCrashDoctorEnabled = AiCrashDoctorEnabled;
-        cfg.AiCrashDoctorConsentAsked = AiCrashDoctorConsentAsked;
         cfg.LauncherScale = LauncherScale;
 
         cfg.Java25Path = Java25Location;

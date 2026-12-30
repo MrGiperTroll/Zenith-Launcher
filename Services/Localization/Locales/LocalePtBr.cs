@@ -1038,8 +1038,6 @@ internal static class LocalePtBr
         ["set_cf_api_key_ph"] = "Cole sua chave de API do CurseForge",
         ["set_show"] = "Mostrar",
         ["set_hide"] = "Ocultar",
-        ["set_ai_crash_doctor"] = "AI Crash Doctor",
-        ["set_ai_crash_doctor_hint"] = "Ao travar, envia o final do log sem dados sensíveis (máx. 8 KB), a lista de mods e os metadados da versão para o servidor proxy.",
         ["cf_error_key_required"] = "O modo direto do CurseForge exige sua própria chave de API em Configurações -> Launcher.",
         ["cf_error_invalid_key"] = "O CurseForge rejeitou sua chave de API (401/403). Verifique a chave em Configurações -> Launcher.",
         ["cf_error_proxy_failed"] = "O proxy do CurseForge está indisponível ou atingiu o limite de taxa. Você pode inserir sua própria chave de API e mudar para o modo direto em Configurações -> Launcher.",

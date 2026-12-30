@@ -1033,8 +1033,6 @@ internal static class LocaleRu
         ["set_cf_api_key_ph"] = "Вставьте свой ключ CurseForge API",
         ["set_show"] = "Показать",
         ["set_hide"] = "Скрыть",
-        ["set_ai_crash_doctor"] = "AI Crash Doctor",
-        ["set_ai_crash_doctor_hint"] = "При сбое отправлять очищенный фрагмент конца лога (до 8 КБ), список модов и данные о версии на прокси-воркер.",
         ["cf_error_key_required"] = "Для прямого режима CurseForge укажите свой API-ключ в разделе «Настройки → Лаунчер».",
         ["cf_error_invalid_key"] = "CurseForge отклонил API-ключ (401/403). Проверьте ключ в разделе «Настройки → Лаунчер».",
         ["cf_error_proxy_failed"] = "Прокси CurseForge недоступен или превысил лимит запросов. Укажите свой API-ключ и включите прямой режим в разделе «Настройки → Лаунчер».",

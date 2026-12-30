@@ -1033,8 +1033,6 @@ internal static class LocaleTr
         ["set_cf_api_key_ph"] = "CurseForge API anahtarınızı yapıştırın",
         ["set_show"] = "Göster",
         ["set_hide"] = "Gizle",
-        ["set_ai_crash_doctor"] = "AI Crash Doctor",
-        ["set_ai_crash_doctor_hint"] = "Çökme durumunda temizlenmiş günlük sonunu (maks. 8 KB), mod listesini ve sürüm bilgilerini proxy worker'a gönderir.",
         ["cf_error_key_required"] = "Doğrudan CurseForge modu için Ayarlar → Başlatıcı bölümünden kendi API anahtarınızı girin.",
         ["cf_error_invalid_key"] = "CurseForge API anahtarınızı reddetti (401/403). Ayarlar → Başlatıcı bölümünden kontrol edin.",
         ["cf_error_proxy_failed"] = "CurseForge proxy kullanılamıyor veya istek sınırına ulaştı. Ayarlar → Başlatıcı bölümünden kendi API anahtarınızı girip doğrudan moda geçebilirsiniz.",

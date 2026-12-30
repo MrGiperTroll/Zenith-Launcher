@@ -1038,8 +1038,6 @@ internal static class LocaleEs
         ["set_cf_api_key_ph"] = "Pega tu clave API de CurseForge",
         ["set_show"] = "Mostrar",
         ["set_hide"] = "Ocultar",
-        ["set_ai_crash_doctor"] = "AI Crash Doctor",
-        ["set_ai_crash_doctor_hint"] = "Al producirse un fallo, envía al servidor proxy el final del registro sin datos sensibles (máx. 8 KB), la lista de mods y los metadatos de versión.",
         ["cf_error_key_required"] = "El modo directo de CurseForge requiere tu propia clave API en Ajustes -> Lanzador.",
         ["cf_error_invalid_key"] = "CurseForge rechazó tu clave API (401/403). Revisa la clave en Ajustes -> Lanzador.",
         ["cf_error_proxy_failed"] = "El proxy de CurseForge no está disponible o alcanzó el límite de solicitudes. Puedes ingresar tu propia clave API y cambiar al modo directo en Ajustes -> Lanzador.",

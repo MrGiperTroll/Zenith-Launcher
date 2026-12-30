@@ -72,15 +72,17 @@ public partial class LaunchService : ILaunchService, IGameOutputSource
         if (!NetworkUrlSafety.IsSafePublicHttpsUrl(url, out var uri, allowLoopback: false) || uri == null)
             throw new InvalidOperationException($"Blocked unsafe URL: '{url}'.");
 
+        using var deadline = BoundedHttpText.CreateDeadline(SharedHttp, cancellationToken);
         using var response = await NetworkUrlSafety.SendWithHttpsRedirectsAsync(
             SharedHttp,
             uri,
             allowLoopback: false,
             NetworkUrlSafety.DefaultMaxRedirects,
-            HttpCompletionOption.ResponseContentRead,
-            cancellationToken).ConfigureAwait(false);
+            HttpCompletionOption.ResponseHeadersRead,
+            deadline.Token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
-        return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        await response.Content.LoadIntoBufferAsync(16 * 1024 * 1024, deadline.Token).ConfigureAwait(false);
+        return await response.Content.ReadAsStringAsync(deadline.Token).ConfigureAwait(false);
     }
 
     // CmlLib rewrites <root>\version_manifest_v2.json on every InstallAsync /

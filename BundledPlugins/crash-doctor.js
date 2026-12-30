@@ -176,18 +176,6 @@ const I18N = {
     r_gl_driver_d: "LWJGL/GLFW não conseguiu criar um contexto OpenGL ou falhou no driver da GPU ou no software de sobreposição.",
     r_unknown_t: "Encerramento inesperado do jogo (código {0})",
     r_unknown_d: "O jogo encerrou com erro sem um padrão conhecido. Confira as principais linhas do log abaixo.",
-    mode_ai: "IA",
-    mode_offline: "Offline (alfa inicial)",
-    ai_card_title: "Diagnóstico por IA",
-    ai_loading: "Analisando relatório de falha e lista de mods...",
-    ai_confidence_high: "Confiança alta",
-    ai_confidence_medium: "Confiança média",
-    ai_confidence_low: "Confiança baixa",
-    ai_no_actions: "Nenhuma correção automática sugerida. Confira as regras offline ou os detalhes do log.",
-    ai_consent_title: "Ativar análise opcional de falhas por IA?",
-    ai_consent_desc: "Envia o trecho final do log, higienizado (máx. 8 KB), a lista de mods e metadados da versão para cf-curseforge-proxy.elijahsydorenko.workers.dev. Caminhos, tokens, e-mails e endereços IP são removidos antes do envio.",
-    ai_consent_enable: "Ativar IA",
-    ai_consent_decline: "Continuar offline",
     fix_update_loader: "Atualizar {0} para a versão mais recente",
     fix_use_java: "Usar Java {0}",
     toast_updated_loader: "Carregador {0} atualizado para {1} (mais recente).",
@@ -331,18 +319,6 @@ const I18N = {
     r_gl_driver_d: "LWJGL/GLFW nie utworzył kontekstu OpenGL lub wystąpiła awaria sterownika GPU albo nakładki.",
     r_unknown_t: "Nieoczekiwane zakończenie gry (kod {0})",
     r_unknown_d: "Gra zakończyła się błędem bez znanej sygnatury. Sprawdź najważniejsze linie logu poniżej.",
-    mode_ai: "AI",
-    mode_offline: "Offline (wczesna alfa)",
-    ai_card_title: "Diagnostyka AI",
-    ai_loading: "Analizowanie raportu awarii i listy modów...",
-    ai_confidence_high: "Wysoka pewność",
-    ai_confidence_medium: "Średnia pewność",
-    ai_confidence_low: "Niska pewność",
-    ai_no_actions: "Nie zaproponowano automatycznych poprawek. Sprawdź reguły offline lub szczegóły logu.",
-    ai_consent_title: "Włączyć opcjonalną analizę awarii przez AI?",
-    ai_consent_desc: "Wysyła oczyszczony fragment końcowy logu (maks. 8 KB), listę modów i metadane wersji do cf-curseforge-proxy.elijahsydorenko.workers.dev. Ścieżki, tokeny, adresy e-mail i IP są wcześniej usuwane.",
-    ai_consent_enable: "Włącz AI",
-    ai_consent_decline: "Pozostań offline",
     fix_update_loader: "Zaktualizuj {0} do najnowszej wersji",
     fix_use_java: "Użyj Javy {0}",
     toast_updated_loader: "Zaktualizowano loader {0} do {1} (najnowszej wersji).",
@@ -486,18 +462,6 @@ const I18N = {
     r_gl_driver_d: "LWJGL/GLFW no pudo crear un contexto OpenGL o falló en el controlador gráfico o en una superposición.",
     r_unknown_t: "El juego se cerró inesperadamente (código {0})",
     r_unknown_d: "El juego se cerró con un error desconocido. Consulta las líneas del registro que aparecen a continuación.",
-    mode_ai: "IA",
-    mode_offline: "Sin conexión (versión alfa inicial)",
-    ai_card_title: "Diagnóstico con IA",
-    ai_loading: "Analizando el informe y la lista de mods…",
-    ai_confidence_high: "Confianza alta",
-    ai_confidence_medium: "Confianza media",
-    ai_confidence_low: "Confianza baja",
-    ai_no_actions: "No se sugieren correcciones automáticas. Consulta las reglas sin conexión o el registro.",
-    ai_consent_title: "¿Activar el análisis opcional de fallos con IA?",
-    ai_consent_desc: "Envía el final del registro (hasta 8 KB), la lista de mods y los datos de versión a cf-curseforge-proxy.elijahsydorenko.workers.dev. Antes se eliminan rutas, tokens, correos y direcciones IP.",
-    ai_consent_enable: "Activar IA",
-    ai_consent_decline: "Seguir sin conexión",
     fix_update_loader: "Actualizar {0} a la última versión",
     fix_use_java: "Usar Java {0}",
     toast_updated_loader: "Se actualizó el cargador {0} a {1}, la última versión.",
@@ -642,18 +606,6 @@ const I18N = {
     r_gl_driver_d: "LWJGL/GLFW failed creating an OpenGL context or crashed in GPU driver / overlay software.",
     r_unknown_t: "Unexpected game exit (code {0})",
     r_unknown_d: "Game closed with an error without a known signature. Review key log lines below.",
-    mode_ai: "AI",
-    mode_offline: "Offline (Very alpha)",
-    ai_card_title: "AI Diagnosis",
-    ai_loading: "Analyzing crash report and mod list...",
-    ai_confidence_high: "High confidence",
-    ai_confidence_medium: "Medium confidence",
-    ai_confidence_low: "Low confidence",
-    ai_no_actions: "No automatic fixes suggested. Review offline rules or log details.",
-    ai_consent_title: "Enable optional AI crash analysis?",
-    ai_consent_desc: "Sends a sanitized log tail (max 8 KB), mod list, and version metadata to cf-curseforge-proxy.elijahsydorenko.workers.dev. Paths, tokens, emails, and IPs are stripped first.",
-    ai_consent_enable: "Enable AI",
-    ai_consent_decline: "Stay offline",
     fix_update_loader: "Update {0} to latest",
     fix_use_java: "Use Java {0}",
     toast_updated_loader: "Updated {0} loader to {1} (latest).",
@@ -798,18 +750,6 @@ const I18N = {
     r_gl_driver_d: "Не удалось создать окно OpenGL или сработал конфликт оверлея (RivaTuner, драйвер GPU).",
     r_unknown_t: "Неизвестный сбой при запуске (код {0})",
     r_unknown_d: "Конкретная причина автоматически не определилась. Проверьте детали лога ниже или откройте полный отчёт.",
-    mode_ai: "AI",
-    mode_offline: "Офлайн (Very alpha)",
-    ai_card_title: "AI-диагностика",
-    ai_loading: "Анализирую отчёт о сбое и список модов...",
-    ai_confidence_high: "Высокая точность",
-    ai_confidence_medium: "Средняя точность",
-    ai_confidence_low: "Низкая точность",
-    ai_no_actions: "Автоматические исправления не предложены. Проверьте офлайн-правила или детали лога.",
-    ai_consent_title: "Включить AI-диагностику сбоев?",
-    ai_consent_desc: "Отправляет очищенный хвост лога (до 8 КБ), список модов и версии игры на cf-curseforge-proxy.elijahsydorenko.workers.dev. Пути, токены, почты и IP вырезаются заранее.",
-    ai_consent_enable: "Включить AI",
-    ai_consent_decline: "Остаться офлайн",
     fix_update_loader: "Обновить {0} до актуальной",
     fix_use_java: "Выбрать Java {0}",
     toast_updated_loader: "Загрузчик {0} обновлён на актуальный ({1}).",
@@ -954,18 +894,6 @@ const I18N = {
     r_gl_driver_d: "Помилка створення контексту OpenGL або нативний збій драйвера / оверлея.",
     r_unknown_t: "Аварійне завершення гри (код {0})",
     r_unknown_d: "Гра завершилася з невідомою помилкою. Перевірте рядки журналу нижче.",
-    mode_ai: "AI",
-    mode_offline: "Офлайн (Very alpha)",
-    ai_card_title: "AI-діагностика",
-    ai_loading: "Аналізую звіт про збій та список модів...",
-    ai_confidence_high: "Висока точність",
-    ai_confidence_medium: "Середня точність",
-    ai_confidence_low: "Низька точність",
-    ai_no_actions: "Автоматичні виправлення не запропоновані. Перевірте офлайн-правила або журнал.",
-    ai_consent_title: "Увімкнути AI-діагностику збоїв?",
-    ai_consent_desc: "Надсилає очищений фрагмент логу (до 8 КБ), список модів і версії гри на cf-curseforge-proxy.elijahsydorenko.workers.dev. Шляхи, токени, пошти та IP видаляються заздалегідь.",
-    ai_consent_enable: "Увімкнути AI",
-    ai_consent_decline: "Залишитися офлайн",
     fix_update_loader: "Оновити {0} до актуальної",
     fix_use_java: "Вибрати Java {0}",
     toast_updated_loader: "Завантажувач {0} оновлено на актуальний ({1}).",
@@ -1110,18 +1038,6 @@ const I18N = {
     r_gl_driver_d: "OpenGL-Kontext konnte nicht initialisiert werden oder nativer Treiber-/Overlay-Absturz.",
     r_unknown_t: "Unerwartetes Spielende (Code {0})",
     r_unknown_d: "Das Spiel wurde ohne bekanntes Absturzmuster beendet.",
-    mode_ai: "AI",
-    mode_offline: "Offline (Very alpha)",
-    ai_card_title: "KI-Diagnose",
-    ai_loading: "Absturzbericht und Modliste werden analysiert...",
-    ai_confidence_high: "Hohe Sicherheit",
-    ai_confidence_medium: "Mittlere Sicherheit",
-    ai_confidence_low: "Geringe Sicherheit",
-    ai_no_actions: "Keine automatischen Korrekturen vorgeschlagen. Offline-Regeln oder Log-Details prüfen.",
-    ai_consent_title: "Optionale KI-Absturzanalyse aktivieren?",
-    ai_consent_desc: "Sendet einen bereinigten Log-Ausschnitt (max. 8 KB), Modliste und Versionsdaten an cf-curseforge-proxy.elijahsydorenko.workers.dev. Pfade, Tokens, E-Mails und IPs werden vorher entfernt.",
-    ai_consent_enable: "KI aktivieren",
-    ai_consent_decline: "Offline bleiben",
     fix_update_loader: "{0} auf neueste aktualisieren",
     fix_use_java: "Java {0} verwenden",
     toast_updated_loader: "Loader für {0} auf {1} aktualisiert.",
@@ -1266,18 +1182,6 @@ const I18N = {
     r_gl_driver_d: "Échec d'initialisation OpenGL ou plantage natif du pilote / overlay.",
     r_unknown_t: "Arrêt inattendu du jeu (code {0})",
     r_unknown_d: "Le jeu s'est fermé avec une erreur sans signature reconnue.",
-    mode_ai: "AI",
-    mode_offline: "Hors ligne (Very alpha)",
-    ai_card_title: "Diagnostic IA",
-    ai_loading: "Analyse du rapport de plantage et des mods...",
-    ai_confidence_high: "Confiance élevée",
-    ai_confidence_medium: "Confiance moyenne",
-    ai_confidence_low: "Faible confiance",
-    ai_no_actions: "Aucune correction automatique suggérée. Consultez le mode hors ligne ou le journal.",
-    ai_consent_title: "Activer l'analyse IA optionnelle ?",
-    ai_consent_desc: "Envoie un extrait nettoyé du journal (max. 8 Ko), la liste des mods et les versions à cf-curseforge-proxy.elijahsydorenko.workers.dev. Chemins, jetons, e-mails et IP sont retirés avant envoi.",
-    ai_consent_enable: "Activer l'IA",
-    ai_consent_decline: "Rester hors ligne",
     fix_update_loader: "Mettre à jour {0}",
     fix_use_java: "Utiliser Java {0}",
     toast_updated_loader: "Chargeur de {0} mis à jour vers {1}.",
@@ -1422,18 +1326,6 @@ const I18N = {
     r_gl_driver_d: "OpenGL bağlamı oluşturulamadı veya grafik sürücüsü çöktü.",
     r_unknown_t: "Beklenmeyen oyun çıkışı (kod {0})",
     r_unknown_d: "Oyun bilinen bir imza olmadan hatayla kapandı.",
-    mode_ai: "AI",
-    mode_offline: "Çevrimdışı (Very alpha)",
-    ai_card_title: "Yapay Zeka Tanısı",
-    ai_loading: "Çökme raporu ve mod listesi inceleniyor...",
-    ai_confidence_high: "Yüksek güven",
-    ai_confidence_medium: "Orta güven",
-    ai_confidence_low: "Düşük güven",
-    ai_no_actions: "Otomatik düzeltme önerilmedi. Çevrimdışı kuralları veya günlüğü inceleyin.",
-    ai_consent_title: "İsteğe bağlı yapay zeka analizi açılsın mı?",
-    ai_consent_desc: "Temizlenmiş günlük sonunu (maks. 8 KB), mod listesini ve sürüm bilgilerini cf-curseforge-proxy.elijahsydorenko.workers.dev adresine gönderir. Yollar, belirteçler, e-postalar ve IP'ler önceden silinir.",
-    ai_consent_enable: "AI'yi aç",
-    ai_consent_decline: "Çevrimdışı kal",
     fix_update_loader: "{0} yükleyicisini güncelle",
     fix_use_java: "Java {0} kullan",
     toast_updated_loader: "{0} yükleyicisi {1} sürümüne güncellendi.",
@@ -1456,14 +1348,6 @@ export function register(api) {
   const activeSessions = {};
   const suppressRelaunchUntil = {};
   const SESSION_RING_CAPACITY = 260;
-  let aiRunCounter = 0;
-
-  if (api.ai && typeof api.ai.checkStatus === "function") {
-    try {
-      Promise.resolve(api.ai.checkStatus(false)).catch(() => false);
-    } catch (_) {}
-  }
-
   function mayContainCrashReportSaved(line) {
     return line.indexOf("crash report") >= 0 || line.indexOf("Crash report") >= 0 || line.indexOf("CRASH REPORT") >= 0;
   }
@@ -1680,16 +1564,6 @@ export function register(api) {
     }
     const candidate = api.fs.join(crashDir, relName);
     return isStrictlyInsideDir(candidate, crashDir) ? candidate : "";
-  }
-
-  function scrubSecretsBeforeAi(text) {
-    return String(text || "")
-      .replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/\s:@]+:[^/\s@]+@/g, "$1[REDACTED]@")
-      .replace(/(--(?:accessToken|uuid|username|xuid|clientId)(?:=|\s+))(?:"[^"]*"|'[^']*'|\S+)/gi, "$1[REDACTED]")
-      .replace(/\b(accessToken|access_token|refreshToken|refresh_token|client_secret|clientSecret|apiKey|api_key|password|passwd|secret|token)\b(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\S+)/gi, "$1$2[REDACTED]")
-      .replace(/\b(Authorization\s*[:=]\s*)(?:(?:Bearer|Basic|Token|Digest|ApiKey|Key)\s+)?(?:"[^"]*"|'[^']*'|\S+)/gi, "$1[REDACTED]")
-      .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, "$1[REDACTED]")
-      .replace(/\beyJ[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}\b/g, "[REDACTED_JWT]");
   }
 
   function toInstanceRelativePath(instancePath, fullPath) {
@@ -2898,13 +2772,7 @@ export function register(api) {
       bulkPreview: null,
       busy: null,
       busyFixIds: {},
-      inlineFeedback: null,
-      aiAvailable: false,
-      aiMode: false,
-      aiLoading: false,
-      aiDiagnosis: null,
-      aiRunSeq: 0,
-      aiCheckedOnce: false
+      inlineFeedback: null
     };
 
     report.causes = buildCausesFromInputs(report, blob, enabledMods, instSettings);
@@ -3701,340 +3569,8 @@ export function register(api) {
     return lines.join("\n");
   }
 
-  function findModByIdOrFileName(token, mods) {
-    const clean = cleanId(token);
-    if (!clean || !Array.isArray(mods)) return null;
-    for (let i = 0; i < mods.length; i++) {
-      const m = mods[i];
-      if (!m) continue;
-      const baseFile = stripDisabledJarSuffix(cleanId(m.fileName));
-      const baseClean = stripDisabledJarSuffix(clean);
-      if (cleanId(m.fileName) === clean || baseFile === baseClean || cleanId(m.id) === clean || cleanId(m.name) === clean) {
-        return m;
-      }
-      const stem = cleanId((m.fileName || "").replace(/\.jar(\.disabled)?$/i, ""));
-      if (stem === clean || stem === baseClean) return m;
-    }
-    return null;
-  }
-
   function stripDisabledJarSuffix(name) {
     return String(name || "").replace(/\.disabled$/i, "");
-  }
-
-  function aiActionToFix(report, action, index) {
-    if (!action || !action.type) return null;
-    const mods = api.instances.getMods(report.instanceId) || [];
-    const instSettings = api.instances.getSettings(report.instanceId) || { effectiveRamMb: 4096, systemMemoryMb: 8192 };
-    const ruleId = "ai_action_" + index;
-
-    if (action.type === "install_mod" && action.modId) {
-      return {
-        id: "ai_install:" + cleanId(action.modId),
-        kind: "install_dependency",
-        depModId: action.modId,
-        targetModKey: normalizeModKey(action.modId),
-        queryHint: String(action.modId),
-        versionRange: action.versionRange || "",
-        causeRuleId: ruleId,
-        title: action.label || t("fix_install_dep", action.modId),
-        reason: action.reason || "",
-        buttonLabel: action.label || t("fix_install_dep", action.modId)
-      };
-    }
-
-    if (action.type === "update_mod" && action.modId) {
-      const matched = matchMod(action.modId, mods) || findModByIdOrFileName(action.modId, mods);
-      if (matched && matched.fileName) {
-        const display = matched.name || matched.id || action.modId;
-        const baseFile = stripDisabledJarSuffix(matched.fileName);
-        return {
-          id: "ai_reinstall:" + baseFile,
-          kind: "reinstall_mod",
-          modId: matched.id || action.modId,
-          targetModKey: normalizeModKey(matched.id || action.modId || baseFile),
-          modName: display,
-          modFileName: matched.fileName,
-          queryHint: String(matched.id || display),
-          versionRange: action.versionRange || "",
-          causeRuleId: ruleId,
-          title: action.label || t("fix_update_mod", display),
-          reason: action.reason || "",
-          buttonLabel: action.label || t("fix_update_mod", display)
-        };
-      }
-      return {
-        id: "ai_install:" + cleanId(action.modId),
-        kind: "install_dependency",
-        depModId: action.modId,
-        targetModKey: normalizeModKey(action.modId),
-        queryHint: String(action.modId),
-        versionRange: action.versionRange || "",
-        causeRuleId: ruleId,
-        title: action.label || t("fix_update_mod", action.modId),
-        reason: action.reason || "",
-        buttonLabel: action.label || t("fix_update_mod", action.modId)
-      };
-    }
-
-    if (action.type === "disable_mod" && action.modId) {
-      const matched = matchMod(action.modId, mods) || findModByIdOrFileName(action.modId, mods);
-      if (matched && matched.fileName) {
-        const display = matched.name || matched.id || action.modId;
-        const baseFile = stripDisabledJarSuffix(matched.fileName);
-        return {
-          id: "ai_disable:" + baseFile,
-          kind: "disable_mod",
-          modId: matched.id || action.modId,
-          targetModKey: normalizeModKey(matched.id || action.modId || baseFile),
-          modFileName: matched.fileName,
-          modName: display,
-          causeRuleId: ruleId,
-          title: action.label || t("fix_disable_mod", display),
-          reason: action.reason || "",
-          buttonLabel: action.label || t("fix_disable_mod", display)
-        };
-      }
-      return {
-        id: "ai_open_mods:" + index,
-        kind: "open_mods",
-        causeRuleId: ruleId,
-        title: action.label || t("btn_open_mods"),
-        reason: action.reason || "",
-        buttonLabel: action.label || t("btn_open_mods")
-      };
-    }
-
-    if (action.type === "update_loader") {
-      const currentLoader = String(report.loaderType || "Vanilla").trim();
-      const targetLoader = String(action.loader || currentLoader || "").trim();
-      const isCurrentModded = currentLoader.toLowerCase() !== "vanilla" && currentLoader.toLowerCase() !== "";
-      if (!targetLoader || (targetLoader.toLowerCase() === "vanilla" && isCurrentModded)) {
-        return null;
-      }
-      return {
-        id: "ai_loader:" + targetLoader,
-        kind: "update_loader",
-        loader: targetLoader,
-        minVersion: action.minVersion || "",
-        causeRuleId: ruleId,
-        title: action.label || t("fix_update_loader", targetLoader),
-        reason: action.reason || "",
-        buttonLabel: action.label || t("fix_update_loader", targetLoader)
-      };
-    }
-
-    if (action.type === "change_java" && action.javaMajor) {
-      const major = Math.max(8, Math.min(25, Math.trunc(Number(action.javaMajor))));
-      return {
-        id: "ai_java:" + major,
-        kind: "change_java",
-        majorVersion: major,
-        causeRuleId: ruleId,
-        title: action.label || t("fix_use_java", major),
-        reason: action.reason || "",
-        buttonLabel: action.label || t("fix_use_java", major)
-      };
-    }
-
-    if (action.type === "change_ram" && action.ramMb) {
-      const sysMb = instSettings.systemMemoryMb || 8192;
-      const maxSafe = Math.max(2048, sysMb - 1024);
-      const clamped = Math.max(512, Math.min(maxSafe, Math.trunc(Number(action.ramMb))));
-      return {
-        id: "ai_ram:" + clamped,
-        kind: "set_ram",
-        ramMb: clamped,
-        causeRuleId: ruleId,
-        title: action.label || t("fix_ram_high", clamped),
-        reason: action.reason || "",
-        buttonLabel: action.label || t("fix_ram_high", clamped)
-      };
-    }
-
-    return null;
-  }
-
-  function resolveAiFixButtonState(report, fix) {
-    let label = fix.buttonLabel;
-    let style = "primary";
-    let disabled = isFixBusy(report, fix);
-    if (isFixCompleted(report, fix)) {
-      label = t("fix_done_badge");
-      style = "sub";
-      disabled = true;
-    }
-    return { label: label, style: style, disabled: disabled };
-  }
-
-  function buildAiPayload(report) {
-    const inst = api.instances.getById(report.instanceId) || {};
-    const instSettings = api.instances.getSettings(report.instanceId) || {};
-    const mods = (api.instances.getMods(report.instanceId) || []).slice(0, 400);
-    const enabledMods = mods.filter(m => m && m.isEnabled);
-    const dupMap = buildModIdFileMap(enabledMods);
-    const dupSummaryParts = [];
-    const dupKeys = Object.keys(dupMap);
-    for (let i = 0; i < dupKeys.length; i++) {
-      const k = dupKeys[i];
-      if (dupMap[k].length > 1) {
-        dupSummaryParts.push(k + " -> [" + dupMap[k].map(x => x.fileName + (x.version ? "@" + x.version : "")).join(", ") + "]");
-      }
-    }
-    const baseSummary = (report.keyLines || []).slice(0, 4).join(" | ");
-    const rawCrashSummary = dupSummaryParts.length > 0
-      ? "Duplicates in mods/: " + dupSummaryParts.join("; ") + (baseSummary ? " | " + baseSummary : "")
-      : baseSummary;
-    const crashSummary = scrubSecretsBeforeAi(rawCrashSummary);
-    const raw = scrubSecretsBeforeAi(String(report.rawBlob || ""));
-    let logTail = raw;
-    if (logTail.length > 9000) {
-      logTail = logTail.slice(logTail.length - 9000);
-      const firstNl = logTail.indexOf("\n");
-      if (firstNl >= 0 && firstNl < logTail.length - 1) {
-        logTail = logTail.slice(firstNl + 1);
-      }
-    }
-    return {
-      locale: currentLang,
-      minecraftVersion: report.instanceVersion || inst.version || "",
-      loader: report.loaderType || inst.loaderType || "",
-      loaderVersion: inst.loaderVersion || "",
-      javaMajor: report.actualJavaMajor || (instSettings && instSettings.actualJavaMajor ? instSettings.actualJavaMajor : null) || null,
-      ramMb: instSettings.effectiveRamMb || null,
-      exitCode: report.exitCode,
-      crashSummary: crashSummary,
-      logTail: logTail,
-      mods: mods.map(m => ({
-        id: m.id || "",
-        name: m.name || "",
-        version: m.version || "",
-        enabled: Boolean(m.isEnabled)
-      }))
-    };
-  }
-
-  function runAiDiagnosisAsync(report) {
-    if (!report || !api.ai || typeof api.ai.diagnose !== "function") return;
-    const seq = ++aiRunCounter;
-    report.aiRunSeq = seq;
-    report.aiLoading = true;
-    syncAllViews(report);
-
-    Promise.resolve(api.ai.diagnose(buildAiPayload(report)))
-      .then(res => {
-        const current = reportsByInstance[report.instanceId] || report;
-        if (current.aiRunSeq !== seq && report.aiRunSeq !== seq) return;
-        current.aiLoading = false;
-        if (!res || !res.available) {
-          current.aiAvailable = false;
-          current.aiMode = false;
-          current.aiDiagnosis = null;
-          syncAllViews(current);
-          return;
-        }
-        if (res.success && res.diagnosis) {
-          current.aiAvailable = true;
-          current.aiDiagnosis = res.diagnosis;
-          const actions = Array.isArray(res.diagnosis.actions) ? res.diagnosis.actions : [];
-          if (actions.some(a => a && a.type === "change_java") && (!current.javaLabels || current.javaLabels.length === 0)) {
-            refreshJavaCandidatesAsync(current);
-          }
-          persistReport(current);
-          syncAllViews(current);
-          return;
-        }
-        // Transient AI error while status remains valid: fall back cleanly to offline rules.
-        current.aiMode = false;
-        syncAllViews(current);
-      })
-      .catch(() => {
-        const current = reportsByInstance[report.instanceId] || report;
-        if (current.aiRunSeq !== seq && report.aiRunSeq !== seq) return;
-        current.aiLoading = false;
-        current.aiAvailable = false;
-        current.aiMode = false;
-        syncAllViews(current);
-      });
-  }
-
-  function probeAiAvailabilityAsync(report) {
-    if (!report || !api.ai || typeof api.ai.diagnose !== "function") {
-      if (report) {
-        report.aiAvailable = false;
-        report.aiMode = false;
-        report.aiLoading = false;
-      }
-      return Promise.resolve(false);
-    }
-
-    const cached = typeof api.ai.getCachedAvailable === "function" ? api.ai.getCachedAvailable() : null;
-    if (cached === true) {
-      report.aiAvailable = true;
-      report.aiMode = true;
-      report.aiCheckedOnce = true;
-      return Promise.resolve(true);
-    }
-
-    if (cached === false) {
-      report.aiAvailable = false;
-      report.aiMode = false;
-      report.aiLoading = false;
-      report.aiCheckedOnce = true;
-      return Promise.resolve(false);
-    }
-
-    if (typeof api.ai.checkStatus !== "function") {
-      report.aiAvailable = false;
-      report.aiMode = false;
-      report.aiLoading = false;
-      return Promise.resolve(false);
-    }
-
-    const forceRefresh = false;
-    let settled = false;
-    return new Promise(resolve => {
-      let timerId = null;
-      function finish(avail) {
-        if (settled) return;
-        settled = true;
-        if (timerId !== null && api.timers && typeof api.timers.clearTimeout === "function") {
-          try { api.timers.clearTimeout(timerId); } catch (_) {}
-        }
-        const live = reportsByInstance[report.instanceId] || report;
-        live.aiCheckedOnce = true;
-        if (avail) {
-          live.aiAvailable = true;
-          live.aiMode = true;
-        } else {
-          live.aiAvailable = false;
-          live.aiMode = false;
-          live.aiLoading = false;
-        }
-        resolve(Boolean(avail));
-      }
-
-      if (api.timers && typeof api.timers.setTimeout === "function") {
-        try {
-          timerId = api.timers.setTimeout(() => finish(false), 3000);
-        } catch (_) {}
-      }
-
-      Promise.resolve(api.ai.checkStatus(forceRefresh))
-        .then(avail => finish(Boolean(avail)))
-        .catch(() => finish(false));
-    });
-  }
-
-  function switchAiMode(report, enableAi) {
-    if (!report || !report.aiAvailable) return;
-    if (Boolean(enableAi) === Boolean(report.aiMode)) return;
-    report.aiMode = Boolean(enableAi);
-    if (report.aiMode && !report.aiDiagnosis && !report.aiLoading) {
-      runAiDiagnosisAsync(report);
-      return;
-    }
-    syncAllViews(report);
   }
 
   function formatDetectedIssueLines(report) {
@@ -4057,52 +3593,8 @@ export function register(api) {
     return out;
   }
 
-  function aiPendingSelectionRank(kind) {
-    if (kind === "reinstall_mod" || kind === "install_dependency") return 1;
-    if (kind === "update_loader") return 2;
-    if (kind === "change_java") return 3;
-    if (kind === "set_ram") return 4;
-    if (kind === "disable_mod") return 5;
-    return 6;
-  }
-
   function getPendingFixes(report) {
     if (!report) return [];
-    if (report.aiAvailable && report.aiMode) {
-      if (!report.aiDiagnosis) return [];
-      const rawActions = Array.isArray(report.aiDiagnosis.actions) ? report.aiDiagnosis.actions : [];
-      const actionable = rawActions
-        .map((act, idx) => aiActionToFix(report, act, idx))
-        .filter(fx => Boolean(fx) && isAutoActionableFix(report, fx));
-
-      // Keep at most one priority action per mod (e.g. prefer update_mod over disable_mod for the same modId)
-      const byModKey = {};
-      actionable.forEach(fx => {
-        const key = getFixTargetModKey(fx);
-        if (!key) return;
-        const prev = byModKey[key];
-        if (!prev || aiPendingSelectionRank(fx.kind) < aiPendingSelectionRank(prev.kind)) {
-          byModKey[key] = fx;
-        }
-      });
-
-      const result = [];
-      const usedModKeys = {};
-      actionable.forEach(fx => {
-        const key = getFixTargetModKey(fx);
-        if (!key) {
-          result.push(fx);
-          return;
-        }
-        if (usedModKeys[key]) return;
-        if (byModKey[key] === fx) {
-          usedModKeys[key] = true;
-          result.push(fx);
-        }
-      });
-      return result;
-    }
-
     const pending = [];
     (report.causes || []).forEach(c => {
       const primaryFix = Array.isArray(c.fixes) && c.fixes.length > 0 ? c.fixes[0] : null;
@@ -4243,34 +3735,7 @@ export function register(api) {
     };
   }
 
-  function isCompactAiLoading(report) {
-    return Boolean(report && report.aiAvailable && report.aiMode && report.aiLoading && !report.aiDiagnosis);
-  }
-
   function buildReportBodyBlocks(report) {
-    if (isCompactAiLoading(report)) {
-      return [
-        {
-          type: "row",
-          wrap: false,
-          justify: "between",
-          spacing: 28,
-          children: [
-            { type: "text", text: t("ai_loading"), muted: false },
-            { type: "text", text: "" }
-          ]
-        },
-        { type: "progress", value: 0, max: 100, indeterminate: true },
-        {
-          type: "button",
-          text: t("mode_offline"),
-          compact: true,
-          style: "ghost",
-          onClick: () => switchAiMode(report, false)
-        }
-      ];
-    }
-
     const blocks = [];
 
     if (report.busy) {
@@ -4330,73 +3795,7 @@ export function register(api) {
     let inlineRenderedInCard = false;
     const fb = report.inlineFeedback;
 
-    if (report.aiAvailable && report.aiMode && report.aiDiagnosis) {
-      const diag = report.aiDiagnosis;
-      const rawActions = Array.isArray(diag.actions) ? diag.actions : [];
-      const mappedFixes = rawActions.map((act, idx) => aiActionToFix(report, act, idx)).filter(Boolean);
-      if (mappedFixes.length === 0) {
-        leftColumn.push({
-          type: "card",
-          compact: true,
-          title: t("ai_card_title"),
-          children: [{ type: "text", text: diag.summary, muted: false }]
-        });
-        leftColumn.push({
-          type: "card",
-          compact: true,
-          title: t("card_fixes_title"),
-          children: [{ type: "text", text: t("ai_no_actions"), muted: true }]
-        });
-      } else {
-        mappedFixes.forEach(fix => {
-          const btnState = resolveAiFixButtonState(report, fix);
-          const children = [];
-          if (fb && fb.causeRuleId && fb.causeRuleId === fix.causeRuleId) {
-            inlineRenderedInCard = true;
-            children.push({
-              type: "stack",
-              spacing: 2,
-              children: [
-                { type: "text", text: fb.title, tone: "accent" },
-                { type: "text", text: fb.text, muted: true }
-              ]
-            });
-          }
-          const btnBlock = {
-            type: "button",
-            text: btnState.label,
-            compact: true,
-            style: btnState.style,
-            disabled: btnState.disabled,
-            onClick: () => applyFix(report, fix)
-          };
-          if (fix.reason) {
-            children.push({
-              type: "row",
-              wrap: false,
-              justify: "between",
-              spacing: 8,
-              children: [
-                { type: "text", text: fix.reason, muted: true },
-                btnBlock
-              ]
-            });
-          } else {
-            children.push({
-              type: "row",
-              spacing: 6,
-              children: [btnBlock]
-            });
-          }
-          leftColumn.push({
-            type: "card",
-            compact: true,
-            title: fix.title,
-            children: children
-          });
-        });
-      }
-    } else if (report.causes.length === 0) {
+    if (report.causes.length === 0) {
       leftColumn.push({
         type: "card",
         compact: true,
@@ -4417,60 +3816,6 @@ export function register(api) {
         compact: true,
         title: fb.title,
         children: [{ type: "text", text: fb.text, muted: true }]
-      });
-    }
-
-    if (report.aiNeedsConsent && !report.aiAvailable) {
-      leftColumn.unshift({
-        type: "card",
-        compact: true,
-        title: t("ai_consent_title"),
-        children: [
-          { type: "text", text: t("ai_consent_desc"), muted: true },
-          {
-            type: "row",
-            spacing: 6,
-            children: [
-              {
-                type: "button",
-                text: t("ai_consent_enable"),
-                compact: true,
-                style: "primary",
-                disabled: Boolean(report.busy),
-                onClick: () => {
-                  report.aiNeedsConsent = false;
-                  if (api.ai && typeof api.ai.setConsent === "function") {
-                    try { api.ai.setConsent(true); } catch (_) {}
-                  }
-                  syncAllViews(report);
-                  probeAiAvailabilityAsync(report).then(avail => {
-                    const live = reportsByInstance[report.instanceId] || report;
-                    if (avail) {
-                      live.aiAvailable = true;
-                      live.aiMode = true;
-                      runAiDiagnosisAsync(live);
-                    }
-                    syncAllViews(live);
-                  });
-                }
-              },
-              {
-                type: "button",
-                text: t("ai_consent_decline"),
-                compact: true,
-                style: "sub",
-                disabled: Boolean(report.busy),
-                onClick: () => {
-                  report.aiNeedsConsent = false;
-                  if (api.ai && typeof api.ai.setConsent === "function") {
-                    try { api.ai.setConsent(false); } catch (_) {}
-                  }
-                  syncAllViews(report);
-                }
-              }
-            ]
-          }
-        ]
       });
     }
 
@@ -4517,10 +3862,6 @@ export function register(api) {
   }
 
   function buildModalActions(report) {
-    if (isCompactAiLoading(report)) {
-      return [];
-    }
-
     const inst = api.instances.getById(report.instanceId);
     const rootPath = (inst && inst.path) || report.instancePath;
     const hasCrashFile = Boolean(
@@ -4533,27 +3874,6 @@ export function register(api) {
     const pendingFixes = getPendingFixes(report);
     const hasPendingFixes = pendingFixes.length >= 1;
     const actions = [];
-
-    if (report.aiAvailable) {
-      actions.push({
-        id: "mode_ai",
-        text: t("mode_ai"),
-        style: report.aiMode ? "primary" : "sub",
-        align: "left",
-        disabled: busy,
-        closesModal: false,
-        onClick: () => switchAiMode(report, true)
-      });
-      actions.push({
-        id: "mode_offline",
-        text: t("mode_offline"),
-        style: !report.aiMode ? "primary" : "sub",
-        align: "left",
-        disabled: busy,
-        closesModal: false,
-        onClick: () => switchAiMode(report, false)
-      });
-    }
 
     if (hasPendingFixes) {
       actions.push({
@@ -4636,18 +3956,13 @@ export function register(api) {
       activeModalInstanceId = null;
     }
 
-    if (report.aiAvailable && report.aiMode && !report.aiDiagnosis && !report.aiLoading) {
-      runAiDiagnosisAsync(report);
-    }
-
-    const compactLoading = isCompactAiLoading(report);
     const modal = api.ui.showModal({
       title: formatModalTitle(report),
       subtitle: formatModalSubtitle(report),
-      width: compactLoading ? 350 : 820,
+      width: 820,
       maxHeight: 560,
       disableOuterScroll: true,
-      showCloseButton: compactLoading,
+      showCloseButton: false,
       closeOnBackdrop: true,
       closeOnEscape: true,
       blocks: buildReportBodyBlocks(report),
@@ -4671,52 +3986,19 @@ export function register(api) {
 
   function openCrashModal(report) {
     if (!report) return Promise.resolve();
-    if (!api.ai || typeof api.ai.diagnose !== "function") {
-      report.aiAvailable = false;
-      report.aiMode = false;
-      report.aiLoading = false;
-      showCrashModalInternal(report);
-      return Promise.resolve();
-    }
-
-    if (typeof api.ai.getConsent === "function") {
-      const consent = api.ai.getConsent();
-      if (consent && !consent.enabled) {
-        report.aiAvailable = false;
-        report.aiMode = false;
-        report.aiLoading = false;
-        report.aiNeedsConsent = !consent.asked;
-        showCrashModalInternal(report);
-        return Promise.resolve();
-      }
-      report.aiNeedsConsent = false;
-    }
-
-    const cached = typeof api.ai.getCachedAvailable === "function" ? api.ai.getCachedAvailable() : null;
-    if (cached === true) {
-      report.aiAvailable = true;
-      report.aiMode = true;
-      report.aiCheckedOnce = true;
-      showCrashModalInternal(report);
-      return Promise.resolve();
-    }
-
-    return probeAiAvailabilityAsync(report).then(() => {
-      const live = reportsByInstance[report.instanceId] || report;
-      showCrashModalInternal(live);
-    });
+    showCrashModalInternal(report);
+    return Promise.resolve();
   }
 
   function syncAllViews(report) {
     if (report && activeModal && activeModalInstanceId === report.instanceId) {
       try {
-        const compactLoading = isCompactAiLoading(report);
         activeModal.update({
           title: formatModalTitle(report),
           subtitle: formatModalSubtitle(report),
-          width: compactLoading ? 350 : 820,
+          width: 820,
           maxHeight: 560,
-          canClose: compactLoading,
+          canClose: false,
           blocks: buildReportBodyBlocks(report),
           actions: buildModalActions(report)
         });
@@ -4733,8 +4015,7 @@ export function register(api) {
         javaMap: undefined,
         busy: null,
         busyFixIds: undefined,
-        inlineFeedback: null,
-        aiLoading: false
+        inlineFeedback: null
       });
       api.fs.writeText(p, JSON.stringify(snapshot, null, 2));
     } catch (e) {
@@ -4839,12 +4120,6 @@ export function register(api) {
     refreshed.busyFixIds = existing.busyFixIds || {};
     refreshed.busy = existing.busy || null;
     refreshed.selectedJavaLabel = existing.selectedJavaLabel || refreshed.selectedJavaLabel;
-    refreshed.aiAvailable = Boolean(existing.aiAvailable);
-    refreshed.aiMode = Boolean(existing.aiMode);
-    refreshed.aiLoading = Boolean(existing.aiLoading);
-    refreshed.aiDiagnosis = existing.aiDiagnosis || null;
-    refreshed.aiRunSeq = existing.aiRunSeq || 0;
-    refreshed.aiCheckedOnce = Boolean(existing.aiCheckedOnce);
     reportsByInstance[session.instanceId] = refreshed;
     persistReport(refreshed);
     syncAllViews(refreshed);
@@ -4986,12 +4261,6 @@ export function register(api) {
         updated.completedModKeys = existing.completedModKeys || {};
         updated.completedFixIds = existing.completedFixIds || {};
         updated.selectedJavaLabel = existing.selectedJavaLabel || updated.selectedJavaLabel;
-        updated.aiAvailable = Boolean(existing.aiAvailable);
-        updated.aiMode = Boolean(existing.aiMode);
-        updated.aiLoading = Boolean(existing.aiLoading);
-        updated.aiDiagnosis = existing.aiDiagnosis || null;
-        updated.aiRunSeq = existing.aiRunSeq || 0;
-        updated.aiCheckedOnce = Boolean(existing.aiCheckedOnce);
       } else {
         updated.exitCode = exitCode;
         updated.isLiveRunning = false;

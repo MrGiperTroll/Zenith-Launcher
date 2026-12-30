@@ -30,6 +30,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     public AccountsViewModel AccountsVm { get; }
     public ModpacksBrowserViewModel ModpacksBrowser { get; private set; } = null!;
 
+    private readonly Func<string, Task<bool>> _copyText;
     private readonly IAccountService _accountService;
     private readonly IInstanceService _instanceService;
     private readonly bool _ownsInstanceService;
@@ -155,8 +156,10 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         IAccountService? accountService = null,
         bool initializeDiscordRpc = false,
         bool seedBundledPlugins = false,
-        StartupServices? startup = null)
+        StartupServices? startup = null,
+        Func<string, Task<bool>>? copyText = null)
     {
+        _copyText = copyText ?? UI.DesktopClipboard.TryWriteTextAsync;
         PluginsManager = startup?.Plugins ?? new();
         PluginServices = startup?.Registry ?? new();
         _configQueue = new LauncherConfigQueue(() => CaptureConfig(syncRam: true), () => !_isLoadingConfig,

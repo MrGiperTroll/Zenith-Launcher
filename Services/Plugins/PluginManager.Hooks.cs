@@ -240,15 +240,24 @@ public sealed partial class PluginManager
         if (string.IsNullOrWhiteSpace(arg))
             return false;
 
-        var normalized = StripOuterQuotes(arg).ToLowerInvariant();
-        if (MatchesAdvancedPrefix(normalized))
-            return true;
-
-        var parts = normalized.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        foreach (var part in parts)
+        // Evaluate the same decoded tokens that LaunchService passes to Java. Keep the
+        // conservative legacy treatment of quoted/combined hook values as well.
+        try
         {
-            if (MatchesAdvancedPrefix(StripOuterQuotes(part)))
-                return true;
+            foreach (var decoded in JvmArgsValidator.SplitArgs(arg))
+            {
+                var normalized = StripOuterQuotes(decoded).ToLowerInvariant();
+                if (MatchesAdvancedPrefix(normalized))
+                    return true;
+                foreach (var part in normalized.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+                    if (MatchesAdvancedPrefix(StripOuterQuotes(part)))
+                        return true;
+            }
+        }
+        catch (FormatException)
+        {
+            // Do not grant implicit permission for an ambiguous hook value.
+            return true;
         }
 
         return false;

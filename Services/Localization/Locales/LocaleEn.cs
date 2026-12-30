@@ -1038,8 +1038,6 @@ internal static class LocaleEn
         ["set_cf_api_key_ph"] = "Paste your CurseForge API key",
         ["set_show"] = "Show",
         ["set_hide"] = "Hide",
-        ["set_ai_crash_doctor"] = "AI Crash Doctor",
-        ["set_ai_crash_doctor_hint"] = "On crash, send a sanitized log tail (max 8 KB), mod list, and version metadata to the proxy worker.",
         ["cf_error_key_required"] = "CurseForge direct mode requires your own API key in Settings -> Launcher.",
         ["cf_error_invalid_key"] = "CurseForge rejected your API key (401/403). Check the key in Settings -> Launcher.",
         ["cf_error_proxy_failed"] = "CurseForge proxy is unavailable or rate-limited. You can enter your own API key and switch to direct mode in Settings -> Launcher.",

@@ -196,30 +196,6 @@ public class AuditImprovementsTests
     }
 
     [Fact]
-    public async Task AiCrashDoctorService_BlocksNetworkCallsUntilConsentGranted()
-    {
-        int calls = 0;
-        using var handler = new ContentIntegrityTests.Handler(_ =>
-        {
-            Interlocked.Increment(ref calls);
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent("""{"available":true}""", Encoding.UTF8, "application/json")
-            };
-        });
-        using var service = new AiCrashDoctorService(handler, "https://worker.test")
-        {
-            IsConsentAsked = () => false,
-            IsConsentEnabled = () => false
-        };
-
-        Assert.False(await service.CheckStatusAsync(forceRefresh: true, TestContext.Current.CancellationToken));
-        var diag = await service.DiagnoseAsync(new AiCrashDiagnosisRequest("en", "1.21.1", "Fabric", null, 21, 4096, 1, null, "boom", "log", null), TestContext.Current.CancellationToken);
-        Assert.Equal("consent_required", diag.Error);
-        Assert.Equal(0, calls);
-    }
-
-    [Fact]
     public async Task ModpackUpdateService_PreservesWorldsOptionsAndUserMods()
     {
         using var scope = new TempAppDataScope();
@@ -376,25 +352,6 @@ public class AuditImprovementsTests
             CurseForgeApiService.UseDirectApi = prevDirect;
             CurseForgeApiService.ApiBaseUrl = prevUrl == CurseForgeApiService.DefaultProxyBaseUrl ? string.Empty : prevUrl;
         }
-    }
-
-    [Fact]
-    public async Task AiCrashDoctorService_DefaultsFailClosedWithoutConsentDelegates()
-    {
-        int calls = 0;
-        using var handler = new ContentIntegrityTests.Handler(_ =>
-        {
-            Interlocked.Increment(ref calls);
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent("""{"available":true}""", Encoding.UTF8, "application/json")
-            };
-        });
-        using var service = new AiCrashDoctorService(handler, "https://worker.test");
-
-        Assert.Equal((false, false), service.GetConsentState());
-        Assert.False(await service.CheckStatusAsync(forceRefresh: true, TestContext.Current.CancellationToken));
-        Assert.Equal(0, calls);
     }
 
     [Fact]

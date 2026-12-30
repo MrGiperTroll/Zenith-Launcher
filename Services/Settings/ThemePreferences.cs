@@ -1,17 +1,22 @@
 using System;
 using System.IO;
 using System.Threading;
-using System.Threading.Tasks;
 using ZenithLauncher.Models;
 using ZenithLauncher.UI.Theming;
 
 namespace ZenithLauncher.Services.Settings;
 
-internal sealed class ThemePreferences
+internal sealed class ThemePreferences(TimeProvider? clock = null)
 {
     private readonly object _gate = new();
-    private CancellationTokenSource? _customSaveDebounceCts;
-    private Action? _pendingSave;
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private PendingSave? _pending;
+
+    private sealed class PendingSave(Action save)
+    {
+        public readonly Action Save = save;
+        public ITimer? Timer;
+    }
 
     public static bool HasFont(string path) => !string.IsNullOrWhiteSpace(path) && File.Exists(path);
 
@@ -70,73 +75,50 @@ internal sealed class ThemePreferences
 
     public void ScheduleSave(Action request)
     {
-        CancellationTokenSource? previous;
-        var cts = new CancellationTokenSource();
-        var token = cts.Token;
-
+        ArgumentNullException.ThrowIfNull(request);
+        var next = new PendingSave(request);
+        PendingSave? previous;
         lock (_gate)
         {
-            previous = _customSaveDebounceCts;
-            _customSaveDebounceCts = cts;
-            _pendingSave = request;
+            // Create the one-shot timer before replacing the pending request. Its callback
+            // must take the same lock and therefore cannot run a partially installed save.
+            next.Timer = _clock.CreateTimer(_ => RunScheduled(next), null,
+                TimeSpan.FromMilliseconds(160), Timeout.InfiniteTimeSpan);
+            previous = _pending;
+            _pending = next;
         }
+        previous?.Timer?.Dispose();
+    }
 
-        previous?.Cancel();
-        previous?.Dispose();
-
-        _ = Task.Run(async () =>
+    private void RunScheduled(PendingSave candidate)
+    {
+        lock (_gate)
         {
-            try
-            {
-                await Task.Delay(160, token);
-                Action? toRun = null;
-                lock (_gate)
-                {
-                    if (ReferenceEquals(_customSaveDebounceCts, cts) && !cts.IsCancellationRequested)
-                    {
-                        toRun = _pendingSave;
-                        _pendingSave = null;
-                        _customSaveDebounceCts = null;
-                    }
-                }
-                toRun?.Invoke();
-            }
-            catch (OperationCanceledException) { }
-            finally
-            {
-                cts.Dispose();
-            }
-        });
+            // A disposed timer may already have queued a callback.
+            if (!ReferenceEquals(_pending, candidate)) return;
+            _pending = null;
+        }
+        candidate.Timer?.Dispose();
+        try { candidate.Save(); }
+        catch (Exception ex) { LauncherLog.Error("Failed to persist scheduled theme preferences", ex); }
+    }
+
+    private PendingSave? TakePending()
+    {
+        lock (_gate)
+        {
+            var pending = _pending;
+            _pending = null;
+            return pending;
+        }
     }
 
     public void FlushPending()
     {
-        CancellationTokenSource? cts;
-        Action? toRun;
-        lock (_gate)
-        {
-            cts = _customSaveDebounceCts;
-            _customSaveDebounceCts = null;
-            toRun = _pendingSave;
-            _pendingSave = null;
-        }
-
-        cts?.Cancel();
-        cts?.Dispose();
-        toRun?.Invoke();
+        var pending = TakePending();
+        pending?.Timer?.Dispose();
+        pending?.Save();
     }
 
-    public void CancelSave()
-    {
-        CancellationTokenSource? cts;
-        lock (_gate)
-        {
-            cts = _customSaveDebounceCts;
-            _customSaveDebounceCts = null;
-            _pendingSave = null;
-        }
-
-        cts?.Cancel();
-        cts?.Dispose();
-    }
+    public void CancelSave() => TakePending()?.Timer?.Dispose();
 }

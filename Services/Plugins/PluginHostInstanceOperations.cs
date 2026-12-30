@@ -401,7 +401,7 @@ internal sealed class PluginHostInstanceOperations
 
     private static string? FilterJvmArgs(string rawArgs, bool allowAdvancedJvmArgs, Action<string>? onFiltered)
     {
-        var tokens = SplitJvmArgsPreservingQuotes(rawArgs);
+        var tokens = JvmArgsValidator.SplitArgs(rawArgs, preserveSyntax: true);
         if (tokens.Count == 0)
             return null;
 
@@ -422,47 +422,6 @@ internal sealed class PluginHostInstanceOperations
             onFiltered?.Invoke($"Filtered advanced JVM args without '{PluginPermissions.JvmAdvanced}': {string.Join(", ", filteredTokens)}");
 
         return safeTokens.Count == 0 ? null : string.Join(' ', safeTokens);
-    }
-
-    private static List<string> SplitJvmArgsPreservingQuotes(string rawArgs)
-    {
-        var tokens = new List<string>();
-        if (string.IsNullOrWhiteSpace(rawArgs))
-            return tokens;
-
-        int i = 0;
-        while (i < rawArgs.Length)
-        {
-            while (i < rawArgs.Length && char.IsWhiteSpace(rawArgs[i]))
-                i++;
-            if (i >= rawArgs.Length)
-                break;
-
-            int start = i;
-            char? quote = null;
-            while (i < rawArgs.Length)
-            {
-                char ch = rawArgs[i];
-                if (quote.HasValue)
-                {
-                    if (ch == quote.Value)
-                        quote = null;
-                }
-                else if (ch is '"' or '\'')
-                {
-                    quote = ch;
-                }
-                else if (char.IsWhiteSpace(ch))
-                {
-                    break;
-                }
-                i++;
-            }
-
-            tokens.Add(rawArgs[start..i]);
-        }
-
-        return tokens;
     }
 
     internal static string ValidateCustomJavaExecutablePath(string rawPath)

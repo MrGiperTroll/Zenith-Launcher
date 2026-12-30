@@ -22,7 +22,7 @@ If antivirus software detects a threat, keep the file blocked. Record the alert 
 
 Windows Defender SmartScreen may show a **"Windows protected your PC"** warning the first time you run the installer.
 
-The 1.8.0, 1.8.1, 1.8.2 and 1.8.3 installers and portable launchers are unsigned. For signed releases, check the publisher as well. See the [Code signing policy](docs/CODE_SIGNING.md). Verify the expected publisher in File Properties → Digital Signatures and compare the file hash against the release checksums. If verification fails, stop.
+The Windows installers and portable launchers for 1.8.0 through 1.8.4 are unsigned. For signed releases, check the publisher as well. See the [Code signing policy](docs/CODE_SIGNING.md). For a signed executable, verify the expected publisher in File Properties → Digital Signatures and compare the file hash against the release checksums. If verification fails, stop.
 
 The update path in the current source requires a registered installation and a matching, valid, timestamped signing certificate on both the launcher and updater. Unsigned bootstrap installations, changed certificates and portable copies require manual installation or replacement after verification; a checksum alone does not prove publisher identity. The release policy and historical unsigned status above are unchanged.
 
@@ -31,12 +31,13 @@ If you'd rather not run prebuilt binaries, you can build Zenith Launcher yoursel
 ## Privacy & Local Data
 
 - **Accounts:** Microsoft and Ely.by tokens are encrypted on your PC using Windows DPAPI (`ProtectedData`, tied to your Windows user) and saved in `%AppData%\.zenith\accounts.json`.
-- **Logs:** Access tokens, UUIDs, emails, IP addresses, and local user paths are stripped from crash reports before optional AI analysis, and access tokens/credentials are omitted from `launcher.log`.
+- **Logs:** Access tokens and credentials are omitted from `launcher.log`. Crash Doctor examines diagnostic reports on this computer.
 - **Network services & proxy worker:** The launcher connects directly to Mojang/Microsoft, Modrinth, Adoptium, and GitHub Releases over HTTPS. For CurseForge catalog requests and Ely.by OAuth2 token exchange/refresh (`/token`, `/refresh`), the launcher uses a Cloudflare Worker proxy (`cf-curseforge-proxy.elijahsydorenko.workers.dev`) so API keys and the OAuth client secret stay server-side; you can switch CurseForge to direct `api.curseforge.com` with your own API key at any time in **Settings -> Launcher -> Integrations**.
 - **Discord Rich Presence** is off by default on new installations. You can opt in during setup or in Settings. Upgrades retain the saved preference. When the Discord desktop app is running, Zenith sends it launcher activity. This can include your profile name, Minecraft version and account type. Visibility depends on Discord settings. Turn off **Discord Rich Presence** in Zenith's system settings to stop sharing. See the [Discord privacy policy](https://discord.com/privacy).
-- **Optional AI Crash Doctor:** Cloud AI crash analysis is **disabled by default**. On a crash, nothing is sent until you explicitly enable it in **Settings -> Launcher -> Integrations** or via the one-time prompt inside the Crash Doctor window. When enabled, only a sanitized log tail (capped at 8 KB), mod list (ID/name/version/enabled state), and Minecraft/loader/Java/RAM metadata are sent to `cf-curseforge-proxy.elijahsydorenko.workers.dev/ai/diagnose`.
+- **Crash Doctor:** The bundled crash diagnostic analyzes reports locally. It does not upload crash reports or use a remote AI service.
 - **No analytics/tracking:** Zenith Launcher does not collect telemetry, usage metrics, or advertising identifiers.
-- **Plugins:** JavaScript (`.js`) and `.NET` (`.dll`) plugins are checked before they can run, and you have to review and approve their requested permissions first.
+- **JavaScript plugins** run in Jint with resource limits and a permission-checked host API. Review the permissions requested by each plugin before approving it.
+- **Managed DLL plugins** execute inside the launcher process with your Windows user permissions. A collectible assembly load context allows unloading, not OS security isolation. Approval and content hashes identify the code you chose to trust; they do not restrict what a trusted DLL can do. Only approve DLLs from authors you trust. See [the plugin guide](PLUGINS_AI_GUIDE.md) and [tests for the host trust and unload paths](docs/VERIFICATION.md#look-up-a-check).
 
 ### Service privacy policies
 
@@ -49,12 +50,7 @@ For Ely.by, review the terms presented by [the account service](https://account.
 
 ## Supported Versions
 
-Only the latest release receives security fixes.
-
-| Version | Supported |
-| --- | --- |
-| Latest (`1.6.x`) | Yes |
-| Older releases (`< 1.6.x`) | No |
+Only the [latest stable release](https://github.com/MrGiperTroll/Zenith-Launcher/releases/latest) receives security fixes. Older versions do not receive backports.
 
 ## Reporting a Security Issue
 

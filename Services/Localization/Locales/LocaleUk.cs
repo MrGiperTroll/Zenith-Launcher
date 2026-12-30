@@ -1033,8 +1033,6 @@ internal static class LocaleUk
         ["set_cf_api_key_ph"] = "Вставте свій ключ CurseForge API",
         ["set_show"] = "Показати",
         ["set_hide"] = "Сховати",
-        ["set_ai_crash_doctor"] = "AI Crash Doctor",
-        ["set_ai_crash_doctor_hint"] = "Під час збою надсилати очищений фрагмент логу (до 8 КБ), список модів і версії гри на проксі-воркер.",
         ["cf_error_key_required"] = "Для прямого режиму CurseForge вкажіть власний API-ключ у розділі «Налаштування → Лаунчер».",
         ["cf_error_invalid_key"] = "CurseForge відхилив API-ключ (401/403). Перевірте ключ у розділі «Налаштування → Лаунчер».",
         ["cf_error_proxy_failed"] = "Проксі CurseForge недоступний або перевищив ліміт. Додайте власний ключ і увімкніть прямий режим у розділі «Налаштування → Лаунчер».",

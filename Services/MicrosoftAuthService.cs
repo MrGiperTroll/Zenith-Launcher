@@ -105,26 +105,6 @@ public class MicrosoftAuthService : IMicrosoftSignIn
     private static string Base64UrlEncode(byte[] bytes) =>
         Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-    private const int MaxAuthResponseBytes = 256 * 1024;
-
-    private static async Task<string> ReadBoundedStringAsync(HttpContent content, int maxBytes, CancellationToken ct)
-    {
-        if (content.Headers.ContentLength is > 0 && content.Headers.ContentLength.Value > maxBytes)
-            throw new System.IO.InvalidDataException($"Auth response exceeds limit ({maxBytes} bytes).");
-
-        await using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        using var ms = new System.IO.MemoryStream();
-        var buffer = new byte[4096];
-        int read;
-        while ((read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
-        {
-            if (ms.Length + read > maxBytes)
-                throw new System.IO.InvalidDataException($"Auth response exceeds limit ({maxBytes} bytes).");
-            ms.Write(buffer, 0, read);
-        }
-        return Encoding.UTF8.GetString(ms.ToArray());
-    }
-
     private static (HttpListener Listener, string RedirectUri, string ListenerPrefix) StartLoopbackListener()
     {
         const int maxAttempts = 5;
@@ -195,7 +175,7 @@ public class MicrosoftAuthService : IMicrosoftSignIn
                 var errorValues = query.GetValues("error");
 
                 if (stateValues is not { Length: 1 } ||
-                    !string.Equals(stateValues[0], state, StringComparison.Ordinal))
+                    !LoopbackCodeListener.FixedTimeStateEquals(stateValues[0], state))
                 {
                     // Stray request (favicon.ico etc.) or forged callback - answer and keep waiting.
                     await WriteLoopbackResponse(ctx.Response, 404,
@@ -319,8 +299,8 @@ public class MicrosoftAuthService : IMicrosoftSignIn
     {
         using var content = new FormUrlEncodedContent(form);
 
-        using var response = await SharedHttp.PostAsync(TokenUrl, content, ct).ConfigureAwait(false);
-        var body = await ReadBoundedStringAsync(response.Content, MaxAuthResponseBytes, ct).ConfigureAwait(false);
+        using var response = await BoundedHttpText.PostAsync(SharedHttp, TokenUrl, content, BoundedHttpText.AuthLimit, ct).ConfigureAwait(false);
+        var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
         {
@@ -478,8 +458,8 @@ public class MicrosoftAuthService : IMicrosoftSignIn
         using var req = new HttpRequestMessage(HttpMethod.Get, McProfileUrl);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", mcToken);
 
-        using var response = await SharedHttp.SendAsync(req, ct).ConfigureAwait(false);
-        var body = await ReadBoundedStringAsync(response.Content, MaxAuthResponseBytes, ct).ConfigureAwait(false);
+        using var response = await BoundedHttpText.SendAsync(SharedHttp, req, BoundedHttpText.AuthLimit, ct).ConfigureAwait(false);
+        var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
             throw new InvalidOperationException(
@@ -512,8 +492,8 @@ public class MicrosoftAuthService : IMicrosoftSignIn
     {
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
 
-        using var response = await SharedHttp.PostAsync(url, content, ct).ConfigureAwait(false);
-        var body = await ReadBoundedStringAsync(response.Content, MaxAuthResponseBytes, ct).ConfigureAwait(false);
+        using var response = await BoundedHttpText.PostAsync(SharedHttp, url, content, BoundedHttpText.AuthLimit, ct).ConfigureAwait(false);
+        var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
         if (!allowErrorStatus && !response.IsSuccessStatusCode)
         {

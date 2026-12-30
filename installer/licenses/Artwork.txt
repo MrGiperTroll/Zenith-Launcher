@@ -22,4 +22,10 @@ Creative Commons Attribution 4.0 International
 https://creativecommons.org/licenses/by/4.0/
 Shown as a scaled raster icon for loader selection.
 
-MultiMC, Minecraft Forge, OptiFine and Minecraft are identified in the interface to describe compatibility. Their names and artwork belong to their respective owners. No endorsement or transfer of trademark rights is implied.
+Compatibility markers (MultiMC, Forge, OptiFine and Vanilla)
+The M lettering, pixel-art anvil, OF lettering and pixel-art sprout with soil are original geometric markers drawn for Zenith Launcher. They use no external font, logo artwork or game texture. The accompanying names identify compatible software. No endorsement is implied.
+
+pIqaD qolqoS font
+Credit: Daniel Dadap. The font is distributed with its SIL Open Font License 1.1 notice. Upstream credits qurgh's pIqaD font for the Klingon Empire glyph at U+F8FF.
+https://github.com/dadap/pIqaD-fonts#acknowledgements-specific-to-piqad-qolqos
+https://hol.kag.org/

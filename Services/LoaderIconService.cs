@@ -6,7 +6,7 @@ using Avalonia.Media.Imaging;
 namespace ZenithLauncher.Services;
 
 /// <summary>
-/// Serves the official mod-loader logos shipped as PNGs in Assets/Loaders.
+/// Serves mod-loader logos and neutral identifiers shipped as PNGs in Assets/Loaders.
 /// Loaded once per process and cached.
 /// </summary>
 public static class LoaderIconService

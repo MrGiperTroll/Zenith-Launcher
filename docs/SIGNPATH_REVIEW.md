@@ -1,10 +1,11 @@
-# Zenith Launcher signing review: v1.8.4
+# Zenith Launcher signing review: v1.8.5
 
 ## Evidence for the application
 
 Zenith Launcher is an MIT-licensed Windows launcher for Minecraft. The repository owner is [MrGiperTroll](https://github.com/MrGiperTroll). Users can manage profiles and modpacks, prepare games for offline use and review plugin permissions.
 
-- [Release v1.8.4 and checksums](https://github.com/MrGiperTroll/Zenith-Launcher/releases/tag/v1.8.4), [exact source](https://github.com/MrGiperTroll/Zenith-Launcher/tree/c12da33fdab8938274e957ca9a5f22d9457ee194), [CI for that revision](https://github.com/MrGiperTroll/Zenith-Launcher/actions/runs/52728690096), and [verification details](VERIFICATION.md#published-result-v184). The installer and portable application in this release were unsigned. This review is preparation for an application, not an approval or signature.
+- [Release v1.8.5 and checksums](https://github.com/MrGiperTroll/Zenith-Launcher/releases/tag/v1.8.5), [tagged source](https://github.com/MrGiperTroll/Zenith-Launcher/tree/v1.8.5), and [Windows CI](https://github.com/MrGiperTroll/Zenith-Launcher/actions/workflows/ci.yml). The release policy permits unsigned installer and portable files for v1.8.5 only.
+- Historical [release v1.8.4 and checksums](https://github.com/MrGiperTroll/Zenith-Launcher/releases/tag/v1.8.4), [exact source](https://github.com/MrGiperTroll/Zenith-Launcher/tree/c12da33fdab8938274e957ca9a5f22d9457ee194), [CI for that revision](https://github.com/MrGiperTroll/Zenith-Launcher/actions/runs/52728690096), and [verification details](VERIFICATION.md#published-result-v184). The installer and portable application in this release were unsigned. This review is preparation for an application, not an approval or signature.
 - [Windows CI](https://github.com/MrGiperTroll/Zenith-Launcher/actions/workflows/ci.yml), [security reporting and privacy](../SECURITY.md), [license](../LICENSE), [code signing policy](CODE_SIGNING.md).
 - The owner should add verifiable external coverage or release download statistics if available. Git tags are not a download count. SignPath decides whether the project has sufficient reputation.
 
@@ -15,11 +16,19 @@ The Windows x64 dependency manifest lists 30 NuGet packages plus the .NET runtim
 For each dependency change, compare the published manifest and the package metadata before updating the list. Check upstream notices beyond the NuGet metadata. Confirm the installed tree and ZIP both include the notices and no unexpected payload.
 
 - [Acornima](https://github.com/adams85/acornima/blob/6261d94091f18d6ab31eebc149916b6ba070d427/LICENSE) and [Jint](https://github.com/sebastienros/jint/blob/f170b5d52a802d8988cd0d19e4ec9ecaa0e6474a/LICENSE.txt) use the upstream licenses at the package source revisions.
-- Inter, pIqaD qolqoS and Monocraft include their OFL notices. The bundled [Minecraft.otf](../Assets/Fonts/Minecraft.otf) identifies itself as Monocraft Regular 4.2 by Idrees Hassan. Its [license text](../Assets/Fonts/Monocraft-LICENSE.txt) matches upstream. The binary differs in 42 bytes from the [upstream v4.2 font](https://github.com/IdreesInc/Monocraft/tree/v4.2): glyph outlines and character mapping match, but some metrics and metadata differ. The source of those changes has not been established.
+- Inter, pIqaD qolqoS and Monocraft are distributed with their SIL Open Font License notices. The [pIqaD author](https://github.com/dadap/pIqaD-fonts#acknowledgements-specific-to-piqad-qolqos) credits qurgh for the Klingon Empire glyph at U+F8FF.
 - [Prism Launcher](https://github.com/PrismLauncher/PrismLauncher) licenses its logo under CC BY-SA 4.0. See the distributed artwork notice.
 - Fabric and Quilt publish the relevant branding under CC0. NeoForged licenses its official art under CC BY 4.0. See [credits and sources](../installer/licenses/Artwork.txt). The source licenses do not establish the exact provenance of every local PNG.
-- The [MultiMC license](https://github.com/MultiMC/Launcher/blob/develop/COPYING.md) excludes logo rights. A [Forge maintainer](https://forums.minecraftforge.net/topic/70488-can-i-use-forge-logo/) discouraged third-party logo use. [OptiFine copyright](https://optifine.net/copyright) covers the mod and does not establish a separate icon license. Review the [Minecraft usage guidelines](https://www.minecraft.net/en-us/usage-guidelines) for the grass block. The owner chose to retain the original images. Their permissions remain unverified; seek documented permission before the signing application. The project root MIT license does not establish rights to these images.
 - Zenith's Windows icon uses the project owner's supplied mark. Six transparent white frames are rendered from the vector path in docs/assets/zenith-logo.svg. The owner described the original mark as generated. Keep creation records for review.
+
+## Historical v1.8.4 versus v1.8.5 asset changes
+
+- In v1.8.4, the bundled Monocraft Regular 4.2 differed from the upstream OTF in 42 bytes. Glyph outlines and character mapping matched, but some metrics and metadata differed. The origin of those changes was not established.
+- The [MultiMC license](https://github.com/MultiMC/Launcher/blob/develop/COPYING.md) excludes logo rights. A [Forge maintainer](https://forums.minecraftforge.net/topic/70488-can-i-use-forge-logo/) discouraged third-party logo use. [OptiFine copyright](https://optifine.net/copyright) covers the mod and does not establish a separate icon license. Review the [Minecraft usage guidelines](https://www.minecraft.net/en-us/usage-guidelines) for the grass block. The v1.8.4 distributions retained the original images. Their redistribution permissions were not verified; the project root MIT license does not establish rights to them.
+
+In v1.8.5, [Minecraft.otf](../Assets/Fonts/Minecraft.otf) is the unmodified [Monocraft Regular 4.2 font](https://github.com/IdreesInc/Monocraft/tree/v4.2) by Idrees Hassan (Git blob c80c8d70ef4882f1466b1e9983f88fbfd89e1df7, SHA-256 323121871d54986939731f2607da9b3217d0ddf2edae90c09c6aa85d4be3dbc0). The [OFL notice](../Assets/Fonts/Monocraft-LICENSE.txt) is unchanged.
+
+Version 1.8.5 replaces those four third-party images with project-drawn compatibility markers: custom M lettering (MultiMC), a pixel-art anvil (Forge), custom OF lettering (OptiFine) and an original pixel-art sprout with soil (Vanilla). The compatibility labels are unchanged. The originals are not v1.8.5 resources. These changes do not modify the published v1.8.4 release, constitute SignPath approval or demonstrate a signed build.
 
 ## Owner checks
 

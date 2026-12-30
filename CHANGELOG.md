@@ -5,6 +5,13 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.5] - 2026-12-30
+
+### Interface and maintenance
+
+- Replace four compatibility images with original pixel-art markers for MultiMC, Forge, OptiFine and Vanilla. Their names and behavior are unchanged.
+- Bundle the unmodified upstream Monocraft Regular 4.2 font and update artwork credits.
+
 ## [1.8.4] - 2026-12-30
 
 ### Downloads, accounts and plugins
@@ -659,4 +666,5 @@ Worker changes require a separate deployment.
 [1.0.1]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/MrGiperTroll/Zenith-Launcher/commits/v1.0.0
 
+[1.8.5]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.8.4...v1.8.5
 [1.8.4]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.8.3...v1.8.4

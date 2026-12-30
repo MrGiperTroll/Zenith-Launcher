@@ -22,7 +22,7 @@ If antivirus software detects a threat, keep the file blocked. Record the alert 
 
 Windows Defender SmartScreen may show a **"Windows protected your PC"** warning the first time you run the installer.
 
-The Windows installers and portable launchers for 1.8.0 through 1.8.4 are unsigned. For signed releases, check the publisher as well. See the [Code signing policy](docs/CODE_SIGNING.md). For a signed executable, verify the expected publisher in File Properties → Digital Signatures and compare the file hash against the release checksums. If verification fails, stop.
+The Windows installers and portable launchers for 1.8.0 through 1.8.5 are unsigned. For signed releases, check the publisher as well. See the [Code signing policy](docs/CODE_SIGNING.md). For a signed executable, verify the expected publisher in File Properties → Digital Signatures and compare the file hash against the release checksums. If verification fails, stop.
 
 The update path in the current source requires a registered installation and a matching, valid, timestamped signing certificate on both the launcher and updater. Unsigned bootstrap installations, changed certificates and portable copies require manual installation or replacement after verification; a checksum alone does not prove publisher identity. The release policy and historical unsigned status above are unchanged.
 

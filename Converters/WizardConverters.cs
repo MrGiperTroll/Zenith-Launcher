@@ -143,8 +143,8 @@ public class StringEqualityToBoolConverter : IMultiValueConverter
 }
 
 /// <summary>
-/// Returns the official loader logo bitmap (Assets/Loaders) for a loader name,
-/// or null when no official asset exists.
+/// Returns the loader logo or neutral identifier bitmap (Assets/Loaders) for a loader name,
+/// or null when no matching asset exists.
 /// </summary>
 public class LoaderOfficialIconConverter : IValueConverter
 {
@@ -156,7 +156,7 @@ public class LoaderOfficialIconConverter : IValueConverter
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => throw new NotImplementedException();
 }
 
-/// <summary>True when the loader has NO official PNG logo (shows the vector fallback).</summary>
+/// <summary>True when the loader has no PNG asset (shows the vector fallback).</summary>
 public class LoaderOfficialIconMissingConverter : IValueConverter
 {
     public static readonly LoaderOfficialIconMissingConverter Instance = new();

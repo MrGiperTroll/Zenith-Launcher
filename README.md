@@ -24,7 +24,7 @@ Open the [latest release](https://github.com/MrGiperTroll/Zenith-Launcher/releas
 
 ## Code signing policy
 
-Versions 1.8.0 through 1.8.4 are unsigned. Before opening a download, [compare its SHA-256 checksum](SECURITY.md#verifying-downloads) with the entry in the same release’s `SHA256SUMS.txt`. A match confirms the file matches the published checksum, not that it is safe. If antivirus reports a threat, leave the file blocked and [report the detection](SECURITY.md#reporting-a-security-issue). See the [code signing policy](docs/CODE_SIGNING.md) for the signing status of releases.
+Versions 1.8.0 through 1.8.5 are unsigned. Before opening a download, [compare its SHA-256 checksum](SECURITY.md#verifying-downloads) with the entry in the same release’s `SHA256SUMS.txt`. A match confirms the file matches the published checksum, not that it is safe. If antivirus reports a threat, leave the file blocked and [report the detection](SECURITY.md#reporting-a-security-issue). See the [code signing policy](docs/CODE_SIGNING.md) for the signing status of releases.
 
 On first launch, open **Profiles** and choose **Create Profile** to pick a Minecraft version, or **Import** to use an existing folder, `.mrpack` or `.zip` file. Zenith downloads the Java runtime your profile needs.
 

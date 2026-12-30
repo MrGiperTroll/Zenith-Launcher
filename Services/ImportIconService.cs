@@ -5,7 +5,7 @@ using Avalonia.Media.Imaging;
 namespace ZenithLauncher.Services;
 
 /// <summary>
-/// Serves the official Prism Launcher and MultiMC import logos
+/// Serves the Prism Launcher logo and neutral MultiMC import identifier
 /// shipped as PNGs in Assets/Import. Loaded once and cached.
 /// </summary>
 public static class ImportIconService

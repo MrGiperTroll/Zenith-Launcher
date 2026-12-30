@@ -19,6 +19,9 @@ public sealed class StartupMark : TemplatedControl
     private static readonly Geometry Middle = Geometry.Parse("M280 435 H426 L557 399 V300 H740 V525 H622 L437 623 V700 H280 Z");
     private static readonly Geometry Lower = Geometry.Parse("M436 621 L622 524 H740 V700 H436 Z");
 
+    private const double FlightStart = 2300;
+    private const double Landing = FlightStart + 950;
+
     private Window? _window;
     private Path? _target;
     private bool _consumed;
@@ -78,7 +81,7 @@ public sealed class StartupMark : TemplatedControl
         if (_window == null) return;
         _start ??= now;
         _ms = (now - _start.Value).TotalMilliseconds;
-        if (_ms >= 2900 || !_window.IsVisible)
+        if (_ms >= Landing || !_window.IsVisible)
         {
             Finish();
             return;
@@ -109,11 +112,12 @@ public sealed class StartupMark : TemplatedControl
         var destination = target.TransformToVisual(this);
         if (destination == null) return;
         var slot = new Rect(target.Bounds.Size).TransformToAABB(destination.Value);
-        double flight = Ease(2300, 2900);
+        double flight = Ease(FlightStart, Landing);
         double width = Math.Min(size.Width * .47, size.Height * .79);
         double scale = (width + (slot.Width - width) * flight) / bounds.Width;
         var center = new Rect(size).Center + (slot.Center - new Rect(size).Center) * flight;
-        double yaw = 2 * Math.PI * Progress(2300, 2900);
+        // Complete the turn just before landing so the mark settles face forward.
+        double yaw = 2 * Math.PI * Ease(FlightStart, Landing - 90);
         double face = Math.Cos(yaw);
         double depth = Math.Sin(yaw) * bounds.Width * .065;
         var transform = Matrix.CreateTranslation(-bounds.Center.X, -bounds.Center.Y)

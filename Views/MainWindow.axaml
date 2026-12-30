@@ -63,7 +63,7 @@
                         <Button Classes="menuBarBtn" Padding="8,5">
                             <StackPanel Orientation="Horizontal" Spacing="7">
                                 <Path x:Name="BrandMark" Data="{StaticResource ZenithLogoGeometry}" Stretch="Uniform"
-                                      Width="22" Height="18" Fill="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                                      Width="18" Height="15" Fill="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
                                 <TextBlock Text="Zenith Launcher" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                             </StackPanel>
                             <Button.Flyout>

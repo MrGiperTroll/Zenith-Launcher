@@ -46,7 +46,8 @@ public static partial class ZenithMotion
             _modalsEnabled,
             _sidebarsEnabled,
             _popupsEnabled,
-            _smoothScrollEnabled);
+            _smoothScrollEnabled,
+            _startupEnabled);
     }
 
     /// <summary>
@@ -59,7 +60,8 @@ public static partial class ZenithMotion
         bool modals,
         bool sidebars,
         bool popups,
-        bool smoothScroll)
+        bool smoothScroll,
+        bool startup = true)
     {
         void Apply()
         {
@@ -70,7 +72,8 @@ public static partial class ZenithMotion
                 || _tabTransitionsEnabled != tabTransitions
                 || _modalsEnabled != modals
                 || _sidebarsEnabled != sidebars
-                || _popupsEnabled != popups;
+                || _popupsEnabled != popups
+                || _startupEnabled != startup;
 
             _isEnabled = masterEnabled;
             _pageTransitionsEnabled = pageTransitions;
@@ -79,6 +82,7 @@ public static partial class ZenithMotion
             _sidebarsEnabled = sidebars;
             _popupsEnabled = popups;
             _smoothScrollEnabled = smoothScroll;
+            _startupEnabled = startup;
 
             ApplyHoverTransitionResources(masterEnabled);
             CancelDisabledAnimations();

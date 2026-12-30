@@ -60,6 +60,7 @@ public partial class MainWindow : Window
         {
             if (e.Property == WindowStateProperty)
             {
+                StartupOverlay.Finish();
                 UpdateWindowChromeState();
             }
         };
@@ -131,6 +132,7 @@ public partial class MainWindow : Window
     {
         base.OnOpened(e);
         AdaptWindowToScreenWorkingArea();
+        StartupOverlay.PlayOnce(this, BrandMark);
     }
 
     private void AdaptWindowToScreenWorkingArea()

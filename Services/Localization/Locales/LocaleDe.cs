@@ -83,6 +83,7 @@ internal static class LocaleDe
         ["set_ui_animations"] = "Oberflächenanimationen",
         ["set_ui_animations_hint"] = "Hauptschalter für sanfte Übergänge, Dialoge, Leisten und Hover-Effekte.",
         ["set_ui_anim_details"] = "Kategorien feinabstimmen",
+        ["set_ui_anim_startup"] = "Startanimation",
         ["set_ui_anim_pages"] = "Seitenübergänge & Katalogwechsel",
         ["set_ui_anim_pages_hint"] = "Sanfte Übergänge beim Wechseln von Ansichten und Bereichen.",
         ["set_ui_anim_tabs"] = "Interne Tabs",

@@ -232,6 +232,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
             DiscordRpcEnabled = cfg.DiscordRpcEnabled;
             MinimizeToTrayOnClose = cfg.MinimizeToTrayOnClose;
             UiAnimationsEnabled = cfg.UiAnimationsEnabled;
+            UiAnimStartupEnabled = cfg.UiAnimStartupEnabled;
             UiAnimPageTransitionsEnabled = cfg.UiAnimPageTransitionsEnabled;
             UiAnimTabsEnabled = cfg.UiAnimTabsEnabled;
             UiAnimModalsEnabled = cfg.UiAnimModalsEnabled;
@@ -378,6 +379,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         cfg.DiscordRpcEnabled = DiscordRpcEnabled;
         cfg.MinimizeToTrayOnClose = MinimizeToTrayOnClose;
         cfg.UiAnimationsEnabled = UiAnimationsEnabled;
+        cfg.UiAnimStartupEnabled = UiAnimStartupEnabled;
         cfg.UiAnimPageTransitionsEnabled = UiAnimPageTransitionsEnabled;
         cfg.UiAnimTabsEnabled = UiAnimTabsEnabled;
         cfg.UiAnimModalsEnabled = UiAnimModalsEnabled;

@@ -107,6 +107,7 @@ internal static class LocaleEn
         ["set_ui_animations"] = "Interface Animations",
         ["set_ui_animations_hint"] = "Master switch for smooth transitions, modals, sidebars and hover effects.",
         ["set_ui_anim_details"] = "Fine-tune animation categories",
+        ["set_ui_anim_startup"] = "Startup animation",
         ["set_ui_anim_pages"] = "Page transitions & catalog swipes",
         ["set_ui_anim_pages_hint"] = "Smooth transitions when switching views and sections.",
         ["set_ui_anim_tabs"] = "Internal tabs",

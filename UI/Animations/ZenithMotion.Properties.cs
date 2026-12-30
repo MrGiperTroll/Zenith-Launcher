@@ -18,7 +18,8 @@ public enum MotionCategory
     InternalTabs,
     Modals,
     Sidebars,
-    Popups
+    Popups,
+    Startup
 }
 
 /// <summary>
@@ -137,6 +138,7 @@ public static partial class ZenithMotion
     private static bool _modalsEnabled = true;
     private static bool _sidebarsEnabled = true;
     private static bool _popupsEnabled = true;
+    private static bool _startupEnabled = true;
     private static bool _smoothScrollEnabled = true;
 
     public static bool IsEnabled => _isEnabled;
@@ -216,6 +218,7 @@ public static partial class ZenithMotion
         MotionCategory.InternalTabs => _isEnabled && _tabTransitionsEnabled,
         MotionCategory.Modals => _isEnabled && _modalsEnabled,
         MotionCategory.Sidebars => _isEnabled && _sidebarsEnabled,
+        MotionCategory.Startup => _isEnabled && _startupEnabled,
         MotionCategory.Popups => _isEnabled && _popupsEnabled,
         _ => _isEnabled
     };

@@ -83,6 +83,7 @@ internal static class LocaleTr
         ["set_ui_animations"] = "Arayüz Animasyonları",
         ["set_ui_animations_hint"] = "Akıcı geçişler, modallar, yan paneller ve üzerine gelme efektleri için genel ayar.",
         ["set_ui_anim_details"] = "Animasyon kategorilerini ayrıntılı ayarlayın",
+        ["set_ui_anim_startup"] = "Başlangıç animasyonu",
         ["set_ui_anim_pages"] = "Sayfa geçişleri ve katalog kaydırmaları",
         ["set_ui_anim_pages_hint"] = "Bölümler ve sekmeler arasında yumuşak geçişler.",
         ["set_ui_anim_tabs"] = "İç sekmeler",

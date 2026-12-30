@@ -263,7 +263,8 @@ public partial class MainWindowViewModel
                     cfg.UiAnimModalsEnabled,
                     cfg.UiAnimSidebarsEnabled,
                     cfg.UiAnimPopupsEnabled,
-                    cfg.SmoothScrollEnabled);
+                    cfg.SmoothScrollEnabled,
+                    cfg.UiAnimStartupEnabled);
                 LauncherSettingsVm?.SyncLanguageFromStartup(SelectedLanguage);
             }
             else

@@ -107,6 +107,7 @@ internal static class LocaleTlh
         ["set_ui_animations"] = "jIH vIHmey",
         ["set_ui_animations_hint"] = "vIHmey Hab, Qorwaghmey, Dop naQ je chu'.",
         ["set_ui_anim_details"] = "vIHmey Seghmey choH",
+        ["set_ui_anim_startup"] = "taghDI’ vIHbogh Degh",
         ["set_ui_anim_pages"] = "jIH choH vIHmey",
         ["set_ui_anim_pages_hint"] = "jIHmey choHDI' vIHmey Hab.",
         ["set_ui_anim_tabs"] = "navmey vIH",

@@ -107,6 +107,7 @@ internal static class LocalePtBr
         ["set_ui_animations"] = "Animações da interface",
         ["set_ui_animations_hint"] = "Interruptor geral para transições suaves, modais, barras laterais e efeitos ao passar o cursor.",
         ["set_ui_anim_details"] = "Ajustar categorias de animação",
+        ["set_ui_anim_startup"] = "Animação de inicialização",
         ["set_ui_anim_pages"] = "Transições de página e deslizamentos do catálogo",
         ["set_ui_anim_pages_hint"] = "Transições suaves ao alternar entre visualizações e seções.",
         ["set_ui_anim_tabs"] = "Abas internas",

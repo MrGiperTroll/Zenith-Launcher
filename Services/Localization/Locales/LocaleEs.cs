@@ -107,6 +107,7 @@ internal static class LocaleEs
         ["set_ui_animations"] = "Animaciones de la interfaz",
         ["set_ui_animations_hint"] = "Interruptor principal para transiciones suaves, ventanas modales, barras laterales y efectos al pasar el cursor.",
         ["set_ui_anim_details"] = "Ajustar categorías de animación",
+        ["set_ui_anim_startup"] = "Animación de inicio",
         ["set_ui_anim_pages"] = "Transiciones de página y deslizamiento del catálogo",
         ["set_ui_anim_pages_hint"] = "Transiciones suaves al cambiar de vista o sección.",
         ["set_ui_anim_tabs"] = "Pestañas internas",

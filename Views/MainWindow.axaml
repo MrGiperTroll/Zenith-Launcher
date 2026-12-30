@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:motion="using:ZenithLauncher.UI.Animations"
         xmlns:controls="clr-namespace:ZenithLauncher.Controls"
         xmlns:vm="using:ZenithLauncher.ViewModels"
         xmlns:converters="using:ZenithLauncher.Converters"
@@ -60,7 +61,11 @@
                     <!-- Left (Col 0, Width 220): Zenith Brand Menu -->
                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
                         <Button Classes="menuBarBtn" Padding="8,5">
-                            <TextBlock Text="Zenith Launcher" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                <Path x:Name="BrandMark" Data="{StaticResource ZenithLogoGeometry}" Stretch="Uniform"
+                                      Width="22" Height="18" Fill="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                                <TextBlock Text="Zenith Launcher" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                            </StackPanel>
                             <Button.Flyout>
                                 <Flyout Placement="BottomEdgeAlignedLeft" ShowMode="Standard">
                                     <Flyout.FlyoutPresenterTheme>
@@ -260,6 +265,9 @@
         <dialogsView:ModalsHostControl x:Name="ModalsHost" Grid.Row="0" Grid.RowSpan="2" ZIndex="1100" />
     </Grid>
     </LayoutTransformControl>
+        <motion:StartupMark x:Name="StartupOverlay" Background="{DynamicResource BgBrush}"
+                            Foreground="{DynamicResource TextPrimaryBrush}" IsVisible="False"
+                            IsHitTestVisible="False" Focusable="False" UseLayoutRounding="True"/>
     </Panel>
     </Border>
     <Border x:Name="WindowChromeBorder"

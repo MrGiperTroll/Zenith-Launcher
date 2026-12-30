@@ -83,6 +83,7 @@ internal static class LocaleFr
         ["set_ui_animations"] = "Animations de l'interface",
         ["set_ui_animations_hint"] = "Interrupteur principal pour les transitions fluides, dialogues, volets et survols.",
         ["set_ui_anim_details"] = "Affiner les catégories",
+        ["set_ui_anim_startup"] = "Animation au démarrage",
         ["set_ui_anim_pages"] = "Transitions de pages et glissements",
         ["set_ui_anim_pages_hint"] = "Transitions fluides lors du changement de vue ou de section.",
         ["set_ui_anim_tabs"] = "Onglets internes",

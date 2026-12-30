@@ -21,6 +21,7 @@ public partial class LauncherSettingsViewModel
 {
     // --- UI Animations & Motion ---
     [ObservableProperty] private bool _uiAnimationsEnabled = true;
+    [ObservableProperty] private bool _uiAnimStartupEnabled = true;
     [ObservableProperty] private bool _uiAnimPageTransitionsEnabled = true;
     [ObservableProperty] private bool _uiAnimTabsEnabled = true;
     [ObservableProperty] private bool _uiAnimModalsEnabled = true;
@@ -38,10 +39,17 @@ public partial class LauncherSettingsViewModel
             UiAnimModalsEnabled,
             UiAnimSidebarsEnabled,
             UiAnimPopupsEnabled,
-            SmoothScrollEnabled);
+            SmoothScrollEnabled,
+            UiAnimStartupEnabled);
     }
 
     partial void OnUiAnimationsEnabledChanged(bool value)
+    {
+        SyncMotionConfiguration();
+        if (!_isLoadingConfig) SaveConfigRequested?.Invoke();
+    }
+
+    partial void OnUiAnimStartupEnabledChanged(bool value)
     {
         SyncMotionConfiguration();
         if (!_isLoadingConfig) SaveConfigRequested?.Invoke();

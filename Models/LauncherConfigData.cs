@@ -51,6 +51,7 @@ public class LauncherConfigData
     public bool MinimizeToTrayOnClose { get; set; } = false;
     public bool HardwareAcceleration { get; set; } = true;
     public bool UiAnimationsEnabled { get; set; } = true;
+    public bool UiAnimStartupEnabled { get; set; } = true;
     public bool UiAnimPageTransitionsEnabled { get; set; } = true;
     public bool UiAnimTabsEnabled { get; set; } = true;
     public bool UiAnimModalsEnabled { get; set; } = true;

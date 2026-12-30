@@ -107,6 +107,7 @@ internal static class LocalePl
         ["set_ui_animations"] = "Animacje interfejsu",
         ["set_ui_animations_hint"] = "Główny przełącznik płynnych przejść, okien dialogowych, paneli bocznych i efektów najechania.",
         ["set_ui_anim_details"] = "Dostosuj kategorie animacji",
+        ["set_ui_anim_startup"] = "Animacja uruchamiania",
         ["set_ui_anim_pages"] = "Przejścia stron i katalogu",
         ["set_ui_anim_pages_hint"] = "Płynne przejścia podczas przełączania widoków i sekcji.",
         ["set_ui_anim_tabs"] = "Karty wewnętrzne",

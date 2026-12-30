@@ -31,15 +31,26 @@ public sealed class StartupMark : TemplatedControl
     [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
     private static extern bool SystemParametersInfo(uint action, uint parameter, out int value, uint flags);
 
-    internal void PlayOnce(Window window, Path target)
+    private Action? _completed;
+
+    internal static bool AllowsSystemMotion()
+    {
+        const uint getClientAreaAnimation = 0x1042;
+        return !OperatingSystem.IsWindows() || !SystemParametersInfo(getClientAreaAnimation, 0, out int enabled, 0) || enabled != 0;
+    }
+
+    internal void PlayOnce(Window window, Path target, Action completed)
     {
         if (_consumed) return;
         _consumed = true;
-        const uint getClientAreaAnimation = 0x1042;
         if (!ZenithMotion.IsCategoryEnabled(MotionCategory.Startup) ||
-            window.WindowState == WindowState.Minimized ||
-            (OperatingSystem.IsWindows() && SystemParametersInfo(getClientAreaAnimation, 0, out int enabled, 0) && enabled == 0))
+            window.WindowState == WindowState.Minimized || !AllowsSystemMotion())
+        {
+            completed();
             return;
+        }
+
+        _completed = completed;
 
         _window = window;
         _target = target;
@@ -49,7 +60,6 @@ public sealed class StartupMark : TemplatedControl
         window.AddHandler(KeyDownEvent, Interrupt, RoutingStrategies.Tunnel);
         window.AddHandler(PointerWheelChangedEvent, Interrupt, RoutingStrategies.Tunnel);
         window.Closed += Interrupt;
-        window.Deactivated += Interrupt;
         ZenithMotion.MotionConfigChanged += CheckMotion;
         window.RequestAnimationFrame(Advance);
     }
@@ -69,11 +79,13 @@ public sealed class StartupMark : TemplatedControl
         window.RemoveHandler(KeyDownEvent, Interrupt);
         window.RemoveHandler(PointerWheelChangedEvent, Interrupt);
         window.Closed -= Interrupt;
-        window.Deactivated -= Interrupt;
         ZenithMotion.MotionConfigChanged -= CheckMotion;
         IsVisible = false;
         _target!.Opacity = 1;
         _target = null;
+        var completed = _completed;
+        _completed = null;
+        if (window.IsVisible) completed?.Invoke();
     }
 
     private void Advance(TimeSpan now)

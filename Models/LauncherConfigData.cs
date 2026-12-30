@@ -19,7 +19,7 @@ public class LauncherConfigData
     public string Java11Path { get; set; } = string.Empty;
     public string Java8Path { get; set; } = string.Empty;
     public string AccentColor { get; set; } = "";
-    public string SimpleAccentColor { get; set; } = "#3B82F6";
+    public string SimpleAccentColor { get; set; } = string.Empty;
     public string BgColor { get; set; } = "#131416";
     public string SurfaceColor { get; set; } = "#18191C";
     public string PanelColor { get; set; } = "#181A1E";

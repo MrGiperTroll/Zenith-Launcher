@@ -171,7 +171,7 @@
                 </Grid>
 
                 <!-- Row 1: Main Application Body -->
-                <Grid Grid.Row="1" ColumnDefinitions="220,*">
+                <Grid Grid.Row="1" ColumnDefinitions="220,*" IsHitTestVisible="{Binding !IsSetupOpen}">
 
                     <!-- Discord-Style Left Sidebar (Width 220) -->
                     <Panel x:Name="SidebarHost" Grid.Column="0">

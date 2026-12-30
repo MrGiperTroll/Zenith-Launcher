@@ -185,6 +185,7 @@ public partial class MainWindowViewModel
     {
         var snapshot = new LauncherConfigData
         {
+            IsSetupCompleted = !IsSetupOpen || IsSetupBusy,
             LauncherName = LauncherName,
             SelectedDirectoryMode = SelectedDirectoryMode,
             JavaMode = SelectedJavaMode,
@@ -206,7 +207,11 @@ public partial class MainWindowViewModel
 
         Launch?.ApplyToConfig(snapshot);
         LauncherSettingsVm?.ApplyToConfig(snapshot);
-        ThemeSettingsVm?.ApplyToConfig(snapshot);
+        // Simple mode already generated the selected light/dark and Material You surfaces.
+        // Only the advanced editor or a separately saved legacy seed should override them.
+        if (ThemeSettingsVm != null && (!ThemeSettingsVm.IsThemeSubTabSimple ||
+            !string.Equals(snapshot.AccentColor, ThemeSettingsVm.CurrentAccentHex, StringComparison.OrdinalIgnoreCase)))
+            ThemeSettingsVm.ApplyToConfig(snapshot);
 
         return snapshot;
     }
@@ -219,6 +224,11 @@ public partial class MainWindowViewModel
         {
             if (_configQueue.Load() is { } cfg)
             {
+                // A missing simple seed must not override a saved accent with a different preset.
+                if (string.IsNullOrWhiteSpace(cfg.SimpleAccentColor) && string.IsNullOrWhiteSpace(cfg.AccentColor)
+                    && cfg.ThemeSubTab == "Simple")
+                    Services.Settings.ThemePreferences.ApplyPalette(cfg, cfg.SelectedThemeCardId, cfg.CustomAccentColor, cfg.MaterialYouEnabled);
+
                 if (!string.IsNullOrWhiteSpace(cfg.LauncherName))
                     LauncherName = cfg.LauncherName;
 
@@ -273,6 +283,8 @@ public partial class MainWindowViewModel
                 LauncherSettingsVm?.SyncLanguageFromStartup(SelectedLanguage);
                 if (!_configQueue.HasLoadFailure)
                 {
+                    if (LauncherSettingsVm != null) LauncherSettingsVm.MaterialYouEnabled = true;
+                    IsSetupOpen = _offerSetup;
                     if (System.IO.File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "discord-first-run.opt-in")))
                     {
                         DiscordRpcEnabled = true;

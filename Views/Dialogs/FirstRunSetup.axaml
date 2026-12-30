@@ -1,0 +1,226 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:vm="using:ZenithLauncher.ViewModels"
+    xmlns:pages="using:ZenithLauncher.ViewModels.Pages"
+    xmlns:settings="using:ZenithLauncher.Views.Settings"
+    xmlns:l10n="using:ZenithLauncher.Extensions"
+    x:Class="ZenithLauncher.Views.Dialogs.FirstRunSetup"
+    x:DataType="vm:MainWindowViewModel"
+    FontFamily="{DynamicResource AppFontFamily}" UseLayoutRounding="True"
+    KeyboardNavigation.TabNavigation="Cycle" Loaded="OnLoaded" KeyDown="OnSetupKeyDown">
+    <UserControl.Styles>
+        <Style Selector="TextBlock.sectionHeaderTitle">
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        </Style>
+        <Style Selector="TextBlock.sectionHeaderDesc">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="Margin" Value="0,2,0,0"/>
+        </Style>
+        <Style Selector="TextBlock.itemTitle">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+        </Style>
+        <Style Selector="TextBlock.itemDesc">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="Margin" Value="0,0,12,0"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+            <Setter Property="LineHeight" Value="17"/>
+        </Style>
+        <Style Selector="ToggleSwitch">
+            <Setter Property="OnContent" Value="{x:Null}"/>
+            <Setter Property="OffContent" Value="{x:Null}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+        </Style>
+    </UserControl.Styles>
+    <Border x:Name="Backdrop" Background="{DynamicResource OverlayBrush}" IsVisible="False">
+        <Border MaxWidth="714" MaxHeight="612" Margin="16" Padding="24,20" VerticalAlignment="Center"
+            Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderStrongBrush}"
+            BorderThickness="1" CornerRadius="12" UseLayoutRounding="True" IsEnabled="{Binding !IsSetupBusy}">
+            <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="12">
+                <TextBlock Text="{l10n:Tr setup_title}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                <WrapPanel Grid.Row="1" Orientation="Horizontal">
+                    <Button x:Name="AppearanceTab" Classes="catalogTabBtn active" Click="SelectTab" Content="{l10n:Tr set_appearance}"/>
+                    <Button x:Name="LauncherTab" Classes="catalogTabBtn" Click="SelectTab" Content="{l10n:Tr set_launcher_settings}"/>
+                    <Button x:Name="PluginsTab" Classes="catalogTabBtn" Click="SelectTab" Content="{l10n:Tr set_plugins}"/>
+                </WrapPanel>
+                <ScrollViewer Grid.Row="2" x:Name="Body" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Visible">
+                    <Panel MinHeight="380" Margin="0,4,8,0">
+                        <StackPanel x:Name="Appearance" Spacing="16">
+                            <settings:SettingsThemeCard DataContext="{Binding LauncherSettingsVm}"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="18">
+                                <StackPanel Spacing="3" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr set_ui_anim_startup}"/>
+                                    <TextBlock Classes="itemDesc" Text="{l10n:Tr setup_startup_hint}"/>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" AutomationProperties.Name="{l10n:Tr set_ui_anim_startup}"
+                                    IsEnabled="{Binding LauncherSettingsVm.UiAnimationsEnabled}" IsChecked="{Binding LauncherSettingsVm.UiAnimStartupEnabled, Mode=TwoWay}"/>
+                            </Grid>
+                        </StackPanel>
+                        <StackPanel x:Name="Launcher" IsVisible="False" Spacing="15">
+                            <StackPanel Spacing="6">
+                                <TextBlock Classes="itemTitle" Text="{l10n:Tr set_data_dir}"/>
+                                <TextBlock Classes="itemDesc" Text="{l10n:Tr set_data_dir_hint}"/>
+                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                    <TextBox Classes="darkInput" Text="{Binding SetupDirectory, Mode=TwoWay}"
+                                        IsReadOnly="{Binding LauncherSettingsVm.IsDataDirOverridden}"
+                                        AutomationProperties.Name="{l10n:Tr set_data_dir}" FontSize="12"/>
+                                    <Button Grid.Column="1" Classes="subBtn" Command="{Binding ChooseSetupFolderCommand}"
+                                        IsEnabled="{Binding LauncherSettingsVm.CanChangeDataDir}" Content="{l10n:Tr btn_browse}"/>
+                                    <Button Grid.Column="2" Classes="subBtn" Command="{Binding ResetSetupFolderCommand}" Content="{l10n:Tr set_reset}"/>
+                                </Grid>
+                                <TextBlock Classes="itemDesc" Text="{l10n:Tr setup_invalid_folder}" IsVisible="{Binding !LauncherSettingsVm.IsDataDirOverridden}"/>
+                                <TextBlock Classes="itemDesc" Text="{l10n:Tr set_data_dir_overridden}" IsVisible="{Binding LauncherSettingsVm.IsDataDirOverridden}"/>
+                            </StackPanel>
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Classes="itemTitle" Text="{l10n:Tr set_language}" VerticalAlignment="Center"/>
+                                <Button Grid.Column="1" x:Name="LanguageDropdownBtn"
+                                    Classes="filterDropdownBtn"
+                                    MinWidth="170"
+                                    Height="32"
+                                    Padding="10,0"
+                                    VerticalAlignment="Center">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" VerticalAlignment="Center">
+                                        <TextBlock Grid.Column="0"
+                                            Text="{Binding LauncherSettingsVm.SelectedLanguage}"
+                                            FontFamily="{DynamicResource AppFontFamily}"
+                                            FontSize="12"
+                                            Foreground="{DynamicResource TextPrimaryBrush}"
+                                            TextTrimming="CharacterEllipsis"
+                                            VerticalAlignment="Center"/>
+                                        <PathIcon Grid.Column="1"
+                                            Data="M7 10l5 5 5-5z"
+                                            Width="12" Height="12"
+                                            Foreground="{DynamicResource TextMutedBrush}"
+                                            VerticalAlignment="Center"/>
+                                    </Grid>
+                                    <Button.Flyout>
+                                        <Flyout Placement="BottomEdgeAlignedRight" Opening="OnLanguageFlyoutOpening">
+                                            <Flyout.FlyoutPresenterTheme>
+                                                <ControlTheme TargetType="FlyoutPresenter" BasedOn="{StaticResource {x:Type FlyoutPresenter}}">
+                                                    <Setter Property="Padding" Value="4"/>
+                                                    <Setter Property="Background" Value="{DynamicResource CardBrush}"/>
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource BorderCardSoftBrush}"/>
+                                                    <Setter Property="BorderThickness" Value="1"/>
+                                                    <Setter Property="CornerRadius" Value="8"/>
+                                                    <Setter Property="MinWidth" Value="210"/>
+                                                </ControlTheme>
+                                            </Flyout.FlyoutPresenterTheme>
+                                            <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                                <ItemsControl ItemsSource="{Binding LauncherSettingsVm.LanguageDropdownItems}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="pages:LanguageDropdownItem">
+                                                            <Button Classes="flyoutOptionBtn"
+                                                                Classes.selected="{Binding IsSelected}"
+                                                                IsEnabled="{Binding IsEnabled}"
+                                                                Click="OnLanguageOptionClicked"
+                                                                Padding="10,6">
+                                                                <StackPanel Spacing="1">
+                                                                    <TextBlock Text="{Binding Label}"
+                                                                        FontFamily="{DynamicResource AppFontFamily}"
+                                                                        FontSize="12"
+                                                                        TextTrimming="CharacterEllipsis"/>
+                                                                    <TextBlock Text="{Binding UnsupportedText}"
+                                                                        IsVisible="{Binding HasUnsupportedText}"
+                                                                        FontSize="10.5"
+                                                                        Foreground="{DynamicResource TextDisabledBrush}"
+                                                                        TextTrimming="CharacterEllipsis"/>
+                                                                </StackPanel>
+                                                            </Button>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </ScrollViewer>
+                                        </Flyout>
+                                    </Button.Flyout>
+                                </Button>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="18">
+                                <StackPanel Spacing="3" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr set_minimize_to_tray}"/>
+                                    <TextBlock Classes="itemDesc" Text="{l10n:Tr set_minimize_to_tray_hint}"/>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" AutomationProperties.Name="{l10n:Tr set_minimize_to_tray}"
+                                    IsChecked="{Binding LauncherSettingsVm.MinimizeToTrayOnClose, Mode=TwoWay}"/>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="18">
+                                <StackPanel Spacing="3" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr set_discord}"/>
+                                    <TextBlock Classes="itemDesc" Text="{l10n:Tr set_discord_hint}"/>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" AutomationProperties.Name="{l10n:Tr set_discord}"
+                                    IsChecked="{Binding LauncherSettingsVm.DiscordRpcEnabled, Mode=TwoWay}"/>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="18">
+                                <StackPanel Spacing="3" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr set_ui_animations}"/>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" AutomationProperties.Name="{l10n:Tr set_ui_animations}"
+                                    IsChecked="{Binding LauncherSettingsVm.UiAnimationsEnabled, Mode=TwoWay}"/>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="18">
+                                <StackPanel Spacing="3" VerticalAlignment="Center">
+                                    <TextBlock Classes="itemTitle" Text="{l10n:Tr set_ui_anim_scroll}"/>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" AutomationProperties.Name="{l10n:Tr set_ui_anim_scroll}"
+                                    IsChecked="{Binding LauncherSettingsVm.SmoothScrollEnabled, Mode=TwoWay}"/>
+                            </Grid>
+                        </StackPanel>
+                        <StackPanel x:Name="Plugins" IsVisible="False" Spacing="12">
+                            <Border IsVisible="{Binding HasSetupParticles}" Padding="16" CornerRadius="8"
+                                BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1">
+                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+                                    <StackPanel Spacing="4" VerticalAlignment="Center">
+                                        <TextBlock Classes="itemTitle" Text="{l10n:Tr particles_title}"/>
+                                        <TextBlock Classes="itemDesc" Text="{l10n:Tr particles_hint}"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Classes="subBtn" Width="32" Height="32" MinWidth="0" MinHeight="0"
+                                        Padding="0" VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                        ToolTip.Tip="{l10n:Tr plugins_details_audit_menu}" AutomationProperties.Name="{l10n:Tr plugins_details_audit_menu}"
+                                        Command="{Binding OpenPluginDetailsCommand}" CommandParameter="{Binding ParticlesPlugin}">
+                                        <PathIcon Width="16" Height="16" Data="M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0 -20 M12 4a8 8 0 1 1 0 16a8 8 0 1 1 0 -16 M11 7h2v2h-2z M11 11h2v6h-2z"/>
+                                    </Button>
+                                    <ToggleSwitch Grid.Column="2" AutomationProperties.Name="{l10n:Tr particles_title}"
+                                        IsChecked="{Binding SetupParticles, Mode=TwoWay}"/>
+                                </Grid>
+                            </Border>
+                            <Border IsVisible="{Binding HasSetupDoctor}" Padding="16" CornerRadius="8"
+                                BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1">
+                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+                                    <StackPanel Spacing="4" VerticalAlignment="Center">
+                                        <TextBlock Classes="itemTitle" Text="{l10n:Tr setup_doctor}"/>
+                                        <TextBlock Classes="itemDesc" Text="{l10n:Tr setup_doctor_hint}"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Classes="subBtn" Width="32" Height="32" MinWidth="0" MinHeight="0"
+                                        Padding="0" VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                        ToolTip.Tip="{l10n:Tr plugins_details_audit_menu}" AutomationProperties.Name="{l10n:Tr plugins_details_audit_menu}"
+                                        Command="{Binding OpenPluginDetailsCommand}" CommandParameter="{Binding DoctorPlugin}">
+                                        <PathIcon Width="16" Height="16" Data="M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0 -20 M12 4a8 8 0 1 1 0 16a8 8 0 1 1 0 -16 M11 7h2v2h-2z M11 11h2v6h-2z"/>
+                                    </Button>
+                                    <ToggleSwitch Grid.Column="2" AutomationProperties.Name="{l10n:Tr setup_doctor}"
+                                        IsChecked="{Binding SetupDoctor, Mode=TwoWay}"/>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Panel>
+                </ScrollViewer>
+                <StackPanel Grid.Row="3">
+                    <TextBlock IsVisible="{Binding SetupFailed}" Foreground="{DynamicResource DangerLightBrush}" Text="{l10n:Tr setup_failed}" TextWrapping="Wrap"/>
+                    <TextBlock Foreground="{DynamicResource DangerLightBrush}" Text="{Binding SetupError}" TextWrapping="Wrap"/>
+                </StackPanel>
+                <Grid Grid.Row="4" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <Button Classes="subBtn" HorizontalAlignment="Left" Command="{Binding SkipSetupCommand}" Content="{l10n:Tr setup_skip}"/>
+                    <Button Grid.Column="1" Classes="primaryBtn" MinWidth="112" Command="{Binding FinishSetupCommand}" Content="{l10n:Tr setup_finish}"/>
+                </Grid>
+            </Grid>
+        </Border>
+    </Border>
+</UserControl>

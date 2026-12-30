@@ -132,17 +132,18 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
     };
 
     internal sealed record StartupServices(PluginManager Plugins, PluginServiceRegistry Registry,
-        IAccountService Accounts, IInstanceService Profiles, ILaunchService Launch)
+        IAccountService Accounts, IInstanceService Profiles, ILaunchService Launch, bool OfferSetup)
     {
         internal static StartupServices Prepare()
         {
+            var offerSetup = IsNewProfile();
             var plugins = new PluginManager();
             plugins.PrepareStartup();
             var registry = new PluginServiceRegistry();
             var accounts = registry.RegisterPipeline<IAccountService>(new AccountService());
             var profiles = registry.RegisterPipeline<IInstanceService>(new InstanceService());
             var launch = registry.RegisterPipeline<ILaunchService>(new LaunchService(profiles));
-            return new(plugins, registry, accounts, profiles, launch);
+            return new(plugins, registry, accounts, profiles, launch, offerSetup);
         }
     }
 
@@ -159,6 +160,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
         StartupServices? startup = null,
         Func<string, Task<bool>>? copyText = null)
     {
+        _offerSetup = startup?.OfferSetup ?? (seedBundledPlugins && IsNewProfile());
         _copyText = copyText ?? UI.DesktopClipboard.TryWriteTextAsync;
         PluginsManager = startup?.Plugins ?? new();
         PluginServices = startup?.Registry ?? new();
@@ -463,6 +465,7 @@ public partial class MainWindowViewModel : ViewModelBase, IDisposable
 
         NavigateToProfiles();
         InitializePluginHostBridge(seedBundledPlugins);
+        if (IsSetupOpen) InitializeSetup();
         _ = ShellUpdates.CheckInBackgroundAsync(_updates, release => Dispatcher.UIThread.Post(() => OpenUpdate(release)));
 
         // Final guarantee: re-apply the saved theme after all startup loading,

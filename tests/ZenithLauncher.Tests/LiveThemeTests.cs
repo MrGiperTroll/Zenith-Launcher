@@ -92,6 +92,7 @@ public class LiveThemeTests
         ZenithLauncher.UI.Animations.ZenithMotion.SetEnabled(false);
         var themeVm = mainVm.ThemeSettingsVm;
         var settingsVm = mainVm.LauncherSettingsVm;
+        settingsVm.MaterialYouEnabled = false; // This test compares literal preset colors.
         var detailsVm = mainVm.ModpacksBrowser;
 
         var themeView = new ThemeSettingsView { DataContext = themeVm };
@@ -354,6 +355,7 @@ public class LiveThemeTests
         var settings = vm.LauncherSettingsVm;
         try
         {
+            settings.MaterialYouEnabled = false; // Check the neutral surface palette.
             settings.SelectThemeModeCommand.Execute("Light");
             Dispatcher.UIThread.RunJobs();
             Assert.True(settings.IsLightThemeMode);
@@ -383,6 +385,19 @@ public class LiveThemeTests
         {
             ZenithTheme.Apply(new LauncherConfigData());
         }
+    }
+
+    [Fact]
+    public void DarkZenithRetainsVioletAndReadableButtonStates()
+    {
+        var seed = Color.Parse(ZenithTheme.DefaultAccent);
+        var palette = MaterialYouPalette.Generate(seed, false);
+        Assert.InRange((int)palette.Accent.G, seed.G, seed.G + 20);
+        Assert.True(palette.Accent.B > palette.Accent.R && palette.Accent.R > palette.Accent.G);
+        Assert.Equal(seed, palette.AccentPressed);
+        Assert.True(Contrast(palette.Accent, palette.Card) >= 4.5);
+        foreach (var fill in new[] { palette.Accent, palette.AccentHover, palette.AccentPressed })
+            Assert.True(Contrast(palette.OnAccent, fill) >= 4.5);
     }
 
     private static double Contrast(Color fg, Color bg)

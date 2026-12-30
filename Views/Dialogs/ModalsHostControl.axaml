@@ -14,6 +14,11 @@
              x:DataType="vm:MainWindowViewModel">
 
     <Panel>
+        <controls:DeferredView Requested="{Binding IsSetupVisible}" IsVisible="{Binding IsSetupVisible}" ZIndex="900" Margin="0,40,0,0">
+            <controls:DeferredView.ViewTemplate>
+                <DataTemplate x:DataType="vm:MainWindowViewModel"><dialogsViews:FirstRunSetup/></DataTemplate>
+            </controls:DeferredView.ViewTemplate>
+        </controls:DeferredView>
         <controls:DeferredView ZIndex="1000">
             <controls:DeferredView.Requested>
                 <MultiBinding Converter="{x:Static BoolConverters.Or}">

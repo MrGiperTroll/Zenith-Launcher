@@ -154,6 +154,14 @@ internal sealed class LauncherConfigQueue(
         }
     }
 
+    internal Task<bool> SaveBeforeRelocationAsync()
+    {
+        CancelPendingConfigDebounce();
+        return CaptureAndQueueConfigSnapshot()
+            ? Task.Run(() => TryWriteConfig(syncToDisk: true))
+            : Task.FromResult(false);
+    }
+
     private async Task FlushConfigWithRetryAsync()
     {
         if (TryWriteConfig(syncToDisk: false)) return;

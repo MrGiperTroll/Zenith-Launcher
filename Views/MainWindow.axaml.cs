@@ -132,7 +132,11 @@ public partial class MainWindow : Window
     {
         base.OnOpened(e);
         AdaptWindowToScreenWorkingArea();
-        StartupOverlay.PlayOnce(this, BrandMark);
+        StartupOverlay.PlayOnce(this, BrandMark, () =>
+        {
+            if (DataContext is MainWindowViewModel { IsSetupOpen: true } vm)
+                vm.IsSetupVisible = true;
+        });
     }
 
     private void AdaptWindowToScreenWorkingArea()
@@ -273,6 +277,8 @@ public partial class MainWindow : Window
     private void OnMainVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (sender is not MainWindowViewModel vm) return;
+        if (e.PropertyName == nameof(MainWindowViewModel.IsSetupOpen) && !vm.IsSetupOpen)
+            BrandMark.FindAncestorOfType<Button>()?.Focus();
         if (e.PropertyName == nameof(MainWindowViewModel.IsLaunchBarVisible) && _launchBarVisible != vm.IsLaunchBarVisible)
         {
             _launchBarVisible = vm.IsLaunchBarVisible;
@@ -543,6 +549,7 @@ private void OnTopBarDoubleTapped(object? sender, TappedEventArgs e)
 
     private void OnLaunchShortcut(object? sender, KeyEventArgs e)
     {
+        if (DataContext is MainWindowViewModel { IsSetupOpen: true }) return;
         if (!e.Handled && IsActive && e.KeyModifiers != KeyModifiers.None && DataContext is MainWindowViewModel shell &&
             !shell.IsPluginTrustModalOpen && FocusManager?.GetFocusedElement() is not TextBox &&
             shell.PluginServices.Exchange.TryHotkey(e))

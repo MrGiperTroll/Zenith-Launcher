@@ -7,7 +7,7 @@ namespace ZenithLauncher.UI.Theming;
 /// <summary>
 /// Derives Material Design 3 tonal-spot color roles from a seed accent color:
 /// quiet elevated surface containers, whisper-soft outline-variant dividers,
-/// pastel Tone-80 primary + deep Tone-20 onPrimary in Dark mode, and Tone-40 primary in Light mode.
+/// a darker, more saturated primary for the Zenith seed, and Tone-40 primary in Light mode.
 /// </summary>
 internal readonly record struct MaterialYouTokens(
     Color Accent,
@@ -102,13 +102,17 @@ internal static class MaterialYouPalette
         }
         else
         {
-            var sidebar = FromHsl(h, surfS * 0.95, 0.055);       // surfaceContainerLowest (Tone 4)
-            var bg = FromHsl(h, surfS * 0.95, 0.082);            // surface (Tone 6)
-            var surface = FromHsl(h, surfS * 1.00, 0.125);       // surfaceContainer (Tone 12)
-            var card = FromHsl(h, surfS * 1.00, 0.128);          // surfaceContainer (Tone 12)
-            var panel = FromHsl(h, surfS * 1.05, 0.165);         // surfaceContainerHigh (Tone 17)
-            var field = FromHsl(h, surfS * 1.05, 0.192);         // surfaceContainerHighest (Tone 22)
-            var hover = FromHsl(h, surfS * 1.10, 0.215);         // state-layer lift
+            // Keep the dark Zenith preset close to its violet swatch while retaining
+            // Material You's tonal spacing and the neutral surfaces of other presets.
+            bool zenith = seed == Color.Parse(ZenithTheme.DefaultAccent);
+            double shade = zenith ? 0.018 : 0;
+            var sidebar = FromHsl(h, surfS * 0.95, 0.055 - shade);
+            var bg = FromHsl(h, surfS * 0.95, 0.082 - shade);
+            var surface = FromHsl(h, surfS * 1.00, 0.125 - shade);
+            var card = FromHsl(h, surfS * 1.00, 0.128 - shade);
+            var panel = FromHsl(h, surfS * 1.05, 0.165 - shade);
+            var field = FromHsl(h, surfS * 1.05, 0.192 - shade);
+            var hover = FromHsl(h, surfS * 1.10, 0.215 - shade);
             var textPrimary = FromHsl(h, surfS * 0.55, 0.912);   // onSurface (Tone 90)
             var textSecondary = EnsureContrast(
                 h,
@@ -118,19 +122,21 @@ internal static class MaterialYouPalette
                 MinSecondaryContrast,
                 bg, sidebar, surface, card, field, hover);
 
-            // Signature M3 Dark accent roles: soft pastel primary (Tone 80) + deep onPrimary (Tone 20) + rich primaryContainer (Tone 30).
-            var accent = isAchromatic ? FromHsl(0, 0, 0.86) : FromHsl(h, Math.Clamp(primaryS * 0.90, 0.42, 0.82), 0.815);
+            var accent = zenith ? FromHsl(h, s * 0.96, 0.697)
+                : isAchromatic ? FromHsl(0, 0, 0.86) : FromHsl(h, Math.Clamp(primaryS * 0.90, 0.42, 0.82), 0.815);
+            var accentHover = zenith ? FromHsl(h, s * 0.96, 0.737)
+                : isAchromatic ? FromHsl(0, 0, 0.92) : FromHsl(h, Math.Clamp(primaryS * 0.92, 0.44, 0.84), 0.870);
+            var accentPressed = zenith ? seed
+                : isAchromatic ? FromHsl(0, 0, 0.74) : FromHsl(h, Math.Clamp(primaryS * 0.85, 0.40, 0.78), 0.725);
             var onAccent = EnsureContrast(
                 h,
                 isAchromatic ? 0 : Math.Clamp(s * 0.65, 0.30, 0.62),
                 0.20,
                 isLight: true,
                 MinPrimaryButtonContrast,
-                accent);
-            var accentHover = isAchromatic ? FromHsl(0, 0, 0.92) : FromHsl(h, Math.Clamp(primaryS * 0.92, 0.44, 0.84), 0.870);
-            var accentPressed = isAchromatic ? FromHsl(0, 0, 0.74) : FromHsl(h, Math.Clamp(primaryS * 0.85, 0.40, 0.78), 0.725);
-            var accentContainer = FromHsl(h, isAchromatic ? 0 : Math.Clamp(s * 0.52, 0.24, 0.48), 0.285);
-            var accentSoft = FromHsl(h, isAchromatic ? 0 : Math.Clamp(s * 0.40, 0.18, 0.36), 0.235);
+                zenith ? accentPressed : accent);
+            var accentContainer = FromHsl(h, isAchromatic ? 0 : Math.Clamp(s * 0.52, 0.24, 0.48), zenith ? 0.225 : 0.285);
+            var accentSoft = FromHsl(h, isAchromatic ? 0 : Math.Clamp(s * 0.40, 0.18, 0.36), zenith ? 0.185 : 0.235);
 
             return new MaterialYouTokens(
                 Accent: accent,
@@ -147,12 +153,12 @@ internal static class MaterialYouPalette
                 Field: field,
                 Hover: hover,
                 // Quiet hairline dividers (+0.032 above card) instead of high-contrast chalk lines.
-                BorderDark: FromHsl(h, outlineS, 0.160),
-                BorderStrong: FromHsl(h, outlineS * 1.1, 0.210),
-                BorderCardSoft: FromHsl(h, outlineS * 0.95, 0.168),
-                BorderInput: FromHsl(h, outlineS * 1.05, 0.218),
-                BorderHover: FromHsl(h, outlineS * 1.3, 0.310),
-                BorderSoft: FromHsl(h, outlineS * 0.85, 0.148),
+                BorderDark: FromHsl(h, outlineS, 0.160 - shade),
+                BorderStrong: FromHsl(h, outlineS * 1.1, 0.210 - shade),
+                BorderCardSoft: FromHsl(h, outlineS * 0.95, 0.168 - shade),
+                BorderInput: FromHsl(h, outlineS * 1.05, 0.218 - shade),
+                BorderHover: FromHsl(h, outlineS * 1.3, 0.310 - shade),
+                BorderSoft: FromHsl(h, outlineS * 0.85, 0.148 - shade),
                 TextPrimary: textPrimary,
                 TextSecondary: textSecondary);
         }

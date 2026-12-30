@@ -1,0 +1,40 @@
+name: Verify installed 1.8.6 upgrade
+on:
+  workflow_dispatch:
+    inputs:
+      signed_run:
+        description: Successful protected candidate workflow run ID for this commit
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  upgrade:
+    if: github.repository == 'MrGiperTroll/Zenith-Launcher' && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Fetch the signed candidate and published bootstrap
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED_RUN: ${{ inputs.signed_run }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:SIGNED_RUN -notmatch '^[1-9][0-9]+$') { throw 'Invalid run ID' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:SIGNED_RUN" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $run.path -cne '.github/workflows/project-signed-update.yml' -or
+              $run.head_sha -cne $env:GITHUB_SHA -or $run.conclusion -cne 'success' -or
+              $run.head_branch -cne 'main' -or $run.event -cne 'workflow_dispatch') { throw 'Wrong signing run' }
+          gh run download $env:SIGNED_RUN -n project-signed-update-candidate -D candidate
+          if ($LASTEXITCODE) { throw 'Candidate unavailable' }
+          gh release download v1.8.6 -p ZenithLauncher_Setup_v1.8.6.exe -D bootstrap
+          if ($LASTEXITCODE) { throw 'Bootstrap unavailable' }
+      - name: Verify metadata and exercise the installed upgrade
+        shell: pwsh
+        run: ./tools/Test-BootstrapUpgrade.ps1

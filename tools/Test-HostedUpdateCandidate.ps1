@@ -62,6 +62,10 @@ function Check-And-CloseLauncher([Diagnostics.Process]$Process, [string]$Stage) 
     $stable = 0
     $lastHandle = [IntPtr]::Zero
     try {
+        # Get-Process returns a fresh Process for the helper-launched app. Retain its
+        # native handle while alive, or ExitCode may be unavailable after termination.
+        $ownedHandle = $Process.SafeHandle
+        if ($ownedHandle.IsInvalid -or $ownedHandle.IsClosed) { throw "$Stage could not retain the exact process handle." }
         do {
             $Process.Refresh()
             if ($Process.HasExited) { throw "$Stage launcher exited before requested close, code $($Process.ExitCode)." }
@@ -89,7 +93,10 @@ function Check-And-CloseLauncher([Diagnostics.Process]$Process, [string]$Stage) 
         if(-not $closed){throw "$Stage CloseMainWindow returned false (handle $($Process.MainWindowHandle), responding $($Process.Responding))."}
         if(-not $Process.WaitForExit(60000)){throw "$Stage launcher did not exit after ordinary close request; no force stop."}
         if($Process.ExitCode -ne 0){throw "$Stage launcher exited after close with code $($Process.ExitCode)."}
-        Write-Host "$Stage main window closed normally (exit 0)."
+        if (-not (Test-Path -LiteralPath $crashPath) -or -not (Select-String -LiteralPath $crashPath -SimpleMatch 'Application lifetime completed cleanly.' -Quiet)) {
+            throw "$Stage process exited without recording clean application lifetime completion."
+        }
+        Write-Host "$Stage main window closed normally (exit 0 and clean application lifetime)."
     } catch {
         Write-ScratchDiagnostics
         throw

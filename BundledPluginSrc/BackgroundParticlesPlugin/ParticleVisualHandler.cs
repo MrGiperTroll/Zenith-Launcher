@@ -174,6 +174,7 @@ public partial class ParticleOverlayControl
         private bool _seeded;
         private bool _snowPhysicsEnabled;
         private bool _snowBottomAccumulationEnabled;
+        private bool _snowEvenSettlingEnabled;
         private bool _snowCursorInteractionEnabled = true;
         private bool _snowCursorWakeEnabled = true;
         private bool _snowHoverPopEnabled = true;
@@ -315,6 +316,7 @@ public partial class ParticleOverlayControl
             _isPaused = cfg.Paused;
             _snowPhysicsEnabled = cfg.SnowPhysicsEnabled;
             _snowBottomAccumulationEnabled = cfg.SnowBottomAccumulationEnabled;
+            _snowEvenSettlingEnabled = cfg.SnowEvenSettlingEnabled;
             _snowCursorInteractionEnabled = cfg.SnowCursorInteractionEnabled;
             _snowCursorWakeEnabled = cfg.SnowCursorWakeEnabled;
             _snowHoverPopEnabled = cfg.SnowHoverPopEnabled;

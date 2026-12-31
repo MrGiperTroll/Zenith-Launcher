@@ -209,6 +209,7 @@ public partial class ParticleOverlayControl
         public readonly bool Paused;
         public readonly bool SnowPhysicsEnabled;
         public readonly bool SnowBottomAccumulationEnabled;
+        public readonly bool SnowEvenSettlingEnabled;
         public readonly bool SnowCursorInteractionEnabled;
         public readonly bool SnowCursorWakeEnabled;
         public readonly bool SnowHoverPopEnabled;
@@ -233,6 +234,7 @@ public partial class ParticleOverlayControl
             bool paused,
             bool snowPhysicsEnabled,
             bool snowBottomAccumulationEnabled,
+            bool snowEvenSettlingEnabled,
             bool snowCursorInteractionEnabled,
             bool snowCursorWakeEnabled,
             bool snowHoverPopEnabled,
@@ -256,6 +258,7 @@ public partial class ParticleOverlayControl
             Paused = paused;
             SnowPhysicsEnabled = snowPhysicsEnabled;
             SnowBottomAccumulationEnabled = snowBottomAccumulationEnabled;
+            SnowEvenSettlingEnabled = snowEvenSettlingEnabled;
             SnowCursorInteractionEnabled = snowCursorInteractionEnabled;
             SnowCursorWakeEnabled = snowCursorWakeEnabled;
             SnowHoverPopEnabled = snowHoverPopEnabled;

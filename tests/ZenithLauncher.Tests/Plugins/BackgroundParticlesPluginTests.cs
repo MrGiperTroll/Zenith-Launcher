@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Avalonia.Controls;
+using Avalonia.VisualTree;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Xunit;
@@ -13,6 +15,36 @@ namespace ZenithLauncher.Tests.Plugins;
 
 public class BackgroundParticlesPluginTests
 {
+    [AvaloniaFact]
+    public async Task EvenSettling_UsesTheSavedToggleAfterPluginReload()
+    {
+        using var scope = new TempAppDataScope();
+        const string id = "background-particles";
+        PluginHostFsOperations.SavePluginConfig(id, new()
+        {
+            ["particleType"] = System.Text.Json.JsonSerializer.SerializeToElement("Snow"),
+            ["snowPhysicsEnabled"] = System.Text.Json.JsonSerializer.SerializeToElement(true)
+        });
+        using var instances = new InstanceService();
+        using var vm = new MainWindowViewModel(new FakeLaunchService(), instances, new FakeAccountService(),
+            initializeDiscordRpc: false, seedBundledPlugins: true);
+        ToggleSwitch Toggle() => vm.PluginsManager.Plugins.Single(p => p.Id == id).CustomSettingsView!
+            .GetVisualDescendants().OfType<ToggleSwitch>().Single(s => s.Name == "EvenSnowSettling");
+
+        Dispatcher.UIThread.RunJobs();
+        var toggle = Toggle();
+        Assert.True(toggle.IsEnabled);
+        Assert.False(toggle.IsChecked);
+        toggle.IsChecked = true;
+        Assert.True(PluginHostFsOperations.LoadPluginConfig(id)["snowEvenSettlingEnabled"].GetBoolean());
+        await vm.PluginsManager.SetPluginEnabledAsync(id, false);
+        await vm.PluginsManager.SetPluginEnabledAsync(id, true);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(Toggle().IsChecked);
+        Toggle().IsChecked = false;
+        Assert.False(PluginHostFsOperations.LoadPluginConfig(id)["snowEvenSettlingEnabled"].GetBoolean());
+    }
+
     [AvaloniaFact]
     public async Task BundledBackgroundParticles_AutoSeedsEnables_MountsWorkspaceOverlay_AndUnloadsCleanly()
     {

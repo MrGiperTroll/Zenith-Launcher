@@ -210,6 +210,12 @@ internal sealed class ParticleSettingsView : StackPanel
             weatherModePanel));
 
         AddPhysicsToggle(
+            Tr(lang, "Even snow settling", "Равномерное оседание снега", "Gleichmäßige Schneeverteilung", "Répartition uniforme de la neige", "Dengeli kar birikimi", "Рівномірне осідання снігу"),
+            Tr(lang, "Some flakes fall past the upper edges and settle lower down.", "Часть снежинок пролетает мимо верхних краёв и оседает ниже.", "Einige Flocken fallen an oberen Kanten vorbei und landen weiter unten.", "Certains flocons passent les premiers rebords et se déposent plus bas.", "Bazı kar taneleri üst kenarları geçip daha aşağıda birikir.", "Деякі сніжинки пролітають повз верхні краї й осідають нижче."),
+            _settings.SnowEvenSettlingEnabled,
+            v => { _settings.SnowEvenSettlingEnabled = v; Commit(); }, snowOnly: true);
+
+        AddPhysicsToggle(
             Tr(lang, "Bottom Edge Accumulation", "Накопление у нижнего края", "Unten ansammeln", "Accumulation en bas", "Alt Kenarda Birikme", "Накопичення біля нижнього краю"),
             Tr(lang, "Allow drifts along the bottom of the window.", "Сугробы у нижней границы окна.", "Schneewehen am unteren Rand.", "Accumulation en bas de la fenêtre.", "Pencere alt kenarında birikim.", "Замети біля нижньої межі вікна."),
             _settings.SnowBottomAccumulationEnabled,
@@ -348,11 +354,12 @@ internal sealed class ParticleSettingsView : StackPanel
         Children.Add(row);
     }
 
-    private void AddPhysicsToggle(string title, string desc, bool value, Action<bool> onChange)
+    private void AddPhysicsToggle(string title, string desc, bool value, Action<bool> onChange, bool snowOnly = false)
     {
         var row = CreateToggleRow(title, desc, value, onChange, out var sw);
+        if (snowOnly) sw.Name = "EvenSnowSettling";
         _physicsDependentControls.Add(sw);
-        AddSection(_weatherSupportRows, row);
+        AddSection(snowOnly ? _snowOnlyRows : _weatherSupportRows, row);
     }
 
     private void AddPhysicsSlider(string title, string desc, double min, double max, double step, double value, Func<double, string> fmt, Action<double> onChange)
@@ -421,6 +428,7 @@ internal sealed class ParticleSettingsView : StackPanel
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center
         };
+        Avalonia.Automation.AutomationProperties.SetName(sw, title);
         sw.IsCheckedChanged += (_, _) => onChange(sw.IsChecked == true);
         toggle = sw;
         return CreateRow(title, desc, sw);

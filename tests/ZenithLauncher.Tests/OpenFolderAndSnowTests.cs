@@ -94,6 +94,24 @@ public class OpenFolderAndSnowTests
     }
 
     [Fact]
+    public void EvenSettling_UsesStableIndependentSurfaceDecisions()
+    {
+        Assert.False(new ParticleSettings().SnowEvenSettlingEnabled);
+        int passed = 0, lower = 0;
+        for (int i = 1; i <= 4096; i++)
+        {
+            float phase = i * 0.0015f;
+            bool skip = ParticleOverlayControl.ParticleVisualHandler.PassesEdge(phase, 17);
+            Assert.Equal(skip, ParticleOverlayControl.ParticleVisualHandler.PassesEdge(phase, 17));
+            if (!skip) continue;
+            passed++;
+            if (!ParticleOverlayControl.ParticleVisualHandler.PassesEdge(phase, 29)) lower++;
+        }
+        Assert.InRange(passed, 2200, 2650);
+        Assert.InRange(lower, 800, 1200);
+    }
+
+    [Fact]
     public void SnowDriftPhysics_RespectsOrganicHeightCap_AndClearsSmoothlyAlongSegment()
     {
         using var scope = new TempAppDataScope();

@@ -79,6 +79,8 @@ public partial class ParticleOverlayControl : Control
 
     public static readonly StyledProperty<bool> SnowBottomAccumulationEnabledProperty =
         AvaloniaProperty.Register<ParticleOverlayControl, bool>(nameof(SnowBottomAccumulationEnabled), false);
+    public static readonly StyledProperty<bool> SnowEvenSettlingEnabledProperty =
+        AvaloniaProperty.Register<ParticleOverlayControl, bool>(nameof(SnowEvenSettlingEnabled), false);
 
     public static readonly StyledProperty<bool> SnowCursorInteractionEnabledProperty =
         AvaloniaProperty.Register<ParticleOverlayControl, bool>(nameof(SnowCursorInteractionEnabled), true);
@@ -180,6 +182,11 @@ public partial class ParticleOverlayControl : Control
     {
         get => GetValue(SnowBottomAccumulationEnabledProperty);
         set => SetValue(SnowBottomAccumulationEnabledProperty, value);
+    }
+    public bool SnowEvenSettlingEnabled
+    {
+        get => GetValue(SnowEvenSettlingEnabledProperty);
+        set => SetValue(SnowEvenSettlingEnabledProperty, value);
     }
 
     public bool SnowCursorInteractionEnabled
@@ -338,6 +345,7 @@ public partial class ParticleOverlayControl : Control
               || p == ParticleSizeProperty
               || p == ParticleOpacityProperty
               || p == SnowBottomAccumulationEnabledProperty
+              || p == SnowEvenSettlingEnabledProperty
               || p == SnowCursorInteractionEnabledProperty
               || p == SnowCursorWakeEnabledProperty
               || p == SnowAccumulationRateProperty
@@ -794,6 +802,7 @@ public partial class ParticleOverlayControl : Control
             IsHostPaused(),
             IsSnowPhysicsActive,
             SnowBottomAccumulationEnabled,
+            SnowEvenSettlingEnabled,
             SnowCursorInteractionEnabled,
             SnowCursorWakeEnabled,
             SnowHoverPopEnabled,

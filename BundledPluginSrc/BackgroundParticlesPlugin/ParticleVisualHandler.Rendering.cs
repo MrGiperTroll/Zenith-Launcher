@@ -570,6 +570,10 @@ public partial class ParticleOverlayControl
                 float halfW = img.Width * scaleFactor * 0.5f;
                 float halfH = img.Height * scaleFactor * 0.5f;
 
+                if (isSnow && _snowEvenSettlingEnabled && _snowPhysicsEnabled &&
+                    BehindSurface(p.X, p.Y, halfW, halfH))
+                    continue;
+
                 canvas.Save();
                 canvas.Translate(p.X, p.Y);
                 if (!isSnow)
@@ -596,6 +600,20 @@ public partial class ParticleOverlayControl
             }
 
             paint.ColorFilter = null;
+        }
+
+        // A passing flake keeps its trajectory but disappears behind the card face.
+        private bool BehindSurface(float x, float y, float halfW, float halfH)
+        {
+            foreach (var surface in _visibleSurfaces)
+            {
+                if (surface.IsSynthetic || x + halfW < surface.Left || x - halfW > surface.Right ||
+                    y + halfH < surface.Top || y - halfH > surface.Bottom) continue;
+                if (surface.HasClipRect && (x < surface.ClipLeft || x > surface.ClipRight ||
+                    y < surface.ClipTop || y > surface.ClipBottom)) continue;
+                return true;
+            }
+            return false;
         }
 
         private void RenderCustomImages(SKCanvas canvas)

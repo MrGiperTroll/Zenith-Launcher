@@ -97,6 +97,7 @@ public sealed class BackgroundParticlesPlugin : IZenithPlugin, ICustomSettingsVi
         _overlay.WeatherLeavesEnabled = _settings.WeatherLeavesEnabled;
         _overlay.WeatherSakuraEnabled = _settings.WeatherSakuraEnabled;
         _overlay.SnowBottomAccumulationEnabled = _settings.SnowBottomAccumulationEnabled;
+        _overlay.SnowEvenSettlingEnabled = _settings.SnowEvenSettlingEnabled;
         _overlay.SnowCursorInteractionEnabled = _settings.SnowCursorInteractionEnabled;
         _overlay.SnowCursorWakeEnabled = _settings.SnowCursorWakeEnabled;
         _overlay.SnowHoverPopEnabled = _settings.SnowHoverPopEnabled;

@@ -60,6 +60,7 @@ internal sealed class ParticleSettings
     public bool WeatherLeavesEnabled { get; set; } = true;
     public bool WeatherSakuraEnabled { get; set; } = true;
     public bool SnowBottomAccumulationEnabled { get; set; }
+    public bool SnowEvenSettlingEnabled { get; set; }
     public bool SnowCursorInteractionEnabled { get; set; } = true;
     public bool SnowCursorWakeEnabled { get; set; } = true;
     public bool SnowHoverPopEnabled { get; set; } = true;
@@ -103,6 +104,7 @@ internal sealed class ParticleSettings
             ["weatherLeavesEnabled"] = JsonSerializer.SerializeToElement(WeatherLeavesEnabled),
             ["weatherSakuraEnabled"] = JsonSerializer.SerializeToElement(WeatherSakuraEnabled),
             ["snowBottomAccumulationEnabled"] = JsonSerializer.SerializeToElement(SnowBottomAccumulationEnabled),
+            ["snowEvenSettlingEnabled"] = JsonSerializer.SerializeToElement(SnowEvenSettlingEnabled),
             ["snowCursorInteractionEnabled"] = JsonSerializer.SerializeToElement(SnowCursorInteractionEnabled),
             ["snowCursorWakeEnabled"] = JsonSerializer.SerializeToElement(SnowCursorWakeEnabled),
             ["snowHoverPopEnabled"] = JsonSerializer.SerializeToElement(SnowHoverPopEnabled),
@@ -128,6 +130,7 @@ internal sealed class ParticleSettings
         WeatherLeavesEnabled = GetBool(map, "weatherLeavesEnabled", WeatherLeavesEnabled);
         WeatherSakuraEnabled = GetBool(map, "weatherSakuraEnabled", WeatherSakuraEnabled);
         SnowBottomAccumulationEnabled = GetBool(map, "snowBottomAccumulationEnabled", SnowBottomAccumulationEnabled);
+        SnowEvenSettlingEnabled = GetBool(map, "snowEvenSettlingEnabled", SnowEvenSettlingEnabled);
         SnowCursorInteractionEnabled = GetBool(map, "snowCursorInteractionEnabled", SnowCursorInteractionEnabled);
         SnowCursorWakeEnabled = GetBool(map, "snowCursorWakeEnabled", SnowCursorWakeEnabled);
         SnowHoverPopEnabled = GetBool(map, "snowHoverPopEnabled", SnowHoverPopEnabled);
@@ -198,6 +201,7 @@ internal sealed class ParticleSettings
             target.WeatherLeavesEnabled = ReadBool("WeatherLeavesEnabled", target.WeatherLeavesEnabled);
             target.WeatherSakuraEnabled = ReadBool("WeatherSakuraEnabled", target.WeatherSakuraEnabled);
             target.SnowBottomAccumulationEnabled = ReadBool("SnowBottomAccumulationEnabled", target.SnowBottomAccumulationEnabled);
+            target.SnowEvenSettlingEnabled = ReadBool("SnowEvenSettlingEnabled", target.SnowEvenSettlingEnabled);
             target.SnowCursorInteractionEnabled = ReadBool("SnowCursorInteractionEnabled", target.SnowCursorInteractionEnabled);
             target.SnowCursorWakeEnabled = ReadBool("SnowCursorWakeEnabled", target.SnowCursorWakeEnabled);
             target.SnowHoverPopEnabled = ReadBool("SnowHoverPopEnabled", target.SnowHoverPopEnabled);

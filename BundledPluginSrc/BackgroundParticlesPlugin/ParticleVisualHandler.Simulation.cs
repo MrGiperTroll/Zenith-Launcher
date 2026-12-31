@@ -599,6 +599,17 @@ public partial class ParticleOverlayControl
             }
         }
 
+        internal static bool PassesEdge(float phase, int surfaceId)
+        {
+            // Mix the two stable identifiers without consuming simulation randomness.
+            uint value = BitConverter.SingleToUInt32Bits(phase) ^ unchecked((uint)surfaceId);
+            value ^= value >> 16;
+            value = unchecked(value * 0x7feb352du);
+            value ^= value >> 15;
+            value = unchecked(value * 0x846ca68bu);
+            return (value >> 24) < 152; // About 59% continue to the next surface.
+        }
+
         private bool TryCollideAndDeposit(ref ParticleItem p, float totalVx, float totalVy)
         {
             bool isLeafOrSakura = _kind is ParticleKind.Leaves or ParticleKind.Sakura;
@@ -641,6 +652,12 @@ public partial class ParticleOverlayControl
 
                 if (p.PrevY <= prevLimit && p.Y >= hitY)
                 {
+                    // Phase stays constant for the flake's lifetime. Never roll again
+                    // inside the collision band, even after scrolling or a frame stall.
+                    if (_snowEvenSettlingEnabled && _kind == ParticleKind.Snow &&
+                        !p.IsDynamic && !s.IsSynthetic && PassesEdge(p.Phase, s.SurfaceIdHash))
+                        continue;
+
                     // Purely visual snow dust vanishes softly upon landing without distorting drift volume
                     if (p.IsDynamic && p.Mass <= 0.01f)
                         return true;

@@ -77,7 +77,6 @@ public static partial class ZenithMotion
     private static readonly SplineEasing SilkFade = new(0.25, 0.92, 0.38, 1.0);
     private static readonly SplineEasing SoftTabFade = new(0.28, 0.92, 0.42, 1.0);
     private static readonly SplineEasing ExitAccelerate = new(0.4, 0.0, 0.8, 0.25);
-    private static readonly SpringEasing SheetSpring = new(1.0, 125.0, 18.5, 0.0);
 
     private static readonly Vector3D ZeroTranslation = default;
     private static readonly Vector3D UnitScale = new(1.0, 1.0, 1.0);

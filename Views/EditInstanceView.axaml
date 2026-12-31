@@ -1,5 +1,6 @@
 ﻿<UserControl xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:anim="using:ZenithLauncher.UI.Animations"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:ZenithLauncher.ViewModels"
         xmlns:converters="using:ZenithLauncher.Converters"
         xmlns:controls="using:ZenithLauncher.Controls"
@@ -274,37 +275,37 @@
             <!-- Content -->
             <Border Grid.Column="1" Background="{DynamicResource LogSidebarBrush}" ClipToBounds="True">
                 <Grid x:Name="TabContentGrid" ClipToBounds="True">
-                    <Border ui:PluginSurface.Target="editor/overview" IsVisible="{Binding IsOverviewTab}"><instances:InstanceOverviewTab/></Border>
-                    <Border ui:PluginSurface.Target="editor/logs" IsVisible="{Binding IsLogsTab}"><instances:InstanceLogsTab/></Border>
+                    <Border ui:PluginSurface.Target="editor/overview" anim:ZenithMotion.SelectedPage="{Binding IsOverviewTab}"><instances:InstanceOverviewTab/></Border>
+                    <Border ui:PluginSurface.Target="editor/logs" anim:ZenithMotion.SelectedPage="{Binding IsLogsTab}"><instances:InstanceLogsTab/></Border>
 
                     <!-- Mods -->
-                    <Border ui:PluginSurface.Target="editor/mods" IsVisible="{Binding IsModsTab}" Margin="16">
+                    <Border ui:PluginSurface.Target="editor/mods" anim:ZenithMotion.SelectedPage="{Binding IsModsTab}" Margin="16">
                         <views:FileListView x:Name="ModView" DataContext="{Binding ModList}"/>
                     </Border>
 
                     <!-- Resource Packs -->
-                    <Border ui:PluginSurface.Target="editor/resourcepacks" IsVisible="{Binding IsResourcePacksTab}" Margin="16">
+                    <Border ui:PluginSurface.Target="editor/resourcepacks" anim:ZenithMotion.SelectedPage="{Binding IsResourcePacksTab}" Margin="16">
                         <views:FileListView x:Name="ResourceView" DataContext="{Binding ResourcePackList}"/>
                     </Border>
 
                     <!-- Shader Packs -->
-                    <Border ui:PluginSurface.Target="editor/shaders" IsVisible="{Binding IsShaderPacksTab}" Margin="16">
+                    <Border ui:PluginSurface.Target="editor/shaders" anim:ZenithMotion.SelectedPage="{Binding IsShaderPacksTab}" Margin="16">
                         <views:FileListView x:Name="ShaderView" DataContext="{Binding ShaderList}"/>
                     </Border>
 
-                    <Border ui:PluginSurface.Target="editor/datapacks" IsVisible="{Binding IsDataPacksTab}"><instances:InstanceDataPacksTab/></Border>
-                    <Border ui:PluginSurface.Target="editor/worlds" IsVisible="{Binding IsWorldsTab}"><instances:InstanceWorldsTab/></Border>
-                    <Border ui:PluginSurface.Target="editor/servers" IsVisible="{Binding IsServersTab}"><instances:InstanceServersTab/></Border>
+                    <Border ui:PluginSurface.Target="editor/datapacks" anim:ZenithMotion.SelectedPage="{Binding IsDataPacksTab}"><instances:InstanceDataPacksTab/></Border>
+                    <Border ui:PluginSurface.Target="editor/worlds" anim:ZenithMotion.SelectedPage="{Binding IsWorldsTab}"><instances:InstanceWorldsTab/></Border>
+                    <Border ui:PluginSurface.Target="editor/servers" anim:ZenithMotion.SelectedPage="{Binding IsServersTab}"><instances:InstanceServersTab/></Border>
 
                     <!-- Screenshots -->
-                    <Border ui:PluginSurface.Target="editor/screenshots" IsVisible="{Binding IsScreenshotsTab}" Margin="16">
+                    <Border ui:PluginSurface.Target="editor/screenshots" anim:ZenithMotion.SelectedPage="{Binding IsScreenshotsTab}" Margin="16">
                         <views:FileListView x:Name="ScreenshotView" DataContext="{Binding ScreenshotList}"/>
                     </Border>
 
-                    <Border ui:PluginSurface.Target="editor/settings" IsVisible="{Binding IsSettingsTab}"><instances:InstanceSettingsTab/></Border>
+                    <Border ui:PluginSurface.Target="editor/settings" anim:ZenithMotion.SelectedPage="{Binding IsSettingsTab}"><instances:InstanceSettingsTab/></Border>
 
                     <!-- Plugin Custom Instance Tab Content -->
-                    <ScrollViewer x:Name="PluginInstanceTabScroll" IsVisible="{Binding IsPluginTabActive}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ScrollViewer x:Name="PluginInstanceTabScroll" anim:ZenithMotion.SelectedPage="{Binding IsPluginTabActive}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <ContentControl Content="{Binding ActivePluginTabContent}" Margin="16"/>
                     </ScrollViewer>
                 </Grid>

@@ -225,23 +225,6 @@ public static partial class ZenithMotion
     }
 
     /// <summary>
-    /// Expressive directional horizontal swipe for catalog category pills (Modpacks | Mods | Resource Packs | Data Packs | Shader Packs | Worlds).
-    /// Positive directionSign slides in from the right; negative slides in from the left.
-    /// </summary>
-    public static void AnimateCatalogSwipe(Control? control, int directionSign, int durationMs = 310)
-    {
-        double offsetX = directionSign >= 0 ? 96.0 : -96.0;
-        AnimateEntrance(
-            control,
-            offsetX: offsetX,
-            offsetY: 0,
-            startScale: 0.986,
-            startOpacity: 0.0,
-            durationMs: durationMs,
-            category: MotionCategory.PageAndCatalog);
-    }
-
-    /// <summary>
     /// Gentle pure-opacity reveal (zero spatial translation) when real catalog cards replace skeleton placeholders.
     /// </summary>
     public static void AnimateOpacityReveal(Control? control, int durationMs = 200)

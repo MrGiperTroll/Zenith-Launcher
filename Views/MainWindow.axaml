@@ -180,27 +180,27 @@
 
                     <!-- Reserve the bar's space once per page change. Its animation overlays the workspace. -->
                     <Grid Grid.Column="1" RowDefinitions="*,Auto" ClipToBounds="True" UseLayoutRounding="True">
-                        <Grid Grid.Row="0" UseLayoutRounding="True">
+                        <Grid x:Name="PageViewport" Grid.Row="0" UseLayoutRounding="True" ClipToBounds="True">
                     <!-- Profiles View (kept mounted for instant return) -->
-                    <Panel x:Name="ProfilesPane" Classes="viewPane" IsVisible="{Binding IsProfilesView}">
+                    <Panel x:Name="ProfilesPane" Classes="viewPane">
                         <pages:ProfilesView x:Name="ProfilesViewControl"/>
                     </Panel>
 
                     <!-- Secondary Views (lazy-mounted on visit and unloaded on leave to minimize idle RAM) -->
-                    <Panel x:Name="ModpacksPane" Classes="viewPane" IsVisible="{Binding IsModpacksView}"/>
+                    <Panel x:Name="ModpacksPane" Classes="viewPane"/>
 
-                    <Panel x:Name="EditInstancePane" Classes="viewPane" IsVisible="{Binding IsEditInstanceView}" Margin="0" UseLayoutRounding="True"/>
+                    <Panel x:Name="EditInstancePane" Classes="viewPane" Margin="0" UseLayoutRounding="True"/>
 
-                    <Panel x:Name="SettingsPane" Classes="viewPane" IsVisible="{Binding IsSettingsView}" Margin="0" UseLayoutRounding="True"/>
+                    <Panel x:Name="SettingsPane" Classes="viewPane" Margin="0" UseLayoutRounding="True"/>
 
-                    <Panel x:Name="ServerManagerPane" Classes="viewPane" IsVisible="{Binding IsServerManagerView}" Margin="24,14,16,0"/>
+                    <Panel x:Name="ServerManagerPane" Classes="viewPane" Margin="24,14,16,0"/>
 
-                    <Panel x:Name="AccountsPane" Classes="viewPane" IsVisible="{Binding IsAccountsView}" Margin="24,16,16,0"/>
+                    <Panel x:Name="AccountsPane" Classes="viewPane" Margin="24,16,16,0"/>
 
-                    <Panel x:Name="CreateProfilePane" Classes="viewPane" IsVisible="{Binding IsCreateProfileView}" Margin="24,16,16,0"/>
+                    <Panel x:Name="CreateProfilePane" Classes="viewPane" Margin="24,16,16,0"/>
 
 
-                    <Panel x:Name="PluginPagePane" Classes="viewPane" IsVisible="{Binding IsPluginPageView}" Margin="0" UseLayoutRounding="True">
+                    <Panel x:Name="PluginPagePane" Classes="viewPane" Margin="0" UseLayoutRounding="True">
                         <ScrollViewer x:Name="PluginPageScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="24,16,16,16">
                             <ContentControl Content="{Binding ActivePluginSidebarContent}"/>
                         </ScrollViewer>

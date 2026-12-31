@@ -65,19 +65,21 @@
             <!-- ========== BODY ========== -->
             <Grid Grid.Row="1" Margin="0,0,0,16">
                 <ScrollViewer x:Name="DetailsScroll" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled" AllowAutoHide="False" Padding="0,0,10,0">
-                    <StackPanel>
-                        <!-- VERSION DETAIL VIEW (Active when a version is selected) -->
-                        <catalog:ProjectVersionDetailControl x:Name="VersionDetailPanel" IsVisible="{Binding IsVersionDetailActive}"/>
-
+                    <Panel x:Name="VersionPages">
                         <!-- REGULAR TABS (Visible when no version detail active) -->
-                        <StackPanel x:Name="RegularTabsPanel" ClipToBounds="True" IsVisible="{Binding !IsVersionDetailActive}">
+                        <StackPanel x:Name="RegularTabsPanel" ClipToBounds="True" anim:ZenithMotion.SelectedPage="{Binding !IsVersionDetailActive}">
                             <catalog:ProjectDetailTabsBar/>
-                            <catalog:ProjectDescriptionTab x:Name="DescriptionPanel" IsVisible="{Binding IsDescriptionTab}"/>
-                            <catalog:ProjectGalleryTab x:Name="GalleryPanel" IsVisible="{Binding IsGalleryTab}"/>
-                            <catalog:ProjectChangelogTab x:Name="ChangelogPanel" IsVisible="{Binding IsChangelogTab}"/>
-                            <catalog:ProjectVersionsTab x:Name="VersionsPanel" IsVisible="{Binding IsVersionsTab}"/>
+                            <Panel x:Name="DetailPages">
+                                <catalog:ProjectDescriptionTab x:Name="DescriptionPanel" anim:ZenithMotion.SelectedPage="{Binding IsDescriptionTab}"/>
+                                <catalog:ProjectGalleryTab x:Name="GalleryPanel" anim:ZenithMotion.SelectedPage="{Binding IsGalleryTab}"/>
+                                <catalog:ProjectChangelogTab x:Name="ChangelogPanel" anim:ZenithMotion.SelectedPage="{Binding IsChangelogTab}"/>
+                                <catalog:ProjectVersionsTab x:Name="VersionsPanel" anim:ZenithMotion.SelectedPage="{Binding IsVersionsTab}"/>
+                            </Panel>
                         </StackPanel>
-                    </StackPanel>
+                        <!-- VERSION DETAIL VIEW (Active when a version is selected) -->
+                        <catalog:ProjectVersionDetailControl x:Name="VersionDetailPanel" anim:ZenithMotion.SelectedPage="{Binding IsVersionDetailActive}"/>
+
+                    </Panel>
                 </ScrollViewer>
             </Grid>
         </Grid>

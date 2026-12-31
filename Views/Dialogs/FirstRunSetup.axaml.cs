@@ -13,7 +13,14 @@ public partial class FirstRunSetup : UserControl
 {
     private int _tab;
 
-    public FirstRunSetup() => InitializeComponent();
+    private readonly SwipeTrack _pages;
+
+    public FirstRunSetup()
+    {
+        InitializeComponent();
+        _pages = new SwipeTrack(SetupPages, bind: false);
+        _pages.Show(Appearance);
+    }
 
     private void OnLoaded(object? sender, RoutedEventArgs e)
     {
@@ -31,12 +38,9 @@ public partial class FirstRunSetup : UserControl
         int index = Array.IndexOf(tabs, sender as Button);
         if (index < 0 || index == _tab) return;
         tabs[_tab].Classes.Remove("active");
-        pages[_tab].IsVisible = false;
         tabs[index].Classes.Add("active");
-        pages[index].IsVisible = true;
         Body.Offset = Vector.Zero;
-        if (StartupMark.AllowsSystemMotion())
-            ZenithMotion.AnimateDirectionalTab(pages[index], Math.Sign(index - _tab));
+        _pages.Show(pages[index], animate: StartupMark.AllowsSystemMotion());
         _tab = index;
     }
 

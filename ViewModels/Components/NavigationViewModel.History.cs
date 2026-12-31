@@ -11,6 +11,8 @@ namespace ZenithLauncher.ViewModels.Components;
 
 public partial class NavigationViewModel
 {
+    internal Action<Action>? AfterPageTransition { get; set; }
+
     [RelayCommand]
     public void GoBack()
     {
@@ -551,7 +553,7 @@ public partial class NavigationViewModel
         if (leavingServerVm != null || leavingModpacks != null ||
             leavingEditVm != null || leavingCreateProfileVm != null)
         {
-            Dispatcher.UIThread.Post(() =>
+            void ScheduleCleanup() => Dispatcher.UIThread.Post(() =>
             {
                 try { if (leavingServerVm != null && !IsServerManagerVmInUse(leavingServerVm)) leavingServerVm.Dispose(); } catch { }
                 if (leavingModpacks != null && CurrentPage != LauncherNavPage.Modpacks)
@@ -565,6 +567,9 @@ public partial class NavigationViewModel
                 try { Converters.IconPathToBitmapConverter.ClearCache(); } catch { }
                 try { ModrinthApiService.ClearMemoryCache(); } catch { }
             }, DispatcherPriority.Background);
+
+            if (AfterPageTransition is { } defer) defer(ScheduleCleanup);
+            else ScheduleCleanup();
         }
     }
 }

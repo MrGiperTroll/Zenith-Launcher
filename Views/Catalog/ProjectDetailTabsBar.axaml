@@ -1,4 +1,5 @@
 <UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:anim="using:ZenithLauncher.UI.Animations"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:l10n="using:ZenithLauncher.Extensions"
              x:Class="ZenithLauncher.Views.Catalog.ProjectDetailTabsBar"
@@ -24,7 +25,7 @@
             <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
         </Style>
         <Style Selector="Button.tabBtn.active /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
         </Style>
         <Style Selector="Button.tabBtn.active">
@@ -34,6 +35,7 @@
 
     <!-- Segmented Navigation Tabs -->
     <Border Background="{DynamicResource FieldBrush}" CornerRadius="20" Padding="3" HorizontalAlignment="Left" Margin="0,0,0,14">
+        <anim:TabIndicator Fill="{DynamicResource AccentBrush}" Radius="20">
         <StackPanel Orientation="Horizontal" Spacing="2">
             <Button Classes="tabBtn" Classes.active="{Binding IsDescriptionTab}"
                     Content="{l10n:Tr Key=cb_description}"
@@ -48,5 +50,6 @@
                     Content="{l10n:Tr Key=cb_versions}"
                     Command="{Binding SelectTabCommand}" CommandParameter="versions"/>
         </StackPanel>
+        </anim:TabIndicator>
     </Border>
 </UserControl>

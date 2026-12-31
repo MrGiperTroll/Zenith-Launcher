@@ -1,4 +1,5 @@
 ﻿<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:anim="using:ZenithLauncher.UI.Animations"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:pages="using:ZenithLauncher.ViewModels.Pages"
              xmlns:converters="using:ZenithLauncher.Converters"
@@ -98,7 +99,7 @@
             <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
         </Style>
         <Style Selector="Button.sideTab.active /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource AccentDimBrush}"/>
+            <Setter Property="Background" Value="Transparent"/>
         </Style>
         <Style Selector="Button.sideTab TextBlock">
             <Setter Property="TextWrapping" Value="Wrap"/>
@@ -256,7 +257,8 @@
                              AutomationProperties.Name="{l10n:Tr set_search_placeholder}"
                              controls:SnowCollider.PageKey="Settings:Sidebar" controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="settings_search"/>
 
-                    <StackPanel Grid.Row="1" Spacing="4" controls:SnowCollider.PageKey="Settings:Sidebar">
+                    <anim:TabIndicator Grid.Row="1" Fill="{DynamicResource AccentDimBrush}" Radius="8">
+                    <StackPanel Spacing="4" controls:SnowCollider.PageKey="Settings:Sidebar">
                         <!-- Category: Minecraft -->
                         <Button Classes="sideTab" Classes.active="{Binding IsSettingsTabGame}" Command="{Binding SwitchSettingsTabCommand}" CommandParameter="Game"
                                 controls:SnowCollider.IsEnabled="True" controls:SnowCollider.OnlyWhenActive="True" controls:SnowCollider.SurfaceId="settings_tab_game">
@@ -313,6 +315,7 @@
                             </Grid>
                         </Button>
                     </StackPanel>
+                    </anim:TabIndicator>
                     <StackPanel Grid.Row="2" Spacing="3" Margin="-6,8,0,-10" HorizontalAlignment="Left">
                         <Button Classes="sidebarTextLink"
                                 Command="{Binding OpenGitHubRepoCommand}"
@@ -348,45 +351,58 @@
             </Border>
 
             <!-- Main Content Area -->
-            <ScrollViewer x:Name="SettingsContentScroll" Grid.Column="1" Padding="32,24,36,28" VerticalScrollBarVisibility="Visible" UseLayoutRounding="True" Focusable="False">
-                <Panel ClipToBounds="True">
-                    <Border x:Name="TabGamePanel" ui:PluginSurface.Target="settings/game" IsVisible="{Binding IsSettingsTabGame}">
+            <Panel x:Name="SettingsPages" Grid.Column="1">
+                <Border x:Name="TabGamePanel" ui:PluginSurface.Target="settings/game" anim:ZenithMotion.SelectedPage="{Binding IsSettingsTabGame}">
+                    <ScrollViewer Padding="32,24,36,28"
+                              VerticalScrollBarVisibility="Visible" UseLayoutRounding="True" Focusable="False">
                         <controls:DeferredView Requested="{Binding IsSettingsTabGame}">
                             <controls:DeferredView.ViewTemplate>
                                 <DataTemplate x:DataType="pages:LauncherSettingsViewModel"><settings:SettingsGameTab/></DataTemplate>
                             </controls:DeferredView.ViewTemplate>
                         </controls:DeferredView>
-                    </Border>
-                    <Border x:Name="TabJavaPanel" ui:PluginSurface.Target="settings/java" IsVisible="{Binding IsSettingsTabJava}">
+                    </ScrollViewer>
+                </Border>
+                <Border x:Name="TabJavaPanel" ui:PluginSurface.Target="settings/java" anim:ZenithMotion.SelectedPage="{Binding IsSettingsTabJava}">
+                    <ScrollViewer Padding="32,24,36,28"
+                              VerticalScrollBarVisibility="Visible" UseLayoutRounding="True" Focusable="False">
                         <controls:DeferredView Requested="{Binding IsSettingsTabJava}">
                             <controls:DeferredView.ViewTemplate>
                                 <DataTemplate x:DataType="pages:LauncherSettingsViewModel"><settings:SettingsJavaTab/></DataTemplate>
                             </controls:DeferredView.ViewTemplate>
                         </controls:DeferredView>
-                    </Border>
-                    <Border x:Name="TabGeneralPanel" ui:PluginSurface.Target="settings/general" IsVisible="{Binding IsSettingsTabGeneral}">
+                    </ScrollViewer>
+                </Border>
+                <Border x:Name="TabGeneralPanel" ui:PluginSurface.Target="settings/general" anim:ZenithMotion.SelectedPage="{Binding IsSettingsTabGeneral}">
+                    <ScrollViewer Padding="32,24,36,28"
+                              VerticalScrollBarVisibility="Visible" UseLayoutRounding="True" Focusable="False">
                         <controls:DeferredView Requested="{Binding IsSettingsTabGeneral}">
                             <controls:DeferredView.ViewTemplate>
                                 <DataTemplate x:DataType="pages:LauncherSettingsViewModel"><settings:SettingsSystemTab/></DataTemplate>
                             </controls:DeferredView.ViewTemplate>
                         </controls:DeferredView>
-                    </Border>
-                    <Border x:Name="TabAppearancePanel" ui:PluginSurface.Target="settings/appearance" IsVisible="{Binding IsSettingsTabAppearance}">
+                    </ScrollViewer>
+                </Border>
+                <Border x:Name="TabAppearancePanel" ui:PluginSurface.Target="settings/appearance" anim:ZenithMotion.SelectedPage="{Binding IsSettingsTabAppearance}">
+                    <ScrollViewer Padding="32,24,36,28"
+                              VerticalScrollBarVisibility="Visible" UseLayoutRounding="True" Focusable="False">
                         <controls:DeferredView Requested="{Binding IsSettingsTabAppearance}">
                             <controls:DeferredView.ViewTemplate>
                                 <DataTemplate x:DataType="pages:LauncherSettingsViewModel"><settings:SettingsAppearanceTab/></DataTemplate>
                             </controls:DeferredView.ViewTemplate>
                         </controls:DeferredView>
-                    </Border>
-                    <Border x:Name="TabPluginsPanel" ui:PluginSurface.Target="settings/plugins" IsVisible="{Binding IsSettingsTabPlugins}">
+                    </ScrollViewer>
+                </Border>
+                <Border x:Name="TabPluginsPanel" ui:PluginSurface.Target="settings/plugins" anim:ZenithMotion.SelectedPage="{Binding IsSettingsTabPlugins}">
+                    <ScrollViewer Padding="32,24,36,28"
+                              VerticalScrollBarVisibility="Visible" UseLayoutRounding="True" Focusable="False">
                         <controls:DeferredView Requested="{Binding IsSettingsTabPlugins}">
                             <controls:DeferredView.ViewTemplate>
                                 <DataTemplate x:DataType="pages:LauncherSettingsViewModel"><settings:SettingsPluginsTab/></DataTemplate>
                             </controls:DeferredView.ViewTemplate>
                         </controls:DeferredView>
-                    </Border>
-                </Panel>
-            </ScrollViewer>
+                    </ScrollViewer>
+                </Border>
+            </Panel>
         </Grid>
     </Panel>
 </UserControl>

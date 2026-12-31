@@ -144,11 +144,11 @@ public static partial class ZenithMotion
                         else
                         {
                             fromTrans = new Vector3D(0, 24, 0);
-                            fromScale = new Vector3D(0.905, 0.905, 1.0);
+                            fromScale = new Vector3D(0.975, 0.975, 1.0);
                             cardFromOp = 0.0;
                         }
 
-                        int cardMs = ScaledDuration(315, 1.0 - cardFromOp, 0.25);
+                        int cardMs = ScaledDuration(275, 1.0 - cardFromOp, 0.25);
                         int cardOpMs = Math.Clamp((int)Math.Round(cardMs * 0.72), 140, 230);
                         StartCompositeMotion(
                             card,
@@ -163,7 +163,7 @@ public static partial class ZenithMotion
                             UnitScale,
                             cardFromOp,
                             1.0,
-                            SheetSpring,
+                            FluidEnter,
                             SilkFade,
                             animateScale: true,
                             animateTranslation: true);
@@ -238,7 +238,7 @@ public static partial class ZenithMotion
                         fromTrans,
                         new Vector3D(0, 14, 0),
                         fromScale,
-                        new Vector3D(0.935, 0.935, 1.0),
+                        new Vector3D(0.98, 0.98, 1.0),
                         cardFromOp,
                         0.0,
                         ExitAccelerate,
@@ -502,7 +502,7 @@ public static partial class ZenithMotion
                     UnitScale,
                     fromOp,
                     1.0,
-                    SheetSpring,
+                    FluidEnter,
                     SilkFade,
                     animateScale: true,
                     animateTranslation: true);

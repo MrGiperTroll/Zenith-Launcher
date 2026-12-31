@@ -25,7 +25,7 @@
             <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
         </Style>
         <Style Selector="Button.impSideTab.active /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource AccentDimBrush}"/>
+            <Setter Property="Background" Value="Transparent"/>
         </Style>
         <Style Selector="Button.impSideTab TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
@@ -139,7 +139,8 @@
                     <!-- Middle Two-Pane: Fixed Height prevents layout jitter on tab switches -->
                     <Grid Grid.Row="1" ColumnDefinitions="192,*" ColumnSpacing="14" Height="296">
                         <!-- Left Rail -->
-                        <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Top">
+                        <anim:TabIndicator Grid.Column="0" Fill="{DynamicResource AccentDimBrush}" Radius="8" VerticalAlignment="Top">
+                        <StackPanel Spacing="4">
                             <Button Classes="impSideTab" Classes.active="{Binding InstancesManager.IsImportTabSingle}"
                                     Command="{Binding InstancesManager.SelectImportTabCommand}" CommandParameter="Single">
                                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
@@ -184,6 +185,7 @@
                                 </StackPanel>
                             </Button>
                         </StackPanel>
+                        </anim:TabIndicator>
 
                         <!-- Right Panel -->
                         <Border x:Name="ImportTabContentCard" Grid.Column="1" Background="Transparent" BorderThickness="0"

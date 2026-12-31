@@ -110,15 +110,39 @@ public partial class ModpacksBrowserViewModel
     [ObservableProperty] private ModrinthProjectItemViewModel? _selectedProject;
 
     public bool IsDetailsOpen => SelectedProject != null;
-    public ModrinthProjectItemViewModel? DetailsProject => SelectedProject;
+    private ModrinthProjectItemViewModel? _leavingItem;
+    private ModrinthFullProject? _leavingProject;
+    public ModrinthProjectItemViewModel? DetailsProject => SelectedProject ?? _leavingItem;
+    public ModrinthFullProject? DisplayedProject => FullProject ?? _leavingProject;
+
+    // Keep only presentation data alive. Commands and request cancellation still
+    // use the real selection, which clears synchronously on Back.
+    internal void RetainDetailPage()
+    {
+        _leavingItem = SelectedProject;
+        _leavingProject = FullProject;
+    }
+
+    internal void ReleaseDetailPage()
+    {
+        if (_leavingItem == null && _leavingProject == null) return;
+        var previous = _leavingProject;
+        _leavingItem = null;
+        _leavingProject = null;
+        if (previous != null && previous != FullProject) previous.Dispose();
+        OnPropertyChanged(nameof(DetailsProject));
+        OnPropertyChanged(nameof(DisplayedProject));
+    }
+
     public bool InstallButtonVisible => SelectedProject != null;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayedProject))]
     private ModrinthFullProject? _fullProject;
 
     partial void OnFullProjectChanging(ModrinthFullProject? value)
     {
-        var oldProject = _fullProject;
+        var oldProject = _fullProject == _leavingProject ? null : _fullProject;
         var oldHeader = HeaderImage;
         if (oldHeader != null)
             HeaderImage = null;
@@ -128,7 +152,6 @@ public partial class ModpacksBrowserViewModel
             {
                 try { oldProject?.Dispose(); } catch { }
                 try { oldHeader?.Dispose(); } catch { }
-                try { SkiaSharp.SKGraphics.PurgeAllCaches(); } catch { }
             }, DispatcherPriority.Background);
         }
     }
@@ -137,7 +160,7 @@ public partial class ModpacksBrowserViewModel
     private Bitmap? _headerImage;
 
     public IReadOnlyList<ModrinthGalleryItem> GalleryItems =>
-        FullProject?.Gallery ?? (IReadOnlyList<ModrinthGalleryItem>)Array.Empty<ModrinthGalleryItem>();
+        DisplayedProject?.Gallery ?? (IReadOnlyList<ModrinthGalleryItem>)Array.Empty<ModrinthGalleryItem>();
 
     public bool HasGalleryItems => GalleryItems.Count > 0;
 

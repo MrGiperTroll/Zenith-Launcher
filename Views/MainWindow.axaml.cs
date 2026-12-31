@@ -28,8 +28,7 @@ namespace ZenithLauncher.Views;
 public partial class MainWindow : Window
 {
     private MainWindowViewModel? _observedVm;
-    private LauncherNavPage? _lastAnimatedPage;
-    private object? _lastPageVmInstance;
+    private readonly SwipeTrack _pages;
     private bool _isPageMotionReady;
     private bool _launchBarVisible;
 
@@ -43,10 +42,8 @@ public partial class MainWindow : Window
             Dialogs.TranslationEditorOverlay.Attach(this);
         KeyDown += OnLaunchShortcut;
 
-        foreach (var pane in GetAllPagePanes())
-        {
-            pane.PropertyChanged += OnPagePanePropertyChanged;
-        }
+        _pages = new SwipeTrack(PageViewport, MotionCategory.PageAndCatalog, bind: false);
+        _pages.Retired += RetirePane;
 
         DataContextChanged += OnMainDataContextChanged;
         Activated += OnMainWindowActivated;
@@ -80,24 +77,13 @@ public partial class MainWindow : Window
         TitleUpdateLabelHost.Opacity = 0;
     }
 
-    private Control[] GetAllPagePanes() =>
-    [
-        ProfilesPane,
-        ModpacksPane,
-        EditInstancePane,
-        SettingsPane,
-        ServerManagerPane,
-        AccountsPane,
-        CreateProfilePane,
-        PluginPagePane
-    ];
-
     private void OnMainDataContextChanged(object? sender, EventArgs e)
     {
         _isPageMotionReady = false;
 
         if (_observedVm != null)
         {
+            _observedVm.Navigation.AfterPageTransition = null;
             _observedVm.PropertyChanged -= OnMainVmPropertyChanged;
             _observedVm.VisualPatchService.ClearMountedScreens();
             _observedVm.RegisterMainWindowService(null);
@@ -105,12 +91,10 @@ public partial class MainWindow : Window
             _observedVm = null;
         }
 
-        _lastPageVmInstance = null;
         if (DataContext is MainWindowViewModel vm)
         {
             _observedVm = vm;
-            _lastAnimatedPage = vm.CurrentPage;
-            _lastPageVmInstance = GetPageSubVm(vm, vm.CurrentPage);
+            vm.Navigation.AfterPageTransition = _pages.AfterTransition;
             vm.PropertyChanged += OnMainVmPropertyChanged;
             vm.RegisterMainWindowService(this);
             vm.AttachSnowOcclusionProbe(() => HasVisibleModalOverlay(ConsoleDrawer) || HasVisibleModalOverlay(ModalsHost) || HasVisibleModalOverlay(EditInstancePane));
@@ -225,7 +209,6 @@ public partial class MainWindow : Window
     private void OnMainWindowClosed(object? sender, EventArgs e)
     {
         Activated -= OnMainWindowActivated;
-        _lastPageVmInstance = null;
         try { _observedVm?.CurrentEditInstanceVm?.FlushSettings(syncToDisk: true); } catch { }
         try { _observedVm?.FlushPendingConfigSave(syncToDisk: true); } catch { }
         try { _observedVm?.RequestSnowFlush(); } catch { }
@@ -235,6 +218,7 @@ public partial class MainWindow : Window
             _observedVm = null;
             try
             {
+                closing.Navigation.AfterPageTransition = null;
                 closing.PropertyChanged -= OnMainVmPropertyChanged;
                 closing.VisualPatchService.ClearMountedScreens();
                 closing.RegisterMainWindowService(null);
@@ -306,47 +290,30 @@ public partial class MainWindow : Window
         SyncPane<AccountsView>(AccountsPane, LauncherScreenId.Accounts, page == LauncherNavPage.Accounts, vm.AccountsVm, hasExplicitDc: true, patches);
         SyncPane<CreateProfileView>(CreateProfilePane, LauncherScreenId.CreateProfile, page == LauncherNavPage.CreateProfile, vm.CreateProfileVm, hasExplicitDc: true, patches);
 
-        object? activeSubVm = GetPageSubVm(vm, page);
-        if (_isPageMotionReady && _lastAnimatedPage == page && !ReferenceEquals(_lastPageVmInstance, activeSubVm))
+        if (GetPaneForPage(page) is { } next)
         {
-            var pane = GetPaneForPage(page);
-            if (pane != null && pane.IsVisible)
+            int direction = vm.Navigation.LastNavigationKind switch
             {
-                AnimatePagePane(pane, vm);
-            }
-        }
-
-        _lastAnimatedPage = page;
-        _lastPageVmInstance = activeSubVm;
-    }
-
-    private void OnPagePanePropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
-    {
-        if (e.Property != Visual.IsVisibleProperty || sender is not Control pane)
-            return;
-
-        if (e.GetNewValue<bool>())
-        {
-            if (_isPageMotionReady && _observedVm != null)
-            {
-                _lastAnimatedPage = _observedVm.CurrentPage;
-                _lastPageVmInstance = GetPageSubVm(_observedVm, _observedVm.CurrentPage);
-                AnimatePagePane(pane, _observedVm);
-            }
-        }
-        else
-        {
-            ZenithMotion.CancelControl(pane);
+                NavTransitionKind.HistoryBack or NavTransitionKind.DrillOut => -1,
+                NavTransitionKind.HistoryForward or NavTransitionKind.DrillIn => 1,
+                _ => 0
+            };
+            _pages.Show(next, direction, _isPageMotionReady);
         }
     }
 
-    private static object? GetPageSubVm(MainWindowViewModel vm, LauncherNavPage page) => page switch
+    private void RetirePane(Control page)
     {
-        LauncherNavPage.EditInstance => vm.CurrentEditInstanceVm,
-        LauncherNavPage.ServerManager => vm.CurrentServerManagerVm,
-        LauncherNavPage.CreateProfile => vm.CreateProfileVm,
-        _ => null
-    };
+        if (page is not Panel pane || pane == ProfilesPane || pane == PluginPagePane) return;
+        var id = pane == ModpacksPane ? LauncherScreenId.Modpacks :
+            pane == EditInstancePane ? LauncherScreenId.EditInstance :
+            pane == SettingsPane ? LauncherScreenId.Settings :
+            pane == ServerManagerPane ? LauncherScreenId.ServerManager :
+            pane == AccountsPane ? LauncherScreenId.Accounts : LauncherScreenId.CreateProfile;
+        _observedVm?.VisualPatchService.UnmountScreen(id);
+        foreach (var child in pane.Children) child.DataContext = null;
+        pane.Children.Clear();
+    }
 
     private Control? GetPaneForPage(LauncherNavPage page) => page switch
     {
@@ -361,32 +328,7 @@ public partial class MainWindow : Window
         _ => null
     };
 
-    private static void AnimatePagePane(Control? target, MainWindowViewModel vm)
-    {
-        if (target == null) return;
-
-        switch (vm.Navigation.LastNavigationKind)
-        {
-            case NavTransitionKind.HistoryBack:
-                ZenithMotion.AnimateEntrance(target, offsetX: -46, offsetY: 0, startScale: 0.98, startOpacity: 0.0, durationMs: 280);
-                break;
-            case NavTransitionKind.HistoryForward:
-                ZenithMotion.AnimateEntrance(target, offsetX: 46, offsetY: 0, startScale: 0.98, startOpacity: 0.0, durationMs: 280);
-                break;
-            case NavTransitionKind.DrillIn:
-                ZenithMotion.AnimateEntrance(target, offsetX: 46, offsetY: 0, startScale: 0.975, startOpacity: 0.0, durationMs: 295);
-                break;
-            case NavTransitionKind.DrillOut:
-                ZenithMotion.AnimateEntrance(target, offsetX: -38, offsetY: 0, startScale: 0.985, startOpacity: 0.0, durationMs: 265);
-                break;
-            default:
-                // Centered depth-bloom emergence for top-level sidebar destinations (zero vertical jitter).
-                ZenithMotion.AnimateEntrance(target, offsetX: 0, offsetY: 0, startScale: 0.96, startOpacity: 0.0, durationMs: 275);
-                break;
-        }
-    }
-
-    private static bool SyncPane<TView>(
+    private static void SyncPane<TView>(
         Panel? pane,
         LauncherScreenId screenId,
         bool active,
@@ -395,23 +337,7 @@ public partial class MainWindow : Window
         PluginVisualPatchService? patchService = null)
         where TView : Control, new()
     {
-        if (pane == null) return false;
-
-        if (!active || (hasExplicitDc && explicitDataContext == null))
-        {
-            if (pane.Children.Count > 0)
-            {
-                patchService?.UnmountScreen(screenId);
-                if (hasExplicitDc)
-                {
-                    foreach (var child in pane.Children)
-                        child.DataContext = null;
-                }
-                pane.Children.Clear();
-                return true;
-            }
-            return false;
-        }
+        if (pane == null || !active || (hasExplicitDc && explicitDataContext == null)) return;
 
         if (pane.Children.Count == 0)
         {
@@ -432,9 +358,7 @@ public partial class MainWindow : Window
                     pane.Children[0].DataContext = explicitDataContext;
             }
         }
-        return false;
     }
-
 
     private void OnTopBarPointerPressed(object? sender, PointerPressedEventArgs e)
     {

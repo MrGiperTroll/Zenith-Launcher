@@ -21,7 +21,7 @@ public static partial class ZenithMotion
 
             if (control.IsAttachedToVisualTree() && control.IsEffectivelyVisible && IsCategoryEnabled(MotionCategory.Popups))
             {
-                AnimateEntrance(control, offsetX: 0, offsetY: -8, startScale: 0.95, startOpacity: 0.0, durationMs: 205, category: MotionCategory.Popups);
+                AnimateEntrance(control, offsetX: 0, offsetY: -4, startScale: 1, startOpacity: 0.25, durationMs: 145, category: MotionCategory.Popups);
             }
         }
         else
@@ -34,7 +34,7 @@ public static partial class ZenithMotion
     {
         if (sender is Control control && IsCategoryEnabled(MotionCategory.Popups))
         {
-            AnimateEntrance(control, offsetX: 0, offsetY: -8, startScale: 0.95, startOpacity: 0.0, durationMs: 205, category: MotionCategory.Popups);
+            AnimateEntrance(control, offsetX: 0, offsetY: -4, startScale: 1, startOpacity: 0.25, durationMs: 145, category: MotionCategory.Popups);
         }
     }
 
@@ -353,7 +353,7 @@ public static partial class ZenithMotion
         control.Opacity = fromOp;
 
         var comp = control.IsAttachedToVisualTree() ? ElementComposition.GetElementVisual(control) : null;
-        double startOffsetY = toOpen ? -4.0 * (1.0 - fromOp) : 0.0;
+        double startOffsetY = comp?.Translation.Y ?? 0;
         double endOffsetY = 0.0;
         if (comp != null)
             comp.Translation = startOffsetY != 0.0 ? new Vector3D(0, startOffsetY, 0) : ZeroTranslation;

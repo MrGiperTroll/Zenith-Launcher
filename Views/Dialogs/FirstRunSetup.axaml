@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:anim="using:ZenithLauncher.UI.Animations"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:vm="using:ZenithLauncher.ViewModels"
     xmlns:pages="using:ZenithLauncher.ViewModels.Pages"
     xmlns:settings="using:ZenithLauncher.Views.Settings"
@@ -47,13 +48,15 @@
             BorderThickness="1" CornerRadius="12" UseLayoutRounding="True" IsEnabled="{Binding !IsSetupBusy}">
             <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="12">
                 <TextBlock Text="{l10n:Tr setup_title}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                <WrapPanel Grid.Row="1" Orientation="Horizontal">
+                <anim:TabIndicator Grid.Row="1" Fill="{DynamicResource AccentBrush}">
+                <WrapPanel Orientation="Horizontal">
                     <Button x:Name="AppearanceTab" Classes="catalogTabBtn active" Click="SelectTab" Content="{l10n:Tr set_appearance}"/>
                     <Button x:Name="LauncherTab" Classes="catalogTabBtn" Click="SelectTab" Content="{l10n:Tr set_launcher_settings}"/>
                     <Button x:Name="PluginsTab" Classes="catalogTabBtn" Click="SelectTab" Content="{l10n:Tr set_plugins}"/>
                 </WrapPanel>
+                </anim:TabIndicator>
                 <ScrollViewer Grid.Row="2" x:Name="Body" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Visible">
-                    <Panel MinHeight="380" Margin="0,4,8,0">
+                    <Panel x:Name="SetupPages" MinHeight="380" Margin="0,4,8,0">
                         <StackPanel x:Name="Appearance" Spacing="16">
                             <settings:SettingsThemeCard DataContext="{Binding LauncherSettingsVm}"/>
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="18">

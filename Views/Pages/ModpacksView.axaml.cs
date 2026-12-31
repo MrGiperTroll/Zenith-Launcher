@@ -1,5 +1,10 @@
 using System;
 using System.ComponentModel;
+using System.Linq;
+using System.Collections.ObjectModel;
+using Avalonia.Controls.Primitives;
+using Avalonia.Media;
+using ZenithLauncher.Views.Components;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -14,7 +19,11 @@ namespace ZenithLauncher.Views.Pages;
 
 public partial class ModpacksView : UserControl
 {
-    private bool _modpacksScrollAttached;
+    private readonly SwipeTrack _pages;
+    private readonly SwipeTrack _results;
+    private Panel _activeResults;
+    private ListBox ActiveList => (ListBox)_activeResults.Children[0];
+    private CatalogSkeletonList Skeleton => (CatalogSkeletonList)_activeResults.Children[1];
     private ModpacksBrowserViewModel? _boundBrowser;
     private int _lastProjectTypeIndex;
     private bool _wasInitialLoading;
@@ -22,7 +31,18 @@ public partial class ModpacksView : UserControl
     public ModpacksView()
     {
         InitializeComponent();
-        SmoothScrollBehavior.Attach(ModpacksList, wheelStep: 90.0, damping: 14.0);
+        _pages = new SwipeTrack(CatalogPages, MotionCategory.PageAndCatalog, bind: false);
+        _pages.Retired += page =>
+        {
+            if (page == DetailsHost) _boundBrowser?.ReleaseDetailPage();
+            if (page == AuthorHost || (page == DetailsHost && _boundBrowser?.IsDetailsOpen != true))
+                ClearHost((Panel)page);
+        };
+        _results = new SwipeTrack(ResultPages, MotionCategory.PageAndCatalog, bind: false);
+        _results.Retired += ReleaseResults;
+        _activeResults = FirstResults;
+        PrepareList(ModpacksList);
+        _results.Show(FirstResults);
         DataContextChanged += OnDataContextChanged;
         DetachedFromVisualTree += OnDetached;
     }
@@ -35,6 +55,9 @@ public partial class ModpacksView : UserControl
             _boundBrowser = vm.ModpacksBrowser;
             _lastProjectTypeIndex = GetProjectTypeIndex(_boundBrowser.SelectedProjectType);
             _wasInitialLoading = _boundBrowser.IsInitialLoading;
+            ActiveList.ItemsSource = _boundBrowser.Results;
+            Skeleton.IsVisible = _wasInitialLoading;
+            _boundBrowser.PropertyChanging += BeforeSelectionChange;
             _boundBrowser.PropertyChanged += OnBrowserPropertyChanged;
             SyncOverlays();
         }
@@ -43,7 +66,7 @@ public partial class ModpacksView : UserControl
     private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
     {
         DetachBrowser();
-        ZenithMotion.CancelControl(CatalogResultsHost);
+        ZenithMotion.CancelControl(ActiveList);
         ClearHost(DetailsHost);
         ClearHost(AuthorHost);
     }
@@ -52,9 +75,18 @@ public partial class ModpacksView : UserControl
     {
         if (_boundBrowser != null)
         {
+            _boundBrowser.PropertyChanging -= BeforeSelectionChange;
+            _boundBrowser.ReleaseDetailPage();
             _boundBrowser.PropertyChanged -= OnBrowserPropertyChanged;
             _boundBrowser = null;
         }
+    }
+
+    private void BeforeSelectionChange(object? sender, PropertyChangingEventArgs e)
+    {
+        if (e.PropertyName == nameof(ModpacksBrowserViewModel.SelectedProject) &&
+            _boundBrowser is { IsDetailsOpen: true } browser && DetailsHost.IsEffectivelyVisible)
+            browser.RetainDetailPage();
     }
 
     private void OnBrowserPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -66,17 +98,16 @@ public partial class ModpacksView : UserControl
             {
                 int dir = newIndex > _lastProjectTypeIndex ? 1 : -1;
                 _lastProjectTypeIndex = newIndex;
-                var sv = ModpacksList.FindDescendantOfType<ScrollViewer>();
-                if (sv != null) sv.Offset = Vector.Zero;
-                ZenithMotion.AnimateCatalogSwipe(CatalogResultsHost, dir);
+                SwitchResults(dir);
             }
         }
         else if (e.PropertyName == nameof(ModpacksBrowserViewModel.IsInitialLoading) && _boundBrowser != null)
         {
             bool nowLoading = _boundBrowser.IsInitialLoading;
-            if (_wasInitialLoading && !nowLoading && _boundBrowser.Results.Count > 0)
+            Skeleton.IsVisible = nowLoading;
+            if (_wasInitialLoading && !nowLoading)
             {
-                ZenithMotion.AnimateOpacityReveal(ModpacksList, durationMs: 200);
+                ZenithMotion.AnimateOpacityReveal(_boundBrowser.Results.Count > 0 ? ActiveList : EmptyResults, durationMs: 180);
             }
             _wasInitialLoading = nowLoading;
         }
@@ -99,55 +130,80 @@ public partial class ModpacksView : UserControl
         _ => 0
     };
 
-    private void SyncOverlays()
+    private void PrepareList(ListBox list)
     {
-        if (_boundBrowser == null)
+        SmoothScrollBehavior.Attach(list, wheelStep: 90.0, damping: 14.0);
+        list.AddHandler(ScrollViewer.ScrollChangedEvent, OnModpacksScrollChanged);
+    }
+
+    private void SwitchResults(int direction)
+    {
+        if (_boundBrowser == null) return;
+        if (!IsEffectivelyVisible || !ZenithMotion.IsCategoryEnabled(MotionCategory.PageAndCatalog))
         {
-            ClearHost(DetailsHost);
-            ClearHost(AuthorHost);
+            if (ActiveList.FindDescendantOfType<ScrollViewer>() is { } scroll) scroll.Offset = Vector.Zero;
             return;
         }
 
-        if (_boundBrowser.IsDetailsOpen)
+        // Keep the actual virtualized list and scroll offset alive while the next query loads.
+        // Reuse hidden lists after outgoing cards have released their icons.
+        var next = ResultPages.Children.OfType<Panel>().FirstOrDefault(p => !p.IsVisible && p != _activeResults);
+        if (next == null)
         {
-            if (DetailsHost.Children.Count == 0)
+            var list = new ListBox
             {
-                var view = new Border { DataContext = _boundBrowser, Child = new Views.ProjectDetailsView() };
-                PluginSurface.SetTarget(view, "catalog/project");
-                DetailsHost.Children.Add(view);
-                ZenithMotion.AnimateEntrance(view, offsetX: 46, offsetY: 0, startScale: 0.975, startOpacity: 0.0, durationMs: 295);
-            }
-            else if (!ReferenceEquals(DetailsHost.Children[0].DataContext, _boundBrowser))
-            {
-                DetailsHost.Children[0].DataContext = _boundBrowser;
-            }
+                ItemTemplate = ModpacksList.ItemTemplate,
+                ItemContainerTheme = ModpacksList.ItemContainerTheme,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0)
+            };
+            ScrollViewer.SetVerticalScrollBarVisibility(list, ScrollBarVisibility.Visible);
+            ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+            PrepareList(list);
+            next = new Panel { IsVisible = false, Children = { list, new CatalogSkeletonList { IsHitTestVisible = false } } };
+            ResultPages.Children.Add(next);
         }
-        else if (DetailsHost.Children.Count > 0)
-        {
-            ClearHost(DetailsHost);
-            ZenithMotion.AnimateEntrance(CatalogContentRoot, offsetX: -38, offsetY: 0, startScale: 0.985, startOpacity: 0.0, durationMs: 265);
-        }
+        _activeResults.Tag = _boundBrowser.TakeOutgoingResults();
+        _activeResults = next;
+        ActiveList.ItemsSource = _boundBrowser.Results;
+        if (ActiveList.FindDescendantOfType<ScrollViewer>() is { } viewer) viewer.Offset = Vector.Zero;
+        Skeleton.IsVisible = true;
+        _results.Show(next, direction);
+    }
 
-        if (_boundBrowser.IsAuthorProfileOpen && _boundBrowser.CurrentAuthorProfileVm != null)
+    private static void ReleaseResults(Control page)
+    {
+        var panel = (Panel)page;
+        var list = (ListBox)panel.Children[0];
+        ZenithMotion.CancelControl(list);
+        list.ItemsSource = null;
+        panel.Children[1].IsVisible = false;
+        if (panel.Tag is ObservableCollection<ModrinthProjectItemViewModel> items)
+            foreach (var item in items) item.Dispose();
+        panel.Tag = null;
+    }
+
+    private void SyncOverlays()
+    {
+        if (_boundBrowser == null) return;
+        if (_boundBrowser.IsDetailsOpen) _boundBrowser.ReleaseDetailPage();
+        if (_boundBrowser.IsDetailsOpen && DetailsHost.Children.Count == 0)
+        {
+            var view = new Border { DataContext = _boundBrowser, Child = new ProjectDetailsView() };
+            PluginSurface.SetTarget(view, "catalog/project");
+            DetailsHost.Children.Add(view);
+        }
+        if (_boundBrowser.CurrentAuthorProfileVm is { } author)
         {
             if (AuthorHost.Children.Count == 0)
-            {
-                var view = new Views.AuthorProfileView { DataContext = _boundBrowser.CurrentAuthorProfileVm };
-                AuthorHost.Children.Add(view);
-                ZenithMotion.AnimateEntrance(view, offsetX: 46, offsetY: 0, startScale: 0.975, startOpacity: 0.0, durationMs: 295);
-            }
-            else if (!ReferenceEquals(AuthorHost.Children[0].DataContext, _boundBrowser.CurrentAuthorProfileVm))
-            {
-                AuthorHost.Children[0].DataContext = _boundBrowser.CurrentAuthorProfileVm;
-            }
+                AuthorHost.Children.Add(new AuthorProfileView { DataContext = author });
+            else
+                AuthorHost.Children[0].DataContext = author;
+            _pages.Show(AuthorHost);
         }
-        else if (AuthorHost.Children.Count > 0)
+        else
         {
-            ClearHost(AuthorHost);
-            Control? revealTarget = _boundBrowser.IsDetailsOpen && DetailsHost.Children.Count > 0
-                ? DetailsHost.Children[0] as Control
-                : CatalogContentRoot;
-            ZenithMotion.AnimateEntrance(revealTarget, offsetX: -38, offsetY: 0, startScale: 0.985, startOpacity: 0.0, durationMs: 265);
+            _pages.Show(_boundBrowser.IsDetailsOpen ? DetailsHost : CatalogContentRoot);
         }
     }
 
@@ -197,19 +253,9 @@ public partial class ModpacksView : UserControl
         }
     }
 
-    private void OnModpacksListAttached(object? sender, VisualTreeAttachmentEventArgs e)
-    {
-        if (_modpacksScrollAttached) return;
-        if (sender is ListBox list)
-        {
-            list.AddHandler(ScrollViewer.ScrollChangedEvent, OnModpacksScrollChanged);
-            _modpacksScrollAttached = true;
-        }
-    }
-
     private void OnModpacksScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
-        if (e.Source is not ScrollViewer sv) return;
+        if (sender != ActiveList || e.Source is not ScrollViewer sv) return;
         if (DataContext is not MainWindowViewModel vm) return;
         if (sv.Extent.Height <= 0 || sv.Viewport.Height <= 0) return;
         if (sv.Extent.Height - sv.Offset.Y - sv.Viewport.Height < 450)

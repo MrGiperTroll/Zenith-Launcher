@@ -1,4 +1,5 @@
 <UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:anim="using:ZenithLauncher.UI.Animations"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -26,9 +27,15 @@
         <Style Selector="Button.clearSearch:pressed">
             <Setter Property="RenderTransform" Value="none"/>
         </Style>
+        <Style Selector="Border.catalogResult">
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderCardSoftBrush}"/>
+        </Style>
+        <Style Selector="Border.catalogResult:pointerover">
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}"/>
+        </Style>
     </UserControl.Styles>
-    <Grid Margin="24,16,16,0" ClipToBounds="True" UseLayoutRounding="True">
-        <Grid x:Name="CatalogContentRoot" RowDefinitions="Auto,*" ClipToBounds="True" IsVisible="{Binding !ModpacksBrowser.IsDetailsOpen}"
+    <Grid x:Name="CatalogPages" Margin="24,16,16,0" ClipToBounds="True" UseLayoutRounding="True">
+        <Grid x:Name="CatalogContentRoot" RowDefinitions="Auto,*" ClipToBounds="True"
               controls:SnowCollider.PageKey="{Binding ModpacksBrowser.WeatherContextKey}" controls:SnowCollider.IsPageScope="True">
             <!-- Header: Type Tabs, Search Bar, and Filter Controls -->
             <StackPanel Grid.Row="0" Spacing="10" Margin="0,0,0,12">
@@ -36,6 +43,7 @@
                 <Border Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderDarkBrush}"
                         BorderThickness="1" CornerRadius="18" Padding="3" HorizontalAlignment="Left"
                         controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="catalog_tabs_bar">
+                    <anim:TabIndicator Fill="{DynamicResource AccentBrush}" Category="PageAndCatalog">
                     <WrapPanel ItemSpacing="4" LineSpacing="4">
                         <Button Classes="catalogTabBtn" Classes.active="{Binding ModpacksBrowser.IsModpacksTab}"
                                 IsVisible="{Binding ModpacksBrowser.IsModpacksTabVisible}"
@@ -59,6 +67,7 @@
                                 Command="{Binding ModpacksBrowser.SelectProjectTypeCommand}" CommandParameter="world"
                                 Content="{l10n:Tr tab_worlds}"/>
                     </WrapPanel>
+                    </anim:TabIndicator>
                 </Border>
 
                 <!-- Full Width Search Bar -->
@@ -159,7 +168,9 @@
 
             <!-- Results list -->
             <Grid x:Name="CatalogResultsHost" Grid.Row="1" RowDefinitions="*,Auto,Auto" ClipToBounds="True">
-                <ListBox x:Name="ModpacksList" Grid.Row="0" ItemsSource="{Binding ModpacksBrowser.Results}" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Visible" AttachedToVisualTree="OnModpacksListAttached">
+                <Panel x:Name="ResultPages">
+                <Panel x:Name="FirstResults">
+                <ListBox x:Name="ModpacksList" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Visible">
                     <ListBox.ItemContainerTheme>
                         <ControlTheme TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
                             <Setter Property="Background" Value="Transparent"/>
@@ -171,7 +182,7 @@
                     </ListBox.ItemContainerTheme>
                     <ListBox.ItemTemplate>
                         <DataTemplate x:DataType="items:ModrinthProjectItemViewModel">
-                            <Border Margin="0,0,0,8" CornerRadius="12" Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderCardSoftBrush}" BorderThickness="1" Padding="14,12" Tapped="OnModpackCardTapped" Cursor="Hand"
+                            <Border Classes="catalogResult" Transitions="{DynamicResource MotionBorderBgBorderTransitions}" Margin="0,0,0,8" CornerRadius="12" Background="{DynamicResource CardAltBrush}" BorderThickness="1" Padding="14,12" Tapped="OnModpackCardTapped" Cursor="Hand"
                                     controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="{Binding ProjectId}">
                                 <Grid ColumnDefinitions="56,*,Auto" ColumnSpacing="14">
                                     <!-- Icon -->
@@ -269,14 +280,13 @@
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
-                <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled"
-                              IsVisible="{Binding ModpacksBrowser.IsInitialLoading}" IsHitTestVisible="False">
-                    <components:CatalogSkeletonList CardCount="6"/>
-                </ScrollViewer>
+                <components:CatalogSkeletonList x:Name="FirstSkeleton" CardCount="6" IsVisible="False" IsHitTestVisible="False"/>
+                </Panel>
+                </Panel>
                 <components:CatalogSkeletonList Grid.Row="1" CardCount="2"
                                                 IsVisible="{Binding ModpacksBrowser.IsLoadingMore}"
                                                 IsHitTestVisible="False" Margin="0,4,0,0"/>
-                <Panel Grid.Row="0" IsVisible="{Binding ModpacksBrowser.IsEmpty}" VerticalAlignment="Center" MaxWidth="420" Margin="16,8">
+                <Panel x:Name="EmptyResults" Grid.Row="0" IsVisible="{Binding ModpacksBrowser.IsEmpty}" VerticalAlignment="Center" MaxWidth="420" Margin="16,8">
                     <StackPanel Spacing="6" IsVisible="{Binding ModpacksBrowser.SearchError, Converter={x:Static converters:EditInstanceWindowConverters.IsEmpty}}">
                         <TextBlock Text="{l10n:Tr Key=mp_empty}" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextAlignment="Center" TextWrapping="Wrap"/>
                         <TextBlock Text="{l10n:Tr Key=mp_status_none}" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" TextAlignment="Center" TextWrapping="Wrap"/>
@@ -306,9 +316,9 @@
         </Grid>
 
         <!-- Full-page modpack details (lazy-mounted on open, unloaded on close) -->
-        <Panel x:Name="DetailsHost" IsVisible="{Binding ModpacksBrowser.IsDetailsOpen}"/>
+        <Panel x:Name="DetailsHost"/>
 
         <!-- Full-page author profile for modpacks (lazy-mounted on open, unloaded on close) -->
-        <Panel x:Name="AuthorHost" IsVisible="{Binding ModpacksBrowser.IsAuthorProfileOpen}"/>
+        <Panel x:Name="AuthorHost"/>
     </Grid>
 </UserControl>

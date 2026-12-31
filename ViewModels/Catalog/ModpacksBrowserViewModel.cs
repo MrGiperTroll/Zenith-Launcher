@@ -24,7 +24,16 @@ public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _pageCts;
     private bool _showInstallFeedback;
 
-    public ObservableCollection<ModrinthProjectItemViewModel> Results { get; } = new();
+    public ObservableCollection<ModrinthProjectItemViewModel> Results { get; private set; } = new();
+
+    // The view owns the previous collection until the outgoing list is offscreen.
+    internal ObservableCollection<ModrinthProjectItemViewModel> TakeOutgoingResults()
+    {
+        var outgoing = Results;
+        Results = new();
+        OnPropertyChanged(nameof(Results));
+        return outgoing;
+    }
 
     [ObservableProperty]
     private AuthorProfileViewModel? _currentAuthorProfileVm;

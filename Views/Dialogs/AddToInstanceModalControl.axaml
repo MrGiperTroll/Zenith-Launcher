@@ -199,8 +199,9 @@
                             </Grid>
                         </Border>
 
+                        <Panel x:Name="TargetPages" Grid.Column="1">
                         <!-- Right Pane Step 1: Search + Profile Cards -->
-                        <Grid x:Name="AddToInstanceMainStep" Grid.Column="1" RowDefinitions="Auto,*" RowSpacing="10" IsVisible="{Binding !ModpacksBrowser.IsSelectWorldStep}">
+                        <Grid x:Name="AddToInstanceMainStep" RowDefinitions="Auto,*" RowSpacing="10" anim:ZenithMotion.SelectedPage="{Binding !ModpacksBrowser.IsSelectWorldStep}">
                             <TextBox Grid.Row="0" Classes="darkInput" Text="{Binding ModpacksBrowser.InstanceSearchQuery}"
                                      PlaceholderText="{l10n:Tr Key=modal_search_instance}" Height="34" FontSize="12">
                                 <TextBox.InnerLeftContent>
@@ -284,7 +285,7 @@
                         </Grid>
 
                         <!-- Right Pane Step 2: Back Bar + Worlds List -->
-                        <Grid x:Name="AddToInstanceWorldStep" Grid.Column="1" RowDefinitions="Auto,*" RowSpacing="10" IsVisible="{Binding ModpacksBrowser.IsSelectWorldStep}">
+                        <Grid x:Name="AddToInstanceWorldStep" RowDefinitions="Auto,*" RowSpacing="10" anim:ZenithMotion.SelectedPage="{Binding ModpacksBrowser.IsSelectWorldStep}">
                             <Grid Grid.Row="0" ColumnDefinitions="Auto,*" VerticalAlignment="Center">
                                 <Button Grid.Column="0" Command="{Binding ModpacksBrowser.BackToInstancesCommand}" Classes="subBtn" Height="34" Padding="12,0" HorizontalAlignment="Left">
                                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -337,6 +338,7 @@
                                 </StackPanel>
                             </ScrollViewer>
                         </Grid>
+                        </Panel>
                     </Grid>
                 </Grid>
             </Border>

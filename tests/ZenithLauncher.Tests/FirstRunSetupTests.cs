@@ -84,7 +84,11 @@ public class FirstRunSetupTests
                 window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
                 Dispatcher.UIThread.RunJobs();
                 Assert.True(setup.FindControl<StackPanel>("Launcher")!.IsVisible);
-                Assert.False(setup.FindControl<StackPanel>("Appearance")!.IsVisible);
+                var oldPage = setup.FindControl<StackPanel>("Appearance")!;
+                Assert.False(oldPage.IsVisible && oldPage.IsHitTestVisible);
+                ZenithMotion.Configure(true, true, false, true, true, true, true);
+                Assert.False(oldPage.IsVisible);
+                ZenithMotion.Configure(true, true, true, true, true, true, true);
                 vm.SetupDirectory = Path.Combine(scope.Dir, "skipped");
                 vm.LauncherSettingsVm.SelectThemeCard("mint");
                 vm.LauncherSettingsVm.SelectedThemeMode = "Light";

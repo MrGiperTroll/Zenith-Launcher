@@ -37,14 +37,14 @@ public partial class ModpacksView : UserControl
     public ModpacksView()
     {
         InitializeComponent();
-        _pages = new SwipeTrack(CatalogPages, MotionCategory.PageAndCatalog, bind: false);
+        _pages = new SwipeTrack(CatalogPages, MotionCategory.Catalog, bind: false);
         _pages.Retired += page =>
         {
             if (page == DetailsHost) _boundBrowser?.ReleaseDetailPage();
             if (page == AuthorHost || (page == DetailsHost && _boundBrowser?.IsDetailsOpen != true))
                 ClearHost((Panel)page);
         };
-        _results = new SwipeTrack(ResultPages, MotionCategory.PageAndCatalog, bind: false, springFrequency: 47);
+        _results = new SwipeTrack(ResultPages, MotionCategory.Catalog, bind: false);
         _results.Retired += ReleaseResults;
         _activeResults = FirstResults;
         PrepareList(ModpacksList);
@@ -119,9 +119,9 @@ public partial class ModpacksView : UserControl
             // A reversing pane keeps the already visible cards until the seam settles.
             if (!_awaitingResultPresentation && _activeResults.Tag is not DepartingResults)
                 Skeleton.IsVisible = nowLoading;
-            if (!_awaitingResultPresentation && _wasInitialLoading && !nowLoading && _activeResults.Tag is not DepartingResults)
+            if (!_awaitingResultPresentation && _wasInitialLoading && !nowLoading && ZenithMotion.IsCategoryEnabled(MotionCategory.Catalog) && _activeResults.Tag is not DepartingResults)
             {
-                ZenithMotion.AnimateOpacityReveal(_boundBrowser.Results.Count > 0 ? ActiveList : EmptyResults, durationMs: 105);
+                ZenithMotion.AnimateOpacityReveal(_boundBrowser.Results.Count > 0 ? ActiveList : EmptyResults, durationMs: 70);
             }
             _wasInitialLoading = nowLoading;
         }
@@ -181,7 +181,7 @@ public partial class ModpacksView : UserControl
     private void SwitchResults(int previousIndex, int nextIndex)
     {
         if (_boundBrowser == null) return;
-        if (!IsEffectivelyVisible || !ZenithMotion.IsCategoryEnabled(MotionCategory.PageAndCatalog))
+        if (!IsEffectivelyVisible || !ZenithMotion.IsCategoryEnabled(MotionCategory.Catalog))
         {
             PresentCurrentResults();
             SnowCollider.SetPageKey(_activeResults, _boundBrowser.ResultsWeatherKey);
@@ -217,7 +217,7 @@ public partial class ModpacksView : UserControl
             next = new Panel { IsVisible = false, Children = { list, new CatalogSkeletonList { IsHitTestVisible = false } } };
             ResultPages.Children.Add(next);
         }
-        var outgoingKey = _boundBrowser.LoadedPresentationKey;
+        var outgoingKey = _boundBrowser.ParkablePresentationKey;
         var outgoingRows = _boundBrowser.TakeOutgoingResults();
         if (_activeResults.Tag is DepartingResults)
             DisposeRows(outgoingRows); // A second reversal superseded a query not yet shown.
@@ -245,7 +245,7 @@ public partial class ModpacksView : UserControl
         if (!_restoreQueued)
         {
             _restoreQueued = true;
-            _results.AfterTransition(PresentCurrentResults);
+            _results.AfterArrival(PresentCurrentResults);
         }
     }
 
@@ -254,18 +254,24 @@ public partial class ModpacksView : UserControl
         _restoreQueued = false;
         if (!_awaitingResultPresentation || _boundBrowser == null) return;
         _awaitingResultPresentation = false;
-        // Retained reverse pages keep their real cards until the seam is settled.
+        // Retained reverse pages keep their real cards until first arrival, before the rebound settles.
         var previous = _activeResults.Tag as DepartingResults;
+        var adopted = previous != null && ReferenceEquals(ActiveList.ItemsSource, previous.Rows)
+            && _boundBrowser.TryAdoptIdenticalPresentation(previous.Rows, previous.QueryKey);
         _activeResults.Tag = null;
-        ActiveList.ItemsSource = _boundBrowser.Results;
+        if (!adopted)
+            ActiveList.ItemsSource = _boundBrowser.Results;
         SetPreviewInteraction(_activeResults, enabled: true);
         _activeResults.IsHitTestVisible = true;
-        if (previous != null) DisposeRows(previous.Rows);
+        if (previous != null)
+        {
+            if (!adopted)
+                DisposeRows(previous.Rows);
+        }
         else if (ActiveList.FindDescendantOfType<ScrollViewer>() is { } viewer) viewer.Offset = Vector.Zero;
         Skeleton.IsPulseSuppressed = false;
         Skeleton.IsVisible = _boundBrowser.IsInitialLoading;
-        if (previous == null && _boundBrowser.Results.Count > 0)
-            ZenithMotion.AnimateOpacityReveal(ActiveList, durationMs: 105);
+        // A page slide already explains the change; do not chain another reveal after arrival.
         // A third rapid destination may temporarily reserve an extra panel.
         // Once travel ends retain only the two newest parked row collections.
         foreach (var parked in ResultPages.Children.OfType<Panel>()

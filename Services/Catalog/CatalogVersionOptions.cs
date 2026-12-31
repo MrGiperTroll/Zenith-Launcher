@@ -9,6 +9,12 @@ namespace ZenithLauncher.Services.Catalog;
 
 internal static class CatalogVersionOptions
 {
+    // Cached providers may complete synchronously. Keep their parsing and
+    // first-use initialization off the navigation command's UI thread.
+    internal static Task<(List<string> Versions, bool FromCatalog)> RunOnWorkerAsync(
+        Func<Task<(List<string> Versions, bool FromCatalog)>> load) =>
+        Task.Run(load);
+
     internal static async Task<(List<string> Versions, bool FromCatalog)> LoadAsync()
     {
         try

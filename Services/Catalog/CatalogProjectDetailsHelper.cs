@@ -72,7 +72,6 @@ public static class CatalogProjectDetailsHelper
             ModrinthProjectItemViewModel project,
             GameVersionFilterViewModel gameVersionFilter,
             ObservableCollection<FilterCheckItem> platformFilterItems,
-            bool isGalleryTabActive,
             string? autoSelectGameVersion,
             string? autoSelectLoaderType,
             Action<ModrinthFullProject?> applyProjectImmediate,
@@ -101,7 +100,7 @@ public static class CatalogProjectDetailsHelper
         if (full == null)
             return (null, versions, null);
 
-        ApplyModrinthMetadata(full, versions, project.Author, isGalleryTabActive);
+        ApplyModrinthMetadata(full, versions, project.Author);
         onBeforePopulateFilters();
 
         PopulateVersionAndPlatformFilters(
@@ -132,20 +131,10 @@ public static class CatalogProjectDetailsHelper
     public static void ApplyModrinthMetadata(
         ModrinthFullProject full,
         List<ModrinthProjectVersion> allVersions,
-        string? fallbackAuthor,
-        bool isGalleryTabActive)
+        string? fallbackAuthor)
     {
         full.Versions = allVersions;
-        if (isGalleryTabActive)
-        {
-            foreach (var g in full.Gallery)
-                g.LoadImage();
-        }
-        else if (full.Gallery.Count > 0)
-        {
-            var previewItem = full.Gallery.FirstOrDefault(g => g.Featured) ?? full.Gallery[0];
-            previewItem.LoadImage();
-        }
+        // The visible gallery owns thumbnail loading; the header uses its separate image URL.
 
         foreach (var tm in full.TeamMembers)
         {

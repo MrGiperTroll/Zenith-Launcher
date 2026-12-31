@@ -28,221 +28,222 @@ public partial class ModrinthGalleryItem : ObservableObject, IDisposable
     public bool HasImage => Image != null;
 
     private static readonly SemaphoreSlim GalleryLoadGate = new(3, 3);
+    // Load ownership and displayed frames live on the UI thread. The worker owns decoded
+    // frames until the current (not unloaded/replaced) request accepts them.
+    private CancellationTokenSource? _loadCts;
     private CancellationTokenSource? _animCts;
-    private readonly List<Bitmap> _allFrames = new();
+    private List<(Bitmap Bitmap, int Duration)>? _allFrames;
     private volatile bool _disposed;
-    private int _loadStarted;
+
+    internal Func<string, Task<byte[]?>>? ImageProviderOverride { get; init; }
+    internal bool HasImageRequest => _loadCts != null;
 
     public void LoadImage()
     {
-        if (_disposed || string.IsNullOrWhiteSpace(Url) || Image != null) return;
-        if (Interlocked.Exchange(ref _loadStarted, 1) != 0) return;
-        Task.Run(async () =>
+        if (Dispatcher.UIThread.CheckAccess())
+            _ = LoadImageAsync(ImageProviderOverride ?? Services.ModrinthApiService.GetIconAsync);
+        else
+            Dispatcher.UIThread.Post(LoadImage);
+    }
+
+    internal Task LoadImageAsync(Func<string, Task<byte[]?>> getBytes)
+    {
+        Dispatcher.UIThread.VerifyAccess();
+        if (_disposed || string.IsNullOrWhiteSpace(Url) || Image != null || _loadCts != null)
+            return Task.CompletedTask;
+
+        var request = new CancellationTokenSource();
+        _loadCts = request;
+        var token = request.Token;
+        return Task.Run(async () =>
         {
-            await GalleryLoadGate.WaitAsync().ConfigureAwait(false);
+            bool acquired = false;
+            bool retry = false;
+            List<(Bitmap Bitmap, int Duration)>? frames = null;
             try
             {
-                if (_disposed) return;
-                var bytes = await Services.ModrinthApiService.GetIconAsync(Url).ConfigureAwait(false);
-                if (_disposed) return;
+                await GalleryLoadGate.WaitAsync(token).ConfigureAwait(false);
+                acquired = true;
+                token.ThrowIfCancellationRequested();
+                // The service deduplicates network requests. Cancel this consumer's wait
+                // rather than cancelling the shared download used by other controls.
+                var bytes = await getBytes(Url).WaitAsync(token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
                 if (bytes is not { Length: > 0 })
                 {
-                    Interlocked.Exchange(ref _loadStarted, 0);
+                    retry = true;
                     return;
                 }
 
-                try
+                frames = DecodeFrames(bytes, token);
+                token.ThrowIfCancellationRequested();
+                if (frames.Count == 0) return;
+
+                await Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    using var stream = new MemoryStream(bytes);
-                    using var codec = SKCodec.Create(stream);
-                    if (codec != null && codec.FrameCount > 1)
-                    {
-                        int targetW = Math.Clamp(codec.Info.Width, 1, 420);
-                        int targetH = Math.Clamp((int)((double)codec.Info.Height * targetW / Math.Max(1, codec.Info.Width)), 1, 2048);
-                        var info = new SKImageInfo(targetW, targetH, SKColorType.Bgra8888, SKAlphaType.Premul);
-                        using var skBmp = new SKBitmap(info);
-                        var frames = new List<(Bitmap bitmap, int durationMs)>();
-
-                        int maxFrames = 6;
-                        int step = Math.Max(1, codec.FrameCount / maxFrames);
-                        for (int i = 0; i < codec.FrameCount; i += step)
-                        {
-                            if (_disposed) break;
-                            var opts = new SKCodecOptions(i);
-                            if (codec.GetPixels(info, skBmp.GetPixels(), opts) == SKCodecResult.Success)
-                            {
-                                using var img = SKImage.FromBitmap(skBmp);
-                                using var data = img.Encode(SKEncodedImageFormat.Png, 80);
-                                using var ms = new MemoryStream();
-                                data.SaveTo(ms);
-                                ms.Position = 0;
-                                var bmp = new Bitmap(ms);
-                                int dur = codec.FrameInfo[i].Duration;
-                                if (dur <= 15) dur = 80;
-                                frames.Add((bmp, dur));
-                                lock (_allFrames)
-                                {
-                                    if (_disposed)
-                                    {
-                                        try { bmp.Dispose(); } catch { }
-                                    }
-                                    else
-                                    {
-                                        _allFrames.Add(bmp);
-                                    }
-                                }
-                            }
-                        }
-
-                        if (_disposed)
-                        {
-                            foreach (var f in frames) { try { f.bitmap.Dispose(); } catch { } }
-                            return;
-                        }
-
-                        if (frames.Count > 0)
-                        {
-                            var cts = new CancellationTokenSource();
-                            var prevCts = Interlocked.Exchange(ref _animCts, cts);
-                            try { prevCts?.Cancel(); prevCts?.Dispose(); } catch { }
-                            if (_disposed)
-                            {
-                                Interlocked.CompareExchange(ref _animCts, null, cts);
-                                try { cts.Cancel(); cts.Dispose(); } catch { }
-                                foreach (var f in frames) { try { f.bitmap.Dispose(); } catch { } }
-                                return;
-                            }
-
-                            var animToken = cts.Token;
-                            var firstFrame = frames[0].bitmap;
-                            Dispatcher.UIThread.Post(() =>
-                            {
-                                if (_disposed || animToken.IsCancellationRequested || !ReferenceEquals(Volatile.Read(ref _animCts), cts)) return;
-                                Image = firstFrame;
-                                OnPropertyChanged(nameof(HasImage));
-                            });
-
-                            _ = Task.Run(async () =>
-                            {
-                                int idx = 0;
-                                while (!_disposed && !animToken.IsCancellationRequested && ReferenceEquals(Volatile.Read(ref _animCts), cts) && frames.Count > 1)
-                                {
-                                    try
-                                    {
-                                        await Task.Delay(frames[idx].durationMs, animToken);
-                                        if (_disposed || animToken.IsCancellationRequested || !ReferenceEquals(Volatile.Read(ref _animCts), cts)) break;
-                                        idx = (idx + 1) % frames.Count;
-                                        var f = frames[idx].bitmap;
-                                        Dispatcher.UIThread.Post(() =>
-                                        {
-                                            if (_disposed || animToken.IsCancellationRequested || !ReferenceEquals(Volatile.Read(ref _animCts), cts)) return;
-                                            Image = f;
-                                        });
-                                    }
-                                    catch { break; }
-                                }
-                            }, animToken);
-                            return;
-                        }
-                    }
-                }
-                catch { }
-
-                if (_disposed) return;
-
-                try
-                {
-                    using var ms = new MemoryStream(bytes);
-                    var bmp = Bitmap.DecodeToWidth(ms, 720, BitmapInterpolationMode.MediumQuality);
-                    if (_disposed)
-                    {
-                        try { bmp.Dispose(); } catch { }
+                    if (_disposed || token.IsCancellationRequested || !ReferenceEquals(_loadCts, request))
                         return;
-                    }
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        if (_disposed)
-                        {
-                            try { bmp.Dispose(); } catch { }
-                            return;
-                        }
-                        var old = Image;
-                        Image = bmp;
-                        if (!ReferenceEquals(old, bmp))
-                        {
-                            try { old?.Dispose(); } catch { }
-                        }
-                        OnPropertyChanged(nameof(HasImage));
-                    });
-                }
-                catch { }
+                    var acceptedFrames = frames;
+                    if (acceptedFrames == null) return;
+                    _allFrames = acceptedFrames;
+                    frames = null;
+                    Image = acceptedFrames[0].Bitmap;
+                    OnPropertyChanged(nameof(HasImage));
+                    if (acceptedFrames.Count > 1 && ReferenceEquals(_loadCts, request) && !_disposed)
+                        StartAnimation(acceptedFrames);
+                });
             }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch { /* Unsupported/corrupt images stay as placeholders until the next visibility cycle. */ }
             finally
             {
-                GalleryLoadGate.Release();
+                DisposeFrames(frames);
+                if (acquired) GalleryLoadGate.Release();
+                if (retry)
+                {
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        if (ReferenceEquals(_loadCts, request))
+                        {
+                            _loadCts = null;
+                            request.Dispose();
+                        }
+                    });
+                }
             }
         });
     }
 
+    internal static int GalleryFrameStep(int frameCount) => Math.Max(1, (frameCount - 1) / 6 + 1);
+
+    private static List<(Bitmap Bitmap, int Duration)> DecodeFrames(byte[] bytes, CancellationToken token)
+    {
+        var frames = new List<(Bitmap Bitmap, int Duration)>();
+        try
+        {
+            try
+            {
+                using var stream = new MemoryStream(bytes);
+                using var codec = SKCodec.Create(stream);
+                if (codec != null && codec.FrameCount > 1)
+                {
+                    int targetW = Math.Clamp(codec.Info.Width, 1, 420);
+                    int targetH = Math.Clamp((int)((double)codec.Info.Height * targetW / Math.Max(1, codec.Info.Width)), 1, 2048);
+                    var info = new SKImageInfo(targetW, targetH, SKColorType.Bgra8888, SKAlphaType.Premul);
+                    using var skBmp = new SKBitmap(info);
+                    int frameCount = codec.FrameCount;
+                    var frameInfo = codec.FrameInfo;
+                    int step = GalleryFrameStep(frameCount);
+                    for (int i = 0; i < frameCount; i += step)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var opts = new SKCodecOptions(i);
+                        if (codec.GetPixels(info, skBmp.GetPixels(), opts) != SKCodecResult.Success) continue;
+                        using var img = SKImage.FromBitmap(skBmp);
+                        using var data = img.Encode(SKEncodedImageFormat.Png, 80);
+                        using var ms = new MemoryStream();
+                        data.SaveTo(ms);
+                        ms.Position = 0;
+                        int dur = frameInfo[i].Duration;
+                        var bmp = new Bitmap(ms);
+                        frames.Add((bmp, dur <= 15 ? 80 : dur));
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch { /* Unsupported animation: show a still if no frame could be decoded. */ }
+
+            token.ThrowIfCancellationRequested();
+            if (frames.Count == 0)
+            {
+                using var ms = new MemoryStream(bytes);
+                frames.Add((Bitmap.DecodeToWidth(ms, 720, BitmapInterpolationMode.MediumQuality), 80));
+            }
+            return frames;
+        }
+        catch
+        {
+            DisposeFrames(frames);
+            throw;
+        }
+    }
+
+    private void StartAnimation(List<(Bitmap Bitmap, int Duration)> frames)
+    {
+        var cts = new CancellationTokenSource();
+        _animCts = cts;
+        var token = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                int idx = 0;
+                while (!token.IsCancellationRequested)
+                {
+                    await Task.Delay(frames[idx].Duration, token).ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                    idx = (idx + 1) % frames.Count;
+                    var next = frames[idx].Bitmap;
+                    // Await publication to avoid accumulating callbacks on a busy dispatcher.
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        if (!_disposed && !token.IsCancellationRequested && ReferenceEquals(_animCts, cts))
+                            Image = next;
+                    });
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch { /* The item may have detached during application shutdown. */ }
+        });
+    }
+
+    private static void DisposeFrames(List<(Bitmap Bitmap, int Duration)>? frames)
+    {
+        if (frames == null) return;
+        foreach (var frame in frames)
+            try { frame.Bitmap.Dispose(); } catch { }
+        // An animation may still be observing the immutable list until its token is cancelled.
+        // Do not mutate the list.
+    }
+
+    private static void CancelRequest(ref CancellationTokenSource? cts)
+    {
+        var previous = cts;
+        cts = null;
+        if (previous == null) return;
+        try { previous.Cancel(); } catch { } finally { previous.Dispose(); }
+    }
+
     public void StopAnimation()
     {
-        try { Volatile.Read(ref _animCts)?.Cancel(); } catch { }
+        if (Dispatcher.UIThread.CheckAccess()) CancelRequest(ref _animCts);
+        else Dispatcher.UIThread.Post(StopAnimation);
     }
 
     public void UnloadImage()
     {
-        var prevCts = Interlocked.Exchange(ref _animCts, null);
-        try { prevCts?.Cancel(); prevCts?.Dispose(); } catch { }
-
-        void ReleaseBitmaps()
+        if (!Dispatcher.UIThread.CheckAccess())
         {
-            var currentImage = Image;
-            Image = null;
-            OnPropertyChanged(nameof(HasImage));
-            bool currentWasInFrames = false;
-            lock (_allFrames)
-            {
-                foreach (var f in _allFrames)
-                {
-                    if (ReferenceEquals(f, currentImage)) currentWasInFrames = true;
-                    try { f?.Dispose(); } catch { }
-                }
-                _allFrames.Clear();
-            }
-            if (!currentWasInFrames && currentImage != null)
-            {
-                try { currentImage.Dispose(); } catch { }
-            }
-            if (!_disposed)
-                Interlocked.Exchange(ref _loadStarted, 0);
+            Dispatcher.UIThread.Post(UnloadImage);
+            return;
         }
-
-        if (Dispatcher.UIThread.CheckAccess()) ReleaseBitmaps();
-        else Dispatcher.UIThread.Post(ReleaseBitmaps);
+        CancelRequest(ref _loadCts);
+        CancelRequest(ref _animCts);
+        var current = Image;
+        var frames = _allFrames;
+        _allFrames = null;
+        Image = null;
+        OnPropertyChanged(nameof(HasImage));
+        DisposeFrames(frames);
+        if (current != null && !(frames?.Exists(f => ReferenceEquals(f.Bitmap, current)) ?? false))
+            try { current.Dispose(); } catch { }
     }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        var prevCts = Interlocked.Exchange(ref _animCts, null);
-        try { prevCts?.Cancel(); prevCts?.Dispose(); } catch { }
-        var currentImage = Image;
-        Image = null;
-        bool currentWasInFrames = false;
-        lock (_allFrames)
-        {
-            foreach (var f in _allFrames)
-            {
-                if (ReferenceEquals(f, currentImage)) currentWasInFrames = true;
-                try { f?.Dispose(); } catch { }
-            }
-            _allFrames.Clear();
-        }
-        if (!currentWasInFrames && currentImage != null)
-        {
-            try { currentImage.Dispose(); } catch { }
-        }
+        UnloadImage();
     }
 }
 

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Avalonia;
@@ -42,7 +42,7 @@ public class AnimatedWrapPanel : Panel
     }
 
     private static bool AreCardAnimationsActive =>
-        ZenithMotion.IsEnabled && ZenithMotion.IsCategoryEnabled(MotionCategory.PageAndCatalog);
+        ZenithMotion.IsCategoryEnabled(MotionCategory.DetailEffects) && ZenithMotion.IsCategoryEnabled(MotionCategory.PageAndCatalog);
 
     private void OnMotionConfigChanged()
     {
@@ -140,13 +140,12 @@ public class AnimatedWrapPanel : Panel
                         child.RenderTransform = transform;
                     }
 
-                    var savedTransitions = transform.Transitions;
                     transform.Transitions = null;
                     transform.X = offsetX;
                     transform.Y = offsetY;
 
                     var targetTransform = transform;
-                    var dur = AnimationDuration;
+                    var dur = TimeSpan.FromMilliseconds(ZenithMotion.DurationFor(MotionCategory.DetailEffects, (int)AnimationDuration.TotalMilliseconds));
                     Dispatcher.UIThread.Post(() =>
                     {
                         if (!AreCardAnimationsActive)
@@ -157,7 +156,7 @@ public class AnimatedWrapPanel : Panel
                             return;
                         }
 
-                        targetTransform.Transitions = savedTransitions ?? new Transitions
+                        targetTransform.Transitions = new Transitions
                         {
                             new DoubleTransition
                             {

@@ -274,7 +274,11 @@ public partial class MainWindowViewModel
                     cfg.UiAnimSidebarsEnabled,
                     cfg.UiAnimPopupsEnabled,
                     cfg.SmoothScrollEnabled,
-                    cfg.UiAnimStartupEnabled);
+                    cfg.UiAnimStartupEnabled,
+                    cfg.UiAnimCatalogEnabled ?? cfg.UiAnimPageTransitionsEnabled,
+                    cfg.UiAnimDetailEffectsEnabled ?? false,
+                    cfg.MotionTuning,
+                    cfg.UiAnimDropdownsEnabled ?? true);
                 LauncherSettingsVm?.SyncLanguageFromStartup(SelectedLanguage);
             }
             else
@@ -283,6 +287,7 @@ public partial class MainWindowViewModel
                 LauncherSettingsVm?.SyncLanguageFromStartup(SelectedLanguage);
                 if (!_configQueue.HasLoadFailure)
                 {
+                    ZenithMotion.Configure(true, true, true, true, true, false, true, true, true, false, MotionTuning.Default, true);
                     if (LauncherSettingsVm != null) LauncherSettingsVm.MaterialYouEnabled = true;
                     IsSetupOpen = _offerSetup;
                     if (System.IO.File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "discord-first-run.opt-in")))

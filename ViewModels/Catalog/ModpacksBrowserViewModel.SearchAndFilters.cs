@@ -228,7 +228,7 @@ public partial class ModpacksBrowserViewModel
     {
         try
         {
-            var (sorted, fromCatalog) = await CatalogVersionOptions.LoadAsync();
+            var (sorted, fromCatalog) = await CatalogVersionOptions.RunOnWorkerAsync(CatalogVersionOptions.LoadAsync).ConfigureAwait(false);
             Dispatcher.UIThread.Post(() =>
             {
                 AvailableVersions.Clear();
@@ -404,6 +404,11 @@ public partial class ModpacksBrowserViewModel
     internal string BuildFirstPageCacheKey() => CurrentQuery().CacheKey;
     internal string CurrentPresentationKey => CatalogSearchSession.BuildPresentationKey(CurrentQuery());
     internal string? LoadedPresentationKey => _pages?.PresentationKey;
+    private int _firstPageRowCount;
+    // A fresh category starts at page one. Deeply browsed rows can still travel
+    // on screen, but cannot match that first page and must not be parked.
+    internal string? ParkablePresentationKey =>
+        _firstPageRowCount > 0 && Results.Count == _firstPageRowCount ? LoadedPresentationKey : null;
 
     private void ReplaceResults(IEnumerable<ModrinthProjectItemViewModel> items)
     {
@@ -411,7 +416,7 @@ public partial class ModpacksBrowserViewModel
         Results.Clear();
         foreach (var item in items)
         {
-            RestorePackTransfer(item);
+            ApplyPackTransfer(item);
             Results.Add(item);
         }
         OnPropertyChanged(nameof(IsInitialLoading));
@@ -425,6 +430,7 @@ public partial class ModpacksBrowserViewModel
         _pageCts?.Dispose();
         _pageCts = null;
         _pages = null;
+        _firstPageRowCount = 0;
         IsLoadingMore = false;
         IsBusy = false;
         OnPropertyChanged(nameof(HasMore));
@@ -470,6 +476,7 @@ public partial class ModpacksBrowserViewModel
         {
             if (gen == _searchGeneration)
             {
+                _firstPageRowCount = SearchFailure == null ? Results.Count : 0;
                 IsBusy = false;
                 OnPropertyChanged(nameof(IsInitialLoading));
                 OnPropertyChanged(nameof(IsEmpty));
@@ -538,7 +545,7 @@ public partial class ModpacksBrowserViewModel
         {
             if (hit.Origin != null && !Providers.Active(hit.Origin)) continue;
             var item = CatalogCardMapper.Materialize(hit);
-            RestorePackTransfer(item);
+            ApplyPackTransfer(item);
             // Merge later provider completions and pages into the same visible ordering.
             var index = Results.Count;
             if (SelectedSort == "Downloads")

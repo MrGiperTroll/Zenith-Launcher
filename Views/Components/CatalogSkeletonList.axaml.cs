@@ -35,6 +35,7 @@ public partial class CatalogSkeletonList : UserControl
     }
 
     private long _pulseGen;
+    private bool _isPulsing;
     private long _pulseStartTicks;
     private TopLevel? _topLevel;
 
@@ -100,7 +101,7 @@ public partial class CatalogSkeletonList : UserControl
         bool shouldPulse = VisibleInTree() && !_pulseSuppressed
             && _topLevel != null
             && ZenithMotion.IsEnabled
-            && ZenithMotion.IsCategoryEnabled(MotionCategory.PageAndCatalog);
+            && (ZenithMotion.IsCategoryEnabled(MotionCategory.Catalog) && ZenithMotion.IsCategoryEnabled(MotionCategory.DetailEffects));
 
         if (!shouldPulse)
         {
@@ -108,19 +109,20 @@ public partial class CatalogSkeletonList : UserControl
             return;
         }
 
-        StartPulse();
+        if (!_isPulsing) StartPulse();
     }
 
     private void StartPulse()
     {
         if (_topLevel == null) return;
+        _isPulsing = true;
         long gen = ++_pulseGen;
         _pulseStartTicks = Stopwatch.GetTimestamp();
 
         void Step(TimeSpan _)
         {
             if (_pulseGen != gen || !IsEffectivelyVisible || _pulseSuppressed || _topLevel == null
-                || !ZenithMotion.IsEnabled || !ZenithMotion.IsCategoryEnabled(MotionCategory.PageAndCatalog))
+                || !ZenithMotion.IsEnabled || !(ZenithMotion.IsCategoryEnabled(MotionCategory.Catalog) && ZenithMotion.IsCategoryEnabled(MotionCategory.DetailEffects)))
             {
                 return;
             }
@@ -138,6 +140,7 @@ public partial class CatalogSkeletonList : UserControl
 
     private void StopPulse()
     {
+        _isPulsing = false;
         _pulseGen++;
         SkeletonStack.Opacity = IsVisible ? 0.65 : 1.0;
     }

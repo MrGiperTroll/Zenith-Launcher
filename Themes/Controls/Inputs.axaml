@@ -72,11 +72,15 @@
             <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
         </Style>
+        <Style Selector="ComboBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter, ComboBoxItem:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        </Style>
         <Style Selector="ComboBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
             <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
         </Style>
-        <Style Selector="ComboBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Style Selector="ComboBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter, ComboBoxItem:selected:pressed /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource AccentBrushHover}"/>
             <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
         </Style>
@@ -377,6 +381,11 @@
             <Setter Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}"/>
         </Style>
 
+        <Style Selector="ComboBox.darkCombo:pressed /template/ Border#Background, ComboBox.darkCombo:open /template/ Border#Background, ComboBox.zenCombo:pressed /template/ Border#Background, ComboBox.zenCombo:open /template/ Border#Background">
+            <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}"/>
+        </Style>
+
         <!-- Unified Slider matching Interface Scaling (4px track, 14px thumb) -->
         <Style Selector="Slider:horizontal">
             <Setter Property="Cursor" Value="Hand"/>
@@ -462,9 +471,15 @@
                                 </Thumb>
                             </Track.Thumb>
                         </Track>
+                        <Border x:Name="PART_SliderKeyboardFocus" IsVisible="False" IsHitTestVisible="False"
+                                BorderBrush="{DynamicResource TextPrimaryBrush}" BorderThickness="1"
+                                CornerRadius="5"/>
                     </Grid>
                 </ControlTemplate>
             </Setter>
+        </Style>
+        <Style Selector="Slider:horizontal:focus-visible /template/ Border#PART_SliderKeyboardFocus">
+            <Setter Property="IsVisible" Value="True"/>
         </Style>
         <Style Selector="Slider:horizontal:pointerover /template/ RepeatButton#PART_DecreaseButton /template/ Border#PART_DecreaseTrackBar">
             <Setter Property="Background" Value="{DynamicResource SliderTrackValueFillPointerOver}"/>

@@ -207,6 +207,13 @@ public static class ZenithTheme
         SetBrushColor(r, "BorderIconBrush", borderCardSoft);
         SetBrushColor(r, "BorderSoftBrush", borderSoft);
 
+        // The shared ComboBox popup uses these Fluent resource keys rather
+        // than the trigger's CardBrush. Keep the popup in the live palette as
+        // well (in particular, dark default brushes are unreadable in Light).
+        SetBrushColor(r, "ComboBoxDropDownBackground", card);
+        SetBrushColor(r, "ComboBoxDropDownBorderBrush", borderCardSoft);
+        SetBrushColor(r, "ComboBoxDropDownBorderBrushPointerOver", borderHover);
+
         // Accents
         var luminance = (0.299 * accent.R + 0.587 * accent.G + 0.114 * accent.B) / 255.0;
         var onAccent = materialTokens?.OnAccent ?? (luminance > 0.65 ? Color.Parse("#131416") : Colors.White);
@@ -262,10 +269,10 @@ public static class ZenithTheme
         SetBrushColor(r, "SliderTrackValueFillPointerOver", hover);
         SetBrushColor(r, "SliderTrackValueFillPressed", pressed);
         var activeKnob = materialTokens?.OnAccent ?? Colors.White;
-        var sliderThumb = materialTokens?.Accent ?? Colors.White;
+        var sliderThumb = materialTokens?.Accent ?? (isLight ? accent : Colors.White);
         SetBrushColor(r, "SliderThumbBackground", sliderThumb);
-        SetBrushColor(r, "SliderThumbBackgroundPointerOver", materialTokens?.AccentHover ?? Colors.White);
-        SetBrushColor(r, "SliderThumbBackgroundPressed", materialTokens?.AccentPressed ?? Colors.White);
+        SetBrushColor(r, "SliderThumbBackgroundPointerOver", materialTokens?.AccentHover ?? (isLight ? hover : Colors.White));
+        SetBrushColor(r, "SliderThumbBackgroundPressed", materialTokens?.AccentPressed ?? (isLight ? pressed : Colors.White));
 
         // CheckBox dynamic overrides (follow surfaces + accent)
         SetBrushColor(r, "CheckBoxCheckBackgroundFillUnchecked", field);

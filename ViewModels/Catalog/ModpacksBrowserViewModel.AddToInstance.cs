@@ -450,21 +450,23 @@ public partial class ModpacksBrowserViewModel
     private async Task InstallProjectToInstanceAsync(ModrinthProjectItemViewModel project,
         InstanceModel instance, string? world = null)
     {
+        var notifyTarget = CaptureTargetRefresh(instance);
         await _profiles.InstallAsync(Snapshot(project), instance, SelectedProjectType, world,
             SelectedAddVersion, GetCurseForgeApiKey, msg => StatusText = msg, providers: Providers, downloads: DownloadService);
         project.IsInstalled = true;
-        _onInstanceContentChanged?.Invoke();
+        notifyTarget?.Invoke();
     }
 
     private async Task UninstallProjectFromInstanceAsync(ModrinthProjectItemViewModel project,
         InstanceModel instance, string? world = null)
     {
+        var notifyTarget = CaptureTargetRefresh(instance);
         var modalVersionNames = ProjectForAddToInstance?.ProjectId == project.ProjectId
             ? GetModalVersionFileNames()
             : null;
         if (!await _profiles.RemoveAndCheckRemainingAsync(Snapshot(project), instance, SelectedProjectType, world, modalVersionNames))
             project.IsInstalled = false;
-        _onInstanceContentChanged?.Invoke();
+        notifyTarget?.Invoke();
     }
 
     private List<string> GetModalVersionFileNames() =>

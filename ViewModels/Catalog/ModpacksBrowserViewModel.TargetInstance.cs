@@ -21,6 +21,8 @@ public partial class ModpacksBrowserViewModel
     public ObservableCollection<string> AvailableTargetWorlds { get; } = new();
 
     private Action? _onInstanceContentChanged;
+    internal Action? CaptureTargetRefresh(InstanceModel? target) =>
+        target != null && ReferenceEquals(target, TargetInstance) ? _onInstanceContentChanged : null;
     private bool _suppressFilterReload;
     private bool _isLoadingByProjectId;
 

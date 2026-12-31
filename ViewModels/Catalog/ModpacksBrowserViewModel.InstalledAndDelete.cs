@@ -119,13 +119,14 @@ public partial class ModpacksBrowserViewModel
         });
     }
 
-    private void RestorePackTransfer(ModrinthProjectItemViewModel item)
+    internal Func<IReadOnlyList<CatalogHit>, Func<bool>, Dictionary<int, PackTransfer>> ReadPackResumes { get; init; } = PackResumeStore.ReadBatch;
+
+    private void ApplyPackTransfer(ModrinthProjectItemViewModel item, PackTransfer? persisted = null)
     {
-        var key = InstallKey(item);
-        if (TargetInstance == null && !_interruptedPacks.ContainsKey(key) && PackResumeStore.Read(Snapshot(item)) is { } saved)
-            _interruptedPacks.TryAdd(key, saved);
-        item.InterruptedPack = TargetInstance == null && _interruptedPacks.TryGetValue(key, out var pack)
-            && pack.Project.Origin == item.Origin ? pack : null;
+        if (TargetInstance != null) { item.InterruptedPack = null; return; }
+        if (!_interruptedPacks.IsEmpty && _interruptedPacks.TryGetValue(InstallKey(item), out var pending))
+            persisted = pending;
+        item.InterruptedPack = persisted?.Project.Origin == item.Origin ? persisted : null;
     }
 
     public void UpdateInstalledFlags()
@@ -137,21 +138,33 @@ public partial class ModpacksBrowserViewModel
     {
         var flagGen = Interlocked.Increment(ref _installedFlagsGeneration);
         var searchGen = _searchGeneration;
-        bool Stale() => flagGen != _installedFlagsGeneration || searchGen != _searchGeneration;
-        var items = Results.ToList();
+        bool Stale() => flagGen != Volatile.Read(ref _installedFlagsGeneration) || searchGen != Volatile.Read(ref _searchGeneration);
+        var collection = Results;
+        var items = collection.ToList();
         // Author/deep-link details can be open without a matching search result.
         if (SelectedProject is { } selected && !items.Contains(selected))
             items.Add(selected);
         if (items.Count == 0) return;
 
-        var states = await _profiles.StatesAsync(items.Select(Snapshot).ToList(), TargetInstance?.Path,
+        var hits = items.Select(Snapshot).ToList();
+        var probe = TargetInstance == null && hits.Any(hit => hit.Source != ContentSource.Plugin && hit.ProjectType == "modpack");
+        var revision = PackResumeStore.Revision;
+        var states = await _profiles.StatesAsync(hits, TargetInstance?.Path,
             SelectedProjectType, SelectedTargetWorld ?? "", Stale,
             TargetInstance == null ? BrowserVersionFilter.SelectedVersions : null).ConfigureAwait(false);
+        if (Stale()) return;
+        var transfers = probe ? await Task.Run(() => ReadPackResumes(hits, Stale)).ConfigureAwait(false) : null;
         if (Stale()) return;
 
         void ApplyStates()
         {
             if (Stale()) return;
+            if (!ReferenceEquals(collection, Results) || (probe && revision != PackResumeStore.Revision))
+            {
+                // A parked collection was adopted or an install changed the store during the read.
+                UpdateInstalledFlags();
+                return;
+            }
             for (int index = 0; index < items.Count; index++)
             {
                 var state = states[index];
@@ -161,7 +174,8 @@ public partial class ModpacksBrowserViewModel
                 if (state.Pack != null || !state.Installed)
                     item.InstalledVersion = state.Pack ?? "";
                 item.IsInstalled = state.Installed;
-                RestorePackTransfer(item);
+                if (_installCts.IsEmpty || !_installCts.ContainsKey(InstallKey(item)))
+                    ApplyPackTransfer(item, transfers?.GetValueOrDefault(index));
             }
         }
 

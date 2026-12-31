@@ -11,7 +11,7 @@ namespace ZenithLauncher.UI.Animations;
 
 /// <summary>
 /// VSync-driven smooth wheel scroller using TopLevel.RequestAnimationFrame for 60-240Hz scrolling.
-/// Always active regardless of UI transition toggles, handles VirtualizingStackPanel container
+/// Honors master and system reduced motion, handles VirtualizingStackPanel container
 /// height recalculations cleanly, and yields immediately to manual thumb drags or keyboard jumps.
 /// </summary>
 public static class SmoothScrollBehavior
@@ -165,7 +165,7 @@ public static class SmoothScrollBehavior
                     dt = 1.0 / 120.0;
                 state.LastTimestamp = ts;
 
-                double alpha = 1.0 - Math.Exp(-damping * dt);
+                double alpha = 1.0 - Math.Exp(-damping * ZenithMotion.ScrollSpeedFactor * dt);
                 double nextY = state.CurrentY + (state.TargetY - state.CurrentY) * alpha;
 
                 if (Math.Abs(state.TargetY - nextY) < 0.35)

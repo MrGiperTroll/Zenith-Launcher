@@ -51,6 +51,14 @@ public partial class NavigationViewModel
             NavigateCore(_navHistory[_historyIndex + 1], NavTransitionKind.HistoryForward);
     }
 
+    // History can outlive the editor which opened the catalog. Resolve the live
+    // editor at completion without capturing a retired VM or refreshing another profile.
+    private Action RefreshEditorFor(InstanceModel target) => () =>
+    {
+        if (CurrentEditInstanceVm is { IsDisposed: false } editor && ReferenceEquals(editor.Instance, target))
+            editor.RefreshFileLists();
+    };
+
     private void UpdateHistoryButtons()
     {
         CanGoBack = _historyIndex > 0;
@@ -411,7 +419,7 @@ public partial class NavigationViewModel
                 if (entry.Instance != null)
                 {
                     var targetType = entry.TargetContentType ?? "mod";
-                    var onChanged = entry.OnInstanceContentChanged ?? (() => CurrentEditInstanceVm?.RefreshFileLists());
+                    var onChanged = entry.OnInstanceContentChanged ?? RefreshEditorFor(entry.Instance);
                     bool sameContext = ReferenceEquals(modpacks.TargetInstance, entry.Instance)
                         && string.Equals(modpacks.SelectedProjectType, ModpacksBrowserViewModel.NormalizeProjectTypeKey(targetType), StringComparison.OrdinalIgnoreCase)
                         && string.Equals(modpacks.SelectedTargetWorld, entry.TargetWorld ?? "", StringComparison.OrdinalIgnoreCase);

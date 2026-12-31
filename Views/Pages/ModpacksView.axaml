@@ -43,7 +43,7 @@
                 <Border Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderDarkBrush}"
                         BorderThickness="1" CornerRadius="18" Padding="3" HorizontalAlignment="Left"
                         controls:SnowCollider.IsEnabled="True" controls:SnowCollider.SurfaceId="catalog_tabs_bar">
-                    <anim:TabIndicator Fill="{DynamicResource AccentBrush}" Category="PageAndCatalog">
+                    <anim:TabIndicator Fill="{DynamicResource AccentBrush}" Category="Catalog">
                     <WrapPanel ItemSpacing="4" LineSpacing="4">
                         <Button Classes="catalogTabBtn" Classes.active="{Binding ModpacksBrowser.IsModpacksTab}"
                                 IsVisible="{Binding ModpacksBrowser.IsModpacksTabVisible}"
@@ -265,14 +265,12 @@
                                                       Width="13" Height="13" Foreground="{DynamicResource ModrinthBrandBrush}"
                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         </Border>
-                                        <!-- CurseForge Icon -->
-                                        <Border ToolTip.Tip="CurseForge" IsVisible="{Binding IsCurseForge}"
+                                        <!-- Text ID keeps the source readable without using a provider logo. -->
+                                        <Border AutomationProperties.Name="CurseForge" ToolTip.Tip="CurseForge" IsVisible="{Binding IsCurseForge}"
                                                 Width="26" Height="26" CornerRadius="6"
                                                 Background="{DynamicResource CurseForgeBadgeBrush}" BorderBrush="{DynamicResource CurseForgeBadgeBorderBrush}" BorderThickness="1"
                                                 VerticalAlignment="Center">
-                                            <PathIcon Data="M18.326 9.2145S23.2261 8.4418 24 6.1882h-7.5066V4.4H0l2.0318 2.3576V9.173s5.1267-.2665 7.1098 1.2372c2.7146 2.516-3.053 5.917-3.053 5.917L5.0995 19.6c1.5465-1.4726 4.494-3.3775 9.8983-3.2857-2.0565.65-4.1245 1.6651-5.7344 3.2857h10.9248l-1.0288-3.2726s-7.918-4.6688-.8336-7.1127z"
-                                                      Width="13" Height="13" Foreground="{DynamicResource CurseForgeBrandBrush}"
-                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            <TextBlock Text="CF" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         </Border>
                                     </StackPanel>
                                 </Grid>

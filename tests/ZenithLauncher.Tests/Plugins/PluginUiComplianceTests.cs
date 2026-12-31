@@ -272,10 +272,30 @@ public class PluginUiComplianceTests
     [AvaloniaFact]
     public void ZenithMotion_ExpandOpenAndChevronExpandedBehaveDeterministically()
     {
+        // Detail animations are a separate user preference now (off in restrained).
+        // Exercise the animated path explicitly, without depending on prior global state.
+        bool prevSystem = ZenithMotion.IsSystemMotionAllowed;
+        ZenithMotion.SetSystemMotionAllowed(true);
         bool prevEnabled = ZenithMotion.IsEnabled;
+        ZenithMotion.SetEnabled(true);
+        bool pages = ZenithMotion.IsCategoryEnabled(MotionCategory.PageAndCatalog);
+        bool tabs = ZenithMotion.IsCategoryEnabled(MotionCategory.InternalTabs);
+        bool modals = ZenithMotion.IsCategoryEnabled(MotionCategory.Modals);
+        bool sidebars = ZenithMotion.IsCategoryEnabled(MotionCategory.Sidebars);
+        bool popups = ZenithMotion.IsCategoryEnabled(MotionCategory.Popups);
+        bool dropdowns = ZenithMotion.IsCategoryEnabled(MotionCategory.Dropdowns);
+        bool catalog = ZenithMotion.IsCategoryEnabled(MotionCategory.Catalog);
+        bool startup = ZenithMotion.IsCategoryEnabled(MotionCategory.Startup);
+        bool details = ZenithMotion.IsCategoryEnabled(MotionCategory.DetailEffects);
+        bool scrolling = ZenithMotion.IsSmoothScrollEnabled;
+        var tuning = ZenithMotion.CurrentTuning;
+        void ConfigureDetails(bool enabled, bool master = true) =>
+            ZenithMotion.Configure(master, pages, tabs, modals, sidebars, popups,
+                scrolling, startup, catalog, enabled, tuning, dropdowns);
+
         try
         {
-            ZenithMotion.SetEnabled(true);
+            ConfigureDetails(true);
 
             var chevron = new Avalonia.Controls.Shapes.Path { Width = 10, Height = 6 };
             ZenithMotion.SetChevronExpandedAngle(chevron, 90.0);
@@ -307,6 +327,12 @@ public class PluginUiComplianceTests
             Assert.True(contentPanel.IsVisible);
             Assert.True(contentPanel.ClipToBounds);
 
+            ConfigureDetails(false);
+            Assert.True(ZenithMotion.IsEnabled);
+            Assert.True(contentPanel.IsVisible);
+            Assert.False(contentPanel.ClipToBounds);
+            Assert.True(double.IsPositiveInfinity(contentPanel.MaxHeight));
+            Assert.Equal(1.0, contentPanel.Opacity);
             ZenithMotion.SetEnabled(false);
             Assert.True(contentPanel.IsVisible);
             Assert.False(contentPanel.ClipToBounds);
@@ -331,7 +357,8 @@ public class PluginUiComplianceTests
         }
         finally
         {
-            ZenithMotion.SetEnabled(prevEnabled);
+            ConfigureDetails(details, prevEnabled);
+            ZenithMotion.SetSystemMotionAllowed(prevSystem);
         }
     }
 

@@ -146,20 +146,39 @@ public static partial class ContentInstalledRegistry
     }
 
     internal static bool[] ResolveFlags(string instancePath, ContentType contentType, string selectedWorld,
-        IReadOnlyList<CatalogHit> items)
+        IReadOnlyList<CatalogHit> items, Func<bool>? stale = null)
     {
         var flags = new bool[items.Count];
-        if (items.Count == 0) return flags;
+        if (items.Count == 0 || stale?.Invoke() == true) return flags;
         var folder = contentType.InstallFolder(instancePath, selectedWorld);
         if (!Directory.Exists(folder)) return flags;
         var map = LoadMap(instancePath);
-        for (int i = 0; i < items.Count; i++)
-            flags[i] = ResolveArtifact(map, folder, contentType, selectedWorld, items[i]) != null;
+        // Single installs/deletions need only one linear scan. A page should not
+        // repeat that scan for every card. This index lives for this batch only.
+        Dictionary<string, string?>? owners = null;
+        if (items.Count > 1 && map.Count > 0)
+        {
+            var scope = contentType == ContentType.DataPack ? selectedWorld : "";
+            var prefix = scope.Length == 0 ? "" : $"world:{Uri.EscapeDataString(scope)}:";
+            owners = new(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in map)
+            {
+                if (stale?.Invoke() == true) return flags;
+                if (string.IsNullOrEmpty(entry.Value) || !InScope(entry.Key, prefix)) continue;
+                if (!owners.TryAdd(entry.Value, entry.Key)) owners[entry.Value] = null; // shared filename
+            }
+        }
+        for (int i = 0; i < items.Count && stale?.Invoke() != true; i++)
+            flags[i] = ResolveArtifact(map, folder, contentType, selectedWorld, items[i], owners) != null;
         return flags;
     }
 
+    private static bool InScope(string key, string prefix) => prefix.Length == 0
+        ? !key.StartsWith("world:", StringComparison.OrdinalIgnoreCase)
+        : key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+
     private static string? ResolveArtifact(Dictionary<string, string> map, string folder, ContentType type,
-        string world, CatalogHit project)
+        string world, CatalogHit project, Dictionary<string, string?>? owners = null)
     {
         if (type == ContentType.DataPack && (string.IsNullOrWhiteSpace(world) || world is "." or ".." ||
             Path.GetFileName(world) != world)) return null;
@@ -170,11 +189,17 @@ public static partial class ContentInstalledRegistry
         if (string.IsNullOrWhiteSpace(name) || name is "." or ".." || Path.GetFileName(name) != name)
             return null;
 
-        var prefix = scope.Length == 0 ? "" : $"world:{Uri.EscapeDataString(scope)}:";
-        if (map.Any(entry => !string.Equals(entry.Key, key, StringComparison.OrdinalIgnoreCase) &&
-            (prefix.Length == 0 ? !entry.Key.StartsWith("world:", StringComparison.OrdinalIgnoreCase) :
-                entry.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) &&
-            string.Equals(entry.Value, name, StringComparison.OrdinalIgnoreCase))) return null;
+        if (owners != null)
+        {
+            if (owners.TryGetValue(name, out var owner) && !string.Equals(owner, key, StringComparison.OrdinalIgnoreCase))
+                return null;
+        }
+        else
+        {
+            var prefix = scope.Length == 0 ? "" : $"world:{Uri.EscapeDataString(scope)}:";
+            if (map.Any(entry => !string.Equals(entry.Key, key, StringComparison.OrdinalIgnoreCase) &&
+                InScope(entry.Key, prefix) && string.Equals(entry.Value, name, StringComparison.OrdinalIgnoreCase))) return null;
+        }
         var path = Path.Combine(folder, name);
         if (type == ContentType.World)
             return tracked && Directory.Exists(path) ? path : null;

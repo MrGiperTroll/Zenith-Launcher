@@ -2,6 +2,8 @@ using System;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media;
 using Avalonia.Styling;
@@ -68,6 +70,54 @@ public class LiveThemeTests
             ZenithTheme.Apply(new LauncherConfigData());
         }
     }
+
+    [AvaloniaFact]
+    public void SharedComboBoxPopupUsesCurrentThemeSurfaceAndReadableText()
+    {
+        using var scope = new TempAppDataScope();
+        var combo = new ComboBox { ItemsSource = new[] { "Keep open", "Hide" }, SelectedIndex = 0, Width = 240 };
+        combo.Classes.Add("darkCombo");
+        var window = new Window { Width = 440, Height = 260, Content = combo };
+        try
+        {
+            window.Show();
+            foreach (var cfg in new[]
+            {
+                new LauncherConfigData { ThemeMode = "Light", MaterialYouEnabled = false },
+                new LauncherConfigData { ThemeMode = "Dark", MaterialYouEnabled = true },
+                new LauncherConfigData { ThemeMode = "Light", MaterialYouEnabled = true }
+            })
+            {
+                combo.IsDropDownOpen = false;
+                ZenithTheme.Apply(cfg);
+                Dispatcher.UIThread.RunJobs();
+                combo.ApplyTemplate();
+                var popup = TemplateExtensions.GetTemplateDescendants(combo).OfType<Popup>()
+                    .Single(p => p.Name == "PART_Popup");
+                combo.IsDropDownOpen = true;
+                Dispatcher.UIThread.RunJobs();
+                var surface = Assert.IsAssignableFrom<Border>(popup.Child);
+                var resources = Application.Current!.Resources;
+                var background = Assert.IsAssignableFrom<ISolidColorBrush>(surface.Background).Color;
+                Assert.Equal(Assert.IsAssignableFrom<ISolidColorBrush>(resources["CardBrush"]).Color, background);
+                Assert.Equal(Assert.IsAssignableFrom<ISolidColorBrush>(resources["BorderCardSoftBrush"]).Color,
+                    Assert.IsAssignableFrom<ISolidColorBrush>(surface.BorderBrush).Color);
+                var option = Assert.IsType<ComboBoxItem>(combo.ContainerFromIndex(1));
+                var foreground = Assert.IsAssignableFrom<ISolidColorBrush>(option.Foreground).Color;
+                var first = Luminance(background) + 0.05;
+                var second = Luminance(foreground) + 0.05;
+                Assert.True(Math.Max(first, second) / Math.Min(first, second) >= 4.5,
+                    $"{cfg.ThemeMode} dropdown text must remain readable on the applied surface");
+            }
+        }
+        finally
+        {
+            combo.IsDropDownOpen = false;
+            window.Close();
+            ZenithTheme.Apply(new LauncherConfigData());
+        }
+    }
+
 
     private static double Luminance(Color color)
     {

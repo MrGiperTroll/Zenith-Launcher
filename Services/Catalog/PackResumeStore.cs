@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
+using System.Threading;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -9,6 +11,9 @@ namespace ZenithLauncher.Services.Catalog;
 
 internal static class PackResumeStore
 {
+    private static long _revision;
+    internal static long Revision => Interlocked.Read(ref _revision);
+
     private static string Root => Path.Combine(ZenithPaths.AppDataDir, "cache", "pack-downloads");
     private static string Key(CatalogHit hit) => Convert.ToHexString(SHA256.HashData(
         Encoding.UTF8.GetBytes($"{hit.Source}/{hit.ProjectId}")));
@@ -23,8 +28,46 @@ internal static class PackResumeStore
                 transfer.FileName, transfer.Version, transfer.Sha256, transfer.Sha512, transfer.Sha1, transfer.GameVersion });
             var data = ProtectedData.Protect(Encoding.UTF8.GetBytes(record), Encoding.UTF8.GetBytes(key), DataProtectionScope.CurrentUser);
             AtomicFileWriter.WriteAllText(Path.Combine(Root, key + ".resume"), Convert.ToBase64String(data));
+            Interlocked.Increment(ref _revision);
         }
         catch (Exception ex) { LauncherLog.Warn($"Cannot persist pack transfer: {ex.Message}"); }
+    }
+
+    // Run off the dispatcher. The usual empty store costs a single directory check,
+    // not a filesystem probe for every card. Keep discovery bounded for large stores.
+    internal static Dictionary<int, PackTransfer> ReadBatch(IReadOnlyList<CatalogHit> hits, Func<bool> stale)
+    {
+        var found = new Dictionary<int, PackTransfer>();
+        HashSet<string>? keys = null;
+        for (int i = 0; i < hits.Count && !stale(); i++)
+        {
+            var hit = hits[i];
+            if (hit.Source == ContentSource.Plugin || hit.ProjectType != "modpack") continue;
+            if (keys == null)
+            {
+                keys = new(StringComparer.OrdinalIgnoreCase);
+                try
+                {
+                    if (!Directory.Exists(Root)) break;
+                    foreach (var path in Directory.EnumerateFiles(Root, "*.resume"))
+                    {
+                        if (stale()) return found;
+                        keys.Add(Path.GetFileNameWithoutExtension(path));
+                        if (keys.Count > 256) break;
+                    }
+                    if (keys.Count == 0) break;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    LauncherLog.Warn($"Cannot list pack transfers: {ex.Message}");
+                    return found;
+                }
+            }
+
+            if ((keys.Count > 256 || keys.Contains(Key(hit))) && Read(hit) is { } transfer)
+                found[i] = transfer;
+        }
+        return found;
     }
 
     internal static PackTransfer? Read(CatalogHit hit)
@@ -54,7 +97,10 @@ internal static class PackResumeStore
         try
         {
             if (Read(transfer.Project)?.Directory == transfer.Directory)
+            {
                 File.Delete(Path.Combine(Root, Key(transfer.Project) + ".resume"));
+                Interlocked.Increment(ref _revision);
+            }
         }
         catch (Exception ex) { LauncherLog.Warn($"Cannot clear pack transfer: {ex.Message}"); }
     }

@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Media;
+using ZenithLauncher.Models;
 
 namespace ZenithLauncher.UI.Animations;
 
@@ -19,7 +20,10 @@ public enum MotionCategory
     Modals,
     Sidebars,
     Popups,
-    Startup
+    Startup,
+    Catalog,
+    DetailEffects,
+    Dropdowns
 }
 
 /// <summary>
@@ -36,6 +40,7 @@ public static partial class ZenithMotion
     public const string MotionBorderBgTransitionsKey = "MotionBorderBgTransitions";
     public const string MotionBorderBgBorderTransitionsKey = "MotionBorderBgBorderTransitions";
     public const string MotionPresenterBgTransitionsKey = "MotionPresenterBgTransitions";
+    public const string MotionScrollbarTransitionsKey = "MotionScrollbarTransitions";
 
     public static readonly AttachedProperty<bool> ModalOpenProperty =
         AvaloniaProperty.RegisterAttached<Control, bool>("ModalOpen", typeof(ZenithMotion));
@@ -48,6 +53,9 @@ public static partial class ZenithMotion
 
     public static readonly AttachedProperty<bool> RevealOnAttachProperty =
         AvaloniaProperty.RegisterAttached<Control, bool>("RevealOnAttach", typeof(ZenithMotion));
+
+    public static readonly AttachedProperty<bool> DropdownPopupMotionProperty =
+        AvaloniaProperty.RegisterAttached<Popup, bool>("DropdownPopupMotion", typeof(ZenithMotion));
 
     public static readonly AttachedProperty<bool> SubmenuPopupMotionProperty =
         AvaloniaProperty.RegisterAttached<Popup, bool>("SubmenuPopupMotion", typeof(ZenithMotion));
@@ -82,12 +90,6 @@ public static partial class ZenithMotion
     private static readonly Vector3D UnitScale = new(1.0, 1.0, 1.0);
 
     private static readonly Transitions EmptyTransitions = new();
-    private static readonly Transitions EnabledCtrlBgTransitions = CreateCtrlBgTransitions();
-    private static readonly Transitions EnabledCtrlBgFgTransitions = CreateCtrlBgFgTransitions();
-    private static readonly Transitions EnabledCtrlBgBorderTransitions = CreateCtrlBgBorderTransitions();
-    private static readonly Transitions EnabledBorderBgTransitions = CreateBorderBgTransitions();
-    private static readonly Transitions EnabledBorderBgBorderTransitions = CreateBorderBgBorderTransitions();
-    private static readonly Transitions EnabledPresenterBgTransitions = CreatePresenterBgTransitions();
 
     private sealed class MotionTrack
     {
@@ -97,6 +99,7 @@ public static partial class ZenithMotion
         public bool ControlsVisibility;
         public bool HasInitializedOpen;
         public bool IsOpen;
+        public bool DropdownOpen;
         public bool IsAnimating;
         public bool IsOpacityAnimating;
         public long StartTicks;
@@ -136,12 +139,19 @@ public static partial class ZenithMotion
     private static bool _tabTransitionsEnabled = true;
     private static bool _modalsEnabled = true;
     private static bool _sidebarsEnabled = true;
-    private static bool _popupsEnabled = true;
+    private static bool _popupsEnabled;
+    private static bool _dropdownsEnabled = true;
+    private static bool _catalogEnabled = true;
+    private static bool _detailEffectsEnabled;
+    private static bool _systemMotionAllowed = true;
+    private static MotionTuning _tuning = MotionTuning.Default;
     private static bool _startupEnabled = true;
     private static bool _smoothScrollEnabled = true;
 
-    public static bool IsEnabled => _isEnabled;
-    public static bool IsSmoothScrollEnabled => _smoothScrollEnabled;
+    public static bool IsEnabled => _isEnabled && _systemMotionAllowed;
+    public static bool IsSystemMotionAllowed => _systemMotionAllowed;
+    public static MotionTuning CurrentTuning => _tuning;
+    public static bool IsSmoothScrollEnabled => _smoothScrollEnabled && IsEnabled;
     public static event Action<bool>? EnabledChanged;
     public static event Action<bool>? SmoothScrollEnabledChanged;
     public static event Action? MotionConfigChanged;
@@ -156,6 +166,7 @@ public static partial class ZenithMotion
             HandleToastOpenChanged(ctrl, e.GetNewValue<bool>()));
         RevealOnAttachProperty.Changed.AddClassHandler<Control>(OnRevealOnAttachChanged);
         SubmenuPopupMotionProperty.Changed.AddClassHandler<Popup>(OnSubmenuPopupMotionChanged);
+        DropdownPopupMotionProperty.Changed.AddClassHandler<Popup>(OnDropdownPopupMotionChanged);
         SubmenuPanelOpenProperty.Changed.AddClassHandler<Control>((ctrl, e) =>
             HandleSubmenuPanelOpenChanged(ctrl, e.GetNewValue<bool>()));
         ExpandOpenProperty.Changed.AddClassHandler<Control>((ctrl, e) =>
@@ -182,6 +193,10 @@ public static partial class ZenithMotion
     public static bool GetRevealOnAttach(Control control) => control.GetValue(RevealOnAttachProperty);
     public static void SetRevealOnAttach(Control control, bool value) =>
         control.SetValue(RevealOnAttachProperty, value);
+
+    public static bool GetDropdownPopupMotion(Popup popup) => popup.GetValue(DropdownPopupMotionProperty);
+    public static void SetDropdownPopupMotion(Popup popup, bool value) =>
+        popup.SetValue(DropdownPopupMotionProperty, value);
 
     public static bool GetSubmenuPopupMotion(Popup popup) => popup.GetValue(SubmenuPopupMotionProperty);
     public static void SetSubmenuPopupMotion(Popup popup, bool value) =>
@@ -213,13 +228,16 @@ public static partial class ZenithMotion
 
     public static bool IsCategoryEnabled(MotionCategory category) => category switch
     {
-        MotionCategory.PageAndCatalog => _isEnabled && _pageTransitionsEnabled,
-        MotionCategory.InternalTabs => _isEnabled && _tabTransitionsEnabled,
-        MotionCategory.Modals => _isEnabled && _modalsEnabled,
-        MotionCategory.Sidebars => _isEnabled && _sidebarsEnabled,
-        MotionCategory.Startup => _isEnabled && _startupEnabled,
-        MotionCategory.Popups => _isEnabled && _popupsEnabled,
-        _ => _isEnabled
+        MotionCategory.PageAndCatalog => IsEnabled && _pageTransitionsEnabled,
+        MotionCategory.Catalog => IsEnabled && _catalogEnabled,
+        MotionCategory.DetailEffects => IsEnabled && _detailEffectsEnabled,
+        MotionCategory.InternalTabs => IsEnabled && _tabTransitionsEnabled,
+        MotionCategory.Modals => IsEnabled && _modalsEnabled,
+        MotionCategory.Sidebars => IsEnabled && _sidebarsEnabled,
+        MotionCategory.Startup => IsEnabled && _startupEnabled,
+        MotionCategory.Popups => IsEnabled && _popupsEnabled,
+        MotionCategory.Dropdowns => IsEnabled && _dropdownsEnabled,
+        _ => IsEnabled
     };
 
     private static MotionCategory ResolveCategory(Control control, MotionCategory defaultCategory)
@@ -228,80 +246,80 @@ public static partial class ZenithMotion
         return explicitCat == MotionCategory.Auto ? defaultCategory : explicitCat;
     }
 
-    private static Transitions CreateCtrlBgTransitions() => new()
+    private static Transitions CreateCtrlBgTransitions(int milliseconds = 150) => new()
     {
         new BrushTransition
         {
             Property = TemplatedControl.BackgroundProperty,
-            Duration = TimeSpan.FromMilliseconds(150),
+            Duration = TimeSpan.FromMilliseconds(milliseconds),
             Easing = new SplineEasing(0.16, 1.0, 0.3, 1.0)
         }
     };
 
-    private static Transitions CreateCtrlBgFgTransitions() => new()
+    private static Transitions CreateCtrlBgFgTransitions(int milliseconds = 150) => new()
     {
         new BrushTransition
         {
             Property = TemplatedControl.BackgroundProperty,
-            Duration = TimeSpan.FromMilliseconds(150),
+            Duration = TimeSpan.FromMilliseconds(milliseconds),
             Easing = new SplineEasing(0.16, 1.0, 0.3, 1.0)
         },
         new BrushTransition
         {
             Property = TemplatedControl.ForegroundProperty,
-            Duration = TimeSpan.FromMilliseconds(150),
+            Duration = TimeSpan.FromMilliseconds(milliseconds),
             Easing = new SplineEasing(0.16, 1.0, 0.3, 1.0)
         }
     };
 
-    private static Transitions CreateCtrlBgBorderTransitions() => new()
+    private static Transitions CreateCtrlBgBorderTransitions(int milliseconds = 150) => new()
     {
         new BrushTransition
         {
             Property = TemplatedControl.BackgroundProperty,
-            Duration = TimeSpan.FromMilliseconds(150),
+            Duration = TimeSpan.FromMilliseconds(milliseconds),
             Easing = new SplineEasing(0.16, 1.0, 0.3, 1.0)
         },
         new BrushTransition
         {
             Property = TemplatedControl.BorderBrushProperty,
-            Duration = TimeSpan.FromMilliseconds(150),
+            Duration = TimeSpan.FromMilliseconds(milliseconds),
             Easing = new SplineEasing(0.16, 1.0, 0.3, 1.0)
         }
     };
 
-    private static Transitions CreateBorderBgTransitions() => new()
+    private static Transitions CreateBorderBgTransitions(int milliseconds = 150) => new()
     {
         new BrushTransition
         {
             Property = Border.BackgroundProperty,
-            Duration = TimeSpan.FromMilliseconds(150),
+            Duration = TimeSpan.FromMilliseconds(milliseconds),
             Easing = new SplineEasing(0.16, 1.0, 0.3, 1.0)
         }
     };
 
-    private static Transitions CreateBorderBgBorderTransitions() => new()
+    private static Transitions CreateBorderBgBorderTransitions(int milliseconds = 150) => new()
     {
         new BrushTransition
         {
             Property = Border.BackgroundProperty,
-            Duration = TimeSpan.FromMilliseconds(150),
+            Duration = TimeSpan.FromMilliseconds(milliseconds),
             Easing = new SplineEasing(0.16, 1.0, 0.3, 1.0)
         },
         new BrushTransition
         {
             Property = Border.BorderBrushProperty,
-            Duration = TimeSpan.FromMilliseconds(150),
+            Duration = TimeSpan.FromMilliseconds(milliseconds),
             Easing = new SplineEasing(0.16, 1.0, 0.3, 1.0)
         }
     };
 
-    private static Transitions CreatePresenterBgTransitions() => new()
+    private static Transitions CreatePresenterBgTransitions(int milliseconds = 150) => new()
     {
         new BrushTransition
         {
             Property = ContentPresenter.BackgroundProperty,
-            Duration = TimeSpan.FromMilliseconds(150),
+            Duration = TimeSpan.FromMilliseconds(milliseconds),
             Easing = new SplineEasing(0.16, 1.0, 0.3, 1.0)
         }
     };

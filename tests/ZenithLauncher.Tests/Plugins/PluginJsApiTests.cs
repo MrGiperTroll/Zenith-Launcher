@@ -97,6 +97,9 @@ public class PluginJsApiTests
         Assert.NotNull(fakeLaunch.LastExtraJvmArgs);
         Assert.Contains("-Dzenith.plugin.arg=1", fakeLaunch.LastExtraJvmArgs!);
 
+        // Runtime errors are recorded on the hook worker and their UI status is posted.
+        // Drain those normal-priority posts before checking the exposed view model.
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => { }, Avalonia.Threading.DispatcherPriority.Background);
         var badRuntimeEntry = mainVm.PluginsManager.Plugins.First(p => p.Id == "runtime-bad");
         Assert.Equal(PluginLoadStatus.Error, badRuntimeEntry.Status);
         Assert.Contains("intentional hook failure", badRuntimeEntry.LastError ?? string.Empty);

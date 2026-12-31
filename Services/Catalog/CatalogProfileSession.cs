@@ -131,7 +131,7 @@ internal sealed class CatalogProfileSession(IInstanceService instances)
     {
         if (path != null)
             return Task.Run(() => ContentInstalledRegistry.ResolveFlags(path,
-                CatalogProjectLookup.ResolveTargetContentType(type), world, items)
+                CatalogProjectLookup.ResolveTargetContentType(type), world, items, stale)
                 .Select(flag => new InstalledState(flag)).ToArray());
 
         var profiles = instances.GetInstances().ToList();

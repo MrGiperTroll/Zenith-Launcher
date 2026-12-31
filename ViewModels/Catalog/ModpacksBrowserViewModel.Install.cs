@@ -84,6 +84,7 @@ public partial class ModpacksBrowserViewModel
         {
             var gameVersion = EffectiveVersion;
             var projectType = SelectedProjectType;
+            var notifyTarget = CaptureTargetRefresh(target);
             var loaders = EffectiveLoaderFacets;
             operation = new CatalogInstallCoordinator(_instanceService, GetCurseForgeApiKey,
                 () => gameVersion, () => projectType,
@@ -96,16 +97,24 @@ public partial class ModpacksBrowserViewModel
                 }, result =>
                 {
                     if (!token.IsCancellationRequested)
-                        ApplyInstallation(project, result);
+                        ApplyInstallation(project, result, notifyTarget);
                 }, Providers, DownloadService, selectedLoaders: loaders);
-            if (target == null && version == null && project.InterruptedPack is { } pack)
+            var selectedHit = Snapshot(project);
+            var pack = project.InterruptedPack;
+            if (pack == null && target == null && version == null && selectedHit.ProjectType == "modpack" && selectedHit.Source != ContentSource.Plugin)
+            {
+                // A user can click before the background page batch has hydrated this card.
+                pack = await Task.Run(() => PackResumeStore.Read(selectedHit), token);
+                token.ThrowIfCancellationRequested();
+            }
+            if (target == null && version == null && pack != null)
             {
                 project.IsInstalling = true;
                 OnPropertyChanged(nameof(ReinstallText));
                 await operation.ResumePackAsync(pack, token);
             }
             else if (target == null)
-                await operation.InstallAsync(Snapshot(project), version, token);
+                await operation.InstallAsync(selectedHit, version, token);
             else
                 await operation.InstallToTargetAsync(Snapshot(project), target, EffectiveVersion, SelectedTargetWorld, version, token);
         }
@@ -138,11 +147,11 @@ public partial class ModpacksBrowserViewModel
                     _interruptedPacks[installKey] = pending;
                 else
                     _interruptedPacks.TryRemove(installKey, out _);
-                RestorePackTransfer(project);
+                ApplyPackTransfer(project);
                 foreach (var card in Results)
-                    if (InstallKey(card) == installKey) RestorePackTransfer(card);
+                    if (InstallKey(card) == installKey) ApplyPackTransfer(card);
                 if (SelectedProject is { } selected && InstallKey(selected) == installKey)
-                    RestorePackTransfer(selected);
+                    ApplyPackTransfer(selected);
             }
             cts.Dispose();
             if (removedCurrent || !_installCts.ContainsKey(installKey))
@@ -151,7 +160,7 @@ public partial class ModpacksBrowserViewModel
         }
     }
 
-    private void ApplyInstallation(ModrinthProjectItemViewModel project, CatalogInstallation result)
+    private void ApplyInstallation(ModrinthProjectItemViewModel project, CatalogInstallation result, Action? notifyTarget)
     {
         if (TargetInstance != null || result.Destination == CatalogDestination.Pack)
         {
@@ -164,7 +173,7 @@ public partial class ModpacksBrowserViewModel
             UpdateInstalledFlags();
             StatusText = result.Message!;
             FlashInstalledFeedback();
-            _onInstanceContentChanged?.Invoke();
+            notifyTarget?.Invoke();
             return;
         }
         if (result.Message != null) StatusText = result.Message;
@@ -176,7 +185,7 @@ public partial class ModpacksBrowserViewModel
         }
         else
         {
-            _onInstanceContentChanged?.Invoke();
+            notifyTarget?.Invoke();
             if (TargetInstance != null)
                 FlashInstalledFeedback();
         }

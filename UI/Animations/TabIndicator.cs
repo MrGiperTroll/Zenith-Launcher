@@ -20,7 +20,8 @@ public sealed class TabIndicator : Decorator
     // Each degree of freedom follows a spring; no label geometry or layout is animated.
     private MotionSpring _centerX, _centerY, _width, _height;
     private MotionFrameClock _clock;
-    private bool _scheduled;
+    private bool _scheduled, _springActive;
+    private double _positionDamping = 0.75;
     private Action<TimeSpan>? _frame;
     internal Rect DrawnBounds => _drawn;
 
@@ -42,6 +43,7 @@ public sealed class TabIndicator : Decorator
         ZenithMotion.MotionConfigChanged -= Resolve;
         _frame = null;
         _scheduled = false;
+        _springActive = false;
         _drawn = _target = default;
         base.OnDetachedFromVisualTree(e);
     }
@@ -69,7 +71,14 @@ public sealed class TabIndicator : Decorator
             }
             else if (bounds != _target)
             {
+                // The selection is a spatial element, like Material's low-bouncy
+                // spring. A long jump mustn't turn into a large desktop overshoot.
+                var distance = Math.Max(Math.Abs(bounds.Center.X - _drawn.Center.X),
+                    Math.Abs(bounds.Center.Y - _drawn.Center.Y));
+                double inertia = ZenithMotion.InertiaFactor(Category);
+                _positionDamping = inertia <= 0 ? 1 : SpatialMotionProfile.Damping(Math.Min(0.03, 1.4 * inertia / Math.Max(1, distance)));
                 _target = bounds;
+                _springActive = true;
                 _centerX.Retarget(bounds.Center.X);
                 _centerY.Retarget(bounds.Center.Y);
                 _width.Retarget(bounds.Width);
@@ -93,6 +102,7 @@ public sealed class TabIndicator : Decorator
         _drawn = _target = bounds;
         _frame = null;
         _scheduled = false;
+        _springActive = false;
         _centerX.Reset(bounds.Center.X);
         _centerY.Reset(bounds.Center.Y);
         _width.Reset(bounds.Width);
@@ -103,7 +113,7 @@ public sealed class TabIndicator : Decorator
     private void Step()
     {
         _scheduled = false;
-        if (_drawn == _target) return;
+        if (!_springActive) return;
         if (!IsEffectivelyVisible || !ZenithMotion.IsCategoryEnabled(Category) ||
             TopLevel.GetTopLevel(this) is not { } root)
         {
@@ -111,7 +121,7 @@ public sealed class TabIndicator : Decorator
             return;
         }
         Advance(_clock.Tick(Stopwatch.GetTimestamp()));
-        if (_drawn != _target)
+        if (_springActive)
         {
             _scheduled = true;
             root.RequestAnimationFrame(_frame!);
@@ -120,18 +130,27 @@ public sealed class TabIndicator : Decorator
 
     internal void Advance(double seconds)
     {
-        if (_drawn == _target) return;
-        const double frequency = 49;
-        _centerX.Step(seconds, frequency);
-        _centerY.Step(seconds, frequency);
-        _width.Step(seconds, frequency);
-        _height.Step(seconds, frequency);
+        if (!_springActive) return;
+        double speed = ZenithMotion.SpeedFactor(Category);
+        double frequency = SpatialMotionProfile.Frequency * speed;
+        _centerX.Step(seconds, frequency, _positionDamping);
+        _centerY.Step(seconds, frequency, _positionDamping);
+        // Let the center retain restrained inertia, but the tab size should
+        // acquire the new dimensions promptly with no independent elastic swell.
+        _width.Step(seconds, SpatialMotionProfile.FastFrequency * speed);
+        _height.Step(seconds, SpatialMotionProfile.FastFrequency * speed);
 
         // Size is independent of position: a sharp reversal cannot invert the pill.
         _width.Clamp(1, double.PositiveInfinity);
         _height.Clamp(1, double.PositiveInfinity);
-        if (_centerX.IsSettled(0.4, 16) && _centerY.IsSettled(0.4, 16)
-            && _width.IsSettled(0.4, 16) && _height.IsSettled(0.4, 16))
+        if (Bounds.Width >= _width.Value)
+            _centerX.Clamp(_width.Value / 2 - 3, Bounds.Width - _width.Value / 2 + 3);
+        if (Bounds.Height >= _height.Value)
+            _centerY.Clamp(_height.Value / 2 - 3, Bounds.Height - _height.Value / 2 + 3);
+        if (_centerX.IsSettled(SpatialMotionProfile.SettlePosition, SpatialMotionProfile.SettleVelocity)
+            && _centerY.IsSettled(SpatialMotionProfile.SettlePosition, SpatialMotionProfile.SettleVelocity)
+            && _width.IsSettled(SpatialMotionProfile.SettlePosition, SpatialMotionProfile.SettleVelocity)
+            && _height.IsSettled(SpatialMotionProfile.SettlePosition, SpatialMotionProfile.SettleVelocity))
         {
             Snap(_target);
             return;

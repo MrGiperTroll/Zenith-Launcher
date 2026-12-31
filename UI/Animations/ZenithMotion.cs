@@ -1,12 +1,14 @@
 using System;
 using System.Diagnostics;
 using Avalonia;
+using Avalonia.Animation;
 using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Rendering.Composition;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using ZenithLauncher.Models;
 
 namespace ZenithLauncher.UI.Animations;
 
@@ -18,41 +20,40 @@ public static partial class ZenithMotion
     public static void RegisterWindow(Window window)
     {
         if (window == null) return;
-        ApplyHoverTransitionResources(_isEnabled);
+        // Respect the OS accessibility setting at startup and whenever the launcher
+        // regains focus after the user changes it in Windows Settings.
+        SetSystemMotionAllowed(StartupMark.AllowsSystemMotion());
+        window.Activated += (_, _) => SetSystemMotionAllowed(StartupMark.AllowsSystemMotion());
+        ApplyHoverTransitionResources(IsEnabled);
     }
 
-    /// <summary>
-    /// Updates O(1) application resources so Styles toggle hover BrushTransitions without tree-wide selectors.
-    /// </summary>
+    /// <summary>Controls only animated transitions; hover and focus states remain visible.</summary>
     public static void ApplyHoverTransitionResources(bool enabled, Application? app = null)
     {
         app ??= Application.Current;
         if (app == null) return;
-
-        app.Resources[MotionCtrlBgTransitionsKey] = enabled ? EnabledCtrlBgTransitions : EmptyTransitions;
-        app.Resources[MotionCtrlBgFgTransitionsKey] = enabled ? EnabledCtrlBgFgTransitions : EmptyTransitions;
-        app.Resources[MotionCtrlBgBorderTransitionsKey] = enabled ? EnabledCtrlBgBorderTransitions : EmptyTransitions;
-        app.Resources[MotionBorderBgTransitionsKey] = enabled ? EnabledBorderBgTransitions : EmptyTransitions;
-        app.Resources[MotionBorderBgBorderTransitionsKey] = enabled ? EnabledBorderBgBorderTransitions : EmptyTransitions;
-        app.Resources[MotionPresenterBgTransitionsKey] = enabled ? EnabledPresenterBgTransitions : EmptyTransitions;
+        enabled &= IsCategoryEnabled(MotionCategory.DetailEffects);
+        int ms = DurationFor(MotionCategory.DetailEffects, 150);
+        app.Resources[MotionCtrlBgTransitionsKey] = enabled ? CreateCtrlBgTransitions(ms) : EmptyTransitions;
+        app.Resources[MotionCtrlBgFgTransitionsKey] = enabled ? CreateCtrlBgFgTransitions(ms) : EmptyTransitions;
+        app.Resources[MotionCtrlBgBorderTransitionsKey] = enabled ? CreateCtrlBgBorderTransitions(ms) : EmptyTransitions;
+        app.Resources[MotionBorderBgTransitionsKey] = enabled ? CreateBorderBgTransitions(ms) : EmptyTransitions;
+        app.Resources[MotionBorderBgBorderTransitionsKey] = enabled ? CreateBorderBgBorderTransitions(ms) : EmptyTransitions;
+        app.Resources[MotionPresenterBgTransitionsKey] = enabled ? CreatePresenterBgTransitions(ms) : EmptyTransitions;
+        app.Resources[MotionScrollbarTransitionsKey] = enabled
+            ? new Transitions { new DoubleTransition
+                {
+                    Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(DurationFor(MotionCategory.DetailEffects, 90)),
+                    Easing = new QuadraticEaseOut()
+                } }
+            : EmptyTransitions;
     }
 
-    public static void SetEnabled(bool enabled)
-    {
-        Configure(
-            enabled,
-            _pageTransitionsEnabled,
-            _tabTransitionsEnabled,
-            _modalsEnabled,
-            _sidebarsEnabled,
-            _popupsEnabled,
-            _smoothScrollEnabled,
-            _startupEnabled);
-    }
+    public static void SetEnabled(bool enabled) => Configure(
+        enabled, _pageTransitionsEnabled, _tabTransitionsEnabled, _modalsEnabled,
+        _sidebarsEnabled, _popupsEnabled, _smoothScrollEnabled, _startupEnabled,
+        _catalogEnabled, _detailEffectsEnabled, _tuning, _dropdownsEnabled);
 
-    /// <summary>
-    /// Applies master UI animation toggle, per-category toggles, and independent smooth scroll setting immediately.
-    /// </summary>
     public static void Configure(
         bool masterEnabled,
         bool pageTransitions,
@@ -61,19 +62,32 @@ public static partial class ZenithMotion
         bool sidebars,
         bool popups,
         bool smoothScroll,
-        bool startup = true)
+        bool startup = true,
+        bool? catalog = null,
+        bool? detailEffects = null,
+        MotionTuning? tuning = null,
+        bool? dropdowns = null)
     {
         void Apply()
         {
-            bool masterChanged = _isEnabled != masterEnabled;
-            bool scrollChanged = _smoothScrollEnabled != smoothScroll;
-            bool anyMotionChanged = masterChanged
+            var nextTuning = MotionTuning.Normalize(tuning);
+            bool oldMaster = IsEnabled, oldScroll = IsSmoothScrollEnabled;
+            bool nextCatalog = catalog ?? pageTransitions;
+            bool nextDetail = detailEffects ?? tabTransitions;
+            bool nextDropdowns = dropdowns ?? popups;
+            bool gatesChanged = _isEnabled != masterEnabled
                 || _pageTransitionsEnabled != pageTransitions
                 || _tabTransitionsEnabled != tabTransitions
                 || _modalsEnabled != modals
                 || _sidebarsEnabled != sidebars
                 || _popupsEnabled != popups
-                || _startupEnabled != startup;
+                || _dropdownsEnabled != nextDropdowns
+                || _startupEnabled != startup
+                || _catalogEnabled != nextCatalog
+                || _detailEffectsEnabled != nextDetail;
+            bool hoverChanged = _isEnabled != masterEnabled || _detailEffectsEnabled != nextDetail
+                || _tuning.FeedbackSpeed != nextTuning.FeedbackSpeed;
+            bool tuningChanged = _tuning != nextTuning;
 
             _isEnabled = masterEnabled;
             _pageTransitionsEnabled = pageTransitions;
@@ -81,27 +95,51 @@ public static partial class ZenithMotion
             _modalsEnabled = modals;
             _sidebarsEnabled = sidebars;
             _popupsEnabled = popups;
-            _smoothScrollEnabled = smoothScroll;
+            _dropdownsEnabled = nextDropdowns;
             _startupEnabled = startup;
+            _smoothScrollEnabled = smoothScroll;
+            _catalogEnabled = nextCatalog;
+            _detailEffectsEnabled = nextDetail;
+            _tuning = nextTuning;
 
-            ApplyHoverTransitionResources(masterEnabled);
-            CancelDisabledAnimations();
-
-            if (masterChanged)
-                EnabledChanged?.Invoke(masterEnabled);
-
-            if (anyMotionChanged)
-                MotionConfigChanged?.Invoke();
-
-            if (scrollChanged)
-                SmoothScrollEnabledChanged?.Invoke(smoothScroll);
+            if (hoverChanged) ApplyHoverTransitionResources(IsEnabled);
+            if (gatesChanged) CancelDisabledAnimations();
+            if (oldMaster != IsEnabled) EnabledChanged?.Invoke(IsEnabled);
+            if (gatesChanged || tuningChanged) MotionConfigChanged?.Invoke();
+            if (oldScroll != IsSmoothScrollEnabled) SmoothScrollEnabledChanged?.Invoke(IsSmoothScrollEnabled);
         }
 
-        if (Dispatcher.UIThread.CheckAccess())
-            Apply();
-        else
-            Dispatcher.UIThread.Post(Apply);
+        if (Dispatcher.UIThread.CheckAccess()) Apply();
+        else Dispatcher.UIThread.Post(Apply);
     }
+
+    internal static void SetSystemMotionAllowed(bool allowed)
+    {
+        if (_systemMotionAllowed == allowed) return;
+        bool oldMaster = IsEnabled, oldScroll = IsSmoothScrollEnabled;
+        _systemMotionAllowed = allowed;
+        ApplyHoverTransitionResources(IsEnabled);
+        CancelDisabledAnimations();
+        if (oldMaster != IsEnabled) EnabledChanged?.Invoke(IsEnabled);
+        MotionConfigChanged?.Invoke();
+        if (oldScroll != IsSmoothScrollEnabled) SmoothScrollEnabledChanged?.Invoke(IsSmoothScrollEnabled);
+    }
+
+    public static double SpeedFactor(MotionCategory category) => category switch
+    {
+        MotionCategory.Catalog => _tuning.CatalogSpeed / 100.0,
+        MotionCategory.PageAndCatalog or MotionCategory.InternalTabs => _tuning.NavigationSpeed / 100.0,
+        MotionCategory.Startup => 1,
+        _ => _tuning.FeedbackSpeed / 100.0
+    };
+
+    internal static double InertiaFactor(MotionCategory category) =>
+        (category == MotionCategory.Catalog ? _tuning.CatalogInertia : _tuning.NavigationInertia) / 100.0;
+
+    internal static double ScrollSpeedFactor => _tuning.ScrollSpeed / 100.0;
+
+    public static int DurationFor(MotionCategory category, int milliseconds) =>
+        Math.Max(1, (int)Math.Round(milliseconds / SpeedFactor(category)));
 
     /// <summary>
     /// Synchronizes initial visibility and initialized state for a panel controlled by AnimateSlidePanel
@@ -202,14 +240,15 @@ public static partial class ZenithMotion
                 : (hasSlide ? SpatialGlide : FluidEnter);
             Easing opacityEasing = isTabCategory ? SoftTabFade : SilkFade;
             double opRatio = isTabCategory ? 0.90 : 0.88;
-            int opacityMs = Math.Clamp((int)Math.Round(durationMs * opRatio), 160, 275);
+            int scaledMs = DurationFor(resolvedCategory, durationMs);
+            int opacityMs = Math.Max(16, (int)Math.Round(scaledMs * opRatio));
 
             StartCompositeMotion(
                 ctrl,
                 comp,
                 track,
                 gen,
-                durationMs,
+                scaledMs,
                 opacityMs,
                 fromTrans,
                 ZeroTranslation,
@@ -236,7 +275,7 @@ public static partial class ZenithMotion
             startScale: 1.0,
             startOpacity: 0.0,
             durationMs: durationMs,
-            category: MotionCategory.PageAndCatalog);
+            category: MotionCategory.DetailEffects);
     }
 
     /// <summary>
@@ -294,7 +333,7 @@ public static partial class ZenithMotion
 
         var track = GetOrCreateTrack(container);
         track.IsTabSwitchTrack = true;
-        track.Category = ResolveCategory(container, MotionCategory.InternalTabs);
+        track.Category = ResolveCategory(container, MotionCategory.DetailEffects);
 
         if (!track.HasInitializedTabSwitch)
         {
@@ -339,7 +378,7 @@ public static partial class ZenithMotion
         if (comp != null)
             comp.Translation = new Vector3D(0, 4.0, 0);
 
-        const int durationMs = 170;
+        int durationMs = DurationFor(track.Category, 130);
         long startTicks = Stopwatch.GetTimestamp();
         MotionCategory capturedCategory = track.Category;
 

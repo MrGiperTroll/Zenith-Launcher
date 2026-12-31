@@ -238,6 +238,19 @@
         <Setter Property="Background" Value="{DynamicResource AccentBrushHover}"/>
         <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
     </Style>
+    <!-- Keep selection/press on the Zenith palette, not Fluent's native fallback. -->
+    <Style Selector="Button.filterDropdownBtn:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+    </Style>
+    <Style Selector="Button.flyoutOptionBtn:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource RowHoverBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+    <Style Selector="Button.flyoutOptionBtn.selected:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource AccentBrushHover}"/>
+        <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+    </Style>
     <Style Selector="Button.flyoutOptionBtn:disabled">
         <Setter Property="Opacity" Value="0.5"/>
         <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}"/>

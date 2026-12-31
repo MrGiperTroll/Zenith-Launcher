@@ -106,7 +106,7 @@ public static partial class ZenithMotion
 
                 SampleCurrent(track, out _, out _, out double ovFromOp);
                 if (!track.IsAnimating) ovFromOp = 0.0;
-                int ovMs = ScaledDuration(170, 1.0 - ovFromOp, 0.25);
+                int ovMs = ScaledDuration(135, 1.0 - ovFromOp, 0.25);
 
                 StartCompositeMotion(
                     overlay,
@@ -143,13 +143,13 @@ public static partial class ZenithMotion
                         }
                         else
                         {
-                            fromTrans = new Vector3D(0, 24, 0);
-                            fromScale = new Vector3D(0.975, 0.975, 1.0);
+                            fromTrans = new Vector3D(0, 12, 0);
+                            fromScale = UnitScale;
                             cardFromOp = 0.0;
                         }
 
-                        int cardMs = ScaledDuration(205, 1.0 - cardFromOp, 0.25);
-                        int cardOpMs = Math.Clamp((int)Math.Round(cardMs * 0.72), 140, 230);
+                        int cardMs = ScaledDuration(160, 1.0 - cardFromOp, 0.25);
+                        int cardOpMs = Math.Max(16, (int)Math.Round(cardMs * 0.82));
                         StartCompositeMotion(
                             card,
                             cardComp,
@@ -165,7 +165,7 @@ public static partial class ZenithMotion
                             1.0,
                             FluidEnter,
                             SilkFade,
-                            animateScale: true,
+                            animateScale: false,
                             animateTranslation: true);
                     }
                 }
@@ -186,7 +186,7 @@ public static partial class ZenithMotion
 
             SampleCurrent(track, out _, out _, out double ovFromOp);
             if (!track.IsAnimating) ovFromOp = 1.0;
-            int exitMs = ScaledDuration(145, ovFromOp, 0.3);
+            int exitMs = ScaledDuration(120, ovFromOp, 0.3);
 
             StartCompositeMotion(
                 overlay,
@@ -236,14 +236,14 @@ public static partial class ZenithMotion
                         exitMs,
                         exitMs,
                         fromTrans,
-                        new Vector3D(0, 14, 0),
+                        new Vector3D(0, 8, 0),
                         fromScale,
-                        new Vector3D(0.98, 0.98, 1.0),
+                        UnitScale,
                         cardFromOp,
                         0.0,
                         ExitAccelerate,
                         ExitAccelerate,
-                        animateScale: true,
+                        animateScale: false,
                         animateTranslation: true);
                 }
             }
@@ -269,8 +269,8 @@ public static partial class ZenithMotion
         bool isOpen,
         double slideX = 84,
         double slideY = 0,
-        int enterMs = 200,
-        int exitMs = 145)
+        int enterMs = 170,
+        int exitMs = 120)
     {
         if (panel == null) return;
         if (!Dispatcher.UIThread.CheckAccess())
@@ -482,13 +482,13 @@ public static partial class ZenithMotion
                 }
                 else
                 {
-                    fromTrans = new Vector3D(0, 24, 0);
-                    fromScale = new Vector3D(0.91, 0.91, 1.0);
+                    fromTrans = new Vector3D(0, 12, 0);
+                    fromScale = UnitScale;
                     fromOp = 0.0;
                 }
 
-                int ms = ScaledDuration(205, 1.0 - fromOp, 0.25);
-                int opMs = Math.Clamp((int)Math.Round(ms * 0.78), 140, 215);
+                int ms = ScaledDuration(155, 1.0 - fromOp, 0.25);
+                int opMs = Math.Max(16, (int)Math.Round(ms * 0.84));
                 StartCompositeMotion(
                     ctrl,
                     comp,
@@ -504,7 +504,7 @@ public static partial class ZenithMotion
                     1.0,
                     FluidEnter,
                     SilkFade,
-                    animateScale: true,
+                    animateScale: false,
                     animateTranslation: true);
             });
         }
@@ -535,7 +535,7 @@ public static partial class ZenithMotion
                 fromOp = 1.0;
             }
 
-            int ms = ScaledDuration(180, fromOp, 0.3);
+            int ms = ScaledDuration(120, fromOp, 0.3);
             StartCompositeMotion(
                 toast,
                 comp,
@@ -544,14 +544,14 @@ public static partial class ZenithMotion
                 ms,
                 ms,
                 fromTrans,
-                new Vector3D(0, 14, 0),
+                new Vector3D(0, 8, 0),
                 fromScale,
-                new Vector3D(0.95, 0.95, 1.0),
+                UnitScale,
                 fromOp,
                 0.0,
                 ExitAccelerate,
                 ExitAccelerate,
-                animateScale: true,
+                animateScale: false,
                 animateTranslation: true);
 
             _ = FinishExitAfterAsync(toast, track, null, null, gen, comp.Compositor, ms);

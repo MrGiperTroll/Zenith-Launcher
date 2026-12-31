@@ -16,6 +16,8 @@ Open the listed SKILL.md directly if skill discovery is unavailable. Combine wor
 
 ## Implementation
 
+- Reuse the actual existing Zenith control/template/class for equivalent UI, not raw platform appearance or a hand-built imitation. Inspect the matching sibling AXAML and shared theme styles first; follow the custom-control rules in PROJECT.md.
+
 - Use ZenithLauncher.csproj for current .NET, Avalonia and product versions. Keep CommunityToolkit.Mvvm UI state separate from networking, parsing and disk I/O. Keep files focused; split code at coherent responsibility boundaries when it reduces coupling or improves testability, not merely to meet a line count. Keep tests, mocks and fixtures under tests/ZenithLauncher.Tests/. Leave no temporary files in the root.
 - Use dynamic theme resources and localized UI strings. Update **all** Locale*.cs dictionaries covered by ReleaseLocalizationTests, including LocaleTlh. Keep keys and format arguments identical across languages.
 - Use ZenithPaths, LauncherLog and AtomicFileWriter. Preserve data on failure and cancellation. Never execute unapproved plugins. Keep Jint limits active across nested callbacks.

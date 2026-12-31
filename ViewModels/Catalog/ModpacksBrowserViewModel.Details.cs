@@ -721,7 +721,6 @@ public partial class ModpacksBrowserViewModel
                 project,
                 GameVersionFilter,
                 PlatformFilterItems,
-                IsGalleryTab,
                 autoSelectGameVersion: TargetInstance?.Version,
                 autoSelectLoaderType: TargetInstance?.LoaderType,
                 ApplyLoadedProjectImmediate,

@@ -242,7 +242,8 @@ public static partial class ZenithMotion
 
         void Step(TimeSpan _)
         {
-            if (!IsCategoryEnabled(capturedCategory) || track.Generation != trackGen || track.OpacityGeneration != opGen)
+            if (track.Generation != trackGen || track.OpacityGeneration != opGen) return;
+            if (!IsCategoryEnabled(capturedCategory))
             {
                 track.IsOpacityAnimating = false;
                 return;
@@ -349,7 +350,7 @@ public static partial class ZenithMotion
             a.Z + (b.Z - a.Z) * t);
 
     private static int ScaledDuration(int baseMs, double remainingFraction, double minFraction) =>
-        Math.Max(60, (int)Math.Round(baseMs * Math.Clamp(remainingFraction, minFraction, 1.0)));
+        Math.Max(45, (int)Math.Round(DurationFor(MotionCategory.DetailEffects, baseMs) * Math.Clamp(remainingFraction, minFraction, 1.0)));
 
     private static double Linear(double t) => t;
 

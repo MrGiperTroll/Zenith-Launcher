@@ -440,7 +440,7 @@ public partial class EditInstanceViewModel : ViewModelBase, IDisposable
     {
         var projectType = InstanceContentPolicy.ProjectType(contentType, Instance.LoaderType);
         var world = string.IsNullOrWhiteSpace(SelectedWorld) ? null : SelectedWorld;
-        _host.NavigateToInstanceCatalog(Instance, projectType, world, sourceTab, RefreshFileLists);
+        _host.NavigateToInstanceCatalog(Instance, projectType, world, sourceTab);
     }
 
     private async Task SearchProjectAndOpenAsync(ModpacksBrowserViewModel browser, string query)

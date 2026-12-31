@@ -26,12 +26,23 @@ internal sealed class SwipeTrack
     private MotionFrameClock _clock;
     private int _direction, _pendingDirection;
     private readonly double _baseFrequency;
-    private double _frequency;
-    private bool _scheduled;
+    private double _frequency, _damping;
+    private const double BouncePixels = 5.5;
+    private const double BounceSafetyPixels = 8;
+    private double _bounceSafety = BounceSafetyPixels;
+    private bool _scheduled, _arrived;
     internal double SeamVelocity => _seam.Velocity;
     private Action<TimeSpan>? _frame;
 
-    private Action? _afterTransition;
+    private Action? _afterTransition, _afterArrival;
+
+    // Expose the active/mostly visible pane immediately at its first arrival.
+    // Cleanup still waits for the full spring, including the subtle rebound.
+    public void AfterArrival(Action action)
+    {
+        if (_outgoing == null || _arrived) action();
+        else _afterArrival += action;
+    }
 
     public void AfterTransition(Action action)
     {
@@ -42,11 +53,11 @@ internal sealed class SwipeTrack
     public event Action<Control>? Retired;
     public event Action<Control>? Entering;
 
-    public SwipeTrack(Panel host, MotionCategory category = MotionCategory.InternalTabs, bool bind = true, double? springFrequency = null)
+    public SwipeTrack(Panel host, MotionCategory category = MotionCategory.InternalTabs, bool bind = true)
     {
         _host = host;
         _category = category;
-        _baseFrequency = springFrequency ?? (category == MotionCategory.InternalTabs ? 45 : 41);
+        _baseFrequency = SpatialMotionProfile.Frequency;
         host.Classes.Add("swipeViewport");
         host.ClipToBounds = true;
         host.SizeChanged += (_, _) => Position();
@@ -54,9 +65,7 @@ internal sealed class SwipeTrack
         host.DetachedFromVisualTree += (_, _) =>
         {
             ZenithMotion.MotionConfigChanged -= CheckEnabled;
-            _frame = null;
-            _scheduled = false;
-            Finish();
+            CompleteImmediately();
         };
         foreach (var page in host.Children)
         {
@@ -71,12 +80,20 @@ internal sealed class SwipeTrack
         }
     }
 
+    /// <summary>Stop a disabled or detached host at the latest requested page immediately.</summary>
+    private void CompleteImmediately()
+    {
+        _frame = null;
+        _scheduled = false;
+        Finish();
+    }
+
     private void CheckEnabled()
     {
         if (!ZenithMotion.IsCategoryEnabled(_category))
         {
             _host.Classes.Set("swipeRestoring", false);
-            Finish();
+            CompleteImmediately();
         }
     }
 
@@ -93,6 +110,7 @@ internal sealed class SwipeTrack
     private void ShowCore(Control next, int direction, bool animate, double incomingVelocity)
     {
         if (ReferenceEquals(next, _pending ?? _current)) return;
+        _arrived = false;
         if (_pending != null)
         {
             var superseded = _pending;
@@ -117,12 +135,24 @@ internal sealed class SwipeTrack
             return;
         }
 
-        // Skip an intermediate destination that has not yet entered the viewport.
-        if (_outgoing != null && _outgoing != next && Math.Abs(_seam.Value) >= 0.9999)
+        // A new destination requested while one pane is fully offscreen can
+        // use the already visible pane, including its tiny rebound bias and velocity.
+        // No visible third panel is required and the rebound never teleports to rest.
+        double startBias = 0;
+        if (_outgoing != null && _outgoing != next && _seam.Value * _direction >= 0.9999)
         {
+            startBias = _seam.Value - _direction;
+            incomingVelocity = _seam.Velocity;
             Hide(_current);
             _current = _outgoing;
             _current.IsHitTestVisible = true;
+            _outgoing = null;
+        }
+        else if (_outgoing != null && _outgoing != next && _seam.Value * _direction < 0)
+        {
+            startBias = _seam.Value;
+            incomingVelocity = _seam.Velocity;
+            Hide(_outgoing);
             _outgoing = null;
         }
 
@@ -144,7 +174,8 @@ internal sealed class SwipeTrack
             // the seam a little beyond rest and transfer its velocity at the edge.
             // A destination in the other direction instead accelerates toward rest.
             var toward = direction != 0 ? Math.Sign(direction) : _direction;
-            _frequency = _baseFrequency * 1.2;
+            _frequency = Math.Max(_baseFrequency * 1.12, SpatialMotionProfile.FastFrequency);
+            _damping = 0.84;
             _seam.Retarget(toward == _direction ? -0.16 * _direction : 0);
             return;
         }
@@ -154,8 +185,9 @@ internal sealed class SwipeTrack
                 _host.Children.IndexOf(next) > _host.Children.IndexOf(_current) ? 1 : -1;
             _outgoing = _current;
             _current = next;
-            var carry = incomingVelocity * _direction < 0 ? incomingVelocity : 0;
-            _seam.Reset(_direction, carry);
+            // Keep even opposite velocity when redirecting during rebound:
+            // the adjacent panes briefly coast before the spring pulls them home.
+            _seam.Reset(_direction + startBias, incomingVelocity);
             next.IsVisible = true;
             Entering?.Invoke(next);
         }
@@ -182,6 +214,13 @@ internal sealed class SwipeTrack
         // zeroing momentum or replacing the current position with a new easing.
         double distance = Math.Min(1, Math.Abs(_seam.Value));
         _frequency = _baseFrequency * (1 + 0.16 * (1 - distance));
+        var width = Math.Max(1, _host.Bounds.Width);
+        double inertia = ZenithMotion.InertiaFactor(_category);
+        // Retargeting must not clip away a rebound already visible under the previous setting.
+        double progress = _seam.Value * _direction;
+        double alreadyOutside = Math.Max(0, Math.Max(-progress, progress - 1)) * width;
+        _bounceSafety = Math.Max(BounceSafetyPixels * inertia, alreadyOutside);
+        _damping = inertia <= 0 ? 1 : SpatialMotionProfile.Damping(Math.Min(0.03, BouncePixels * inertia / width));
         _seam.Retarget(0);
     }
 
@@ -207,32 +246,38 @@ internal sealed class SwipeTrack
     internal void Advance(double seconds)
     {
         if (_outgoing == null || _current == null) return;
-        _seam.Step(seconds, _frequency);
+        _seam.Step(seconds, _frequency * ZenithMotion.SpeedFactor(_category), _damping);
         if (_pending != null && _seam.Value * _direction <= 0)
         {
             Finish(continueMotion: true, carryVelocity: _seam.Velocity);
             return;
         }
 
-        // A reverse may briefly coast in its old direction; it must never reveal
-        // empty space past either of the physical page edges.
-        _seam.Clamp(Math.Min(0, _direction), Math.Max(0, _direction));
+        // Spatial motion is allowed a light rebound. The viewport is filled with
+        // its normal surface brush, so the narrow exposed outer gutter remains
+        // the same background. Both panes stay one viewport width apart.
         double width = Math.Max(1, _host.Bounds.Width);
-        double tolerance = Math.Clamp(1.5 / width, 0.0005, 0.004);
-        if (_seam.IsSettled(tolerance, 0.08))
-        {
-            Finish(continueMotion: true);
-            return;
-        }
+        double bounce = Math.Min(0.035, _bounceSafety / width);
+        _seam.Clamp(Math.Min(0, _direction) - bounce, Math.Max(0, _direction) + bounce);
+        // Present the actual destination on the first approach, not after
+        // the final subpixel rebound. A superseded intermediate pane never
+        // receives an arrival callback.
         Position();
+        if (_pending == null && _seam.Value * _direction <= (_damping >= 0.9999 ? 1 / width : 0))
+            Arrive();
+        if (_seam.IsSettled(SpatialMotionProfile.SettlePosition / width, SpatialMotionProfile.SettleVelocity / width))
+            Finish(continueMotion: true);
     }
 
     private void Position()
     {
         if (_outgoing == null || _current == null) return;
         double width = _host.Bounds.Width;
-        double scale = TopLevel.GetTopLevel(_host)?.RenderScaling ?? 1;
-        double x = Math.Round(width * _seam.Value * scale) / scale;
+        double bounce = Math.Min(0.035, _bounceSafety / Math.Max(1, width));
+        _seam.Clamp(Math.Min(0, _direction) - bounce, Math.Max(0, _direction) + bounce);
+        // Keep fractional DIPs all the way to rest. Rounding to a device pixel
+        // caused visible stepping in the rebound, followed by a 1–2 DIP snap.
+        double x = width * _seam.Value;
         bool moved = Move(_current, x);
         moved |= Move(_outgoing, x - _direction * width);
         if (moved) SnowColliderRegistry.RequestSync();
@@ -253,6 +298,19 @@ internal sealed class SwipeTrack
         return true;
     }
 
+    private void Arrive()
+    {
+        if (_arrived) return;
+        _arrived = true;
+        // The gutter stays fixed and the thumb returns after the destination
+        // first fills the viewport; it need not wait for the soft return tail.
+        _host.Classes.Set("swipeRestoring", ZenithMotion.IsCategoryEnabled(_category));
+        _host.Classes.Set("swiping", false);
+        var after = _afterArrival;
+        _afterArrival = null;
+        after?.Invoke();
+    }
+
     private void Finish(bool continueMotion = false, double carryVelocity = 0)
     {
         if (_outgoing == null || _current == null) return;
@@ -271,6 +329,7 @@ internal sealed class SwipeTrack
         {
             // The gutters stay measured throughout; scroll thumbs reappear at
             // their own final positions instead of moving across the viewport.
+            Arrive();
             _host.Classes.Set("swipeRestoring", continueMotion && ZenithMotion.IsCategoryEnabled(_category));
             _host.Classes.Set("swiping", false);
             SnowColliderRegistry.RequestSync();

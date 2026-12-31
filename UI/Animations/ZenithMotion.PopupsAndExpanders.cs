@@ -14,28 +14,150 @@ public static partial class ZenithMotion
 {
     private static void OnRevealOnAttachChanged(Control control, AvaloniaPropertyChangedEventArgs e)
     {
+        control.AttachedToVisualTree -= OnRevealControlAttached;
+        control.DetachedFromVisualTree -= OnRevealControlDetached;
         if (e.GetNewValue<bool>())
         {
-            control.AttachedToVisualTree -= OnRevealControlAttached;
             control.AttachedToVisualTree += OnRevealControlAttached;
-
-            if (control.IsAttachedToVisualTree() && control.IsEffectivelyVisible && IsCategoryEnabled(MotionCategory.Popups))
-            {
-                AnimateEntrance(control, offsetX: 0, offsetY: -4, startScale: 1, startOpacity: 0.25, durationMs: 110, category: MotionCategory.Popups);
-            }
+            control.DetachedFromVisualTree += OnRevealControlDetached;
+            if (control.IsAttachedToVisualTree() && control.IsEffectivelyVisible)
+                OpenDropdown(control);
         }
         else
         {
-            control.AttachedToVisualTree -= OnRevealControlAttached;
+            CloseDropdown(control);
         }
     }
 
     private static void OnRevealControlAttached(object? sender, VisualTreeAttachmentEventArgs e)
     {
-        if (sender is Control control && IsCategoryEnabled(MotionCategory.Popups))
+        if (sender is Control control) OpenDropdown(control);
+    }
+
+    private static void OnRevealControlDetached(object? sender, VisualTreeAttachmentEventArgs e)
+    {
+        if (sender is Control control) CloseDropdown(control);
+    }
+
+    private static void OpenDropdown(Control control)
+    {
+        var track = GetOrCreateTrack(control);
+        if (track.DropdownOpen) return;
+        track.DropdownOpen = true;
+        track.Category = MotionCategory.Dropdowns;
+        CancelPending(track);
+        uint generation = ++track.Generation;
+
+        if (!IsCategoryEnabled(MotionCategory.Dropdowns))
         {
-            AnimateEntrance(control, offsetX: 0, offsetY: -4, startScale: 1, startOpacity: 0.25, durationMs: 110, category: MotionCategory.Popups);
+            SnapToRest(control, track);
+            return;
         }
+
+        // The popup window can be attached several frames before its first
+        // composition commit. Seed the alpha now and integrate from the first
+        // frame, rather than burning a complete 100ms animation while mounting.
+        // Opening remains immediately interactive and changes no layout or scale.
+        const double startOpacity = 0.35;
+        const double startY = -4;
+        control.Opacity = startOpacity;
+        RunWhenReady(control, track, generation, needsBounds: false, (ctrl, comp) =>
+        {
+            if (track.Generation != generation || !track.DropdownOpen) return;
+            if (!IsCategoryEnabled(MotionCategory.Dropdowns))
+            {
+                SnapToRest(ctrl, track);
+                return;
+            }
+
+            var root = TopLevel.GetTopLevel(ctrl);
+            if (root == null)
+            {
+                SnapToRest(ctrl, track);
+                return;
+            }
+
+            int duration = DurationFor(MotionCategory.Dropdowns, 125);
+            comp.StopAnimation("Translation");
+            comp.StopAnimation("Scale");
+            comp.StopAnimation("Opacity");
+            comp.Scale = UnitScale;
+            comp.Translation = new Vector3D(0, startY, 0);
+            track.IsAnimating = true;
+            track.IsOpacityAnimating = true;
+            track.FromTranslation = new Vector3D(0, startY, 0);
+            track.ToTranslation = ZeroTranslation;
+            track.FromScale = track.ToScale = UnitScale;
+            track.FromOpacity = startOpacity;
+            track.ToOpacity = 1;
+            track.DurationMs = track.OpacityDurationMs = duration;
+            track.StartTicks = track.OpacityStartTicks = Stopwatch.GetTimestamp();
+            track.SpatialCurve = track.OpacityCurve = EaseOut;
+            var clock = new MotionFrameClock();
+            clock.Start(track.StartTicks);
+            double elapsed = 0;
+
+            static double EaseOut(double t) => 1 - (1 - t) * (1 - t);
+
+            void Step(TimeSpan _)
+            {
+                if (track.Generation != generation || !track.DropdownOpen) return;
+                if (!IsCategoryEnabled(MotionCategory.Dropdowns) || !ctrl.IsEffectivelyVisible ||
+                    TopLevel.GetTopLevel(ctrl) != root)
+                {
+                    SnapToRest(ctrl, track);
+                    return;
+                }
+
+                elapsed += clock.Tick(Stopwatch.GetTimestamp()) * 1000;
+                double t = Math.Clamp(elapsed / duration, 0, 1);
+                if (t >= 1)
+                {
+                    SnapToRest(ctrl, track);
+                    return;
+                }
+
+                double eased = EaseOut(t);
+                comp.Translation = new Vector3D(0, startY * (1 - eased), 0);
+                ctrl.Opacity = startOpacity + (1 - startOpacity) * eased;
+                root.RequestAnimationFrame(Step);
+            }
+
+            root.RequestAnimationFrame(Step);
+        });
+    }
+
+    private static void CloseDropdown(Control control)
+    {
+        if (!Tracks.TryGetValue(control, out var track) || !track.DropdownOpen) return;
+        track.DropdownOpen = false;
+        CancelControl(control);
+    }
+
+    private static void OnDropdownPopupMotionChanged(Popup popup, AvaloniaPropertyChangedEventArgs e)
+    {
+        popup.Opened -= OnDropdownPopupOpened;
+        popup.Closed -= OnDropdownPopupClosed;
+        if (e.GetNewValue<bool>())
+        {
+            popup.Opened += OnDropdownPopupOpened;
+            popup.Closed += OnDropdownPopupClosed;
+            if (popup.IsOpen && popup.Child is Control target) OpenDropdown(target);
+        }
+        else if (popup.Child is Control target)
+        {
+            CloseDropdown(target);
+        }
+    }
+
+    private static void OnDropdownPopupOpened(object? sender, EventArgs e)
+    {
+        if (sender is Popup { Child: Control target }) OpenDropdown(target);
+    }
+
+    private static void OnDropdownPopupClosed(object? sender, EventArgs e)
+    {
+        if (sender is Popup { Child: Control target }) CloseDropdown(target);
     }
 
     private static void OnSubmenuPopupMotionChanged(Popup popup, AvaloniaPropertyChangedEventArgs e)
@@ -79,31 +201,11 @@ public static partial class ZenithMotion
 
         ApplySubmenuPopupStyle(popup);
 
-        if (!IsCategoryEnabled(MotionCategory.Popups))
-        {
-            var track = GetOrCreateTrack(target);
-            CancelPending(track);
-            SnapToRest(target, track);
-            return;
-        }
-
-        AnimateEntrance(
-            target,
-            offsetX: -6,
-            offsetY: 0,
-            startScale: 0.96,
-            startOpacity: 0.0,
-            durationMs: 135,
-            category: MotionCategory.Popups);
+        OpenDropdown(target);
     }
 
-    private static void OnSubmenuPopupClosed(object? sender, EventArgs e)
-    {
-        if (sender is Popup { Child: Control target } && Tracks.TryGetValue(target, out var track))
-        {
-            CancelPending(track);
-        }
-    }
+    private static void OnSubmenuPopupClosed(object? sender, EventArgs e) =>
+        OnDropdownPopupClosed(sender, e);
 
     /// <summary>
     /// Smoothly reveals or dismisses an inline side submenu panel (such as the sidebar account switcher)
@@ -118,7 +220,7 @@ public static partial class ZenithMotion
             return;
         }
 
-        var category = ResolveCategory(panel, MotionCategory.Popups);
+        var category = ResolveCategory(panel, MotionCategory.Dropdowns);
         var track = GetOrCreateTrack(panel);
         track.Category = category;
         track.ControlsVisibility = true;
@@ -158,11 +260,9 @@ public static partial class ZenithMotion
             panel.IsHitTestVisible = true;
             AnimateEntrance(
                 panel,
-                offsetX: -6,
-                offsetY: 0,
-                startScale: 0.96,
-                startOpacity: 0.0,
-                durationMs: 135,
+                startScale: 1,
+                startOpacity: 0.25,
+                durationMs: 100,
                 category: category);
         }
         else
@@ -194,7 +294,7 @@ public static partial class ZenithMotion
                 fromOp = 1.0;
             }
 
-            int ms = ScaledDuration(105, fromOp, 0.3);
+            int ms = ScaledDuration(75, fromOp, 0.3);
             StartCompositeMotion(
                 panel,
                 comp,
@@ -203,15 +303,15 @@ public static partial class ZenithMotion
                 ms,
                 ms,
                 fromTrans,
-                new Vector3D(-4, 0, 0),
+                ZeroTranslation,
                 fromScale,
-                new Vector3D(0.97, 0.97, 1.0),
+                UnitScale,
                 fromOp,
                 0.0,
                 ExitAccelerate,
                 ExitAccelerate,
-                animateScale: true,
-                animateTranslation: true);
+                animateScale: false,
+                animateTranslation: Math.Abs(fromTrans.X) > 0.1 || Math.Abs(fromTrans.Y) > 0.1);
 
             _ = FinishExitAfterAsync(panel, track, null, null, gen, comp.Compositor, ms);
         }
@@ -232,7 +332,7 @@ public static partial class ZenithMotion
 
         var track = GetOrCreateTrack(control);
         track.IsExpandTrack = true;
-        track.Category = ResolveCategory(control, MotionCategory.InternalTabs);
+        track.Category = ResolveCategory(control, MotionCategory.DetailEffects);
         track.ControlsVisibility = true;
 
         bool wasInitialized = track.HasInitializedOpen;
@@ -304,12 +404,12 @@ public static partial class ZenithMotion
                     return;
                 }
 
-                RunExpandFrameLoop(control, track, expandGen, fromH, deferredH, fromOp, toOpen: true, durationMs: 150);
+                RunExpandFrameLoop(control, track, expandGen, fromH, deferredH, fromOp, toOpen: true, durationMs: 120);
             }, DispatcherPriority.Loaded);
             return;
         }
 
-        RunExpandFrameLoop(control, track, expandGen, fromH, targetH, fromOp, toOpen: true, durationMs: 150);
+        RunExpandFrameLoop(control, track, expandGen, fromH, targetH, fromOp, toOpen: true, durationMs: 120);
     }
 
     private static void StartCollapseAnimation(Control control, MotionTrack track, uint expandGen)
@@ -327,7 +427,7 @@ public static partial class ZenithMotion
         double fromOp = Math.Clamp(control.Opacity, 0.0, 1.0);
         control.IsHitTestVisible = false;
         control.ClipToBounds = true;
-        RunExpandFrameLoop(control, track, expandGen, fromH, 0.0, fromOp, toOpen: false, durationMs: 125);
+        RunExpandFrameLoop(control, track, expandGen, fromH, 0.0, fromOp, toOpen: false, durationMs: 100);
     }
 
     private static void RunExpandFrameLoop(
@@ -360,6 +460,7 @@ public static partial class ZenithMotion
 
         long startTicks = Stopwatch.GetTimestamp();
         MotionCategory capturedCategory = track.Category;
+        int scaledMs = DurationFor(capturedCategory, durationMs);
 
         void Step(TimeSpan _)
         {
@@ -380,7 +481,7 @@ public static partial class ZenithMotion
             }
 
             double elapsedMs = Stopwatch.GetElapsedTime(startTicks).TotalMilliseconds;
-            double rawT = Math.Clamp(elapsedMs / durationMs, 0.0, 1.0);
+            double rawT = Math.Clamp(elapsedMs / scaledMs, 0.0, 1.0);
             if (rawT >= 1.0)
             {
                 SnapExpandState(control, track, toOpen);
@@ -488,7 +589,7 @@ public static partial class ZenithMotion
 
         var track = GetOrCreateTrack(chevron);
         track.IsChevronTrack = true;
-        track.Category = ResolveCategory(chevron, MotionCategory.InternalTabs);
+        track.Category = ResolveCategory(chevron, MotionCategory.DetailEffects);
         track.IsChevronExpanded = isExpanded;
 
         double targetAngle = isExpanded ? GetChevronExpandedAngle(chevron) : 0.0;
@@ -552,6 +653,7 @@ public static partial class ZenithMotion
 
         long startTicks = Stopwatch.GetTimestamp();
         MotionCategory capturedCategory = track.Category;
+        int scaledMs = DurationFor(capturedCategory, durationMs);
 
         void Step(TimeSpan _)
         {
@@ -572,7 +674,7 @@ public static partial class ZenithMotion
             }
 
             double elapsedMs = Stopwatch.GetElapsedTime(startTicks).TotalMilliseconds;
-            double rawT = Math.Clamp(elapsedMs / durationMs, 0.0, 1.0);
+            double rawT = Math.Clamp(elapsedMs / scaledMs, 0.0, 1.0);
             if (rawT >= 1.0)
             {
                 rotate.Angle = targetAngle;

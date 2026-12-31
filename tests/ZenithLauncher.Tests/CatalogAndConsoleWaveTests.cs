@@ -51,6 +51,34 @@ public class CatalogAndConsoleWaveTests
     }
 
     [AvaloniaFact]
+    public async Task IdenticalParkedPresentationCanStayMountedButChangedMetadataCannot()
+    {
+        using var scope = new TempAppDataScope();
+        using var service = new InstanceService();
+        using var vm = new ModpacksBrowserViewModel(service, new ModLoaderService());
+        CatalogFirstPageCache.Clear();
+        try
+        {
+            var responses = new CatalogResponses { Modrinth = new CatalogPage([Hit("same")], 1, 1) };
+            vm.SearchService = responses;
+            await vm.Search();
+            var key = vm.LoadedPresentationKey;
+            var parked = vm.TakeOutgoingResults();
+            await vm.ReloadAsync(bypassCache: true);
+            Assert.True(vm.TryAdoptIdenticalPresentation(parked, key));
+            Assert.Same(parked, vm.Results);
+
+            parked = vm.TakeOutgoingResults();
+            responses.Modrinth = new CatalogPage([Hit("changed")], 1, 1);
+            await vm.ReloadAsync(bypassCache: true);
+            Assert.False(vm.TryAdoptIdenticalPresentation(parked, key));
+            Assert.Equal("changed", Assert.Single(vm.Results).ProjectId);
+            foreach (var row in parked) row.Dispose();
+        }
+        finally { CatalogFirstPageCache.Clear(); }
+    }
+
+    [AvaloniaFact]
     public void CategoryBackBeforeSettling_ReusesVisibleCardsThenBindsLatestQuery()
     {
         using var scope = new TempAppDataScope();

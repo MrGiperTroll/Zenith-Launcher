@@ -15,6 +15,7 @@ description: Build and modify Avalonia AXAML views, styles, compiled bindings, a
    - Every brush, font, and popup shadow MUST use `{DynamicResource ...}` (`{DynamicResource AccentBrush}`, `{DynamicResource SurfaceBrush}`, `{DynamicResource AppFontFamily}`, `{DynamicResource PopupBoxShadow}`).
    - Zero `{StaticResource *Brush}` references and zero literal HEX/named colors in AXAML or C# view logic.
 2. **Avalonia 12 & Layout Invariants**
+   - Find and reuse the actual Zenith class/template used by the equivalent control. Ordinary setting selects use the `darkCombo` pattern; rich custom filters use the shared filter/flyout pattern. No raw platform-default appearance, C# visual look-alikes or one-off replacement templates when an existing style fits.
    - Declare `x:DataType` on each view and DataTemplate with a known data context. Verify binding compilation separately as described in PROJECT.md.
    - Set `UseLayoutRounding="True"` on views and custom chrome/card containers.
    - Set `RenderTransform="none"` on `:pressed` states to prevent jitter/blurry text.

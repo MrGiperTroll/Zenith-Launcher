@@ -135,7 +135,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         {
             IsSearchMemoryVisible = IsSearchResolutionVisible = IsSearchFullscreenVisible = IsSearchJavaVisible = true;
             IsSearchDirectoryVisible = IsSearchVersionFiltersVisible = IsSearchJvmArgsVisible = true;
-            IsSearchLanguageVisible = IsSearchDiscordVisible = IsSearchIntegrationsVisible = IsSearchAppearanceVisible = IsSearchPluginsVisible = true;
+            IsSearchLanguageVisible = IsSearchDiscordVisible = IsSearchIntegrationsVisible = IsSearchAppearanceVisible = IsSearchPluginsVisible = IsSearchMotionVisible = true;
             return;
         }
 
@@ -156,9 +156,22 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         IsSearchAppearanceVisible = Matches("appearance theme color accent name branding внешний вид тема цвет акцент оформление launcher лаунчер настройки scale масштаб интерфейс animations animation motion плавность анимации анимация анімації переходы particles snow leaves sakura image custom скролл прокрутка частицы снег листья сакура weather dynamic погода динамическая physics accumulation сугробы физика сніг material you materialu tonal материал", "set_font_style", "set_ui_scale", "set_ui_animations", "set_ui_anim_pages", "set_ui_anim_tabs", "set_ui_anim_modals", "set_ui_anim_sidebars", "set_ui_anim_popups", "set_ui_anim_scroll");
         IsSearchPluginsVisible = Matches("plugins plugin beta script js dll dotnet .net extension плагины плагин скрипт скрипты расширения плагіни", "set_plugins", "plugins_subtitle", "plugins_install_short", "plugins_reload_btn");
 
+        IsSearchMotionVisible = Matches(
+            "animation animations motion speed inertia rebound scroll scrolling анимации скорость инерция отскок прокрутка анімації швидкість інерція",
+            "set_ui_animations", "set_ui_anim_startup", "set_ui_anim_pages", "set_ui_anim_tabs",
+            "set_ui_anim_catalog", "set_ui_anim_catalog_switch", "set_ui_anim_modals", "set_ui_anim_sidebars",
+            "set_ui_anim_popups", "set_ui_anim_dropdowns", "set_ui_anim_detail_effects", "set_ui_anim_scroll", "set_ui_anim_scroll_switch",
+            "set_ui_motion_speed", "set_ui_motion_rebound", "set_ui_motion_preset", "set_ui_motion_restrained",
+            "set_ui_motion_balanced", "set_ui_motion_expressive", "set_ui_motion_reduced", "set_ui_motion_custom",
+            "set_ui_motion_navigation", "set_ui_motion_feedback", "set_ui_motion_customize",
+            "set_ui_motion_navigation_speed", "set_ui_motion_navigation_rebound",
+            "set_ui_motion_catalog_speed", "set_ui_motion_catalog_rebound", "set_ui_motion_feedback_speed",
+            "set_ui_motion_scroll_speed");
+        if (IsSearchMotionVisible) IsAnimationDetailsExpanded = true;
+
         // A matching child must not disappear behind its filtered parent.
         IsSearchResolutionVisible |= IsSearchFullscreenVisible;
-        IsSearchAppearanceVisible |= IsSearchLanguageVisible;
+        IsSearchAppearanceVisible |= IsSearchLanguageVisible || IsSearchMotionVisible;
     }
 
     // --- Tabs ---
@@ -231,15 +244,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
             AutoManageJava = cfg.AutoManageJava;
             DiscordRpcEnabled = cfg.DiscordRpcEnabled;
             MinimizeToTrayOnClose = cfg.MinimizeToTrayOnClose;
-            UiAnimationsEnabled = cfg.UiAnimationsEnabled;
-            UiAnimStartupEnabled = cfg.UiAnimStartupEnabled;
-            UiAnimPageTransitionsEnabled = cfg.UiAnimPageTransitionsEnabled;
-            UiAnimTabsEnabled = cfg.UiAnimTabsEnabled;
-            UiAnimModalsEnabled = cfg.UiAnimModalsEnabled;
-            UiAnimSidebarsEnabled = cfg.UiAnimSidebarsEnabled;
-            UiAnimPopupsEnabled = cfg.UiAnimPopupsEnabled;
-            SmoothScrollEnabled = cfg.SmoothScrollEnabled;
-            SyncMotionConfiguration();
+            LoadMotionSettings(cfg);
             _isSyncingHardwareAccel = true;
             try
             {
@@ -378,14 +383,7 @@ public partial class LauncherSettingsViewModel : ViewModelBase
         cfg.AutoManageJava = AutoManageJava;
         cfg.DiscordRpcEnabled = DiscordRpcEnabled;
         cfg.MinimizeToTrayOnClose = MinimizeToTrayOnClose;
-        cfg.UiAnimationsEnabled = UiAnimationsEnabled;
-        cfg.UiAnimStartupEnabled = UiAnimStartupEnabled;
-        cfg.UiAnimPageTransitionsEnabled = UiAnimPageTransitionsEnabled;
-        cfg.UiAnimTabsEnabled = UiAnimTabsEnabled;
-        cfg.UiAnimModalsEnabled = UiAnimModalsEnabled;
-        cfg.UiAnimSidebarsEnabled = UiAnimSidebarsEnabled;
-        cfg.UiAnimPopupsEnabled = UiAnimPopupsEnabled;
-        cfg.SmoothScrollEnabled = SmoothScrollEnabled;
+        ApplyMotionSettings(cfg);
         cfg.HardwareAcceleration = HardwareAcceleration;
         cfg.CurseForgeApiKey = CurseForgeApiKey;
         cfg.UseDirectCurseForgeApi = UseDirectCurseForgeApi;

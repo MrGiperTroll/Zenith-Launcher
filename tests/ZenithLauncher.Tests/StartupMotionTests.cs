@@ -1,4 +1,6 @@
+using System.Linq;
 using Avalonia.Controls;
+using Avalonia.VisualTree;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -28,7 +30,7 @@ public class StartupMotionTests
         {
             settings.IsAnimationDetailsExpanded = true;
             window.Show();
-            var toggle = view.FindControl<ToggleSwitch>("StartupAnimationSwitch")!;
+            var toggle = view.GetVisualDescendants().OfType<ToggleSwitch>().Single(c => c.Name == "StartupAnimationSwitch");
             Assert.True(toggle.IsChecked);
             Assert.True(toggle.Focus());
             window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);

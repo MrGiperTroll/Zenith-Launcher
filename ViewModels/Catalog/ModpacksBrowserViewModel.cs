@@ -1,5 +1,6 @@
 using System;
 using System.Collections.ObjectModel;
+using System.Linq;
 using System.Threading;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -33,6 +34,38 @@ public partial class ModpacksBrowserViewModel : ObservableObject, IDisposable
         Results = new();
         OnPropertyChanged(nameof(Results));
         return outgoing;
+    }
+
+    // A parked visual page can become the actual live collection without
+    // recreating its templates only after the fresh query has proven equivalence.
+    internal bool TryAdoptIdenticalPresentation(ObservableCollection<ModrinthProjectItemViewModel> parked, string? queryKey)
+    {
+        if (queryKey == null || queryKey != LoadedPresentationKey || queryKey != CurrentPresentationKey ||
+            IsBusy || IsLoadingMore || SearchError.Length != 0 || parked.Count == 0 ||
+            Results.Count != parked.Count || ReferenceEquals(Results, parked))
+            return false;
+        for (int i = 0; i < parked.Count; i++)
+        {
+            var a = parked[i];
+            var b = Results[i];
+            if (a.Source != b.Source || !Equals(a.Origin, b.Origin) || a.ProjectId != b.ProjectId ||
+                a.Slug != b.Slug || a.Title != b.Title || a.Author != b.Author || a.Description != b.Description ||
+                a.Downloads != b.Downloads || a.Follows != b.Follows || a.IconUrl != b.IconUrl ||
+                a.Created != b.Created || a.Updated != b.Updated || a.ProjectType != b.ProjectType ||
+                !a.GameVersions.SequenceEqual(b.GameVersions) || !a.Categories.SequenceEqual(b.Categories) ||
+                !a.Loaders.SequenceEqual(b.Loaders) || a.IsInstalling || b.IsInstalling ||
+                a.InterruptedPack != null || b.InterruptedPack != null || a.IsInstalled != b.IsInstalled ||
+                a.InstalledVersion != b.InstalledVersion || a.InstalledGameVersion != b.InstalledGameVersion ||
+                (!string.IsNullOrWhiteSpace(a.IconUrl) && !a.HasIcon))
+                return false;
+        }
+
+        var fresh = Results;
+        Results = parked;
+        OnPropertyChanged(nameof(Results));
+        // Fresh icon callbacks may still finish; disposed rows ignore them.
+        foreach (var row in fresh) row.Dispose();
+        return true;
     }
 
     [ObservableProperty]

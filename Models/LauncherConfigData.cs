@@ -1,6 +1,6 @@
-﻿namespace ZenithLauncher.Models;
+namespace ZenithLauncher.Models;
 
-public class LauncherConfigData
+public class LauncherConfigData : System.Text.Json.Serialization.IJsonOnDeserialized
 {
     public string JvmArgs { get; set; } = string.Empty;
     public int MinRamMb { get; set; } = 512;
@@ -53,10 +53,48 @@ public class LauncherConfigData
     public bool UiAnimationsEnabled { get; set; } = true;
     public bool UiAnimStartupEnabled { get; set; } = true;
     public bool UiAnimPageTransitionsEnabled { get; set; } = true;
-    public bool UiAnimTabsEnabled { get; set; } = true;
+    private bool _uiAnimTabsEnabled = true;
+    private bool _legacyTabsSpecified;
+    public bool UiAnimTabsEnabled
+    {
+        get => _uiAnimTabsEnabled;
+        set { _uiAnimTabsEnabled = value; _legacyTabsSpecified = true; }
+    }
+    public bool? UiAnimCatalogEnabled { get; set; }
+    private bool? _uiAnimDetailEffectsEnabled;
+    private bool _detailEffectsSpecified;
+    public bool? UiAnimDetailEffectsEnabled
+    {
+        get => _uiAnimDetailEffectsEnabled;
+        set { _uiAnimDetailEffectsEnabled = value; _detailEffectsSpecified = true; }
+    }
+    public MotionTuning? MotionTuning { get; set; } = global::ZenithLauncher.Models.MotionTuning.Default;
     public bool UiAnimModalsEnabled { get; set; } = true;
     public bool UiAnimSidebarsEnabled { get; set; } = true;
-    public bool UiAnimPopupsEnabled { get; set; } = true;
+    private bool _uiAnimPopupsEnabled;
+    private bool _legacyPopupsSpecified;
+    public bool UiAnimPopupsEnabled
+    {
+        get => _uiAnimPopupsEnabled;
+        set { _uiAnimPopupsEnabled = value; _legacyPopupsSpecified = true; }
+    }
+    private bool? _uiAnimDropdownsEnabled;
+    private bool _dropdownsSpecified;
+    public bool? UiAnimDropdownsEnabled
+    {
+        get => _uiAnimDropdownsEnabled;
+        set { _uiAnimDropdownsEnabled = value; _dropdownsSpecified = true; }
+    }
+
+    void System.Text.Json.Serialization.IJsonOnDeserialized.OnDeserialized()
+    {
+        // The original broad tabs toggle also controlled expanders and chevrons.
+        // Honor explicitly saved legacy selections; newly-created configs are restrained.
+        UiAnimCatalogEnabled ??= UiAnimPageTransitionsEnabled;
+        UiAnimDropdownsEnabled ??= _dropdownsSpecified || !_legacyPopupsSpecified || UiAnimPopupsEnabled;
+        UiAnimDetailEffectsEnabled ??= !_detailEffectsSpecified && _legacyTabsSpecified && UiAnimTabsEnabled;
+        MotionTuning = global::ZenithLauncher.Models.MotionTuning.Normalize(MotionTuning);
+    }
     public bool SmoothScrollEnabled { get; set; } = true;
 
     public string ParticleType { get; set; } = "Off";

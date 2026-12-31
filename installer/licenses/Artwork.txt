@@ -23,7 +23,7 @@ https://creativecommons.org/licenses/by/4.0/
 Shown as a scaled raster icon for loader selection.
 
 Compatibility markers (MultiMC, Forge, OptiFine, Vanilla and CurseForge)
-The M lettering, pixel-art anvil, OF lettering and pixel-art sprout with soil are original geometric markers drawn for Zenith Launcher. They use no external font, logo artwork or game texture. The anvil is also used as a neutral CurseForge source marker, not its logo. The accompanying names identify compatible software. No endorsement is implied.
+The M lettering, pixel-art anvil, OF lettering and pixel-art sprout with soil are original geometric markers drawn for Zenith Launcher. They use no external font, logo artwork or game texture. The anvil is also used as a neutral CurseForge source marker (including the catalog-only orange palette variant, Assets/Loaders/curseforge-marker.png), not its logo. The pixel-letter ELY account-provider marker is original geometric lettering drawn for Zenith Launcher, not an external font or logo. The accompanying names identify compatible software. No endorsement is implied.
 
 pIqaD qolqoS font
 Credit: Daniel Dadap. The font is distributed with its SIL Open Font License 1.1 notice. Upstream credits qurgh's pIqaD font for the Klingon Empire glyph at U+F8FF.

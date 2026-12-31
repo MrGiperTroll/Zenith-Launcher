@@ -21,6 +21,41 @@ namespace ZenithLauncher.Tests;
 public class MotionSettingsTests
 {
     [AvaloniaFact]
+    public void DisclosureChevronAlignsWithMasterToggleAndRetainsKeyboardAction()
+    {
+        using var systemMotion = new TestSystemMotionScope(allowed: false);
+        using var scope = new TempAppDataScope();
+        var vm = new LauncherSettingsViewModel(new ThemeSettingsViewModel());
+        var view = new SettingsMotionCard { DataContext = vm };
+        var window = new Window { Width = 800, Height = 650, Content = new ScrollViewer { Content = view } };
+        try
+        {
+            vm.IsAnimationDetailsExpanded = false;
+            window.Show();
+            var button = view.FindControl<Button>("MotionDisclosureButton")!;
+            var chevron = view.FindControl<Avalonia.Controls.Shapes.Path>("MotionDisclosureChevron")!;
+            var toggle = view.FindControl<ToggleSwitch>("MasterAnimationSwitch")!;
+            foreach (double width in new[] { 800.0, 482.0 })
+            {
+                window.Width = width;
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                var c = chevron.TranslatePoint(new Point(chevron.Bounds.Width / 2, chevron.Bounds.Height / 2), view)!.Value.X;
+                var t = toggle.TranslatePoint(new Point(0, 0), view)!.Value.X;
+                Assert.InRange(c, t - 2, t + toggle.Bounds.Width + 2);
+                Assert.False(chevron.IsHitTestVisible);
+                Assert.True(c > view.Bounds.Width - 65);
+            }
+            Assert.True(button.Focus());
+            window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(vm.IsAnimationDetailsExpanded);
+        }
+        finally { window.Close(); vm.ResetMotionSettingsCommand.Execute(null); }
+    }
+
+    [AvaloniaFact]
     public void PresetsApplyAtomicallyAndIndependentChoicesRoundTrip()
     {
         using var systemMotion = new TestSystemMotionScope(allowed: true);

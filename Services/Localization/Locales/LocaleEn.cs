@@ -454,6 +454,7 @@ internal static class LocaleEn
         ["acc_manage"] = "Manage Accounts",
         ["acc_saved_hint"] = "Your saved accounts",
         ["acc_empty"] = "No accounts yet - add one on the right.",
+        ["acc_switch_empty"] = "No accounts",
         ["acc_add_header"] = "+ ADD ACCOUNT",
         ["acc_offline_badge"] = "OFFLINE ACCOUNT",
         ["acc_nickname"] = "Nickname",

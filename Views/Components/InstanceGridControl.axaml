@@ -97,11 +97,11 @@
     </UserControl.Resources>
                         <ScrollViewer x:Name="ProfilesGridScroll" Grid.Column="0" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Visible" Padding="0,0,16,16">
                             <StackPanel Spacing="14">
-                                <StackPanel IsVisible="{Binding !HasInstances}" Margin="16,56,16,2" MaxWidth="400" Spacing="8">
+                                <StackPanel IsVisible="{Binding !HasInstances}" Margin="16,56,16,2" MaxWidth="400" Spacing="8" HorizontalAlignment="Center">
                                     <TextBlock Text="{l10n:Tr Key=mw_no_profiles}" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"
-                                               TextAlignment="Center" TextWrapping="Wrap"/>
+                                               HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
                                     <TextBlock Text="{l10n:Tr Key=mw_no_profiles_hint}" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}"
-                                               TextAlignment="Center" TextWrapping="Wrap"/>
+                                               HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
                                 </StackPanel>
                                 <Grid Classes.emptyLibrary="{Binding !HasInstances}" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,0,0,8">
                                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"

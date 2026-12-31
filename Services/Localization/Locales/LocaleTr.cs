@@ -413,6 +413,7 @@ internal static class LocaleTr
         ["acc_manage"] = "Hesapları Yönet",
         ["acc_saved_hint"] = "Kayıtlı hesaplarınız",
         ["acc_empty"] = "Henüz hesap yok - sağdan bir tane ekleyin.",
+        ["acc_switch_empty"] = "Hesap yok",
         ["acc_add_header"] = "+ HESAP EKLE",
         ["acc_offline_badge"] = "ÇEVRİMDIŞI HESAP",
         ["acc_nickname"] = "Takma ad",

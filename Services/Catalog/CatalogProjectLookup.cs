@@ -11,8 +11,11 @@ internal static class CatalogProjectLookup
 {
     internal static async Task LoadIconAsync(string url, Action<byte[]?> apply)
     {
-        try { apply(await ModrinthApiService.GetIconAsync(url)); }
-        catch { } // A missing thumbnail must not fail the page.
+        byte[]? bytes;
+        try { bytes = await ModrinthApiService.GetIconAsync(url); }
+        catch { bytes = null; } // A missing thumbnail must not fail the page or leave it loading forever.
+        try { apply(bytes); }
+        catch { } // The card may have been retired.
     }
 
     internal static async Task<(ModrinthFullProject? Project, bool Installed)> FindAsync(string projectId,

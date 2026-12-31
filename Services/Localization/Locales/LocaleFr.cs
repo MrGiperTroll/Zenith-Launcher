@@ -413,6 +413,7 @@ internal static class LocaleFr
         ["acc_manage"] = "Gérer les comptes",
         ["acc_saved_hint"] = "Vos comptes enregistrés",
         ["acc_empty"] = "Aucun compte pour l'instant - ajoutez-en un à droite.",
+        ["acc_switch_empty"] = "Aucun compte",
         ["acc_add_header"] = "+ AJOUTER UN COMPTE",
         ["acc_offline_badge"] = "COMPTE HORS LIGNE",
         ["acc_nickname"] = "Pseudo",

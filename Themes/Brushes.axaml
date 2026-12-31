@@ -15,6 +15,8 @@
         <SolidColorBrush x:Key="ModrinthBadgeBorderBrush" Color="#3300AF5C"/>
         <SolidColorBrush x:Key="CurseForgeBadgeBrush" Color="#14F16436"/>
         <SolidColorBrush x:Key="CurseForgeBadgeBorderBrush" Color="#33F16436"/>
+        <!-- Original 3-by-5 pixel ELY lettering; no font or downloaded logo. -->
+        <Geometry x:Key="ElyByMarkerGeometry">M0 0H3V1H1V2H3V3H1V4H3V5H0Z M4 0H5V4H7V5H4Z M8 0H9V2H8Z M10 0H11V2H10Z M9 2H10V5H9Z</Geometry>
 
         <Color x:Key="AccentGradientStart">#60A5FA</Color>
         <Color x:Key="AccentGradientMid">#3B82F6</Color>

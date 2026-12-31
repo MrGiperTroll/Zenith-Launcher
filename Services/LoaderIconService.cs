@@ -15,6 +15,8 @@ public static class LoaderIconService
 
     // The same project-owned anvil identifies Forge and the CurseForge source.
     public static Bitmap? ForgeMarker => GetIcon("Forge");
+    // Catalog-only tint preserves the exact Forge silhouette; the loader and import marker stay silver.
+    public static Bitmap? CurseForgeCatalogMarker => Cache.GetOrAdd("curseforge-marker", LoadFromDisk);
 
     public static Bitmap? GetIcon(string? loaderName)
     {

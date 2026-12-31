@@ -413,6 +413,7 @@ internal static class LocaleDe
         ["acc_manage"] = "Konten verwalten",
         ["acc_saved_hint"] = "Deine gespeicherten Konten",
         ["acc_empty"] = "Noch keine Konten – füge rechts eines hinzu.",
+        ["acc_switch_empty"] = "Keine Konten",
         ["acc_add_header"] = "+ KONTO HINZUFÜGEN",
         ["acc_offline_badge"] = "OFFLINE-KONTO",
         ["acc_nickname"] = "Spielername",

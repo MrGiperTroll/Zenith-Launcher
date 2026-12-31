@@ -26,6 +26,60 @@ public class CatalogAndConsoleWaveTests
         new() { Source = source, ProjectId = id, Title = id, Slug = id };
 
     [AvaloniaFact]
+    public async Task CatalogThumbnailShowsPendingMissingAndDecodedImageAndTintedSourceBadge()
+    {
+        using var scope = new TempAppDataScope();
+        using var service = new InstanceService();
+        using var main = new MainWindowViewModel(new FakeLaunchService(), service, new FakeAccountService(), initializeDiscordRpc: false);
+        var vm = main.ModpacksBrowser;
+        CatalogFirstPageCache.Clear();
+        vm.SearchService = new CatalogResponses();
+        var project = new ModrinthProjectItemViewModel { ProjectId = "thumbnail", Title = "Preview", Source = ContentSource.CurseForge, IconUrl = "https://example.invalid/icon.png" };
+        vm.Results.Add(project);
+        var view = new ModpacksView { DataContext = main };
+        var window = new Window { DataContext = main, Content = view, Width = 900, Height = 540 };
+        try
+        {
+            ZenithLauncher.UI.Theming.ZenithTheme.Apply(new LauncherConfigData());
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            var card = Assert.Single(view.GetVisualDescendants().OfType<Border>(), b => b.Classes.Contains("catalogResult") && ReferenceEquals(b.DataContext, project));
+            var missing = Assert.Single(card.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>(), p => p.Classes.Contains("catalogMissingThumbnail"));
+            var loading = Assert.Single(card.GetVisualDescendants().OfType<PathIcon>(), p => p.Classes.Contains("catalogLoadingThumbnail"));
+            var badge = Assert.Single(card.GetVisualDescendants().OfType<Border>(), b => Equals(ToolTip.GetTip(b), "CurseForge"));
+            Assert.Equal(Avalonia.Media.Color.Parse("#14F16436"), Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(badge.Background).Color);
+            Assert.Equal(Avalonia.Media.Color.Parse("#33F16436"), Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(badge.BorderBrush).Color);
+            Assert.Same(LoaderIconService.CurseForgeCatalogMarker, Assert.Single(badge.GetVisualDescendants().OfType<Image>()).Source);
+            Assert.True(missing.IsVisible);
+            Assert.False(loading.IsVisible);
+            var old = project.BeginIconLoad();
+            var current = project.BeginIconLoad();
+            project.CompleteIconLoad(old, null);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(loading.IsVisible);
+            Assert.False(missing.IsVisible);
+            project.CompleteIconLoad(current, null);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(missing.IsVisible);
+            Assert.False(loading.IsVisible);
+            var invalid = project.BeginIconLoad();
+            project.CompleteIconLoad(invalid, [1, 2, 3]);
+            for (int i = 0; i < 200 && project.IsIconLoading; i++) await Task.Delay(10);
+            Assert.True(project.ShowMissingIcon);
+            var valid = project.BeginIconLoad();
+            project.CompleteIconLoad(valid, System.IO.File.ReadAllBytes(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "Loaders", "forge.png")));
+            for (int i = 0; i < 200 && project.IsIconLoading; i++) await Task.Delay(10);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(project.HasIcon);
+            Assert.False(project.IsIconLoading);
+            Assert.False(missing.IsVisible);
+            Assert.False(loading.IsVisible);
+        }
+        finally { window.Close(); CatalogFirstPageCache.Clear(); }
+    }
+
+    [AvaloniaFact]
     public void CardsDoNotSubscribeToStaticLanguageEventAndBrowserDetaches()
     {
         using var scope = new TempAppDataScope();

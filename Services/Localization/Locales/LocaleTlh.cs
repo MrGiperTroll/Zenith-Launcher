@@ -451,6 +451,7 @@ internal static class LocaleTlh
         ["acc_manage"] = "lo'wI'pu' SeH",
         ["acc_saved_hint"] = "lo'wI'pu'lIj pollu'pu'bogh",
         ["acc_empty"] = "wej lo'wI'pu' tu'lu' - nIHDaq wa' yIchel.",
+        ["acc_switch_empty"] = "lo'wI'pu' tu'lu'be'",
         ["acc_add_header"] = "+ lo'wI' chel",
         ["acc_offline_badge"] = "rarHa' lo'wI'",
         ["acc_nickname"] = "pong",

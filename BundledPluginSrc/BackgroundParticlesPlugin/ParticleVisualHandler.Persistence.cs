@@ -116,7 +116,7 @@ public partial class ParticleOverlayControl
                             {
                                 if (!s.HasLeaves)
                                 {
-                                    UnpackLeavesIntoSurface(s, savedLeaves);
+                                    UnpackLeavesIntoSurface(s, savedLeaves, modeKind);
                                 }
                             }
                             else
@@ -133,7 +133,7 @@ public partial class ParticleOverlayControl
             Invalidate();
         }
 
-        private void UnpackLeavesIntoSurface(DriftSurface s, List<SettledLeaf> saved)
+        private void UnpackLeavesIntoSurface(DriftSurface s, List<SettledLeaf> saved, ParticleKind? mode = null)
         {
             if (saved.Count == 0 || s.Width <= 4f) return;
 
@@ -141,14 +141,11 @@ public partial class ParticleOverlayControl
             float cornerPadR = MathF.Max(3.0f, s.CornerRadiusRight * 0.35f);
             float minRelX = cornerPadL;
             float maxRelX = MathF.Max(minRelX, s.Width - cornerPadR);
-            int maxLeaves = s.IsSynthetic
-                ? Math.Clamp((int)(s.Width * 1.15f), 80, 480)
-                : Math.Clamp((int)(s.Width * 0.75f), 24, 220);
-
-            s.Leaves ??= new List<SettledLeaf>(Math.Min(saved.Count, maxLeaves));
+            var limits = GetLeafPileLimits(s, mode ?? _kind);
+            // Read at most the old bounded persisted format's maximum.
+            int startIdx = Math.Max(0, saved.Count - 480);
+            s.Leaves ??= new List<SettledLeaf>(Math.Min(saved.Count, limits.Capacity));
             s.Leaves.Clear();
-
-            int startIdx = Math.Max(0, saved.Count - maxLeaves);
             for (int i = startIdx; i < saved.Count; i++)
             {
                 var item = saved[i];
@@ -161,6 +158,7 @@ public partial class ParticleOverlayControl
                 item.IsSettling = false;
                 s.Leaves.Add(item);
             }
+            ReflowLeafPile(s, mode ?? _kind, snap: true);
         }
 
         internal static void UnpackFloatsIntoSurface(DriftSurface s, float[] floats)
@@ -440,6 +438,7 @@ public partial class ParticleOverlayControl
 
         private void ReleaseActiveVisibleState(bool releaseStores)
         {
+            ReleaseDepthOcclusion();
             ReleaseRidgeCache();
             _visibleSurfaces.Clear();
             _prevVisibleSurfaces.Clear();

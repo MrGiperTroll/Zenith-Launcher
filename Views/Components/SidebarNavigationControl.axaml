@@ -161,7 +161,7 @@
                                                                 </Button>
 
                                                                 <!-- Copy Username -->
-                                                                <Button Classes="profileMenuItem"
+                                                                <Button Classes="profileMenuItem" IsEnabled="{Binding !AccountsVm.HasNoAccounts}"
                                                                         PointerEntered="OnOtherProfileButtonPointerEntered"
                                                                         Click="OnCopyUsernameClick">
                                                                     <Grid ColumnDefinitions="22,*" ColumnSpacing="10" VerticalAlignment="Center" HorizontalAlignment="Stretch">
@@ -174,7 +174,7 @@
 
 
                                                                 <!-- Delete Profile -->
-                                                                <Button Classes="profileMenuItem profileDeleteMenuItem"
+                                                                <Button Classes="profileMenuItem profileDeleteMenuItem" IsEnabled="{Binding !AccountsVm.HasNoAccounts}"
                                                                         PointerEntered="OnOtherProfileButtonPointerEntered"
                                                                         Click="OnDeleteProfileClick">
                                                                     <Grid ColumnDefinitions="22,*" ColumnSpacing="10" VerticalAlignment="Center" HorizontalAlignment="Stretch">
@@ -188,15 +188,15 @@
                                                     </Border>
 
                                                     <!-- Col 1: Switch Accounts Sub-Menu (on completely transparent background) -->
-                                                    <Border Grid.Column="1" MinWidth="170" MaxWidth="260" VerticalAlignment="Bottom" Margin="0"
+                                                    <Border Grid.Column="1" MinWidth="170" MaxWidth="260" MinHeight="172" VerticalAlignment="Bottom" Margin="0"
                                                             Background="{DynamicResource CardAltBrush}" BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1"
                                                             CornerRadius="10" ClipToBounds="False" Padding="4"
                                                             BoxShadow="{DynamicResource SubmenuBoxShadow}"
                                                             TextElement.FontFamily="{DynamicResource AppFontFamily}"
                                                             IsVisible="False"
                                                             anim:ZenithMotion.SubmenuPanelOpen="{Binding IsSwitchAccountsMenuOpen}">
-                                                        <StackPanel Spacing="2">
-                                                            <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                                        <Grid RowDefinitions="*,Auto" RowSpacing="2" UseLayoutRounding="True">
+                                                            <ScrollViewer Grid.Row="0" MaxHeight="240" VerticalAlignment="Top" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                                                 <ItemsControl ItemsSource="{Binding AccountRows}">
                                                                     <ItemsControl.ItemTemplate>
                                                                         <DataTemplate x:DataType="vm:AccountRow">
@@ -241,11 +241,17 @@
                                                                 </ItemsControl>
                                                             </ScrollViewer>
 
-                                                            <Button Classes="profileMenuItem" Click="OnManageAccountsClick">
+                                                            <TextBlock Grid.Row="0" Text="{l10n:Tr Key=acc_switch_empty}"
+                                                                       IsVisible="{Binding AccountsVm.HasNoAccounts}"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                       Margin="8" TextWrapping="Wrap" TextAlignment="Center" FontSize="12.5"
+                                                                       Foreground="{DynamicResource TextSecondaryBrush}"/>
+
+                                                            <Button Grid.Row="1" Classes="profileMenuItem" Click="OnManageAccountsClick">
                                                                 <TextBlock Text="{l10n:Tr Key=acc_manage}" FontSize="12" FontWeight="SemiBold"
                                                                            Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                                             </Button>
-                                                        </StackPanel>
+                                                        </Grid>
                                                     </Border>
                                                 </Grid>
                                             </Flyout>

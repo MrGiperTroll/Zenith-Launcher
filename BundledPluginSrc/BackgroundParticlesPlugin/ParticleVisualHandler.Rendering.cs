@@ -460,7 +460,7 @@ public partial class ParticleOverlayControl
             paint.ColorFilter = null;
         }
 
-        private void RenderMinecraftSprites(SKCanvas canvas, SKImage[] sprites)
+        private void RenderMinecraftSprites(SKCanvas canvas, SKImage[] sprites, DepthPass pass)
         {
             var paint = _spritePaint!;
             float baseScale = _kind switch
@@ -475,13 +475,18 @@ public partial class ParticleOverlayControl
             bool isSnow = _kind == ParticleKind.Snow;
             bool includeDynamicSprites = _snowPhysicsEnabled && !isSnow && IsWeatherPhysicsKind(_kind);
             int spriteCount = sprites.Length;
-            int renderLimit = includeDynamicSprites ? TotalParticleSlots : _count;
+            int renderLimit = pass == DepthPass.Rear || !includeDynamicSprites ? _count : TotalParticleSlots;
 
             for (int i = 0; i < renderLimit; i++)
             {
                 if (i >= _count && i < MaxParticles) continue;
                 ref readonly var p = ref _items[i];
                 if (i >= MaxParticles && (!p.IsActive || p.IsChunk)) continue;
+                if (pass != DepthPass.All)
+                {
+                    bool rear = i < MaxParticles && IsRearDepth(p.LandingSeed);
+                    if ((pass == DepthPass.Rear) != rear) continue;
+                }
 
                 byte a = (byte)Math.Clamp((int)MathF.Round(_opacity * p.AlphaScale * 255f), 0, 255);
                 if (a < 2) continue;
@@ -492,11 +497,6 @@ public partial class ParticleOverlayControl
                 float halfW = img.Width * scaleFactor * 0.5f;
                 float halfH = img.Height * scaleFactor * 0.5f;
 
-                if (isSnow && _snowEvenSettlingEnabled && _snowPhysicsEnabled)
-                {
-                    a = (byte)(a * (1 - p.Occlusion));
-                    if (a < 2) continue;
-                }
 
                 canvas.Save();
                 canvas.Translate(p.X, p.Y);
@@ -524,20 +524,6 @@ public partial class ParticleOverlayControl
             }
 
             paint.ColorFilter = null;
-        }
-
-        // A passing flake keeps its trajectory but disappears behind the card face.
-        private bool BehindSurface(float x, float y)
-        {
-            foreach (var surface in _visibleSurfaces)
-            {
-                if (surface.IsSynthetic || x < surface.Left || x > surface.Right ||
-                    y < surface.Top || y > surface.Bottom) continue;
-                if (surface.HasClipRect && (x < surface.ClipLeft || x > surface.ClipRight ||
-                    y < surface.ClipTop || y > surface.ClipBottom)) continue;
-                return true;
-            }
-            return false;
         }
 
         private void RenderCustomImages(SKCanvas canvas)

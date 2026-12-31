@@ -454,6 +454,7 @@ internal static class LocalePtBr
         ["acc_manage"] = "Gerenciar contas",
         ["acc_saved_hint"] = "Suas contas salvas",
         ["acc_empty"] = "Nenhuma conta ainda — adicione uma à direita.",
+        ["acc_switch_empty"] = "Nenhuma conta",
         ["acc_add_header"] = "+ ADICIONAR CONTA",
         ["acc_offline_badge"] = "CONTA OFFLINE",
         ["acc_nickname"] = "Nome de usuário",

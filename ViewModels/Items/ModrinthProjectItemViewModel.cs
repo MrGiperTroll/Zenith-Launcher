@@ -84,7 +84,24 @@ public partial class ModrinthProjectItemViewModel : ViewModelBase, IDisposable
         Loaders.Length > 0 ? string.Join(", ", Loaders) : "";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasIcon), nameof(ShowMissingIcon))]
     private Bitmap? _icon;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowMissingIcon))]
+    private bool _isIconLoading;
+
+    private int _iconLoadGeneration;
+    public bool ShowMissingIcon => !HasIcon && !IsIconLoading;
+
+    internal int BeginIconLoad()
+    {
+        IsIconLoading = !HasIcon;
+        return ++_iconLoadGeneration;
+    }
+
+    internal void CompleteIconLoad(int generation, byte[]? bytes)
+        => SetIconCore(bytes, generation);
 
     [ObservableProperty]
     private bool _isInstalling;
@@ -220,9 +237,22 @@ public partial class ModrinthProjectItemViewModel : ViewModelBase, IDisposable
 
     private volatile bool _disposed;
 
-    public void SetIcon(byte[]? bytes)
+    public void SetIcon(byte[]? bytes) => SetIconCore(bytes, null);
+
+    private void SetIconCore(byte[]? bytes, int? generation)
     {
-        if (_disposed || bytes is not { Length: > 0 }) return;
+        if (_disposed) return;
+        bool IsCurrent() => !_disposed && (!generation.HasValue || generation.Value == _iconLoadGeneration);
+        void Finish()
+        {
+            if (IsCurrent()) IsIconLoading = false;
+        }
+        if (bytes is not { Length: > 0 })
+        {
+            if (Dispatcher.UIThread.CheckAccess()) Finish();
+            else Dispatcher.UIThread.Post(Finish);
+            return;
+        }
         Task.Run(() =>
         {
             try
@@ -237,7 +267,7 @@ public partial class ModrinthProjectItemViewModel : ViewModelBase, IDisposable
                 }
                 Dispatcher.UIThread.Post(() =>
                 {
-                    if (_disposed)
+                    if (!IsCurrent())
                     {
                         try { bmp.Dispose(); } catch { }
                         return;
@@ -245,19 +275,18 @@ public partial class ModrinthProjectItemViewModel : ViewModelBase, IDisposable
                     var old = Icon;
                     Icon = bmp;
                     try { old?.Dispose(); } catch { }
-                    OnPropertyChanged(nameof(HasIcon));
+                    Finish();
                 });
             }
-            catch { }
+            catch { Dispatcher.UIThread.Post(Finish); }
         });
     }
-
     public void Dispose()
     {
         _disposed = true;
         try { Icon?.Dispose(); } catch { }
         Icon = null;
-        OnPropertyChanged(nameof(HasIcon));
+        IsIconLoading = false;
         GC.SuppressFinalize(this);
     }
 }

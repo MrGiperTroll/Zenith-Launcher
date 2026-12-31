@@ -454,6 +454,7 @@ internal static class LocaleEs
         ["acc_manage"] = "Gestionar cuentas",
         ["acc_saved_hint"] = "Tus cuentas guardadas",
         ["acc_empty"] = "Aún no hay cuentas; agrega una a la derecha.",
+        ["acc_switch_empty"] = "Sin cuentas",
         ["acc_add_header"] = "+ AGREGAR CUENTA",
         ["acc_offline_badge"] = "CUENTA SIN CONEXIÓN",
         ["acc_nickname"] = "Nombre de usuario",

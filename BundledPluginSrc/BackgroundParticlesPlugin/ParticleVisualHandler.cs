@@ -27,7 +27,6 @@ public partial class ParticleOverlayControl
         public float SwayAmp;
         public float Angle;
         public float SpinRate;
-        public float Occlusion;
         public uint LandingSeed;
         public DriftSurface? LandingTarget;
         public float AlphaScale;
@@ -311,6 +310,7 @@ public partial class ParticleOverlayControl
             _count = Math.Clamp(cfg.Count, 0, MaxParticles);
             _speed = cfg.Speed;
             _wind = cfg.Wind;
+            bool leafSizeChanged = MathF.Abs(_size - cfg.Size) > 0.01f;
             _size = cfg.Size;
             _opacity = cfg.Opacity;
             _isPaused = cfg.Paused;
@@ -323,13 +323,16 @@ public partial class ParticleOverlayControl
                     _items[i].LandingTarget = null;
             }
             _snowEvenSettlingEnabled = cfg.SnowEvenSettlingEnabled;
+            if (!DepthLayersActive)
+                ReleaseDepthOcclusion();
             _snowCursorInteractionEnabled = cfg.SnowCursorInteractionEnabled;
             _snowCursorWakeEnabled = cfg.SnowCursorWakeEnabled;
             _snowHoverPopEnabled = cfg.SnowHoverPopEnabled;
             _snowPersistenceEnabled = cfg.SnowPersistenceEnabled;
             _snowAccumulationRate = Math.Clamp(cfg.SnowAccumulationRate, 0.3f, 3.0f);
             float nextSnowMaxHeight = Math.Clamp(cfg.SnowMaxHeight > 0 ? cfg.SnowMaxHeight : DefaultSnowMaxHeightPx, 6.0f, 48.0f);
-            if (MathF.Abs(_snowMaxHeight - nextSnowMaxHeight) > 0.05f)
+            bool driftHeightChanged = MathF.Abs(_snowMaxHeight - nextSnowMaxHeight) > 0.05f;
+            if (driftHeightChanged)
             {
                 _snowMaxHeight = nextSnowMaxHeight;
                 foreach (var pageDict in _snowStore.Values)
@@ -347,11 +350,19 @@ public partial class ParticleOverlayControl
                 }
                 _persistenceDirty = true;
             }
+            if (leafSizeChanged || driftHeightChanged)
+            {
+                foreach (var page in _leavesStore.Values)
+                    foreach (var surface in page.Values) surface.LeafLayoutDirty = true;
+                foreach (var page in _sakuraStore.Values)
+                    foreach (var surface in page.Values) surface.LeafLayoutDirty = true;
+            }
             if (!string.Equals(_activePageKey, cfg.ActivePageKey, StringComparison.Ordinal))
             {
                 _tabTransitionGraceSec = 0.42f;
                 // Config and the collider bridge can arrive in either order.
                 _lastSnapshotVersion = -1;
+                _depthOcclusionDirty = true;
             }
             _activePageKey = cfg.ActivePageKey;
             _isModalOccluded = cfg.IsModalOccluded;
@@ -516,6 +527,11 @@ public partial class ParticleOverlayControl
             EnsurePaint();
             if (_spritePaint == null) return;
 
+            var sprites = _spriteImages;
+            bool depth = DepthLayersActive && sprites is { Length: > 0 } && _spriteKind == _kind;
+            if (depth && sprites != null)
+                RenderRearSprites(canvas, sprites);
+
             if (_snowPhysicsEnabled && !_isModalOccluded && IsWeatherPhysicsKind(_kind))
             {
                 if (_kind == ParticleKind.Snow)
@@ -535,7 +551,7 @@ public partial class ParticleOverlayControl
             }
             else if (_spriteImages is { Length: > 0 } && _spriteKind == _kind)
             {
-                RenderMinecraftSprites(canvas, _spriteImages);
+                RenderMinecraftSprites(canvas, _spriteImages, depth ? DepthPass.Front : DepthPass.All);
             }
 
             if (_kind == ParticleKind.Snow && _snowPhysicsEnabled && !_isModalOccluded)
@@ -564,7 +580,6 @@ public partial class ParticleOverlayControl
                 p.Vy = 0f;
                 p.SpeedScale = 0.65f + (float)_rng.NextDouble() * 0.7f;
                 p.SizeScale = 0.70f + (float)_rng.NextDouble() * 0.65f;
-                p.Occlusion = 0;
                 p.Phase = (float)(_rng.NextDouble() * Math.PI * 2.0);
                 p.LandingSeed = BitConverter.SingleToUInt32Bits(p.Phase);
                 p.LandingTarget = null;
@@ -674,6 +689,7 @@ public partial class ParticleOverlayControl
             }
 
             ReleaseRidgeCache();
+            ReleaseDepthOcclusion();
 
             if (_snowPuffImage != null)
             {

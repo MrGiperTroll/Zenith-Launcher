@@ -58,7 +58,7 @@
                       Width="13" Height="13" Foreground="{DynamicResource ModrinthBrandBrush}"
                       IsVisible="{Binding IsModrinthSelected}"
                       Margin="0,0,7,0" VerticalAlignment="Center"/>
-                <Image x:Name="CurseForgeSourceMarker" Source="{x:Static services:LoaderIconService.ForgeMarker}"
+                <Image x:Name="CurseForgeSourceMarker" Source="{x:Static services:LoaderIconService.CurseForgeCatalogMarker}"
                           Width="13" Height="13" Stretch="Uniform"
                           Margin="0,0,7,0" IsVisible="{Binding IsCurseForgeSelected}" VerticalAlignment="Center"/>
             </StackPanel>
@@ -99,7 +99,7 @@
                         <ToggleButton Classes="filterItemChip"
                                       IsChecked="{Binding IsCurseForgeSelected, Mode=TwoWay}" AutomationProperties.Name="CurseForge">
                             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                <Image Classes="cfSourceGlyph" Source="{x:Static services:LoaderIconService.ForgeMarker}"
+                                <Image Classes="cfSourceGlyph" Source="{x:Static services:LoaderIconService.CurseForgeCatalogMarker}"
                                           Width="13" Height="13" VerticalAlignment="Center"/>
                                 <TextBlock Text="CurseForge" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
                             </StackPanel>

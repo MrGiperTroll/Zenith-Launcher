@@ -420,6 +420,7 @@ internal static class LocaleUk
         ["acc_manage"] = "Керування акаунтами",
         ["acc_saved_hint"] = "Ваші збережені акаунти",
         ["acc_empty"] = "Акаунтів ще немає — додайте один праворуч.",
+        ["acc_switch_empty"] = "Немає акаунтів",
         ["acc_add_header"] = "+ ДОДАТИ АКАУНТ",
         ["acc_offline_badge"] = "ОФЛАЙН-АКАУНТ",
         ["acc_nickname"] = "Нікнейм",

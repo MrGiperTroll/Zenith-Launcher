@@ -35,6 +35,11 @@ public class LiveThemeTests
             Dispatcher.UIThread.RunJobs();
             var hint = grid.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == L10n.T("mw_no_profiles_hint"));
             Assert.True(hint.IsEffectivelyVisible);
+            var title = grid.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == L10n.T("mw_no_profiles"));
+            var actions = grid.GetVisualDescendants().OfType<Grid>().Single(g => g.Classes.Contains("emptyLibrary"));
+            double CenterX(Control c) => c.TranslatePoint(new Point(c.Bounds.Width / 2, 0), grid)!.Value.X;
+            Assert.InRange(Math.Abs(CenterX(title) - CenterX(hint)), 0, 1);
+            Assert.InRange(Math.Abs(CenterX(title) - CenterX(actions)), 0, 1);
             foreach (var command in new System.Windows.Input.ICommand[] { vm.ImportInstancesCommand, vm.OpenNewInstanceDialogCommand })
             {
                 var action = grid.GetVisualDescendants().OfType<Button>().Single(b => b.Command == command);

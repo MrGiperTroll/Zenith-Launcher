@@ -454,6 +454,7 @@ internal static class LocalePl
         ["acc_manage"] = "Zarządzaj kontami",
         ["acc_saved_hint"] = "Twoje zapisane konta",
         ["acc_empty"] = "Brak kont — dodaj konto po prawej stronie.",
+        ["acc_switch_empty"] = "Brak kont",
         ["acc_add_header"] = "+ DODAJ KONTO",
         ["acc_offline_badge"] = "KONTO OFFLINE",
         ["acc_nickname"] = "Nick",

@@ -72,19 +72,19 @@
                         Content="{l10n:Tr set_ui_motion_reset}"/>
             </Grid>
 
-            <Button Classes="settingsDisclosureHeader" Padding="0,5" BorderThickness="0"
-                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                    Background="Transparent" Cursor="Hand" Command="{Binding ToggleAnimationDetailsCommand}"
-                    AutomationProperties.Name="{l10n:Tr set_ui_motion_customize}">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <Grid>
+                <Button x:Name="MotionDisclosureButton" Classes="settingsDisclosureHeader" Padding="0,5,38,5" BorderThickness="0"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                        Background="Transparent" Cursor="Hand" Command="{Binding ToggleAnimationDetailsCommand}"
+                        AutomationProperties.Name="{l10n:Tr set_ui_motion_customize}">
                     <TextBlock Classes="motionGroup" Text="{l10n:Tr set_ui_motion_customize}" VerticalAlignment="Center"/>
-                    <Path Grid.Column="1" Data="M 1 1 L 5 5 L 9 1" Width="10" Height="6" Stretch="Uniform"
-                          Classes="expandChevron" Classes.expanded="{Binding IsAnimationDetailsExpanded}"
-                          Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="1.5" StrokeLineCap="Round"
-                          StrokeJoin="Round" VerticalAlignment="Center"
-                          zenith:ZenithMotion.ChevronExpanded="{Binding IsAnimationDetailsExpanded}"/>
-                </Grid>
-            </Button>
+                </Button>
+                <Path x:Name="MotionDisclosureChevron" Data="M 1 1 L 5 5 L 9 1" Width="10" Height="6" Stretch="Uniform"
+                      Classes="expandChevron" Classes.expanded="{Binding IsAnimationDetailsExpanded}"
+                      Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="1.5" StrokeLineCap="Round"
+                      StrokeJoin="Round" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,12,0"
+                      IsHitTestVisible="False" zenith:ZenithMotion.ChevronExpanded="{Binding IsAnimationDetailsExpanded}"/>
+            </Grid>
 
             <Border zenith:ZenithMotion.ExpandOpen="{Binding IsAnimationDetailsExpanded}">
                 <Grid x:Name="AdvancedGroups" ColumnDefinitions="*,*" RowDefinitions="Auto" ColumnSpacing="18" RowSpacing="14" Margin="0,2,0,0">

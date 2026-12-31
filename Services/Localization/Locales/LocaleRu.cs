@@ -449,6 +449,7 @@ internal static class LocaleRu
         ["acc_manage"] = "Управление аккаунтами",
         ["acc_saved_hint"] = "Ваши сохранённые аккаунты",
         ["acc_empty"] = "Аккаунтов пока нет — добавьте один справа.",
+        ["acc_switch_empty"] = "Нет аккаунтов",
         ["acc_add_header"] = "+ ДОБАВИТЬ АККАУНТ",
         ["acc_offline_badge"] = "ОФЛАЙН-АККАУНТ",
         ["acc_nickname"] = "Никнейм",

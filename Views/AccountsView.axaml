@@ -1,4 +1,4 @@
-﻿<UserControl xmlns="https://github.com/avaloniaui"
+<UserControl xmlns="https://github.com/avaloniaui"
 
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
 
@@ -390,7 +390,7 @@
 
                                 <Border Width="28" Height="28" Background="{DynamicResource IconChipBrush}" CornerRadius="6" Margin="0,0,10,0" VerticalAlignment="Center">
 
-                                    <TextBlock Text="E" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <PathIcon x:Name="ElyBySignInMarker" Data="{DynamicResource ElyByMarkerGeometry}" Width="22" Height="10" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
 
                                 </Border>
 

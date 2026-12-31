@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using Avalonia.Controls;
 using Avalonia.Media;
+using SkiaSharp;
 using Avalonia.Headless.XUnit;
 using ZenithLauncher.PluginApi;
 using Avalonia.Threading;
@@ -97,14 +98,208 @@ public class OpenFolderAndSnowTests
     }
 
     [Fact]
-    public void CrossingCardEdges_DoesNotBlinkOrRestartTheFade()
+    public void RearOcclusionClipsOnlyCoveredPixelsAndFrontRemainsVisible()
     {
-        float occlusion = ParticleOverlayControl.ParticleVisualHandler.StepOcclusion(0, true, 1f / 60);
-        Assert.InRange(occlusion, 0.1f, 0.25f);
-        float reversed = ParticleOverlayControl.ParticleVisualHandler.StepOcclusion(occlusion, false, 1f / 60);
-        Assert.InRange(reversed, 0.01f, occlusion);
-        Assert.Equal(1, ParticleOverlayControl.ParticleVisualHandler.StepOcclusion(reversed, true, .2f));
-        Assert.Equal(0, ParticleOverlayControl.ParticleVisualHandler.StepOcclusion(1, false, .2f));
+        var surface = SnowEdge(20, 17);
+        surface.PageKey = "Profiles";
+        surface.Left = 20; surface.Right = 80; surface.Bottom = 80;
+        surface.CornerRadiusLeft = surface.CornerRadiusRight = 6;
+        surface.HasClipRect = true;
+        surface.ClipLeft = 22; surface.ClipRight = 75;
+        surface.ClipTop = 20; surface.ClipBottom = 70;
+
+        var overlap = SnowEdge(30, 18);
+        overlap.PageKey = "Profiles";
+        overlap.Left = 55; overlap.Right = 90; overlap.Bottom = 55;
+        var synthetic = SnowEdge(85, 19);
+        synthetic.PageKey = "Profiles"; synthetic.IsSynthetic = true;
+        var hidden = SnowEdge(5, 20);
+        hidden.PageKey = "Profiles"; hidden.IsVisibleInFrame = false;
+        var foreign = SnowEdge(5, 21);
+        foreign.PageKey = "Settings:Appearance";
+
+        using var geometry = new ParticleOverlayControl.ParticleVisualHandler.DepthOcclusionGeometry();
+        geometry.Rebuild([surface, overlap, synthetic, hidden, foreign], "Profiles");
+        Assert.True(geometry.Path.Contains(30, 35));
+        Assert.True(geometry.Path.Contains(65, 40)); // union, no overlap hole
+        Assert.False(geometry.Path.Contains(19, 35)); // viewport cut respected
+        Assert.False(geometry.Path.Contains(30, 75));
+        Assert.False(geometry.Path.Contains(30, 88)); // floor isn't an occluder
+        Assert.False(geometry.Path.Contains(30, 10)); // inactive/hidden cards
+
+        using var bitmap = new SKBitmap(100, 100);
+        using var canvas = new SKCanvas(bitmap);
+        using var paint = new SKPaint { Color = SKColors.White, IsAntialias = false };
+        canvas.Clear(SKColors.Transparent);
+        canvas.Save();
+        canvas.ClipPath(geometry.Path, SKClipOperation.Difference, antialias: true);
+        canvas.DrawRect(new SKRect(18, 32, 30, 40), paint);
+        canvas.Restore();
+        Assert.Equal(255, bitmap.GetPixel(19, 35).Alpha);
+        Assert.Equal(0, bitmap.GetPixel(26, 35).Alpha); // only covered part is hidden
+        canvas.DrawRect(new SKRect(18, 32, 30, 40), paint); // front pass
+        Assert.Equal(255, bitmap.GetPixel(26, 35).Alpha);
+    }
+
+    [Fact]
+    public void DepthSelectionIsStableAndIndependentOfEvenLandingDistribution()
+    {
+        var edges = Enumerable.Range(0, 5).Select(i => SnowEdge(20 + i * 30, 17 + i)).ToList();
+        var all = new int[edges.Count];
+        var rear = new int[edges.Count];
+        for (uint seed = 1; seed <= 4096; seed++)
+        {
+            bool isRear = ParticleOverlayControl.ParticleVisualHandler.IsRearDepth(seed);
+            var target = ParticleOverlayControl.ParticleVisualHandler.ChooseLandingTarget(edges[0], edges, 30, 200, seed, null);
+            var ix = edges.IndexOf(target);
+            all[ix]++;
+            if (isRear) rear[ix]++;
+            foreach (var edge in edges.TakeWhile(e => e.Top <= target.Top))
+            {
+                Assert.Equal(isRear, ParticleOverlayControl.ParticleVisualHandler.IsRearDepth(seed));
+                Assert.Same(target, ParticleOverlayControl.ParticleVisualHandler.ChooseLandingTarget(edge, edges, 30, 200, seed, target));
+            }
+        }
+
+        Assert.InRange(rear.Sum(), 1720, 1980);
+        Assert.All(all, count => Assert.InRange(count, 730, 910));
+        for (int i = 0; i < all.Length; i++)
+            Assert.InRange((double)rear[i] / all[i], 0.38, 0.52);
+    }
+
+    [Theory]
+    [InlineData(320f, 15.5f, 24f)]
+    [InlineData(1000f, 15.5f, 24f)]
+    [InlineData(320f, 11f, 24f)]
+    [InlineData(320f, 15.5f, 6f)]
+    [InlineData(320f, 23.25f, 48f)]
+    public void LeafPiles_ThousandsOfLandingsAndOldPersistedStripesStayBounded(
+        float width, float spriteSize, float height)
+    {
+        var limits = new ParticleOverlayControl.ParticleVisualHandler.LeafPileLimits(width, spriteSize, height);
+        var leaves = new List<SettledLeaf>();
+        var rng = new Random(436);
+        int rejected = 0;
+        for (int i = 0; i < 15000; i++)
+        {
+            float x = 3 + (float)rng.NextDouble() * (width - 6);
+            float scale = 0.8f + (float)rng.NextDouble() * 0.4f;
+            float top = limits.StackTop(leaves, leaves.Count, x, out int neighbors);
+            if (!limits.HasRoom(leaves.Count, neighbors, top, scale)) { rejected++; continue; }
+            leaves.Add(new SettledLeaf { RelX = x, Scale = scale, OffsetY = top, TargetOffsetY = top });
+        }
+        Assert.InRange(leaves.Count, 1, limits.Capacity);
+        Assert.True(rejected > 14000);
+        Assert.All(leaves, leaf => Assert.InRange(leaf.TargetOffsetY, 0f, limits.MaxOffset(leaf.Scale)));
+        Assert.True(leaves.Count < (int)(width * 0.75f)); // old card cap; floor was even higher
+
+        // Old saved leaves may contain a tall chain and high density. Re-layout
+        // reconstructs support in insertion order without keeping suspended leaves.
+        var old = Enumerable.Range(0, 480).Select(i => new SettledLeaf
+        {
+            RelX = width * 0.5f + (i % 5) * 0.1f,
+            Scale = 1, OffsetY = i * 2.35f, TargetOffsetY = i * 2.35f, Alpha = 215
+        }).ToList();
+        Assert.True(ParticleOverlayControl.ParticleVisualHandler.NormalizeLeafPile(old, limits, 3, width - 3, snap: true));
+        Assert.InRange(old.Count, 1, limits.Layers);
+        Assert.All(old, leaf => Assert.InRange(leaf.OffsetY, 0f, limits.MaxOffset(leaf.Scale)));
+        Assert.Equal(0f, old[0].OffsetY);
+        Assert.False(ParticleOverlayControl.ParticleVisualHandler.NormalizeLeafPile(old, limits, 3, width - 3, snap: true));
+    }
+
+    [Fact]
+    public void LeafPiles_ActualLeafCollisionPassesSaturatedUpperSurfaceAndRecyclesFullFloor()
+    {
+        // Exercise the real collision routine including its legacy-mode routing.
+        // ParticleItem remains a private renderer implementation type.
+        const System.Reflection.BindingFlags PrivateInstance = System.Reflection.BindingFlags.NonPublic |
+            System.Reflection.BindingFlags.Instance;
+        var handler = new ParticleOverlayControl.ParticleVisualHandler(new ParticleOverlayControl.SharedPhysicsBridge());
+        var particleType = typeof(ParticleOverlayControl).GetNestedType("ParticleItem", System.Reflection.BindingFlags.NonPublic)!;
+        var collision = handler.GetType().GetMethod("TryCollideAndDepositLeaf", PrivateInstance)!;
+        bool Hit(ParticleOverlayControl.DriftSurface surface)
+        {
+            object particle = Activator.CreateInstance(particleType)!;
+            particleType.GetField("X")!.SetValue(particle, 20f);
+            particleType.GetField("Y")!.SetValue(particle, surface.Top + 0.5f);
+            particleType.GetField("PrevY")!.SetValue(particle, surface.Top - 20f);
+            particleType.GetField("SizeScale")!.SetValue(particle, 1f);
+            particleType.GetField("AlphaScale")!.SetValue(particle, 1f);
+            return (bool)collision.Invoke(handler, [surface, particle, 0f, 55f])!;
+        }
+
+        var upper = new ParticleOverlayControl.DriftSurface { Width = 320, Right = 320, Top = 100 };
+        Assert.True(Hit(upper));
+        Assert.True(Hit(upper));
+        Assert.False(Hit(upper));
+        Assert.Equal(2, upper.Leaves!.Count);
+        var lower = new ParticleOverlayControl.DriftSurface { Width = 320, Right = 320, Top = 160 };
+        Assert.True(Hit(lower));
+        Assert.Single(lower.Leaves!);
+        var floor = new ParticleOverlayControl.DriftSurface { Width = 320, Right = 320, Top = 300, IsSynthetic = true };
+        for (int i = 0; i < 1000; i++) Assert.True(Hit(floor));
+        Assert.Equal(2, floor.Leaves!.Count);
+        Assert.InRange(floor.Leaves.Max(x => x.TargetOffsetY), 0f, 6f);
+    }
+
+    [Fact]
+    public void LeafPiles_ResizeAndUnsupportedUpperLayersReflowWithoutArtificialStacking()
+    {
+        var limits = new ParticleOverlayControl.ParticleVisualHandler.LeafPileLimits(80, 15.5f, 24);
+        var leaves = new List<SettledLeaf>
+        {
+            new() { RelX = 20, Scale = 1, OffsetY = 8, TargetOffsetY = 8 },
+            new() { RelX = 21, Scale = 1, OffsetY = 10, TargetOffsetY = 10 },
+            new() { RelX = 22, Scale = 1, OffsetY = 14, TargetOffsetY = 14 }
+        };
+        int shed = 0;
+        Assert.True(ParticleOverlayControl.ParticleVisualHandler.NormalizeLeafPile(leaves, limits, 3, 77, snap: false, _ => shed++));
+        Assert.Equal(1, shed);
+        Assert.Equal(2, leaves.Count);
+        Assert.Equal(0f, leaves[0].TargetOffsetY);
+        leaves.RemoveAt(0); // support is displaced by wind/cursor
+        Assert.True(ParticleOverlayControl.ParticleVisualHandler.NormalizeLeafPile(leaves, limits, 3, 77, snap: false));
+        Assert.Equal(0f, leaves[0].TargetOffsetY);
+        Assert.True(leaves[0].IsSettling);
+        Assert.InRange(leaves[0].OffsetY, 0, limits.MaxOffset(1));
+    }
+
+    [Fact]
+    public void DepthOcclusionCacheReusesFrameGeometryAndFollowsMovingClippedCards()
+    {
+        var bridge = new ParticleOverlayControl.SharedPhysicsBridge();
+        var handler = new ParticleOverlayControl.ParticleVisualHandler(bridge);
+        static PluginColliderSnapshot Surface(float left, bool visible = true) => new()
+        {
+            PageKey = "Profiles", SurfaceId = "depth-card", Left = left, Right = left + 40,
+            Top = 25, Bottom = 60, IsVisible = visible, IsScopeActive = visible,
+            HasClipRect = true, ClipLeft = 0, ClipTop = 0, ClipRight = 100, ClipBottom = 100
+        };
+        bridge.PublishSnapshots([Surface(20)]);
+        handler.SyncSurfacesFromBridge("Profiles");
+        using var geometry = handler.GetDepthOcclusion();
+        Assert.True(geometry.Path.Contains(30, 35));
+        Assert.Equal(1, geometry.BuildCount);
+        for (int i = 0; i < 240; i++)
+        {
+            handler.SyncSurfacesFromBridge("Profiles"); // no new snapshot
+            Assert.Same(geometry, handler.GetDepthOcclusion());
+        }
+        Assert.Equal(1, geometry.BuildCount);
+
+        bridge.PublishSnapshots([Surface(-20)]);
+        handler.SyncSurfacesFromBridge("Profiles");
+        Assert.Same(geometry, handler.GetDepthOcclusion());
+        Assert.Equal(2, geometry.BuildCount);
+        Assert.True(geometry.Path.Contains(10, 35));
+        Assert.False(geometry.Path.Contains(-10, 35));
+        Assert.False(geometry.Path.Contains(30, 35));
+
+        bridge.PublishSnapshots([Surface(20, false)]);
+        handler.SyncSurfacesFromBridge("Profiles");
+        Assert.Same(geometry, handler.GetDepthOcclusion());
+        Assert.True(geometry.Path.IsEmpty);
+        Assert.Equal(3, geometry.BuildCount);
     }
 
     [Fact]

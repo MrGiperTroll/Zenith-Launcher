@@ -210,10 +210,10 @@ internal sealed class ParticleSettingsView : StackPanel
             weatherModePanel));
 
         AddPhysicsToggle(
-            Tr(lang, "Even snow settling", "Равномерное оседание снега", "Gleichmäßige Schneeverteilung", "Répartition uniforme de la neige", "Dengeli kar birikimi", "Рівномірне осідання снігу"),
-            Tr(lang, "Some flakes fall past the upper edges and settle lower down.", "Часть снежинок пролетает мимо верхних краёв и оседает ниже.", "Einige Flocken fallen an oberen Kanten vorbei und landen weiter unten.", "Certains flocons passent les premiers rebords et se déposent plus bas.", "Bazı kar taneleri üst kenarları geçip daha aşağıda birikir.", "Деякі сніжинки пролітають повз верхні краї й осідають нижче."),
+            Tr(lang, "Even settling", "Равномерное оседание", "Gleichmäßige Verteilung", "Répartition uniforme", "Dengeli birikim", "Рівномірне осідання"),
+            Tr(lang, "Particles fall in front of and behind cards, settling at different levels.", "Частицы летят перед элементами и за ними, оседая на разных уровнях.", "Partikel fallen vor und hinter Karten und sammeln sich auf verschiedenen Ebenen.", "Les particules passent devant et derrière les cartes et se déposent à différents niveaux.", "Parçacıklar kartların önünden ve arkasından düşer, farklı seviyelerde birikir.", "Частинки летять перед елементами й за ними, осідаючи на різних рівнях."),
             _settings.SnowEvenSettlingEnabled,
-            v => { _settings.SnowEvenSettlingEnabled = v; Commit(); }, snowOnly: true);
+            v => { _settings.SnowEvenSettlingEnabled = v; Commit(); }, "EvenSnowSettling");
 
         AddPhysicsToggle(
             Tr(lang, "Bottom Edge Accumulation", "Накопление у нижнего края", "Unten ansammeln", "Accumulation en bas", "Alt Kenarda Birikme", "Накопичення біля нижнього краю"),
@@ -354,12 +354,12 @@ internal sealed class ParticleSettingsView : StackPanel
         Children.Add(row);
     }
 
-    private void AddPhysicsToggle(string title, string desc, bool value, Action<bool> onChange, bool snowOnly = false)
+    private void AddPhysicsToggle(string title, string desc, bool value, Action<bool> onChange, string? controlName = null)
     {
         var row = CreateToggleRow(title, desc, value, onChange, out var sw);
-        if (snowOnly) sw.Name = "EvenSnowSettling";
+        if (controlName != null) sw.Name = controlName;
         _physicsDependentControls.Add(sw);
-        AddSection(snowOnly ? _snowOnlyRows : _weatherSupportRows, row);
+        AddSection(_weatherSupportRows, row);
     }
 
     private void AddPhysicsSlider(string title, string desc, double min, double max, double step, double value, Func<double, string> fmt, Action<double> onChange)

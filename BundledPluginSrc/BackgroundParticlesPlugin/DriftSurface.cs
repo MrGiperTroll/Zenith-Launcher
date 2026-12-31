@@ -22,6 +22,7 @@ public partial class ParticleOverlayControl
         public int PendingSavedVersion = 1;
         public List<SettledLeaf>? Leaves;
         public List<SettledLeaf>? PendingSavedLeaves;
+        public bool LeafLayoutDirty;
         public int CellCount;
         public float Width;
         public float Left;
@@ -63,6 +64,7 @@ public partial class ParticleOverlayControl
                 return;
 
             _localSnapshotCount = newCount;
+            _depthOcclusionDirty = true;
 
             // Swap visible tracking lists
             _prevVisibleSurfaces.Clear();
@@ -354,6 +356,7 @@ public partial class ParticleOverlayControl
 
             if (s.Leaves is { Count: > 0 } && oldWidth > 8f)
             {
+                s.LeafLayoutDirty = true;
                 float ratio = width / oldWidth;
                 for (int i = 0; i < s.Leaves.Count; i++)
                 {

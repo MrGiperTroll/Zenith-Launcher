@@ -563,9 +563,8 @@ public partial class ModpacksBrowserViewModel
     private void LoadIcon(ModrinthProjectItemViewModel project, int generation)
     {
         if (string.IsNullOrWhiteSpace(project.IconUrl) || project.HasIcon) return;
+        var request = project.BeginIconLoad();
         _ = CatalogProjectLookup.LoadIconAsync(project.IconUrl, bytes =>
-        {
-            if (generation == _searchGeneration) project.SetIcon(bytes);
-        });
+            project.CompleteIconLoad(request, generation == _searchGeneration ? bytes : null));
     }
 }

@@ -47,7 +47,7 @@ public class SourceAndLoaderMarkerTests
     }
 
     [AvaloniaFact]
-    public void CurseForgeUsesExactlyTheExistingForgeBitmapInClosedAndOpenSelector()
+    public void CurseForgeUsesSharedOrangeMarkerInClosedAndOpenCatalogSelector()
     {
         var vm = new SourceFilterViewModel(ContentSource.All, _ => { });
         var view = new SourceFilterDropdown { DataContext = vm };
@@ -64,7 +64,8 @@ public class SourceAndLoaderMarkerTests
                 Dispatcher.UIThread.RunJobs();
                 var button = view.FindControl<Button>("DropdownTriggerBtn")!;
                 var closed = view.FindControl<Image>("CurseForgeSourceMarker")!;
-                Assert.Same(Assert.IsType<Bitmap>(LoaderIconService.GetIcon("Forge")), closed.Source);
+                Assert.Same(Assert.IsType<Bitmap>(LoaderIconService.CurseForgeCatalogMarker), closed.Source);
+                Assert.NotSame(LoaderIconService.ForgeMarker, closed.Source);
                 CaptureVisual(button, "catalog-source-" + theme);
 
                 var flyout = Assert.IsType<Flyout>(button.Flyout);
@@ -147,6 +148,64 @@ public class SourceAndLoaderMarkerTests
             ZenithMotion.SetSystemMotionAllowed(previousMotion);
         }
     }
+    [Fact]
+    public void OrangeCatalogMarkerChangesOnlyForgePaletteNotTheOriginalArtwork()
+    {
+        var dir = Path.Combine(AppContext.BaseDirectory, "Assets", "Loaders");
+        var forgePath = Path.Combine(dir, "forge.png");
+        Assert.Equal("4E02A73C007C430D23BE460B93A47FE232D17E8C6AA1AEC89DD2B3FF60A0E7CF",
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(forgePath))));
+        using var forge = SKBitmap.Decode(forgePath);
+        using var tinted = SKBitmap.Decode(Path.Combine(dir, "curseforge-marker.png"));
+        Assert.Equal(forge.Width, tinted.Width);
+        Assert.Equal(forge.Height, tinted.Height);
+        var palette = new HashSet<SKColor>();
+        for (int y = 0; y < forge.Height; y++)
+            for (int x = 0; x < forge.Width; x++)
+            {
+                var original = forge.GetPixel(x, y);
+                var orange = tinted.GetPixel(x, y);
+                Assert.Equal(original.Alpha, orange.Alpha);
+                if (orange.Alpha != 0) palette.Add(orange);
+            }
+        Assert.Equal(4, palette.Count);
+        Assert.Contains(new SKColor(241, 100, 54), palette);
+        Assert.All(palette, color => Assert.True(color.Red > color.Green && color.Green > color.Blue));
+    }
+
+    [AvaloniaFact]
+    public void ElyAccountSignInUsesOriginalPixelGeometryAndKeepsProviderLabelInBothThemes()
+    {
+        using var scope = new TempAppDataScope();
+        using var instances = new InstanceService();
+        using var vm = new MainWindowViewModel(new FakeLaunchService(), instances, new FakeAccountService(), initializeDiscordRpc: false);
+        var view = new AccountsView { DataContext = vm.AccountsVm };
+        var window = new Window { Content = view, Width = 860, Height = 580 };
+        try
+        {
+            window.Show();
+            foreach (var theme in new[] { "Dark", "Light" })
+            {
+                ZenithTheme.Apply(new LauncherConfigData { ThemeMode = theme });
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                var marker = view.FindControl<PathIcon>("ElyBySignInMarker")!;
+                var button = Assert.Single(marker.GetVisualAncestors().OfType<Button>(), b => b.Classes.Contains("methodBtn"));
+                Assert.Same(vm.AccountsVm.LoginElyByCommand, button.Command);
+                Assert.Contains(button.GetVisualDescendants().OfType<TextBlock>(), b => b.Text == "Ely.by");
+                Assert.DoesNotContain(button.GetVisualDescendants().OfType<TextBlock>(), b => b.Text == "E");
+                Assert.True(marker.IsEffectivelyVisible);
+                Assert.Equal(22, marker.Width);
+                Assert.Equal(10, marker.Height);
+                var geometry = Assert.IsAssignableFrom<Geometry>(marker.Data);
+                Assert.Equal(11, geometry.Bounds.Width);
+                Assert.Equal(5, geometry.Bounds.Height);
+                CaptureVisual(button, "ely-signin-" + theme);
+            }
+        }
+        finally { window.Close(); ZenithTheme.Apply(new LauncherConfigData()); }
+    }
+
     [Fact]
     public void ForgeArtworkFillsTheOriginalSquareWithoutDistortionOrBacking()
     {

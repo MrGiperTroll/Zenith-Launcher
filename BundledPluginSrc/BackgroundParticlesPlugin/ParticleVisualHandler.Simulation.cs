@@ -35,7 +35,7 @@ public partial class ParticleOverlayControl
 
                 if (p.Y > _height + margin)
                 {
-                    p.Occlusion = 0;
+                    p.LandingSeed = unchecked(p.LandingSeed + 0x9e3779b9u);
                     p.Y = -margin * (0.6f + (float)_rng.NextDouble() * 0.8f);
                     p.X = (float)_rng.NextDouble() * _width;
                 }
@@ -118,10 +118,6 @@ public partial class ParticleOverlayControl
             {
                 ref var flake = ref _items[i];
                 StepSingleSnowflake(ref flake, dt, baseFall, windPx, margin, drag, hasCursorWake, canLandOnCursor);
-                if (_kind == ParticleKind.Snow && _snowEvenSettlingEnabled)
-                    flake.Occlusion = StepOcclusion(flake.Occlusion, BehindSurface(flake.X, flake.Y), dt);
-                else
-                    flake.Occlusion = 0;
             }
 
             // Step dynamic brushed/shed weather particles
@@ -418,7 +414,6 @@ public partial class ParticleOverlayControl
 
         private void RespawnAmbientTop(ref ParticleItem p, float margin)
         {
-            p.Occlusion = 0;
             p.LandingTarget = null;
             // Recycled slots represent new flakes, not an eternally repeated route.
             p.LandingSeed = unchecked(p.LandingSeed + 0x9e3779b9u);
@@ -596,8 +591,6 @@ public partial class ParticleOverlayControl
             }
         }
 
-        internal static float StepOcclusion(float current, bool behind, float dt) =>
-            behind ? Math.Min(1, current + dt / 0.085f) : Math.Max(0, current - dt / 0.14f);
 
         // Pick once per descent among edges actually reachable from this column.
         // A fixed pass chance at every edge gives lower rows exponentially less snow.
@@ -726,21 +719,9 @@ public partial class ParticleOverlayControl
             if (!s.IsSynthetic && (relX < cornerPadL - 1.5f || relX > s.Width - cornerPadR + 1.5f))
                 return false;
 
-            float stackTopY = 0f;
+            var limits = GetLeafPileLimits(s, _kind);
             var leaves = s.Leaves;
-            if (leaves != null)
-            {
-                for (int j = 0; j < leaves.Count; j++)
-                {
-                    var existing = leaves[j];
-                    if (MathF.Abs(existing.RelX - relX) < 7.0f)
-                    {
-                        float topCandidate = existing.TargetOffsetY + 2.35f;
-                        if (topCandidate > stackTopY) stackTopY = topCandidate;
-                    }
-                }
-            }
-
+            float stackTopY = limits.StackTop(leaves, leaves?.Count ?? 0, relX, out int neighbors);
             float halfH = GetLeafSpriteHalfHeight(p.SpriteIndex, p.SizeScale);
             float restAnchorOffset = halfH * 0.36f - 1.0f;
             float hitCenterY = s.Top - stackTopY - restAnchorOffset;
@@ -748,6 +729,12 @@ public partial class ParticleOverlayControl
             float prevLimit = s.IsSynthetic ? s.Top + 48.0f : hitCenterY + 9.0f;
             if (p.PrevY > prevLimit || p.Y < effectiveHitY)
                 return false;
+
+            if (_snowEvenSettlingEnabled && !p.IsDynamic && !s.IsSynthetic)
+            {
+                p.LandingTarget = ChooseLandingTarget(s, _visibleSurfaces, p.X, _height, p.LandingSeed, p.LandingTarget);
+                if (!ReferenceEquals(p.LandingTarget, s)) return false;
+            }
 
             // Respect lower accumulation rate cleanly without splitting 1 leaf into fragments
             if (!p.IsDynamic && _snowAccumulationRate < 0.99f && _rng.NextDouble() > _snowAccumulationRate)
@@ -758,24 +745,22 @@ public partial class ParticleOverlayControl
                 return false;
             }
 
-            s.Leaves ??= new List<SettledLeaf>(32);
-            int maxLeaves = s.IsSynthetic
-                ? Math.Clamp((int)(s.Width * 1.15f), 80, 480)
-                : Math.Clamp((int)(s.Width * 0.75f), 24, 220);
-
-            if (s.Leaves.Count >= maxLeaves)
+            if (!limits.HasRoom(leaves?.Count ?? 0, neighbors, stackTopY, p.SizeScale))
             {
-                s.Leaves.RemoveAt(0);
+                if (ReferenceEquals(p.LandingTarget, s)) p.LandingTarget = null;
+                // Full platform: continue falling toward lower levels. The floor
+                // recycles the particle rather than growing an endless dense strip.
+                return s.IsSynthetic;
             }
-
+            s.Leaves ??= new List<SettledLeaf>(32);
             // Capture exact falling pose/opacity on contact and smoothly settle with natural bounce & glide
             float currentAngle = MathF.IEEERemainder(p.Angle, MathF.PI * 2.0f);
             float baseHoriz = MathF.Abs(currentAngle) > MathF.PI * 0.5f
                 ? (currentAngle >= 0f ? MathF.PI : -MathF.PI)
                 : 0f;
             float targetRotation = baseHoriz + Math.Clamp((currentAngle - baseHoriz) * 0.34f, -0.52f, 0.52f);
-            float targetOffsetY = MathF.Max(0f, stackTopY + (float)_rng.NextDouble() * 0.85f);
-            float startOffsetY = Math.Clamp(s.Top - restAnchorOffset - p.Y, targetOffsetY, targetOffsetY + 5.0f);
+            float targetOffsetY = MathF.Min(limits.MaxOffset(p.SizeScale), stackTopY + (float)_rng.NextDouble() * 0.35f);
+            float startOffsetY = Math.Clamp(s.Top - restAnchorOffset - p.Y, targetOffsetY, MathF.Min(targetOffsetY + 5f, limits.MaxOffset(p.SizeScale)));
 
             s.Leaves.Add(new SettledLeaf
             {
@@ -816,6 +801,10 @@ public partial class ParticleOverlayControl
                 float cornerPadL = MathF.Max(3.0f, s.CornerRadiusLeft * 0.35f);
                 float cornerPadR = MathF.Max(3.0f, s.CornerRadiusRight * 0.35f);
                 float maxRelX = MathF.Max(cornerPadL, s.Width - cornerPadR);
+                if (s.LeafLayoutDirty) ReflowLeafPile(s, _kind, snap: true);
+                if (leaves.Count == 0) continue;
+                var limits = GetLeafPileLimits(s, _kind);
+                bool layoutChanged = false;
                 float maxStack = 0f;
                 if (cursorRustle)
                 {
@@ -874,6 +863,8 @@ public partial class ParticleOverlayControl
 
                     leaf.Vy -= 165.0f * dt;
                     leaf.OffsetY += leaf.Vy * dt;
+                    float maxOffset = limits.MaxOffset(leaf.Scale);
+                    if (leaf.OffsetY > maxOffset) { leaf.OffsetY = maxOffset; leaf.Vy = MathF.Min(0f, leaf.Vy); }
                     if (leaf.OffsetY <= leaf.TargetOffsetY)
                     {
                         if (leaf.Vy < -24.0f)
@@ -897,6 +888,7 @@ public partial class ParticleOverlayControl
                         float wx = s.Left + leaf.RelX;
                         float wy = s.Top - leaf.OffsetY - 2f;
                         leaves.RemoveAt(j);
+                        layoutChanged = true;
                         SpawnDynamicLeafFromSettled(in leaf, wx, MathF.Min(s.Top - 2.5f, wy), leaf.Vx * 0.85f, -18f, cooldown: 0.045f);
                         _persistenceDirty = true;
                         continue;
@@ -915,10 +907,12 @@ public partial class ParticleOverlayControl
                         leaf.OffsetY = leaf.TargetOffsetY;
                         leaf.Rotation = leaf.TargetRotation;
                         leaf.IsSettling = false;
+                        layoutChanged = true;
                     }
 
                     leaves[j] = leaf;
                 }
+                if (layoutChanged) ReflowLeafPile(s, _kind, snap: false, shedOverflow: true);
             }
         }
     }

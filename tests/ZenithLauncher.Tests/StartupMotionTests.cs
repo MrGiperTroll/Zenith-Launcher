@@ -20,6 +20,7 @@ public class StartupMotionTests
     [AvaloniaFact]
     public void StartupSwitchPersistsIndependentlyOfMaster()
     {
+        using var systemMotion = new TestSystemMotionScope(allowed: true);
         using var scope = new TempAppDataScope();
         using var instances = new InstanceService();
         using var vm = new MainWindowViewModel(new FakeLaunchService(), instances, new FakeAccountService(), initializeDiscordRpc: false);

@@ -37,6 +37,7 @@ public class CatalogParkedRowsTests
     [InlineData(true)]
     public async Task ParkOnlyAnActualFirstPageAndReleaseDeepRowsAfterTravel(bool loadSecondPage)
     {
+        using var systemMotion = new TestSystemMotionScope(allowed: true);
         using var scope = new TempAppDataScope();
         using var instances = new InstanceService();
         using var main = new MainWindowViewModel(new FakeLaunchService(), instances,

@@ -15,6 +15,7 @@ public class SwipeTrackTests
     [AvaloniaFact]
     public void RapidSelection_SkipsUnseenContentAndMovesTheSnowWithTheDestination()
     {
+        using var systemMotion = new TestSystemMotionScope(allowed: true);
         var first = new Border();
         var skipped = new Border();
         var list = new ListBox { ItemsSource = Enumerable.Range(1, 80).ToArray() };
@@ -144,6 +145,7 @@ public class SwipeTrackTests
     [AvaloniaFact]
     public void LiveSeam_RetargetKeepsPositionVelocityAndTransfersToThirdSurface()
     {
+        using var systemMotion = new TestSystemMotionScope(allowed: true);
         var first = new Border();
         var middle = new Border();
         var last = new Border();
@@ -207,6 +209,7 @@ public class SwipeTrackTests
     [AvaloniaFact]
     public void LiveSeam_ReboundsBothDirectionsWithStableSnowClipAndRetargets()
     {
+        using var systemMotion = new TestSystemMotionScope(allowed: true);
         var first = new Border();
         var snowCard = new Border();
         var middle = new Panel { Children = { snowCard } };
@@ -299,6 +302,7 @@ public class SwipeTrackTests
     [AvaloniaFact]
     public void Indicator_RetargetUsesCurrentRectangleAndNeverInverts()
     {
+        using var systemMotion = new TestSystemMotionScope(allowed: true);
         var first = new Button { Width = 100, Height = 40, Classes = { "active" } };
         var last = new Button { Width = 190, Height = 40 };
         var panel = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Children = { first, last } };
@@ -337,6 +341,7 @@ public class SwipeTrackTests
     [AvaloniaFact]
     public void Indicator_LightlyOvershootsCenterAndReturnsAsOnePositiveRectangle()
     {
+        using var systemMotion = new TestSystemMotionScope(allowed: true);
         var first = new Button { Width = 100, Height = 40, Classes = { "active" } };
         var middle = new Button { Width = 140, Height = 40 };
         var last = new Button { Width = 130, Height = 40 };
@@ -371,6 +376,7 @@ public class SwipeTrackTests
     [AvaloniaFact]
     public void FirstArrivalActivatesContentBeforeSoftTailAndFinalSnapIsSubpixel()
     {
+        using var systemMotion = new TestSystemMotionScope(allowed: true);
         var first = new Border();
         var next = new Border();
         var host = new Panel { Children = { first, next } };
@@ -420,6 +426,7 @@ public class SwipeTrackTests
     [AvaloniaFact]
     public void Swipe_ReversesAndCoalescesThenFinishesOnDisable()
     {
+        using var systemMotion = new TestSystemMotionScope(allowed: true);
         var first = new Border();
         var middle = new Border();
         var last = new Border();
@@ -460,6 +467,49 @@ public class SwipeTrackTests
             });
             track.Show(first);
             Assert.Same(first, Assert.Single(host.Children, p => p.IsVisible));
+        }
+        finally
+        {
+            window.Close();
+            ZenithMotion.Configure(true, true, true, true, true, true, true);
+        }
+    }
+
+    [AvaloniaFact]
+    public void SystemReducedMotion_SnapsInsteadOfSlidingAndRestoresPreviousSetting()
+    {
+        using var systemMotion = new TestSystemMotionScope(allowed: false);
+        var first = new Border();
+        var second = new Border();
+        var host = new Panel { Children = { first, second } };
+        var track = new SwipeTrack(host, bind: false);
+        track.Show(first);
+        var window = new Window { Content = host, Width = 720, Height = 480 };
+        try
+        {
+            ZenithMotion.Configure(true, true, true, true, true, true, true);
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(ZenithMotion.IsSystemMotionAllowed);
+            Assert.False(ZenithMotion.IsCategoryEnabled(MotionCategory.InternalTabs));
+            Assert.False(ZenithMotion.IsCategoryEnabled(MotionCategory.Startup));
+            Assert.False(ZenithMotion.IsSmoothScrollEnabled);
+            track.Show(second);
+            int finished = 0;
+            track.AfterTransition(() => finished++);
+            Assert.Equal(1, finished);
+            Assert.Same(second, Assert.Single(host.Children, p => p.IsVisible));
+            Assert.True(second.IsHitTestVisible);
+            Assert.Equal(0, (second.RenderTransform as TranslateTransform)?.X ?? 0);
+            using (new TestSystemMotionScope(allowed: true))
+            {
+                track.Show(first);
+                Assert.True(first.IsVisible && second.IsVisible);
+            }
+            Assert.False(ZenithMotion.IsSystemMotionAllowed);
+            Assert.Same(first, Assert.Single(host.Children, p => p.IsVisible));
+            Assert.True(first.IsHitTestVisible);
+            Assert.Equal(0, (first.RenderTransform as TranslateTransform)?.X ?? 0);
         }
         finally
         {

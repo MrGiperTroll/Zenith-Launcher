@@ -14,6 +14,7 @@ using Avalonia.VisualTree;
 using Xunit;
 using ZenithLauncher.Models;
 using ZenithLauncher.UI.Animations;
+using ZenithLauncher.UI.Theming;
 
 namespace ZenithLauncher.Tests;
 
@@ -170,12 +171,14 @@ public class DropdownMotionTests
     [AvaloniaFact]
     public void PressedFlyoutOptionUsesThemeBrushNotPlatformWhite()
     {
+        var priorTheme = LauncherConfigData.Load();
         var normal = new Button { Content = "Option", Classes = { "flyoutOptionBtn" } };
         var selected = new Button { Content = "Selected", Classes = { "flyoutOptionBtn", "selected" } };
         var panel = new StackPanel { Children = { normal, selected } };
         var window = new Window { Content = panel, Width = 400, Height = 260 };
         try
         {
+            ZenithTheme.Apply(new LauncherConfigData());
             ZenithMotion.Configure(true, true, true, true, true, false, true,
                 catalog: true, detailEffects: false, dropdowns: true);
             window.Show();
@@ -206,6 +209,7 @@ public class DropdownMotionTests
         finally
         {
             window.Close();
+            ZenithTheme.Apply(priorTheme);
             ZenithMotion.Configure(true, true, true, true, true, true, true);
         }
     }

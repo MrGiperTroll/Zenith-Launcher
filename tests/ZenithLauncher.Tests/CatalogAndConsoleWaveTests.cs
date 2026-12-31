@@ -81,6 +81,7 @@ public class CatalogAndConsoleWaveTests
     [AvaloniaFact]
     public void CategoryBackBeforeSettling_ReusesVisibleCardsThenBindsLatestQuery()
     {
+        using var systemMotion = new TestSystemMotionScope(allowed: true);
         using var scope = new TempAppDataScope();
         using var service = new InstanceService();
         using var main = new MainWindowViewModel(new FakeLaunchService(), service, new FakeAccountService(), initializeDiscordRpc: false);
@@ -137,6 +138,7 @@ public class CatalogAndConsoleWaveTests
     [AvaloniaFact]
     public async Task CategoryTravel_ColdDefersMountAndWarmKeepsRealCardsUntilFreshResults()
     {
+        using var systemMotion = new TestSystemMotionScope(allowed: true);
         using var scope = new TempAppDataScope();
         using var service = new InstanceService();
         using var main = new MainWindowViewModel(new FakeLaunchService(), service, new FakeAccountService(), initializeDiscordRpc: false);

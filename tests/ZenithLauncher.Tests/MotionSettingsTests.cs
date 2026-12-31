@@ -23,6 +23,7 @@ public class MotionSettingsTests
     [AvaloniaFact]
     public void PresetsApplyAtomicallyAndIndependentChoicesRoundTrip()
     {
+        using var systemMotion = new TestSystemMotionScope(allowed: true);
         using var scope = new TempAppDataScope();
         var vm = new LauncherSettingsViewModel(new ThemeSettingsViewModel());
         var saves = 0;
@@ -95,6 +96,7 @@ public class MotionSettingsTests
     [AvaloniaFact]
     public void SlidersAndTogglesUseSelectedCategoryAndWorkWithKeyboard()
     {
+        using var systemMotion = new TestSystemMotionScope(allowed: true);
         using var scope = new TempAppDataScope();
         var vm = new LauncherSettingsViewModel(new ThemeSettingsViewModel());
         vm.ResetMotionSettingsCommand.Execute(null);
@@ -181,6 +183,7 @@ public class MotionSettingsTests
     [AvaloniaFact]
     public void SharedPresetSelectorTracksActualPreferencesAndLocalizedLiveLabels()
     {
+        using var systemMotion = new TestSystemMotionScope(allowed: true);
         using var scope = new TempAppDataScope();
         var vm = new LauncherSettingsViewModel(new ThemeSettingsViewModel());
         vm.ResetMotionSettingsCommand.Execute(null);

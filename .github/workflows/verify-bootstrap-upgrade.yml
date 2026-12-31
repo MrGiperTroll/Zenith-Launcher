@@ -1,4 +1,4 @@
-name: Verify installed 1.8.6 upgrade
+name: Verify installed 1.8.7 upgrade
 on:
   workflow_dispatch:
     inputs:
@@ -33,7 +33,7 @@ jobs:
               $run.head_branch -cne 'main' -or $run.event -cne 'workflow_dispatch') { throw 'Wrong signing run' }
           gh run download $env:SIGNED_RUN -n project-signed-update-candidate -D candidate
           if ($LASTEXITCODE) { throw 'Candidate unavailable' }
-          gh release download v1.8.6 -p ZenithLauncher_Setup_v1.8.6.exe -D bootstrap
+          gh release download v1.8.7 -p ZenithLauncher_Setup_v1.8.7.exe -D bootstrap
           if ($LASTEXITCODE) { throw 'Bootstrap unavailable' }
       - name: Verify metadata and exercise the installed upgrade
         shell: pwsh

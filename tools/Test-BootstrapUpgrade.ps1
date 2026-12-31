@@ -4,12 +4,18 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
     $env:GITHUB_REPOSITORY -ne 'MrGiperTroll/Zenith-Launcher' -or $env:GITHUB_REF -ne 'refs/heads/main') {
     throw 'Requires a disposable GitHub-hosted main build.'
 }
-$bootstrap = 'bootstrap/ZenithLauncher_Setup_v1.8.6.exe'
-if ((Get-FileHash $bootstrap).Hash -ne '84d222495286b1e80844ce8e045cf93ffbee1be5c115998dd2e95834109657ad') {
-    throw 'Published 1.8.6 installer digest mismatch.'
+# Advance this independently checked baseline and expected target for each
+# stable-release review. Do not take these trust anchors from candidate metadata.
+$bootstrapVersion = '1.8.7'
+$expectedVersion = '1.8.8'
+$bootstrapCommit = '9ce32d925a57e44f0d78f3499bd3ed13a596db4e'
+$bootstrapSha256 = '8941e673e3775dff49fa96acdfddb5df30be90d377942545983632c28227edb8'
+$bootstrap = "bootstrap/ZenithLauncher_Setup_v$bootstrapVersion.exe"
+if ((Get-FileHash -LiteralPath $bootstrap -Algorithm SHA256).Hash -ne $bootstrapSha256) {
+    throw "Published $bootstrapVersion installer digest mismatch."
 }
 $version = @(([xml](Get-Content ZenithLauncher.csproj -Raw)).Project.PropertyGroup.Version | Where-Object { $_ })[0]
-if ($version -cne '1.8.7') { throw 'This test targets the first upgrade from the bootstrap.' }
+if ($version -cne $expectedVersion) { throw "This test targets the reviewed $bootstrapVersion to $expectedVersion upgrade." }
 $setup = Get-Item "candidate/ZenithLauncher_Setup_v$version.exe"
 $portable = Get-Item "candidate/ZenithLauncher_Portable_v$version.zip"
 $digest = (Get-FileHash $setup.FullName).Hash.ToLowerInvariant()
@@ -18,7 +24,7 @@ if ((Get-Content -Raw candidate/SHA256SUMS.txt) -cne "$digest  $($setup.Name)`n$
     throw 'Candidate checksums differ.'
 }
 # The helper and manifest verifier must be byte-for-byte the bootstrap implementation.
-git diff --exit-code 708a79f7c2b4a0e4cc470e4471e259cfdffb924b HEAD -- Services/IUpdateService.cs Services/SignedUpdateManifest.cs
+git diff --exit-code $bootstrapCommit HEAD -- Services/IUpdateService.cs Services/SignedUpdateManifest.cs
 if ($LASTEXITCODE) { throw 'Unexpected change to bootstrap verifier or helper.' }
 $cs = "#nullable enable`n" + (Get-Content -Raw Services/SignedUpdateManifest.cs)
 $cs += @"
@@ -27,7 +33,7 @@ public static class BootstrapVerifier
 {
     public static bool Accept(byte[] json, byte[] sig, string name, long size, string hash) =>
         SignedUpdateManifest.Verify(json, sig, SignedUpdateManifest.ProductionPublicKey,
-            "1.8.6", "1.8.7", name, size, hash, DateTimeOffset.UtcNow);
+            "$bootstrapVersion", "$expectedVersion", name, size, hash, DateTimeOffset.UtcNow);
 }
 "@
 Add-Type -TypeDefinition $cs

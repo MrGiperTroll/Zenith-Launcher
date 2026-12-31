@@ -5,6 +5,25 @@ All notable changes to Zenith Launcher will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.8] - 2026-12-31
+
+### Interface and motion
+
+- Slide real pages when switching sections, including catalog categories and settings tabs. The selection indicator follows the selected tab and handles rapid reversals.
+- Choose a restrained, balanced, expressive or reduced-motion preset in Appearance. Adjust navigation and catalog speed and inertia separately, plus feedback and smooth scrolling speed. Opening dropdowns and other secondary effects have independent switches.
+- Use the same themed selectors for motion presets and other launcher settings. Keep controls accessible when effects are disabled, and respect Windows reduced motion.
+- Give Forge and Vanilla icons transparent backgrounds and use the Forge marker alongside the CurseForge source label.
+
+### Snow and weather
+
+- Optionally let some snowflakes pass through surfaces so snow settles on lower objects as well as the top layer.
+- Fix snow accumulation rendering during page transitions and keep snow aligned with the moving pages.
+
+### Catalog and responsiveness
+
+- Reuse matching catalog results only when their query and content still match. Release retired pages, gallery images and obsolete requests rather than retaining them.
+- Prepare version filters away from the interface thread, avoid unnecessary repeated storage work and preserve transfer status when returning to the catalog.
+
 ## [1.8.7] - 2026-12-30
 
 ### First launch
@@ -664,7 +683,8 @@ Worker changes require a separate deployment.
 ### Added
 - Initial release of Zenith Launcher for Windows with Microsoft, Ely.by, and Offline accounts, Modrinth & CurseForge browsing, Fabric/Forge/NeoForge/Quilt/OptiFine support, automatic Java management, Discord Rich Presence, crash analysis, auto-updates, 6 languages, and a dark-mode Windows installer.
 
-[Unreleased]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.8.7...HEAD
+[Unreleased]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.8.8...HEAD
+[1.8.8]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.8.7...v1.8.8
 [1.8.7]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.8.6...v1.8.7
 [1.8.1]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.8.0...v1.8.1
 [1.8.0]: https://github.com/MrGiperTroll/Zenith-Launcher/compare/v1.7.7...v1.8.0

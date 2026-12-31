@@ -10,7 +10,7 @@
 
 #define MyAppName "Zenith Launcher"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.8.7"
+  #define MyAppVersion "1.8.8"
 #endif
 #define MyAppPublisher "MrGiperTroll"
 #define MyAppExeName "Zenith Launcher.exe"

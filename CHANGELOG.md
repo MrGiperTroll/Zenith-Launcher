@@ -12,17 +12,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Slide real pages when switching sections, including catalog categories and settings tabs. The selection indicator follows the selected tab and handles rapid reversals.
 - Choose a restrained, balanced, expressive or reduced-motion preset in Appearance. Adjust navigation and catalog speed and inertia separately, plus feedback and smooth scrolling speed. Opening dropdowns and other secondary effects have independent switches.
 - Use the same themed selectors for motion presets and other launcher settings. Keep controls accessible when effects are disabled, and respect Windows reduced motion.
-- Give Forge and Vanilla icons transparent backgrounds and use the Forge marker alongside the CurseForge source label.
+- Give Forge and Vanilla icons transparent backgrounds, use an orange variant of the anvil in the catalog for CurseForge, and give Ely.by an original pixel-letter mark.
+- Keep the account switcher footer fixed when account counts change, disable unavailable account actions without hiding them, and center the empty-profile prompt. Align the motion settings disclosure arrow with its master switch.
 
 ### Snow and weather
 
 - Optionally let some snowflakes pass through surfaces so snow settles on lower objects as well as the top layer.
 - Fix snow accumulation rendering during page transitions and keep snow aligned with the moving pages.
+- Render rear weather particles behind card edges and foreground particles in front without hiding their entire sprite. Keep snow, autumn leaves and sakura accumulation bounded by the selected height and surface width.
 
 ### Catalog and responsiveness
 
 - Reuse matching catalog results only when their query and content still match. Release retired pages, gallery images and obsolete requests rather than retaining them.
 - Prepare version filters away from the interface thread, avoid unnecessary repeated storage work and preserve transfer status when returning to the catalog.
+- Distinguish loading a project thumbnail from a missing or invalid image, and retain the actual thumbnail once decoded.
+- Fix Ely.by sign-in via the OAuth relay by rejecting provider redirects explicitly without forwarding credentials.
 
 ## [1.8.7] - 2026-12-30
 

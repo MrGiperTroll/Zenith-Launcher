@@ -13,6 +13,59 @@ on:
 permissions:
   contents: read
 jobs:
+  # Isolated runners execute the full Debug and Release suites concurrently.
+  strict-checks:
+    name: Strict ${{ matrix.configuration }} checks
+    if: github.repository == 'MrGiperTroll/Zenith-Launcher' && github.ref == 'refs/heads/main' && inputs.reviewed_commit == github.sha
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [Debug, Release]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Validate reviewed commit and version and run strict checks
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+          CONFIGURATION: ${{ matrix.configuration }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Wrong reviewed commit' }
+          $project = [xml](Get-Content -Raw -LiteralPath ZenithLauncher.csproj)
+          $version = @($project.Project.PropertyGroup.Version | Where-Object { $_ })[0]
+          if ($version -cne $env:EXPECTED_VERSION -or $version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Wrong candidate version' }
+          dotnet build ZenithLauncher.csproj -c $env:CONFIGURATION --no-incremental -warnaserror --disable-build-servers -nr:false
+          if ($LASTEXITCODE -ne 0) { throw "Build failed: $env:CONFIGURATION" }
+          dotnet test tests/ZenithLauncher.Tests/ZenithLauncher.Tests.csproj -c $env:CONFIGURATION -warnaserror --disable-build-servers -nr:false
+          if ($LASTEXITCODE -ne 0) { throw "Tests failed: $env:CONFIGURATION" }
+  worker-tests:
+    if: github.repository == 'MrGiperTroll/Zenith-Launcher' && github.ref == 'refs/heads/main' && inputs.reviewed_commit == github.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Validate reviewed commit and run Worker tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --test deploy/cloudflare-worker/worker.test.mjs
+  # This unsigned artifact may finish before the independent test gates.
+  # Only the sign job below can turn it into a release candidate, and it requires ALL gates.
   build:
     if: github.repository == 'MrGiperTroll/Zenith-Launcher' && github.ref == 'refs/heads/main' && inputs.reviewed_commit == github.sha
     runs-on: windows-2025
@@ -30,29 +83,19 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: 10.0.x
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '22'
-      - name: Validate reviewed version and run strict checks
+      - name: Validate reviewed commit and version
         shell: pwsh
         env:
           EXPECTED_VERSION: ${{ inputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Wrong reviewed commit' }
           $project = [xml](Get-Content -Raw -LiteralPath ZenithLauncher.csproj)
           $version = @($project.Project.PropertyGroup.Version | Where-Object { $_ })[0]
           if ($version -cne $env:EXPECTED_VERSION -or $version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Wrong candidate version' }
-          foreach ($config in 'Debug','Release') {
-            dotnet build ZenithLauncher.csproj -c $config --no-incremental -warnaserror --disable-build-servers -nr:false
-            if ($LASTEXITCODE -ne 0) { throw "Build failed: $config" }
-            dotnet test tests/ZenithLauncher.Tests/ZenithLauncher.Tests.csproj -c $config -warnaserror --disable-build-servers -nr:false
-            if ($LASTEXITCODE -ne 0) { throw "Tests failed: $config" }
-          }
-          node --test deploy/cloudflare-worker/worker.test.mjs
-          if ($LASTEXITCODE -ne 0) { throw 'Worker tests failed' }
       - name: Install Inno Setup
         run: choco install innosetup --version=6.7.1 --yes --no-progress
-      - name: Build unsigned Windows candidate after the strict tests above
+      - name: Build unsigned Windows review package (strict gates run independently)
         run: ./installer/Build-Installer.ps1 -Stage Local -SkipTests
       - name: Exercise signed metadata and real Windows helper fixture
         shell: pwsh
@@ -110,8 +153,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   sign:
-    needs: build
-    if: github.repository == 'MrGiperTroll/Zenith-Launcher' && github.ref == 'refs/heads/main' && inputs.reviewed_commit == github.sha && vars.UPDATE_SIGNING_ENABLED == 'true'
+    needs: [strict-checks, worker-tests, build]
+    if: >-
+      success() && needs.strict-checks.result == 'success' && needs.worker-tests.result == 'success' && needs.build.result == 'success' &&
+      github.repository == 'MrGiperTroll/Zenith-Launcher' && github.ref == 'refs/heads/main' && inputs.reviewed_commit == github.sha && vars.UPDATE_SIGNING_ENABLED == 'true'
     environment: update-signing
     runs-on: windows-2025
     timeout-minutes: 10

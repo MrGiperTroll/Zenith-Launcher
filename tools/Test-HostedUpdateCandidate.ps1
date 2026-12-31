@@ -1,9 +1,11 @@
 # Only the disposable GitHub-hosted build runner may install the candidate.
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Candidate')]
 param(
     [Parameter(Mandatory)][string]$SetupPath,
     [Parameter(Mandatory)][string]$PublishedLauncher,
-    [string]$BootstrapPath
+    [Parameter(Mandatory, ParameterSetName = 'Bootstrap')][string]$BootstrapPath,
+    [Parameter(Mandatory, ParameterSetName = 'Bootstrap')][ValidatePattern('^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')][string]$BootstrapVersion,
+    [Parameter(Mandatory, ParameterSetName = 'Bootstrap')][ValidatePattern('^[0-9a-f]{64}$')][string]$BootstrapSha256
 )
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
@@ -107,13 +109,16 @@ $initial = $setup
 $targetHash = $expectedApp
 if ($BootstrapPath) {
     $initial = (Get-Item -LiteralPath $BootstrapPath).FullName
-    if ((Get-FileHash $initial).Hash -ne '84d222495286b1e80844ce8e045cf93ffbee1be5c115998dd2e95834109657ad') {
+    if ((Get-FileHash -LiteralPath $initial -Algorithm SHA256).Hash -ne $BootstrapSha256) {
         throw 'Wrong bootstrap installer.'
     }
 }
 Wait-Exit (Start-ExactProcess $initial @('/VERYSILENT','/SUPPRESSMSGBOXES','/SP-','/NORESTART',"/DIR=$install")) 180000
 if ($BootstrapPath) {
-    if ((Get-Item $app).VersionInfo.ProductVersion -ne '1.8.6' -or
+    $bootstrapMetadata = (Get-Item -LiteralPath $app).VersionInfo
+    $bootstrapNumericVersion = "$($bootstrapMetadata.ProductMajorPart).$($bootstrapMetadata.ProductMinorPart).$($bootstrapMetadata.ProductBuildPart).$($bootstrapMetadata.ProductPrivatePart)"
+    if ($bootstrapMetadata.ProductVersion.TrimEnd() -cne $BootstrapVersion -or
+        $bootstrapNumericVersion -cne "$BootstrapVersion.0" -or
         (Get-AuthenticodeSignature $app).Status -ne 'NotSigned') { throw 'Wrong installed bootstrap' }
     $expectedApp = (Get-FileHash $app).Hash
 }
@@ -151,6 +156,6 @@ if ($BootstrapPath) {
     $config = Get-Content -Raw (Join-Path $data 'launcher_config.json') | ConvertFrom-Json
     if ($config.UiAnimationsEnabled -ne $false -or $config.DiscordRpcEnabled -ne $false -or
         [IO.File]::ReadAllText($sentinel) -cne 'preserve this user-data fixture') { throw 'Lost user data after relaunch.' }
-    Write-Host 'Installed 1.8.6 upgraded to the verified candidate with profile data preserved.'
+    Write-Host "Installed $BootstrapVersion upgraded to the verified candidate with profile data preserved."
 }
 Write-Host 'Actual Inno installer, registered installation, visible app, normal exit, helper reinstall/relaunch and scratch data retention passed.'

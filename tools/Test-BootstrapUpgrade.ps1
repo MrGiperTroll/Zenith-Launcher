@@ -50,4 +50,4 @@ foreach ($file in $bootstrap,$setup.FullName,$app) {
         $trust.SignerCertificate -or $trust.TimeStamperCertificate) { throw "Unexpected signature status on $file" }
 }
 Write-Host "Verified signed metadata for $digest and portable checksum $zipDigest"
-& "$PSScriptRoot/Test-HostedUpdateCandidate.ps1" -SetupPath $setup.FullName -PublishedLauncher $app -BootstrapPath $bootstrap
+& "$PSScriptRoot/Test-HostedUpdateCandidate.ps1" -SetupPath $setup.FullName -PublishedLauncher $app -BootstrapPath $bootstrap -BootstrapVersion $bootstrapVersion -BootstrapSha256 $bootstrapSha256

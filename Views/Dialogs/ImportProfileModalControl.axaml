@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:services="using:ZenithLauncher.Services"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="using:ZenithLauncher.ViewModels"
@@ -163,9 +164,8 @@
                             <Button Classes="impSideTab" Classes.active="{Binding InstancesManager.IsImportTabCurseForge}"
                                     Command="{Binding InstancesManager.SelectImportTabCommand}" CommandParameter="CurseForge" AutomationProperties.Name="{l10n:Tr Key=imp_src_curseforge}">
                                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                    <Viewbox Width="16" Height="16" Stretch="Uniform" VerticalAlignment="Center">
-                                        <TextBlock Text="CF" FontSize="10" FontWeight="SemiBold"/>
-                                    </Viewbox>
+                                    <Image Source="{x:Static services:LoaderIconService.ForgeMarker}" Width="16" Height="16"
+                                              Stretch="Uniform" VerticalAlignment="Center"/>
                                     <TextBlock Text="{l10n:Tr Key=imp_src_curseforge}" FontSize="12.5" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>

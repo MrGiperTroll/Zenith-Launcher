@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.IO;
 using Avalonia.Media.Imaging;
@@ -12,6 +12,9 @@ namespace ZenithLauncher.Services;
 public static class LoaderIconService
 {
     private static readonly ConcurrentDictionary<string, Bitmap?> Cache = new();
+
+    // The same project-owned anvil identifies Forge and the CurseForge source.
+    public static Bitmap? ForgeMarker => GetIcon("Forge");
 
     public static Bitmap? GetIcon(string? loaderName)
     {

@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:anim="using:ZenithLauncher.UI.Animations"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:services="using:ZenithLauncher.Services"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="using:ZenithLauncher.ViewModels"
@@ -265,12 +266,14 @@
                                                       Width="13" Height="13" Foreground="{DynamicResource ModrinthBrandBrush}"
                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         </Border>
-                                        <!-- Text ID keeps the source readable without using a provider logo. -->
+                                        <!-- Original source marker; provider name remains available via tooltip and accessibility. -->
                                         <Border AutomationProperties.Name="CurseForge" ToolTip.Tip="CurseForge" IsVisible="{Binding IsCurseForge}"
                                                 Width="26" Height="26" CornerRadius="6"
                                                 Background="{DynamicResource CurseForgeBadgeBrush}" BorderBrush="{DynamicResource CurseForgeBadgeBorderBrush}" BorderThickness="1"
                                                 VerticalAlignment="Center">
-                                            <TextBlock Text="CF" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            <Image Source="{x:Static services:LoaderIconService.ForgeMarker}"
+                                                      Width="13" Height="13" Stretch="Uniform"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                         </Border>
                                     </StackPanel>
                                 </Grid>

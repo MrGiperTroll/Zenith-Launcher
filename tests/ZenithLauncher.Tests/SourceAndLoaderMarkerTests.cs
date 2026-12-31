@@ -1,4 +1,12 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using ZenithLauncher.UI.Theming;
+using ZenithLauncher.UI.Animations;
+using ZenithLauncher.Services;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Avalonia.Headless.XUnit;
@@ -29,7 +37,7 @@ public class SourceAndLoaderMarkerTests
                 var visuals = button.GetVisualDescendants().Where(x => x.IsEffectivelyVisible).ToArray();
                 Assert.Contains(visuals.OfType<TextBlock>(), t => t.Text == label);
                 Assert.Equal(iconsIncludingChevron, visuals.OfType<PathIcon>().Count());
-                Assert.Equal(hasCurseForgeMarker, visuals.OfType<TextBlock>().Any(t => t.Text == "CF"));
+                Assert.Equal(hasCurseForgeMarker, visuals.OfType<Image>().Any(t => t.Name == "CurseForgeSourceMarker"));
             }
             Check(ContentSource.All, "Modrinth, CurseForge", 2, true);
             Check(ContentSource.CurseForge, "CurseForge", 1, true);
@@ -38,6 +46,124 @@ public class SourceAndLoaderMarkerTests
         finally { window.Close(); }
     }
 
+    [AvaloniaFact]
+    public void CurseForgeUsesExactlyTheExistingForgeBitmapInClosedAndOpenSelector()
+    {
+        var vm = new SourceFilterViewModel(ContentSource.All, _ => { });
+        var view = new SourceFilterDropdown { DataContext = vm };
+        var window = new Window { Content = view, Width = 300, Height = 140 };
+        var previousMotion = ZenithMotion.IsSystemMotionAllowed;
+        try
+        {
+            ZenithMotion.SetSystemMotionAllowed(false);
+            window.Show();
+            foreach (var theme in new[] { "Dark", "Light" })
+            {
+                ZenithTheme.Apply(new LauncherConfigData { ThemeMode = theme });
+                vm.SetSource(ContentSource.All);
+                Dispatcher.UIThread.RunJobs();
+                var button = view.FindControl<Button>("DropdownTriggerBtn")!;
+                var closed = view.FindControl<Image>("CurseForgeSourceMarker")!;
+                Assert.Same(Assert.IsType<Bitmap>(LoaderIconService.GetIcon("Forge")), closed.Source);
+                CaptureVisual(button, "catalog-source-" + theme);
+
+                var flyout = Assert.IsType<Flyout>(button.Flyout);
+                flyout.ShowAt(button);
+                Dispatcher.UIThread.RunJobs();
+                var content = Assert.IsAssignableFrom<Control>(flyout.Content);
+                var open = Assert.Single(content.GetVisualDescendants().OfType<Image>(), i => i.Classes.Contains("cfSourceGlyph"));
+                var toggle = Assert.Single(open.GetVisualAncestors().OfType<ToggleButton>());
+                Assert.True(toggle.IsChecked);
+                Assert.Same(closed.Source, open.Source);
+                Assert.Equal(closed.Width, open.Width);
+                Assert.Equal(closed.Height, open.Height);
+
+                CaptureVisual(content, "catalog-popup-" + theme + "-selected");
+                vm.SetSource(ContentSource.Modrinth);
+                Dispatcher.UIThread.RunJobs();
+                Assert.False(toggle.IsChecked);
+                Assert.Same(closed.Source, open.Source);
+                CaptureVisual(content, "catalog-popup-" + theme + "-normal");
+                flyout.Hide();
+            }
+        }
+        finally
+        {
+            window.Close();
+            ZenithTheme.Apply(new LauncherConfigData());
+            ZenithMotion.SetSystemMotionAllowed(previousMotion);
+        }
+    }
+
+    // Optional visual evidence from the actual Avalonia controls, without opening or
+    // sampling a desktop window. Normal CI does not write image artifacts.
+    private static void CaptureVisual(Control visual, string name)
+    {
+        var directory = Environment.GetEnvironmentVariable("ZENITH_ICON_QA_DIR");
+        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory)) return;
+        foreach (var scale in new[] { 1d, 1.75d })
+        {
+            var size = visual.Bounds.Size;
+            using var target = new RenderTargetBitmap(
+                new PixelSize(Math.Max(1, (int)Math.Ceiling(size.Width * scale)), Math.Max(1, (int)Math.Ceiling(size.Height * scale))),
+                new Vector(96 * scale, 96 * scale));
+            target.Render(visual);
+            target.Save(Path.Combine(directory, name + "-" + (int)(100 * scale) + ".png"), PngBitmapEncoderOptions.Default);
+        }
+    }
+
+    [AvaloniaFact]
+    public void RealProfileLoaderPopupRendersForgeAndVanillaMarkers()
+    {
+        using var scope = new TempAppDataScope();
+        using var service = new InstanceService();
+        using var vm = new CreateProfileViewModel(service, new ModLoaderService(), false, true, false, false, false, () => 3072, false);
+        var view = new CreateProfileView { DataContext = vm };
+        var window = new Window { Content = view, Width = 1080, Height = 640 };
+        var previousMotion = ZenithMotion.IsSystemMotionAllowed;
+        try
+        {
+            ZenithMotion.SetSystemMotionAllowed(false);
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var selector = Assert.Single(view.GetVisualDescendants().OfType<ComboBox>(), c => ReferenceEquals(c.ItemsSource, vm.AvailableLoaders));
+            selector.ApplyTemplate();
+            var popup = TemplateExtensions.GetTemplateDescendants(selector).OfType<Popup>()
+                .Single(p => p.Name == "PART_Popup");
+            selector.IsDropDownOpen = true;
+            Dispatcher.UIThread.RunJobs();
+            var child = Assert.IsAssignableFrom<Control>(popup.Child);
+            Assert.True(popup.IsOpen);
+            var forgeLabel = Assert.Single(child.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Forge");
+            var forgeRow = Assert.IsType<StackPanel>(forgeLabel.Parent);
+            Assert.Contains(forgeRow.GetVisualDescendants().OfType<Image>(), i => ReferenceEquals(i.Source, LoaderIconService.ForgeMarker));
+            Assert.Contains(child.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Vanilla");
+            CaptureVisual(child, "profile-loader-popup");
+            selector.IsDropDownOpen = false;
+        }
+        finally
+        {
+            window.Close();
+            ZenithMotion.SetSystemMotionAllowed(previousMotion);
+        }
+    }
+    [Fact]
+    public void ForgeArtworkFillsTheOriginalSquareWithoutDistortionOrBacking()
+    {
+        using var image = SKBitmap.Decode(Path.Combine(AppContext.BaseDirectory, "Assets", "Loaders", "forge.png"));
+        Assert.NotNull(image);
+        Assert.Equal(96, image.Width);
+        Assert.Equal(96, image.Height);
+        var opaque = new List<(int X, int Y)>();
+        for (int y = 0; y < image.Height; y++)
+            for (int x = 0; x < image.Width; x++)
+                if (image.GetPixel(x, y).Alpha != 0) opaque.Add((x, y));
+        Assert.Equal(4256, opaque.Count);
+        Assert.Equal(2, opaque.Min(p => p.X));
+        Assert.Equal(93, opaque.Max(p => p.X));
+        Assert.Equal(12, opaque.Min(p => p.Y));
+        Assert.Equal(83, opaque.Max(p => p.Y));
+    }
     [Theory]
     [InlineData("vanilla", 128, 12, 255)]
     [InlineData("forge", 96, 27, 255)]

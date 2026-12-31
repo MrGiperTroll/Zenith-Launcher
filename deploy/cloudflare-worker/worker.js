@@ -181,9 +181,14 @@ async function exchange(params) {
 			method: "POST",
 			headers: { "Content-Type": "application/x-www-form-urlencoded" },
 			body: new URLSearchParams(params).toString(),
-			redirect: "error",
+			// Workers with a pre-2026-12-22 compatibility date reject redirect: "error"
+			// before sending the request. Manual mode is supported and lets us fail
+			// closed without ever forwarding OAuth credentials to a redirect target.
+			redirect: "manual",
 			signal: controller.signal,
 		});
+		if (upstream.status >= 300 && upstream.status < 400)
+			return json(502, { error: "invalid_upstream_response" });
 		const { tooLarge, bytes } = await readBoundedBytes(upstream, OAUTH_RESPONSE_LIMIT);
 		if (tooLarge) {
 			controller.abort();

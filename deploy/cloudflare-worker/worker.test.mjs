@@ -127,7 +127,7 @@ test("both OAuth grants issue bounded, non-cacheable token envelopes", async t =
 	const calls = [];
 	t.mock.method(globalThis, "fetch", async (url, init) => {
 		assert.equal(new URL(url).protocol, "https:");
-		assert.equal(init.redirect, "error");
+		assert.equal(init.redirect, "manual");
 		assert.ok(init.signal instanceof AbortSignal);
 		calls.push(new URLSearchParams(init.body).get("grant_type"));
 		return Response.json({ access_token: "access", refresh_token: "refresh", token_type: "Bearer", expires_in: 60, details: "never-echo-this-secret" });
@@ -150,6 +150,27 @@ test("OAuth errors keep standard error codes without proxying provider diagnosti
 	assert.equal(res.headers.get("Cache-Control"), "no-store");
 	assert.equal(res.headers.get("Pragma"), "no-cache");
 	assert.deepEqual(await res.json(), { error: "invalid_grant" });
+});
+
+test("OAuth rejects redirect responses without forwarding code or refresh token", async t => {
+	const env = oauthEnv();
+	let calls = 0;
+	t.mock.method(globalThis, "fetch", async (url, init) => {
+		assert.equal(url, "https://account.ely.by/api/oauth2/v1/token");
+		assert.equal(init.redirect, "manual");
+		calls++;
+		return new Response(null, {
+			status: 307,
+			headers: { Location: "https://unexpected.example/collect" },
+		});
+	});
+	for (const path of ["/token", "/refresh"]) {
+		const res = await postGrant(env, path);
+		assert.equal(res.status, 502);
+		assert.equal(res.headers.get("Cache-Control"), "no-store");
+		assert.deepEqual(await res.json(), { error: "invalid_upstream_response" });
+	}
+	assert.equal(calls, 2);
 });
 
 test("OAuth rejects oversized responses with and without declared length and malformed successes", async t => {

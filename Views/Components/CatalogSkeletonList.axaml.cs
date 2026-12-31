@@ -1,5 +1,7 @@
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
+using Avalonia.VisualTree;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -24,6 +26,14 @@ public partial class CatalogSkeletonList : UserControl
         set => SetValue(CardCountProperty, value);
     }
 
+    private readonly List<Visual> _visibilityAncestors = new();
+    private bool _pulseSuppressed;
+    internal bool IsPulseSuppressed
+    {
+        get => _pulseSuppressed;
+        set { if (_pulseSuppressed == value) return; _pulseSuppressed = value; SyncPulseState(); }
+    }
+
     private long _pulseGen;
     private long _pulseStartTicks;
     private TopLevel? _topLevel;
@@ -34,6 +44,7 @@ public partial class CatalogSkeletonList : UserControl
         RebuildSkeletonCards();
         AttachedToVisualTree += OnAttached;
         DetachedFromVisualTree += OnDetached;
+
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -44,14 +55,17 @@ public partial class CatalogSkeletonList : UserControl
             RebuildSkeletonCards();
         }
         else if (change.Property == IsVisibleProperty)
-        {
             SyncPulseState();
-        }
     }
 
     private void OnAttached(object? sender, VisualTreeAttachmentEventArgs e)
     {
         _topLevel = TopLevel.GetTopLevel(this);
+        foreach (var ancestor in this.GetVisualAncestors())
+        {
+            _visibilityAncestors.Add(ancestor);
+            ancestor.PropertyChanged += OnAncestorPropertyChanged;
+        }
         ZenithMotion.MotionConfigChanged += OnMotionConfigChanged;
         SyncPulseState();
     }
@@ -59,15 +73,31 @@ public partial class CatalogSkeletonList : UserControl
     private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
     {
         ZenithMotion.MotionConfigChanged -= OnMotionConfigChanged;
+        foreach (var ancestor in _visibilityAncestors)
+            ancestor.PropertyChanged -= OnAncestorPropertyChanged;
+        _visibilityAncestors.Clear();
         StopPulse();
         _topLevel = null;
+    }
+
+    private void OnAncestorPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs args)
+    {
+        if (args.Property == IsVisibleProperty) SyncPulseState();
+    }
+
+    private bool VisibleInTree()
+    {
+        if (!IsVisible) return false;
+        foreach (var ancestor in _visibilityAncestors)
+            if (!ancestor.IsVisible) return false;
+        return true;
     }
 
     private void OnMotionConfigChanged() => SyncPulseState();
 
     private void SyncPulseState()
     {
-        bool shouldPulse = IsVisible
+        bool shouldPulse = VisibleInTree() && !_pulseSuppressed
             && _topLevel != null
             && ZenithMotion.IsEnabled
             && ZenithMotion.IsCategoryEnabled(MotionCategory.PageAndCatalog);
@@ -89,7 +119,7 @@ public partial class CatalogSkeletonList : UserControl
 
         void Step(TimeSpan _)
         {
-            if (_pulseGen != gen || !IsVisible || _topLevel == null
+            if (_pulseGen != gen || !IsEffectivelyVisible || _pulseSuppressed || _topLevel == null
                 || !ZenithMotion.IsEnabled || !ZenithMotion.IsCategoryEnabled(MotionCategory.PageAndCatalog))
             {
                 return;

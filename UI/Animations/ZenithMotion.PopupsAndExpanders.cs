@@ -21,7 +21,7 @@ public static partial class ZenithMotion
 
             if (control.IsAttachedToVisualTree() && control.IsEffectivelyVisible && IsCategoryEnabled(MotionCategory.Popups))
             {
-                AnimateEntrance(control, offsetX: 0, offsetY: -4, startScale: 1, startOpacity: 0.25, durationMs: 145, category: MotionCategory.Popups);
+                AnimateEntrance(control, offsetX: 0, offsetY: -4, startScale: 1, startOpacity: 0.25, durationMs: 110, category: MotionCategory.Popups);
             }
         }
         else
@@ -34,7 +34,7 @@ public static partial class ZenithMotion
     {
         if (sender is Control control && IsCategoryEnabled(MotionCategory.Popups))
         {
-            AnimateEntrance(control, offsetX: 0, offsetY: -4, startScale: 1, startOpacity: 0.25, durationMs: 145, category: MotionCategory.Popups);
+            AnimateEntrance(control, offsetX: 0, offsetY: -4, startScale: 1, startOpacity: 0.25, durationMs: 110, category: MotionCategory.Popups);
         }
     }
 
@@ -304,12 +304,12 @@ public static partial class ZenithMotion
                     return;
                 }
 
-                RunExpandFrameLoop(control, track, expandGen, fromH, deferredH, fromOp, toOpen: true, durationMs: 185);
+                RunExpandFrameLoop(control, track, expandGen, fromH, deferredH, fromOp, toOpen: true, durationMs: 150);
             }, DispatcherPriority.Loaded);
             return;
         }
 
-        RunExpandFrameLoop(control, track, expandGen, fromH, targetH, fromOp, toOpen: true, durationMs: 185);
+        RunExpandFrameLoop(control, track, expandGen, fromH, targetH, fromOp, toOpen: true, durationMs: 150);
     }
 
     private static void StartCollapseAnimation(Control control, MotionTrack track, uint expandGen)
@@ -327,7 +327,7 @@ public static partial class ZenithMotion
         double fromOp = Math.Clamp(control.Opacity, 0.0, 1.0);
         control.IsHitTestVisible = false;
         control.ClipToBounds = true;
-        RunExpandFrameLoop(control, track, expandGen, fromH, 0.0, fromOp, toOpen: false, durationMs: 165);
+        RunExpandFrameLoop(control, track, expandGen, fromH, 0.0, fromOp, toOpen: false, durationMs: 125);
     }
 
     private static void RunExpandFrameLoop(

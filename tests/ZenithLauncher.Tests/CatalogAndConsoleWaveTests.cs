@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -47,6 +48,127 @@ public class CatalogAndConsoleWaveTests
         public CatalogPage? CurseForge { get; set; }
         public Task<CatalogPage?> SearchAsync(CatalogQuery query, int offset, int limit, CancellationToken token) =>
             Task.FromResult(query.Source == ContentSource.Modrinth ? Modrinth : CurseForge);
+    }
+
+    [AvaloniaFact]
+    public void CategoryBackBeforeSettling_ReusesVisibleCardsThenBindsLatestQuery()
+    {
+        using var scope = new TempAppDataScope();
+        using var service = new InstanceService();
+        using var main = new MainWindowViewModel(new FakeLaunchService(), service, new FakeAccountService(), initializeDiscordRpc: false);
+        var vm = main.ModpacksBrowser;
+        CatalogFirstPageCache.Clear();
+        var responses = new CatalogResponses { Modrinth = new CatalogPage([Hit("fresh")], 1, 1) };
+        vm.SearchService = responses;
+        vm.Results.Add(new ModrinthProjectItemViewModel { ProjectId = "on-screen", Title = "Already visible" });
+        var shownRows = vm.Results;
+        var view = new ModpacksView { DataContext = main };
+        var window = new Window { DataContext = main, Content = view, Width = 820, Height = 540 };
+        try
+        {
+            ZenithLauncher.UI.Animations.ZenithMotion.Configure(true, true, true, true, true, true, true);
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var pages = view.GetVisualDescendants().OfType<Panel>().Single(p => p.Name == "ResultPages");
+            var first = Assert.IsType<Panel>(Assert.Single(pages.Children));
+            var list = Assert.IsType<ListBox>(first.Children[0]);
+            void Click(string type)
+            {
+                var tab = view.GetVisualDescendants().OfType<Button>().Single(b =>
+                    b.Command == vm.SelectProjectTypeCommand && Equals(b.CommandParameter, type));
+                tab.Command!.Execute(tab.CommandParameter);
+            }
+            Click("mod");
+            Assert.False(first.IsHitTestVisible);
+            Click("modpack");
+            Assert.Equal(2, pages.Children.Count); // Reversing must not create or queue a third surface.
+            Assert.True(first.IsVisible);
+            Assert.False(first.IsHitTestVisible);
+            Assert.Same(shownRows, list.ItemsSource);
+            Assert.NotSame(vm.Results, shownRows); // Current request must not clear the moving cards.
+            Assert.Equal("on-screen", Assert.Single(shownRows).ProjectId);
+
+            // Redirect again while those same two surfaces are still traveling.
+            Click("mod");
+            Click("modpack");
+            Assert.Equal(2, pages.Children.Count);
+            ZenithLauncher.UI.Animations.ZenithMotion.SetEnabled(false);
+            Assert.Same(first, Assert.Single(pages.Children, p => p.IsVisible));
+            Assert.Same(vm.Results, list.ItemsSource);
+            Assert.True(first.IsHitTestVisible);
+            Assert.Equal("fresh", Assert.Single(vm.Results).ProjectId);
+        }
+        finally
+        {
+            window.Close();
+            ZenithLauncher.UI.Animations.ZenithMotion.SetEnabled(true);
+            CatalogFirstPageCache.Clear();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task CategoryTravel_ColdDefersMountAndWarmKeepsRealCardsUntilFreshResults()
+    {
+        using var scope = new TempAppDataScope();
+        using var service = new InstanceService();
+        using var main = new MainWindowViewModel(new FakeLaunchService(), service, new FakeAccountService(), initializeDiscordRpc: false);
+        var vm = main.ModpacksBrowser;
+        CatalogFirstPageCache.Clear();
+        vm.SearchService = new CatalogResponses { Modrinth = new CatalogPage([Hit("first-page")], 1, 1) };
+        await vm.Search();
+        var view = new ModpacksView { DataContext = main };
+        var win = new Window { DataContext = main, Content = view, Width = 820, Height = 540 };
+        try
+        {
+            ZenithLauncher.UI.Animations.ZenithMotion.Configure(true, true, true, true, true, true, true);
+            win.Show();
+            Dispatcher.UIThread.RunJobs();
+            var pages = view.GetVisualDescendants().OfType<Panel>().Single(p => p.Name == "ResultPages");
+            var first = Assert.IsType<Panel>(Assert.Single(pages.Children));
+            var list = Assert.IsType<ListBox>(first.Children[0]);
+            var previouslyReady = vm.Results;
+            vm.SelectProjectType("mod");
+            var next = Assert.IsType<Panel>(pages.Children.Single(p => p != first));
+            var nextList = Assert.IsType<ListBox>(next.Children[0]);
+            Assert.Null(nextList.ItemsSource);
+            Assert.NotEmpty(vm.Results); // query finished, no costly mounting during travel
+            Assert.True(next.Children[1].IsVisible);
+            ZenithLauncher.UI.Animations.ZenithMotion.SetEnabled(false);
+            Assert.Same(vm.Results, nextList.ItemsSource);
+            Assert.Same(previouslyReady, list.ItemsSource);
+            Assert.False(first.IsVisible);
+
+            ZenithLauncher.UI.Animations.ZenithMotion.SetEnabled(true);
+            vm.SelectProjectType("modpack");
+            Assert.True(first.IsVisible);
+            Assert.Same(previouslyReady, list.ItemsSource);
+            Assert.False(first.IsHitTestVisible); // stale controls never actionable
+            Assert.False(list.IsHitTestVisible);
+            Assert.Equal(KeyboardNavigationMode.None, KeyboardNavigation.GetTabNavigation(list));
+            Assert.False(first.Children[1].IsVisible);
+            ZenithLauncher.UI.Animations.ZenithMotion.SetEnabled(false);
+            Assert.Same(vm.Results, list.ItemsSource);
+            Assert.True(first.IsHitTestVisible);
+            Assert.True(list.IsHitTestVisible);
+            Assert.NotEqual(KeyboardNavigationMode.None, KeyboardNavigation.GetTabNavigation(list));
+
+            // Changing filters invalidates an otherwise matching parked category.
+            ZenithLauncher.UI.Animations.ZenithMotion.SetEnabled(true);
+            vm.SelectProjectType("mod");
+            ZenithLauncher.UI.Animations.ZenithMotion.SetEnabled(false);
+            vm.SearchQuery = "different query";
+            ZenithLauncher.UI.Animations.ZenithMotion.SetEnabled(true);
+            vm.SelectProjectType("modpack");
+            var incoming = Assert.IsType<Panel>(pages.Children.Single(p => p.IsVisible && p != next));
+            Assert.Null(Assert.IsType<ListBox>(incoming.Children[0]).ItemsSource);
+            Assert.True(incoming.Children[1].IsVisible);
+        }
+        finally
+        {
+            win.Close();
+            ZenithLauncher.UI.Animations.ZenithMotion.SetEnabled(true);
+            CatalogFirstPageCache.Clear();
+        }
     }
 
     [AvaloniaFact]

@@ -11,6 +11,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using ZenithLauncher.Services.Plugins.Ui;
+using SnowCollider = ZenithLauncher.Controls.SnowCollider;
 using ZenithLauncher.UI.Animations;
 using ZenithLauncher.ViewModels;
 using ZenithLauncher.ViewModels.Items;
@@ -26,7 +27,12 @@ public partial class ModpacksView : UserControl
     private CatalogSkeletonList Skeleton => (CatalogSkeletonList)_activeResults.Children[1];
     private ModpacksBrowserViewModel? _boundBrowser;
     private int _lastProjectTypeIndex;
-    private bool _wasInitialLoading;
+    private bool _wasInitialLoading, _restoreQueued, _awaitingResultPresentation;
+    private long _retiredSequence;
+    private sealed record DepartingResults(int Category, string? QueryKey, ObservableCollection<ModrinthProjectItemViewModel> Rows)
+    {
+        public long LastUsed { get; set; }
+    }
 
     public ModpacksView()
     {
@@ -38,7 +44,7 @@ public partial class ModpacksView : UserControl
             if (page == AuthorHost || (page == DetailsHost && _boundBrowser?.IsDetailsOpen != true))
                 ClearHost((Panel)page);
         };
-        _results = new SwipeTrack(ResultPages, MotionCategory.PageAndCatalog, bind: false);
+        _results = new SwipeTrack(ResultPages, MotionCategory.PageAndCatalog, bind: false, springFrequency: 47);
         _results.Retired += ReleaseResults;
         _activeResults = FirstResults;
         PrepareList(ModpacksList);
@@ -54,8 +60,11 @@ public partial class ModpacksView : UserControl
         {
             _boundBrowser = vm.ModpacksBrowser;
             _lastProjectTypeIndex = GetProjectTypeIndex(_boundBrowser.SelectedProjectType);
+            _awaitingResultPresentation = false;
             _wasInitialLoading = _boundBrowser.IsInitialLoading;
+            SnowCollider.SetPageKey(_activeResults, _boundBrowser.ResultsWeatherKey);
             ActiveList.ItemsSource = _boundBrowser.Results;
+            SetPreviewInteraction(_activeResults, enabled: true);
             Skeleton.IsVisible = _wasInitialLoading;
             _boundBrowser.PropertyChanging += BeforeSelectionChange;
             _boundBrowser.PropertyChanged += OnBrowserPropertyChanged;
@@ -66,9 +75,12 @@ public partial class ModpacksView : UserControl
     private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
     {
         DetachBrowser();
+        _awaitingResultPresentation = false;
         ZenithMotion.CancelControl(ActiveList);
         ClearHost(DetailsHost);
         ClearHost(AuthorHost);
+        foreach (var panel in ResultPages.Children.OfType<Panel>())
+            if (panel.Tag is DepartingResults) ClearResults(panel);
     }
 
     private void DetachBrowser()
@@ -96,18 +108,20 @@ public partial class ModpacksView : UserControl
             int newIndex = GetProjectTypeIndex(_boundBrowser.SelectedProjectType);
             if (newIndex != _lastProjectTypeIndex)
             {
-                int dir = newIndex > _lastProjectTypeIndex ? 1 : -1;
+                var previousIndex = _lastProjectTypeIndex;
                 _lastProjectTypeIndex = newIndex;
-                SwitchResults(dir);
+                SwitchResults(previousIndex, newIndex);
             }
         }
         else if (e.PropertyName == nameof(ModpacksBrowserViewModel.IsInitialLoading) && _boundBrowser != null)
         {
             bool nowLoading = _boundBrowser.IsInitialLoading;
-            Skeleton.IsVisible = nowLoading;
-            if (_wasInitialLoading && !nowLoading)
+            // A reversing pane keeps the already visible cards until the seam settles.
+            if (!_awaitingResultPresentation && _activeResults.Tag is not DepartingResults)
+                Skeleton.IsVisible = nowLoading;
+            if (!_awaitingResultPresentation && _wasInitialLoading && !nowLoading && _activeResults.Tag is not DepartingResults)
             {
-                ZenithMotion.AnimateOpacityReveal(_boundBrowser.Results.Count > 0 ? ActiveList : EmptyResults, durationMs: 180);
+                ZenithMotion.AnimateOpacityReveal(_boundBrowser.Results.Count > 0 ? ActiveList : EmptyResults, durationMs: 105);
             }
             _wasInitialLoading = nowLoading;
         }
@@ -134,20 +148,60 @@ public partial class ModpacksView : UserControl
     {
         SmoothScrollBehavior.Attach(list, wheelStep: 90.0, damping: 14.0);
         list.AddHandler(ScrollViewer.ScrollChangedEvent, OnModpacksScrollChanged);
+        list.AddHandler(KeyDownEvent, GuardPreviewKey, RoutingStrategies.Tunnel);
+        list.AddHandler(KeyUpEvent, GuardPreviewKey, RoutingStrategies.Tunnel);
     }
 
-    private void SwitchResults(int direction)
+    private static void GuardPreviewKey(object? sender, KeyEventArgs args)
+    {
+        if (sender is ListBox list && !list.IsHitTestVisible && args.Key != Key.Tab)
+            args.Handled = true;
+    }
+
+    private void SetPreviewInteraction(Panel page, bool enabled)
+    {
+        var list = (ListBox)page.Children[0];
+        list.IsHitTestVisible = enabled;
+        if (enabled)
+            list.ClearValue(KeyboardNavigation.TabNavigationProperty);
+        else
+        {
+            KeyboardNavigation.SetTabNavigation(list, KeyboardNavigationMode.None);
+            if (TopLevel.GetTopLevel(page)?.FocusManager?.GetFocusedElement() is Visual focus &&
+                (ReferenceEquals(focus, list) || list.IsVisualAncestorOf(focus)) &&
+                _boundBrowser is { } vm)
+            {
+                var selectedTab = this.GetVisualDescendants().OfType<Button>().FirstOrDefault(b =>
+                    b.Command == vm.SelectProjectTypeCommand && Equals(b.CommandParameter, vm.SelectedProjectType));
+                if (selectedTab != null) selectedTab.Focus();
+            }
+        }
+    }
+
+    private void SwitchResults(int previousIndex, int nextIndex)
     {
         if (_boundBrowser == null) return;
         if (!IsEffectivelyVisible || !ZenithMotion.IsCategoryEnabled(MotionCategory.PageAndCatalog))
         {
+            PresentCurrentResults();
+            SnowCollider.SetPageKey(_activeResults, _boundBrowser.ResultsWeatherKey);
             if (ActiveList.FindDescendantOfType<ScrollViewer>() is { } scroll) scroll.Offset = Vector.Zero;
             return;
         }
 
         // Keep the actual virtualized list and scroll offset alive while the next query loads.
-        // Reuse hidden lists after outgoing cards have released their icons.
-        var next = ResultPages.Children.OfType<Panel>().FirstOrDefault(p => !p.IsVisible && p != _activeResults);
+        // Prefer matching parked lists with already loaded cards and icons.
+        var surfaces = ResultPages.Children.OfType<Panel>();
+        var returning = surfaces.FirstOrDefault(p => p != _activeResults &&
+            p.Tag is DepartingResults previous && previous.Category == nextIndex &&
+            (p.IsVisible || (previous.Rows.Count > 0 && previous.QueryKey != null &&
+                previous.QueryKey == _boundBrowser.CurrentPresentationKey)));
+        var next = returning ?? surfaces.FirstOrDefault(p => !p.IsVisible && p != _activeResults && p.Tag == null);
+        if (next == null && surfaces.Count() >= 3)
+            next = surfaces.Where(p => !p.IsVisible && p != _activeResults)
+                .OrderBy(p => (p.Tag as DepartingResults)?.LastUsed ?? 0).FirstOrDefault();
+        if (next != null && returning == null)
+            ClearResults(next);
         if (next == null)
         {
             var list = new ListBox
@@ -163,23 +217,94 @@ public partial class ModpacksView : UserControl
             next = new Panel { IsVisible = false, Children = { list, new CatalogSkeletonList { IsHitTestVisible = false } } };
             ResultPages.Children.Add(next);
         }
-        _activeResults.Tag = _boundBrowser.TakeOutgoingResults();
+        var outgoingKey = _boundBrowser.LoadedPresentationKey;
+        var outgoingRows = _boundBrowser.TakeOutgoingResults();
+        if (_activeResults.Tag is DepartingResults)
+            DisposeRows(outgoingRows); // A second reversal superseded a query not yet shown.
+        else
+            _activeResults.Tag = new DepartingResults(previousIndex, outgoingKey, outgoingRows);
+        SetPreviewInteraction(_activeResults, enabled: false);
+        SnowCollider.SetPageKey(next, _boundBrowser.ResultsWeatherKey);
         _activeResults = next;
-        ActiveList.ItemsSource = _boundBrowser.Results;
-        if (ActiveList.FindDescendantOfType<ScrollViewer>() is { } viewer) viewer.Offset = Vector.Zero;
-        Skeleton.IsVisible = true;
-        _results.Show(next, direction);
+        SetPreviewInteraction(next, enabled: false);
+        _awaitingResultPresentation = true;
+        if (returning == null)
+        {
+            // The query may resolve from memory or disk before the first frame.
+            // Avoid creating expensive item templates, tag panels and thumbnails
+            // while two pages are moving. Show the real incoming loading surface.
+            ActiveList.ItemsSource = null;
+            Skeleton.IsPulseSuppressed = true;
+            Skeleton.IsVisible = true;
+        }
+        // The retained rows are visual-only until the current request is rebound.
+        // They may come from an older filter/source selection.
+        _results.Show(next, nextIndex > previousIndex ? 1 : -1);
+        if (returning != null)
+            next.IsHitTestVisible = false;
+        if (!_restoreQueued)
+        {
+            _restoreQueued = true;
+            _results.AfterTransition(PresentCurrentResults);
+        }
     }
 
-    private static void ReleaseResults(Control page)
+    private void PresentCurrentResults()
+    {
+        _restoreQueued = false;
+        if (!_awaitingResultPresentation || _boundBrowser == null) return;
+        _awaitingResultPresentation = false;
+        // Retained reverse pages keep their real cards until the seam is settled.
+        var previous = _activeResults.Tag as DepartingResults;
+        _activeResults.Tag = null;
+        ActiveList.ItemsSource = _boundBrowser.Results;
+        SetPreviewInteraction(_activeResults, enabled: true);
+        _activeResults.IsHitTestVisible = true;
+        if (previous != null) DisposeRows(previous.Rows);
+        else if (ActiveList.FindDescendantOfType<ScrollViewer>() is { } viewer) viewer.Offset = Vector.Zero;
+        Skeleton.IsPulseSuppressed = false;
+        Skeleton.IsVisible = _boundBrowser.IsInitialLoading;
+        if (previous == null && _boundBrowser.Results.Count > 0)
+            ZenithMotion.AnimateOpacityReveal(ActiveList, durationMs: 105);
+        // A third rapid destination may temporarily reserve an extra panel.
+        // Once travel ends retain only the two newest parked row collections.
+        foreach (var parked in ResultPages.Children.OfType<Panel>()
+                     .Where(p => p != _activeResults && !p.IsVisible && p.Tag is DepartingResults)
+                     .OrderByDescending(p => ((DepartingResults)p.Tag!).LastUsed).Skip(2))
+            ClearResults(parked);
+    }
+
+    private static void DisposeRows(ObservableCollection<ModrinthProjectItemViewModel> rows)
+    {
+        foreach (var item in rows) item.Dispose();
+    }
+
+    private void ReleaseResults(Control page)
     {
         var panel = (Panel)page;
         var list = (ListBox)panel.Children[0];
+        var skeleton = (CatalogSkeletonList)panel.Children[1];
+        ZenithMotion.CancelControl(list);
+        skeleton.IsVisible = false;
+        skeleton.IsPulseSuppressed = false;
+        // Keep a bounded pool of previously rendered pages, including their
+        // realized rows and icons. Only an identical query can reuse a parked
+        // page and its controls remain non-interactive until fresh rows bind.
+        if (panel.Tag is DepartingResults previous && previous.Rows.Count > 0 &&
+            previous.QueryKey != null && ReferenceEquals(list.ItemsSource, previous.Rows))
+            previous.LastUsed = ++_retiredSequence;
+        else
+            ClearResults(panel);
+    }
+
+    private static void ClearResults(Panel panel)
+    {
+        var list = (ListBox)panel.Children[0];
         ZenithMotion.CancelControl(list);
         list.ItemsSource = null;
-        panel.Children[1].IsVisible = false;
-        if (panel.Tag is ObservableCollection<ModrinthProjectItemViewModel> items)
-            foreach (var item in items) item.Dispose();
+        ((CatalogSkeletonList)panel.Children[1]).IsVisible = false;
+        if (panel.Tag is DepartingResults previous)
+            DisposeRows(previous.Rows);
         panel.Tag = null;
     }
 
@@ -255,7 +380,7 @@ public partial class ModpacksView : UserControl
 
     private void OnModpacksScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
-        if (sender != ActiveList || e.Source is not ScrollViewer sv) return;
+        if (_awaitingResultPresentation || sender != ActiveList || _activeResults.Tag is DepartingResults || e.Source is not ScrollViewer sv) return;
         if (DataContext is not MainWindowViewModel vm) return;
         if (sv.Extent.Height <= 0 || sv.Viewport.Height <= 0) return;
         if (sv.Extent.Height - sv.Offset.Y - sv.Viewport.Height < 450)

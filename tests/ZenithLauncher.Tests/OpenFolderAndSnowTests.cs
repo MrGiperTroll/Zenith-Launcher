@@ -3,7 +3,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using Avalonia.Controls;
+using Avalonia.Media;
 using Avalonia.Headless.XUnit;
+using ZenithLauncher.PluginApi;
 using Avalonia.Threading;
 using Xunit;
 using ZenithLauncher.Controls;
@@ -94,22 +97,254 @@ public class OpenFolderAndSnowTests
     }
 
     [Fact]
-    public void EvenSettling_UsesStableIndependentSurfaceDecisions()
+    public void CrossingCardEdges_DoesNotBlinkOrRestartTheFade()
+    {
+        float occlusion = ParticleOverlayControl.ParticleVisualHandler.StepOcclusion(0, true, 1f / 60);
+        Assert.InRange(occlusion, 0.1f, 0.25f);
+        float reversed = ParticleOverlayControl.ParticleVisualHandler.StepOcclusion(occlusion, false, 1f / 60);
+        Assert.InRange(reversed, 0.01f, occlusion);
+        Assert.Equal(1, ParticleOverlayControl.ParticleVisualHandler.StepOcclusion(reversed, true, .2f));
+        Assert.Equal(0, ParticleOverlayControl.ParticleVisualHandler.StepOcclusion(1, false, .2f));
+    }
+
+    [Fact]
+    public void CatalogSnow_StaysOnBothLivePanelsThroughReversalAndRest()
+    {
+        var bridge = new ParticleOverlayControl.SharedPhysicsBridge();
+        var handler = new ParticleOverlayControl.ParticleVisualHandler(bridge);
+        static PluginColliderSnapshot Surface(string page, float left, bool visible = true) => new()
+        {
+            PageKey = page, SurfaceId = "shared_card", Left = left, Right = left + 100,
+            Top = 40, Bottom = 70, IsVisible = visible, IsScopeActive = visible,
+            HasClipRect = true, ClipRight = 100, ClipBottom = 100
+        };
+        bridge.PublishSnapshots([Surface("Catalog:Modpacks", 0), Surface("Catalog:Mods", 100, false)]);
+        handler.SyncSurfacesFromBridge("Catalog:Modpacks");
+        var settled = Assert.Single(handler.VisibleSurfaces);
+        ParticleOverlayControl.ParticleVisualHandler.EnsureHeightsAllocated(settled);
+        settled.Heights![8] = 3f; settled.MaxHeight = 3f;
+        bridge.PublishSnapshots([Surface("Catalog:Modpacks", -40), Surface("Catalog:Mods", 60), Surface("Profiles", 0)]);
+        handler.SyncSurfacesFromBridge("Catalog:Mods");
+        Assert.Equal(2, handler.VisibleSurfaces.Count);
+        Assert.Same(settled, handler.VisibleSurfaces.Single(s => s.PageKey == "Catalog:Modpacks"));
+        Assert.Equal(-40f, settled.Left); Assert.Equal(3f, settled.Heights[8]); Assert.Equal(1f, settled.FadeOpacity);
+        var incoming = handler.VisibleSurfaces.Single(s => s.PageKey == "Catalog:Mods");
+        bridge.PublishSnapshots([Surface("Catalog:Modpacks", -15), Surface("Catalog:Mods", 85)]);
+        handler.SyncSurfacesFromBridge("Catalog:Modpacks");
+        Assert.Contains(incoming, handler.VisibleSurfaces);
+        Assert.Equal(-15f, settled.Left); Assert.Equal(1f, settled.FadeOpacity);
+        bridge.PublishSnapshots([Surface("Catalog:Modpacks", 0), Surface("Catalog:Mods", 100, false)]);
+        handler.SyncSurfacesFromBridge("Catalog:Modpacks");
+        Assert.Same(settled, Assert.Single(handler.VisibleSurfaces));
+        Assert.Equal(0f, settled.Left); Assert.Equal(3f, settled.Heights[8]); Assert.Equal(1f, settled.FadeOpacity);
+        bridge.PublishSnapshots([Surface("Catalog:Modpacks", 0), Surface("Profiles", 0)]);
+        handler.SyncSurfacesFromBridge("Profiles");
+        Assert.Equal("Profiles", Assert.Single(handler.VisibleSurfaces).PageKey);
+    }
+
+    [AvaloniaFact]
+    public void SnowViewportClip_IsFixedDuringMotionAndAfterReachingZero()
+    {
+        var card = new Border { Width = 100, Height = 40 };
+        SnowCollider.SetIsEnabled(card, true);
+        SnowCollider.SetSurfaceId(card, "snow-seam");
+        SnowCollider.SetPageKey(card, "Catalog:Mods");
+        var page = new Panel { Children = { card } };
+        var viewport = new Panel { ClipToBounds = true, Children = { page } };
+        viewport.Classes.Add("swipeViewport");
+        var win = new Window { Content = viewport, Width = 500, Height = 260 };
+        var snapshots = new List<ColliderSnapshot>();
+        bool active = SnowColliderRegistry.IsCollectionActive;
+        try
+        {
+            SnowColliderRegistry.IsCollectionActive = true;
+            win.Show();
+            Dispatcher.UIThread.RunJobs();
+            page.RenderTransform = new TranslateTransform(200, 0);
+            SnowColliderRegistry.CollectSnapshots(viewport, snapshots);
+            var moving = Assert.Single(snapshots, s => s.SurfaceId == "snow-seam");
+            Assert.True(moving.HasClipRect);
+            page.RenderTransform = new TranslateTransform(0, 0);
+            SnowColliderRegistry.CollectSnapshots(viewport, snapshots);
+            var rest = Assert.Single(snapshots, s => s.SurfaceId == "snow-seam");
+            Assert.Equal(200f, moving.Left - rest.Left, 2);
+            Assert.True(rest.HasClipRect);
+            Assert.Equal(moving.ClipLeft, rest.ClipLeft);
+            Assert.Equal(moving.ClipRight, rest.ClipRight);
+            Assert.Equal(moving.ClipTop, rest.ClipTop);
+            Assert.Equal(moving.ClipBottom, rest.ClipBottom);
+        }
+        finally
+        {
+            win.Close();
+            SnowColliderRegistry.IsCollectionActive = active;
+        }
+    }
+
+    [Fact]
+    public void PopulatedSnowSurfaces_ReplayShrinkingAndGrowingSnapshotsWithoutPoisoningBuffers()
+    {
+        var bridge = new ParticleOverlayControl.SharedPhysicsBridge();
+        var handler = new ParticleOverlayControl.ParticleVisualHandler(bridge);
+        static PluginColliderSnapshot Surface(float width, float x) => new()
+        {
+            PageKey = "Catalog:Mods", SurfaceId = "resized_live_card", Left = x,
+            Right = x + width, Top = 50, Bottom = 90, IsVisible = true, IsScopeActive = true,
+            HasClipRect = true, ClipRight = 1280, ClipBottom = 700
+        };
+        bridge.PublishSnapshots([Surface(1200, 0)]);
+        handler.SyncSurfacesFromBridge("Catalog:Mods");
+        var settled = Assert.Single(handler.VisibleSurfaces);
+        settled.Heights = Enumerable.Range(0, settled.CellCount)
+            .Select(i => 1f + (i % 7) * .35f).ToArray();
+        ParticleOverlayControl.ParticleVisualHandler.RecomputeMaxHeight(settled);
+        float mean = settled.Heights.Average();
+        using var ridge = new ParticleOverlayControl.ParticleVisualHandler.RidgeGeometry();
+        var store = new Dictionary<string, Dictionary<string, ParticleOverlayControl.DriftSurface>>
+            { ["Catalog:Mods"] = new() { ["resized_live_card"] = settled } };
+        // The prior implementation failed on the very first populated shrink,
+        // then every subsequent snapshot indexed the already shortened buffer.
+        for (int i = 0; i < 80; i++)
+        {
+            float width = (i % 4) switch { 0 => 88, 1 => 1200, 2 => 517, _ => 205 };
+            bridge.PublishSnapshots([Surface(width, (i % 20) * 21f)]);
+            handler.SyncSurfacesFromBridge("Catalog:Mods");
+            Assert.Same(settled, Assert.Single(handler.VisibleSurfaces));
+            Assert.Equal(settled.CellCount, settled.Heights.Length);
+            Assert.Equal(settled.CellCount, settled.HeightCaps!.Length);
+            Assert.Equal(settled.Heights.Max(), settled.MaxHeight);
+            Assert.Equal(mean, settled.Heights.Average(), 3);
+            ridge.Update(settled);
+            Assert.NotEmpty(ridge.Runs);
+            var saved = new WeatherAccumulationData();
+            ParticleOverlayControl.ParticleVisualHandler.PackFloatStoreIntoMode(saved, "Snow", store);
+            float[] packed = saved.FloatModes["Snow"]["Catalog:Mods"]["resized_live_card"];
+            Assert.Equal(settled.CellCount, packed.Length);
+        }
+    }
+
+    [Fact]
+    public void InterruptedResize_MismatchedMetadataRecoversFromActualHeightsWithoutErasingSnow()
+    {
+        var surface = SnowEdge(30, 11);
+        // Simulate the damaged state from the original exception: count still
+        // describes the old 100-cell surface, while the buffer has only five.
+        surface.CellCount = 100;
+        surface.Width = 400;
+        surface.Right = 400;
+        surface.Heights = [1, 2, 7, 2, 1];
+        ParticleOverlayControl.ParticleVisualHandler.RecomputeMaxHeight(surface);
+        Assert.Equal(7f, surface.MaxHeight);
+        var store = new Dictionary<string, Dictionary<string, ParticleOverlayControl.DriftSurface>>
+            { ["Catalog:Mods"] = new() { ["old_card"] = surface } };
+        var saved = new WeatherAccumulationData();
+        ParticleOverlayControl.ParticleVisualHandler.PackFloatStoreIntoMode(saved, "Snow", store);
+        Assert.Equal(surface.Heights, saved.FloatModes["Snow"]["Catalog:Mods"]["old_card"]);
+        using var ridge = new ParticleOverlayControl.ParticleVisualHandler.RidgeGeometry();
+        ridge.Update(surface); // consumers defensively use actual buffer length
+        ParticleOverlayControl.ParticleVisualHandler.EnsureSurfaceWidth(surface, 400);
+        Assert.Equal(100, surface.CellCount);
+        Assert.Equal(100, surface.Heights.Length);
+        Assert.Equal(100, surface.HeightCaps!.Length);
+        Assert.Equal(2.6f, surface.Heights.Average(), 3);
+        ridge.Update(surface);
+        surface.Heights = [3f, 6f, 9f];
+        ParticleOverlayControl.ParticleVisualHandler.EnsureHeightsAllocated(surface);
+        Assert.Equal(100, surface.Heights.Length);
+        Assert.Equal(6f, surface.Heights.Average(), 3);
+    }
+
+    [Fact]
+    public void SnowRidgeCache_OnlyRebuildsForShapeNotTravelOrFade()
+    {
+        using var geometry = new ParticleOverlayControl.ParticleVisualHandler.RidgeGeometry();
+        var surface = SnowEdge(20, 51);
+        surface.Heights = Enumerable.Repeat(4f, surface.CellCount).ToArray();
+        geometry.Update(surface);
+        var cached = Assert.Single(geometry.Runs);
+        var before = cached.Outer.Bounds;
+        Assert.Equal(1, geometry.BuildCount);
+        for (int frame = 0; frame < 240; frame++)
+        {
+            surface.Left = frame * 1.3f;
+            surface.Right = surface.Left + 100f;
+            surface.Top = frame * 0.4f;
+            surface.FadeOpacity = (frame % 10) / 10f;
+            geometry.Update(surface);
+        }
+        Assert.Same(cached, Assert.Single(geometry.Runs));
+        Assert.Equal(before, cached.Outer.Bounds);
+        Assert.Equal(1, geometry.BuildCount);
+
+        surface.Heights[8] = 7f; // new deposit
+        geometry.Update(surface);
+        Assert.Equal(2, geometry.BuildCount);
+        Assert.True(cached.Outer.Bounds.Top < before.Top);
+        Array.Clear(surface.Heights); // brush/deactivation
+        geometry.Update(surface);
+        Assert.Equal(3, geometry.BuildCount);
+        Assert.Empty(geometry.Runs);
+
+        surface.Heights[3] = surface.Heights[4] = 2f;
+        geometry.Update(surface);
+        Assert.Single(geometry.Runs);
+        surface.Right += 8f;
+        geometry.Update(surface);
+        Assert.Equal(5, geometry.BuildCount);
+        surface.CornerRadiusLeft = 12f;
+        geometry.Update(surface);
+        Assert.Equal(6, geometry.BuildCount);
+    }
+
+    [Fact]
+    public void EvenSettling_SharesFiveReachableEdgesWithoutTopBiasOrFrameRerolls()
+    {
+        var edges = Enumerable.Range(0, 5).Select(i => SnowEdge(20 + i * 30, 17 + i)).ToList();
+        var counts = new int[edges.Count];
+        for (uint seed = 1; seed <= 4096; seed++)
+        {
+            var target = ParticleOverlayControl.ParticleVisualHandler.ChooseLandingTarget(edges[0], edges, 30, 200, seed, null);
+            counts[edges.IndexOf(target)]++;
+            foreach (var edge in edges.TakeWhile(e => e.Top <= target.Top))
+                Assert.Same(target, ParticleOverlayControl.ParticleVisualHandler.ChooseLandingTarget(edge, edges, 30, 200, seed, target));
+        }
+        Assert.All(counts, count => Assert.InRange(count, 730, 910));
+    }
+
+    [Fact]
+    public void EvenSettling_RoundTripsOnAndOffThroughPluginHostWithoutChangingOtherSettings()
+    {
+        using var scope = new TempAppDataScope();
+        var host = PluginTestHelpers.CreateTestHost(new InstanceService(), new FakeAccountService());
+        const string id = "background-particles";
+        var cfg = new ParticleSettings { Count = 71, Wind = -.4, SnowEvenSettlingEnabled = true };
+        cfg.Save(host, id);
+        var restored = ParticleSettings.LoadOrMigrate(host, id);
+        Assert.True(restored.SnowEvenSettlingEnabled);
+        Assert.Equal(71, restored.Count);
+        restored.SnowEvenSettlingEnabled = false;
+        restored.Save(host, id);
+        var off = ParticleSettings.LoadOrMigrate(host, id);
+        Assert.False(off.SnowEvenSettlingEnabled);
+        Assert.Equal(-.4, off.Wind);
+    }
+
+    [Fact]
+    public void EvenSettling_RecoversWhenTargetLeavesAndDoesNotPassLastReachableEdge()
     {
         Assert.False(new ParticleSettings().SnowEvenSettlingEnabled);
-        int passed = 0, lower = 0;
-        for (int i = 1; i <= 4096; i++)
-        {
-            float phase = i * 0.0015f;
-            bool skip = ParticleOverlayControl.ParticleVisualHandler.PassesEdge(phase, 17);
-            Assert.Equal(skip, ParticleOverlayControl.ParticleVisualHandler.PassesEdge(phase, 17));
-            if (!skip) continue;
-            passed++;
-            if (!ParticleOverlayControl.ParticleVisualHandler.PassesEdge(phase, 29)) lower++;
-        }
-        Assert.InRange(passed, 2200, 2650);
-        Assert.InRange(lower, 800, 1200);
+        var top = SnowEdge(20, 5);
+        var hidden = SnowEdge(60, 9); hidden.IsVisibleInFrame = false;
+        var clipped = SnowEdge(80, 13); clipped.HasClipRect = true; clipped.ClipTop = 95; clipped.ClipBottom = 200; clipped.ClipRight = 100;
+        var beside = SnowEdge(100, 17); beside.Left = 60;
+        var offscreen = SnowEdge(300, 21);
+        var surfaces = new List<ParticleOverlayControl.DriftSurface> { top, hidden, clipped, beside, offscreen };
+        for (uint seed = 0; seed < 1024; seed++)
+            Assert.Same(top, ParticleOverlayControl.ParticleVisualHandler.ChooseLandingTarget(top, surfaces, 30, 200, seed, hidden));
     }
+
+    private static ParticleOverlayControl.DriftSurface SnowEdge(float y, int id) => new()
+    { SurfaceIdHash = id, IsVisibleInFrame = true, CellCount = 25, Left = 0, Right = 100, Top = y, Bottom = y + 16 };
 
     [Fact]
     public void SnowDriftPhysics_RespectsOrganicHeightCap_AndClearsSmoothlyAlongSegment()

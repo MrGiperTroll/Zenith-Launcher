@@ -106,7 +106,7 @@ public static partial class ZenithMotion
 
                 SampleCurrent(track, out _, out _, out double ovFromOp);
                 if (!track.IsAnimating) ovFromOp = 0.0;
-                int ovMs = ScaledDuration(240, 1.0 - ovFromOp, 0.25);
+                int ovMs = ScaledDuration(170, 1.0 - ovFromOp, 0.25);
 
                 StartCompositeMotion(
                     overlay,
@@ -148,7 +148,7 @@ public static partial class ZenithMotion
                             cardFromOp = 0.0;
                         }
 
-                        int cardMs = ScaledDuration(275, 1.0 - cardFromOp, 0.25);
+                        int cardMs = ScaledDuration(205, 1.0 - cardFromOp, 0.25);
                         int cardOpMs = Math.Clamp((int)Math.Round(cardMs * 0.72), 140, 230);
                         StartCompositeMotion(
                             card,
@@ -186,7 +186,7 @@ public static partial class ZenithMotion
 
             SampleCurrent(track, out _, out _, out double ovFromOp);
             if (!track.IsAnimating) ovFromOp = 1.0;
-            int exitMs = ScaledDuration(185, ovFromOp, 0.3);
+            int exitMs = ScaledDuration(145, ovFromOp, 0.3);
 
             StartCompositeMotion(
                 overlay,
@@ -269,8 +269,8 @@ public static partial class ZenithMotion
         bool isOpen,
         double slideX = 84,
         double slideY = 0,
-        int enterMs = 285,
-        int exitMs = 190)
+        int enterMs = 200,
+        int exitMs = 145)
     {
         if (panel == null) return;
         if (!Dispatcher.UIThread.CheckAccess())
@@ -487,7 +487,7 @@ public static partial class ZenithMotion
                     fromOp = 0.0;
                 }
 
-                int ms = ScaledDuration(275, 1.0 - fromOp, 0.25);
+                int ms = ScaledDuration(205, 1.0 - fromOp, 0.25);
                 int opMs = Math.Clamp((int)Math.Round(ms * 0.78), 140, 215);
                 StartCompositeMotion(
                     ctrl,

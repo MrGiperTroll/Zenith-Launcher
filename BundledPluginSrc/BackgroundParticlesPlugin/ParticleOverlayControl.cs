@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -266,7 +265,6 @@ public partial class ParticleOverlayControl : Control
     private bool _pointerHooksAttached;
     private bool _syncQueued;
     private bool _snowDataRequested;
-    private long _contextSwitchTicks;
     private ISnowColliderService? _subscribedColliderService;
     private readonly List<PluginColliderSnapshot> _stagingSnapshots = [];
     private SharedPhysicsBridge _bridge = new();
@@ -355,7 +353,6 @@ public partial class ParticleOverlayControl : Control
         {
             if (p == ActivePageKeyProperty)
             {
-                _contextSwitchTicks = Stopwatch.GetTimestamp();
                 ScheduleColliderSync();
             }
             else if (p == IsModalOccludedProperty)
@@ -598,7 +595,10 @@ public partial class ParticleOverlayControl : Control
             return;
 
         _syncQueued = true;
-        Dispatcher.UIThread.Post(PerformColliderSync, DispatcherPriority.Render);
+        // Coalesce with the host frame. Posting dispatcher work on each step
+        // of a swipe can delay presentation until the entire swipe completes.
+        if (_hostWindow != null) _hostWindow.RequestAnimationFrame(_ => PerformColliderSync());
+        else Dispatcher.UIThread.Post(PerformColliderSync, DispatcherPriority.Render);
     }
 
     private void PerformColliderSync()
@@ -611,36 +611,6 @@ public partial class ParticleOverlayControl : Control
             ColliderService.CollectSnapshots(this, _stagingSnapshots);
         else
             _stagingSnapshots.Clear();
-
-        if (_contextSwitchTicks != 0)
-        {
-            double elapsedMs = Stopwatch.GetElapsedTime(_contextSwitchTicks).TotalMilliseconds;
-            bool hasIncomingPageCollider = false;
-            string? targetKey = ActivePageKey;
-            for (int i = 0; i < _stagingSnapshots.Count; i++)
-            {
-                var snap = _stagingSnapshots[i];
-                if (!snap.IsVisible || (snap.Right - snap.Left) < 8f || (snap.Bottom - snap.Top) < 8f)
-                    continue;
-                if (string.Equals(snap.PageKey, targetKey, StringComparison.Ordinal))
-                {
-                    hasIncomingPageCollider = true;
-                    break;
-                }
-            }
-
-            if (!hasIncomingPageCollider && elapsedMs < 90.0)
-            {
-                // Yield to layout instead of reposting at Render priority for up to 90 ms.
-                _hostWindow?.RequestAnimationFrame(_ =>
-                {
-                    if (_contextSwitchTicks != 0) ScheduleColliderSync();
-                });
-                return;
-            }
-
-            _contextSwitchTicks = 0;
-        }
 
         _bridge.PublishSnapshots(_stagingSnapshots);
     }

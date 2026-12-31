@@ -65,6 +65,9 @@ internal sealed class CatalogSearchSession(CatalogQuery query, Func<string>? api
         .Where(p => query.ProjectType is "mod" or "modpack" && (query.Source == ContentSource.All ||
             query.Source == ContentSource.Plugin && p.Id == query.ProviderId))
         .ToDictionary(p => p.Id, _ => new CatalogCursor(0, true));
+    internal string PresentationKey => BuildPresentationKey(query);
+    internal static string BuildPresentationKey(CatalogQuery q) =>
+        q.CacheKey + "|" + q.ProviderId + "|" + q.CurseForgeLoader;
     internal bool HasMore => _mrCursor.HasMore || _cfCursor.HasMore || _custom.Values.Any(c => c.HasMore);
     private string? _failureDetail;
     internal string? FailureDetail => Volatile.Read(ref _failureDetail);

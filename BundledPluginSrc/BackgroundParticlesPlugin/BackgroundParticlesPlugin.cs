@@ -122,11 +122,13 @@ public sealed class BackgroundParticlesPlugin : IZenithPlugin, ICustomSettingsVi
 
     private void OnActivePageChanged(string pageKey)
     {
-        Dispatcher.UIThread.Post(() =>
+        void Apply()
         {
-            if (_overlay != null)
+            if (!_disposed && _overlay != null)
                 _overlay.ActivePageKey = pageKey;
-        });
+        }
+        if (Dispatcher.UIThread.CheckAccess()) Apply();
+        else Dispatcher.UIThread.Post(Apply);
     }
 
     private void OnFlushRequested()

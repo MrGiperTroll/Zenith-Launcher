@@ -35,6 +35,7 @@ public partial class ParticleOverlayControl
 
                 if (p.Y > _height + margin)
                 {
+                    p.Occlusion = 0;
                     p.Y = -margin * (0.6f + (float)_rng.NextDouble() * 0.8f);
                     p.X = (float)_rng.NextDouble() * _width;
                 }
@@ -58,24 +59,11 @@ public partial class ParticleOverlayControl
             if (_tabTransitionGraceSec > 0f)
                 _tabTransitionGraceSec = MathF.Max(0f, _tabTransitionGraceSec - dt);
 
-            SyncSurfacesFromBridge();
+            SyncSurfacesFromBridge(_activePageKey);
             EnsureBottomEdgeSurfaceSync();
 
-            if (_awaitingAtomicSwap && Stopwatch.GetElapsedTime(_pageSwitchTicks, nowTicks).TotalMilliseconds >= 95.0)
-            {
-                _awaitingAtomicSwap = false;
-            }
-
-            if (!_awaitingAtomicSwap)
-            {
-                float fadeStep = dt / 0.22f;
-                for (int i = 0; i < _visibleSurfaces.Count; i++)
-                {
-                    var s = _visibleSurfaces[i];
-                    if (s.FadeOpacity < 1.0f)
-                        s.FadeOpacity = MathF.Min(1.0f, s.FadeOpacity + fadeStep);
-                }
-            }
+            foreach (var surface in _visibleSurfaces)
+                surface.FadeOpacity = MathF.Min(1, surface.FadeOpacity + dt / 0.10f);
 
             _suppressCursorStepThisFrame = false;
             UpdateCursorKinematics(dt);
@@ -128,7 +116,12 @@ public partial class ParticleOverlayControl
             // Step ambient particles
             for (int i = 0; i < _count; i++)
             {
-                StepSingleSnowflake(ref _items[i], dt, baseFall, windPx, margin, drag, hasCursorWake, canLandOnCursor);
+                ref var flake = ref _items[i];
+                StepSingleSnowflake(ref flake, dt, baseFall, windPx, margin, drag, hasCursorWake, canLandOnCursor);
+                if (_kind == ParticleKind.Snow && _snowEvenSettlingEnabled)
+                    flake.Occlusion = StepOcclusion(flake.Occlusion, BehindSurface(flake.X, flake.Y), dt);
+                else
+                    flake.Occlusion = 0;
             }
 
             // Step dynamic brushed/shed weather particles
@@ -425,6 +418,10 @@ public partial class ParticleOverlayControl
 
         private void RespawnAmbientTop(ref ParticleItem p, float margin)
         {
+            p.Occlusion = 0;
+            p.LandingTarget = null;
+            // Recycled slots represent new flakes, not an eternally repeated route.
+            p.LandingSeed = unchecked(p.LandingSeed + 0x9e3779b9u);
             p.Y = -margin * (0.6f + (float)_rng.NextDouble() * 0.8f);
             p.PrevY = p.Y;
             p.X = (float)_rng.NextDouble() * MathF.Max(1f, _width);
@@ -599,15 +596,41 @@ public partial class ParticleOverlayControl
             }
         }
 
-        internal static bool PassesEdge(float phase, int surfaceId)
+        internal static float StepOcclusion(float current, bool behind, float dt) =>
+            behind ? Math.Min(1, current + dt / 0.085f) : Math.Max(0, current - dt / 0.14f);
+
+        // Pick once per descent among edges actually reachable from this column.
+        // A fixed pass chance at every edge gives lower rows exponentially less snow.
+        internal static DriftSurface ChooseLandingTarget(DriftSurface current, List<DriftSurface> visible,
+            float x, float viewportHeight, uint seed, DriftSurface? previous)
         {
-            // Mix the two stable identifiers without consuming simulation randomness.
-            uint value = BitConverter.SingleToUInt32Bits(phase) ^ unchecked((uint)surfaceId);
-            value ^= value >> 16;
-            value = unchecked(value * 0x7feb352du);
-            value ^= value >> 15;
-            value = unchecked(value * 0x846ca68bu);
-            return (value >> 24) < 152; // About 59% continue to the next surface.
+            if (previous != null && CanReach(previous, current.Top, x, viewportHeight))
+                return previous;
+            var best = current;
+            uint bestRank = Rank(seed, current.SurfaceIdHash);
+            foreach (var s in visible)
+            {
+                if (ReferenceEquals(s, current) || !CanReach(s, current.Top, x, viewportHeight)) continue;
+                uint rank = Rank(seed, s.SurfaceIdHash);
+                if (rank < bestRank) { best = s; bestRank = rank; }
+            }
+            return best;
+
+            static bool CanReach(DriftSurface s, float from, float x, float height)
+            {
+                float inset = s.IsSynthetic ? 0 : 2;
+                return s.IsVisibleInFrame && s.CellCount > 0 && s.Top >= from && s.Top < height &&
+                    x >= s.Left + inset && x <= s.Right - inset &&
+                    (!s.HasClipRect || (x >= s.ClipLeft && x <= s.ClipRight &&
+                     s.Top >= s.ClipTop - 1.5f && s.Top <= s.ClipBottom + 1.5f));
+            }
+            static uint Rank(uint seed, int id)
+            {
+                uint v = seed ^ unchecked((uint)id);
+                v ^= v >> 16; v = unchecked(v * 0x7feb352du);
+                v ^= v >> 15; v = unchecked(v * 0x846ca68bu);
+                return v ^ (v >> 16);
+            }
         }
 
         private bool TryCollideAndDeposit(ref ParticleItem p, float totalVx, float totalVy)
@@ -652,11 +675,11 @@ public partial class ParticleOverlayControl
 
                 if (p.PrevY <= prevLimit && p.Y >= hitY)
                 {
-                    // Phase stays constant for the flake's lifetime. Never roll again
-                    // inside the collision band, even after scrolling or a frame stall.
-                    if (_snowEvenSettlingEnabled && _kind == ParticleKind.Snow &&
-                        !p.IsDynamic && !s.IsSynthetic && PassesEdge(p.Phase, s.SurfaceIdHash))
-                        continue;
+                    if (_snowEvenSettlingEnabled && _kind == ParticleKind.Snow && !p.IsDynamic && !s.IsSynthetic)
+                    {
+                        p.LandingTarget = ChooseLandingTarget(s, _visibleSurfaces, p.X, _height, p.LandingSeed, p.LandingTarget);
+                        if (!ReferenceEquals(p.LandingTarget, s)) continue;
+                    }
 
                     // Purely visual snow dust vanishes softly upon landing without distorting drift volume
                     if (p.IsDynamic && p.Mass <= 0.01f)

@@ -8,107 +8,71 @@ public partial class ParticleOverlayControl
 {
     internal sealed partial class ParticleVisualHandler
     {
-        private bool IsSurfaceVisibleOnCurrentPage(string pageKey)
+        private bool IsSurfaceVisibleOnCurrentPage(string pageKey) =>
+            IsSurfaceVisibleOnPage(pageKey, _activePageKey);
+
+        internal static bool IsSurfaceVisibleOnPage(string pageKey, string activePageKey)
         {
-            if (string.Equals(pageKey, "Chrome", StringComparison.Ordinal))
-                return true;
-            if (string.Equals(pageKey, "LaunchBar", StringComparison.Ordinal))
-                return string.Equals(_activePageKey, "Profiles", StringComparison.Ordinal)
-                    || _activePageKey.StartsWith("Catalog:", StringComparison.Ordinal)
-                    || string.Equals(_activePageKey, "Modpacks", StringComparison.Ordinal);
-            if (string.Equals(pageKey, "Settings:Sidebar", StringComparison.Ordinal))
-                return _activePageKey.StartsWith("Settings:", StringComparison.Ordinal);
-            return string.Equals(pageKey, _activePageKey, StringComparison.Ordinal);
+            // During a live catalog swipe both actual panels are visible, not
+            // just the destination selected in the view model. Snapshots carry
+            // effective visibility and clipping, so keep snow on those panels.
+            if (pageKey.StartsWith("Catalog:", StringComparison.Ordinal))
+                return activePageKey.StartsWith("Catalog:", StringComparison.Ordinal) || activePageKey == "Modpacks";
+            if (pageKey == "Chrome") return true;
+            if (pageKey == "LaunchBar")
+                return activePageKey == "Profiles" || activePageKey.StartsWith("Catalog:", StringComparison.Ordinal) || activePageKey == "Modpacks";
+            if (pageKey == "Settings:Sidebar")
+                return activePageKey.StartsWith("Settings:", StringComparison.Ordinal);
+            return string.Equals(pageKey, activePageKey, StringComparison.Ordinal);
         }
 
         private void RenderSnowDrifts(SKCanvas canvas)
         {
-            if (_visibleSurfaces.Count == 0) return;
+            if (_visibleSurfaces.Count == 0)
+            {
+                ReleaseRidgeCache();
+                return;
+            }
 
             _driftPaint ??= new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill };
-            _driftPath ??= new SKPath();
-            _driftInnerPath ??= new SKPath();
-
             var paint = _driftPaint;
             float baseOpacityFactor = 0.80f + _opacity * 0.20f;
+
+            foreach (var cache in _ridgeCache.Values)
+                cache.UsedThisFrame = false;
 
             for (int i = 0; i < _visibleSurfaces.Count; i++)
             {
                 var s = _visibleSurfaces[i];
-                var h = s.Heights;
-                if (h == null || s.MaxHeight < 0.25f || s.CellCount <= 0)
-                    continue;
-
-                if (!s.IsSynthetic && !IsSurfaceVisibleOnCurrentPage(s.PageKey))
-                    continue;
-
+                if (s.Heights == null || s.MaxHeight < 0.25f || s.CellCount <= 0) continue;
+                if (!s.IsSynthetic && !IsSurfaceVisibleOnCurrentPage(s.PageKey)) continue;
                 float surfaceOpacity = baseOpacityFactor * (s.IsSynthetic ? 1.0f : s.FadeOpacity);
-                if (surfaceOpacity < 0.02f)
-                    continue;
+                if (surfaceOpacity < 0.02f) continue;
+                if (s.HasClipRect && (s.Top < s.ClipTop - 1.5f || s.Top > s.ClipBottom + 1.5f ||
+                    s.Right <= s.ClipLeft || s.Left >= s.ClipRight)) continue;
 
-                if (s.HasClipRect)
-                {
-                    if (s.Top < s.ClipTop - 1.5f || s.Top > s.ClipBottom + 1.5f)
-                        continue;
-                    if (s.Right <= s.ClipLeft || s.Left >= s.ClipRight)
-                        continue;
-                }
-
+                // Geometry uses local card coordinates. A live swipe changes only
+                // the draw transform/clip; unchanged snow never rebuilds paths.
+                var cache = GetRidgeCache(s, out bool transient);
                 bool clipped = TryBeginSurfaceClip(canvas, s, s.MaxHeight + 2.0f);
-
-                float baseY = s.Top + 1.5f;
-                int n = s.CellCount;
-                float cornerPadL = s.IsSynthetic ? 0f : MathF.Max(1.0f, s.CornerRadiusLeft * 0.25f);
-                float cornerPadR = s.IsSynthetic ? 0f : MathF.Max(1.0f, s.CornerRadiusRight * 0.25f);
-                float clampLeft = s.Left + cornerPadL;
-                float clampRight = s.Right - cornerPadR;
-
-                int c = 0;
-                while (c < n)
-                {
-                    if (h[c] < 0.20f)
-                    {
-                        c++;
-                        continue;
-                    }
-
-                    int runStart = c;
-                    float peakH = h[c];
-                    int runEnd = c;
-                    while (runEnd + 1 < n && h[runEnd + 1] >= 0.20f)
-                    {
-                        runEnd++;
-                        if (h[runEnd] > peakH) peakH = h[runEnd];
-                    }
-
-                    // Skip tiny isolated specks below visible threshold
-                    if (runEnd - runStart >= 1 || peakH >= 0.45f)
-                    {
-                        DrawSmoothSnowPill(
-                            canvas,
-                            paint,
-                            h,
-                            runStart,
-                            runEnd,
-                            n,
-                            s.IsSynthetic,
-                            s.Left,
-                            CellWidthPx,
-                            clampLeft,
-                            clampRight,
-                            baseY,
-                            peakH,
-                            surfaceOpacity);
-                    }
-
-                    c = runEnd + 1;
-                }
-
-                if (clipped)
-                {
-                    canvas.Restore();
-                }
+                canvas.Save();
+                canvas.Translate(s.Left, s.Top);
+                foreach (var run in cache.Runs)
+                    DrawCachedSnowPill(canvas, paint, run, surfaceOpacity);
+                canvas.Restore();
+                if (clipped) canvas.Restore();
+                if (transient) cache.Dispose();
             }
+
+            _unusedRidges.Clear();
+            foreach (var entry in _ridgeCache)
+                if (!entry.Value.UsedThisFrame) _unusedRidges.Add(entry.Key);
+            foreach (var key in _unusedRidges)
+            {
+                _ridgeCache[key].Dispose();
+                _ridgeCache.Remove(key);
+            }
+            _unusedRidges.Clear();
         }
 
         private void RenderCursorSnowCap(SKCanvas canvas)
@@ -311,69 +275,27 @@ public partial class ParticleOverlayControl
             return clipped;
         }
 
-        private void DrawSmoothSnowPill(
-            SKCanvas canvas,
-            SKPaint paint,
-            float[] heights,
-            int runStart,
-            int runEnd,
-            int cellCount,
-            bool isSynthetic,
-            float originLeft,
-            float cellW,
-            float clampLeft,
-            float clampRight,
-            float baseY,
-            float peakHeight,
-            float baseOpacityFactor)
+        private static void DrawCachedSnowPill(SKCanvas canvas, SKPaint paint, RidgeRun run, float surfaceOpacity)
         {
-            float xStart = MathF.Max(clampLeft, originLeft + runStart * cellW - cellW * 0.5f);
-            float xEnd = MathF.Min(clampRight, originLeft + (runEnd + 1) * cellW + cellW * 0.5f);
-            if (xEnd - xStart < 4.0f) return;
-
-            bool taperLeft = !isSynthetic && runStart == 0;
-            bool taperRight = !isSynthetic && runEnd == cellCount - 1;
-
-            var outer = _driftPath!;
-            var inner = _driftInnerPath!;
-            outer.Reset();
-            inner.Reset();
-
-            BuildSmoothRidgePath(outer, heights, runStart, runEnd, taperLeft, taperRight, originLeft, cellW, xStart, xEnd, baseY, heightOffset: 0f);
-            bool hasInner = peakHeight > 1.55f;
-            if (hasInner)
-            {
-                BuildSmoothRidgePath(inner, heights, runStart, runEnd, taperLeft, taperRight, originLeft, cellW, xStart, xEnd, baseY - 0.5f, heightOffset: 1.15f);
-            }
-
-            float thinFade = Math.Clamp(peakHeight / 1.45f, 0.42f, 1.0f);
-            float effectiveAlpha = thinFade * baseOpacityFactor;
+            var outer = run.Outer;
+            var inner = run.Inner;
+            bool hasInner = run.HasInner;
+            float thinFade = Math.Clamp(run.PeakHeight / 1.45f, 0.42f, 1.0f);
+            float effectiveAlpha = thinFade * surfaceOpacity;
             byte alpha = (byte)Math.Clamp((int)MathF.Round(effectiveAlpha * 255f), 0, 255);
             byte shadowAlpha = (byte)Math.Clamp((int)MathF.Round(54f * effectiveAlpha), 0, 72);
             if (alpha < 2) return;
-
-            // 1. Soft contact shadow underneath the snow bank
             canvas.Save();
             canvas.Translate(0f, 1.3f);
             paint.Color = new SKColor(0, 0, 0, shadowAlpha);
             canvas.DrawPath(outer, paint);
             canvas.Restore();
-
-            // 2. Dense shaded snow base / packed slope
             paint.Color = new SKColor(208, 228, 248, alpha);
             canvas.DrawPath(outer, paint);
-
-            // 3. Crisp bright fresh snow ridge on top
-            if (hasInner)
-            {
-                paint.Color = new SKColor(250, 253, 255, alpha);
-                canvas.DrawPath(inner, paint);
-            }
-            else
-            {
-                paint.Color = new SKColor(246, 250, 255, alpha);
-                canvas.DrawPath(outer, paint);
-            }
+            paint.Color = hasInner
+                ? new SKColor(250, 253, 255, alpha)
+                : new SKColor(246, 250, 255, alpha);
+            canvas.DrawPath(hasInner ? inner : outer, paint);
         }
 
         private static float ApplyEdgeTaper(float rawH, int cellIndex, int runStart, int runEnd, bool taperLeft, bool taperRight)
@@ -570,9 +492,11 @@ public partial class ParticleOverlayControl
                 float halfW = img.Width * scaleFactor * 0.5f;
                 float halfH = img.Height * scaleFactor * 0.5f;
 
-                if (isSnow && _snowEvenSettlingEnabled && _snowPhysicsEnabled &&
-                    BehindSurface(p.X, p.Y, halfW, halfH))
-                    continue;
+                if (isSnow && _snowEvenSettlingEnabled && _snowPhysicsEnabled)
+                {
+                    a = (byte)(a * (1 - p.Occlusion));
+                    if (a < 2) continue;
+                }
 
                 canvas.Save();
                 canvas.Translate(p.X, p.Y);
@@ -603,12 +527,12 @@ public partial class ParticleOverlayControl
         }
 
         // A passing flake keeps its trajectory but disappears behind the card face.
-        private bool BehindSurface(float x, float y, float halfW, float halfH)
+        private bool BehindSurface(float x, float y)
         {
             foreach (var surface in _visibleSurfaces)
             {
-                if (surface.IsSynthetic || x + halfW < surface.Left || x - halfW > surface.Right ||
-                    y + halfH < surface.Top || y - halfH > surface.Bottom) continue;
+                if (surface.IsSynthetic || x < surface.Left || x > surface.Right ||
+                    y < surface.Top || y > surface.Bottom) continue;
                 if (surface.HasClipRect && (x < surface.ClipLeft || x > surface.ClipRight ||
                     y < surface.ClipTop || y > surface.ClipBottom)) continue;
                 return true;

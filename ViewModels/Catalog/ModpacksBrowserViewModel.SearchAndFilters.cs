@@ -43,7 +43,9 @@ public partial class ModpacksBrowserViewModel
         _ => L10n.T("ph_search_modpacks")
     };
 
-    public string WeatherContextKey => IsDetailsOpen ? "Catalog:Details" : SelectedProjectType switch
+    public string WeatherContextKey => IsDetailsOpen ? "Catalog:Details" : ResultsWeatherKey;
+
+    internal string ResultsWeatherKey => SelectedProjectType switch
     {
         "mod" => "Catalog:Mods",
         "resourcepack" => "Catalog:ResourcePacks",
@@ -400,6 +402,8 @@ public partial class ModpacksBrowserViewModel
         BrowserSourceFilter.ProviderId);
 
     internal string BuildFirstPageCacheKey() => CurrentQuery().CacheKey;
+    internal string CurrentPresentationKey => CatalogSearchSession.BuildPresentationKey(CurrentQuery());
+    internal string? LoadedPresentationKey => _pages?.PresentationKey;
 
     private void ReplaceResults(IEnumerable<ModrinthProjectItemViewModel> items)
     {

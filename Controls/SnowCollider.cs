@@ -103,6 +103,7 @@ internal static class SnowColliderRegistry
         public bool ForceHidden;
         public bool AncestorsCached;
         public Control? CachedPageScope;
+        public List<Control>? SwipePages;
         public ScrollContentPresenter? ScrollPresenter1;
         public ScrollViewer? ScrollViewer1;
         public ScrollContentPresenter? ScrollPresenter2;
@@ -123,6 +124,9 @@ internal static class SnowColliderRegistry
     private static readonly ConditionalWeakTable<Control, ColliderEntry> Entries = new();
     private static readonly ConditionalWeakTable<Control, ScopeEntry> Scopes = new();
     private static readonly List<WeakReference<Control>> TrackedControls = new();
+    // All cards in a viewport share this clipping geometry. Compute the
+    // ancestor transform once for this collection pass, not for every card.
+    private static readonly Dictionary<Control, Rect?> FrameClipBounds = new();
 
     private static bool _isCollectionActive;
     public static bool IsCollectionActive
@@ -139,7 +143,7 @@ internal static class SnowColliderRegistry
 
     public static event Action? LayoutDirty;
 
-    private static void RequestSync()
+    internal static void RequestSync()
     {
         if (_isCollectionActive)
             LayoutDirty?.Invoke();
@@ -181,6 +185,7 @@ internal static class SnowColliderRegistry
                 {
                     entry.AncestorsCached = false;
                     entry.CachedPageScope = null;
+                    entry.SwipePages?.Clear();
                     entry.ScrollPresenter1 = null;
                     entry.ScrollViewer1 = null;
                     entry.ScrollPresenter2 = null;
@@ -277,6 +282,7 @@ internal static class SnowColliderRegistry
     {
         output.Clear();
         if (!_isCollectionActive) return;
+        FrameClipBounds.Clear();
 
         for (int i = TrackedControls.Count - 1; i >= 0; i--)
         {
@@ -401,6 +407,22 @@ internal static class SnowColliderRegistry
                     ref scrollOffsetY);
             }
 
+            // TransformToVisual includes page travel. Intersect with the fixed viewport
+            // and report travel as scrolling so it never shakes snow off an edge.
+            if (entry.SwipePages != null)
+            {
+                foreach (var page in entry.SwipePages)
+                {
+                    if (page.GetVisualParent() is not Panel viewport) continue;
+                    // The viewport clips even at rest; do not jump to a different
+                    // clip rectangle on the final frame of a swipe.
+                    ApplyScrollClip(viewport, null, overlayRoot, ref hasClip, ref clipLeft, ref clipTop,
+                        ref clipRight, ref clipBottom, ref scrollOffsetX, ref scrollOffsetY, allowHeadroom: false);
+                    if (page.RenderTransform is Avalonia.Media.TranslateTransform shift)
+                        scrollOffsetX -= (float)shift.X * scaleX;
+                }
+            }
+
             entry.WasEverVisible = true;
             output.Add(new ColliderSnapshot
             {
@@ -424,11 +446,13 @@ internal static class SnowColliderRegistry
                 HasClipRect = hasClip
             });
         }
+        FrameClipBounds.Clear();
     }
 
     private static void CacheAncestors(Control ctrl, ColliderEntry entry, Visual overlayRoot)
     {
         entry.AncestorsCached = true;
+        entry.SwipePages?.Clear();
         entry.CachedPageScope = null;
         entry.ScrollPresenter1 = null;
         entry.ScrollViewer1 = null;
@@ -442,6 +466,10 @@ internal static class SnowColliderRegistry
             {
                 entry.CachedPageScope = scopeCtrl;
             }
+
+            if (cur is Control page && cur.GetVisualParent() is Panel viewport &&
+                viewport.Classes.Contains("swipeViewport"))
+                (entry.SwipePages ??= new()).Add(page);
 
             if (cur is ScrollContentPresenter scp)
             {
@@ -463,7 +491,7 @@ internal static class SnowColliderRegistry
     }
 
     private static void ApplyScrollClip(
-        ScrollContentPresenter scp,
+        Control scp,
         ScrollViewer? sv,
         Visual overlayRoot,
         ref bool hasClip,
@@ -472,30 +500,32 @@ internal static class SnowColliderRegistry
         ref float clipRight,
         ref float clipBottom,
         ref float scrollOffsetX,
-        ref float scrollOffsetY)
+        ref float scrollOffsetY,
+        bool allowHeadroom = true)
     {
-        if (!scp.IsAttachedToVisualTree() || !scp.IsEffectivelyVisible)
-            return;
-
-        var sb = scp.Bounds;
-        if (sb.Width <= 0 || sb.Height <= 0)
-            return;
-
-        var sm = scp.TransformToVisual(overlayRoot);
-        if (!sm.HasValue)
-            return;
-
-        var sp0 = new Point(0, 0).Transform(sm.Value);
-        var sp1 = new Point(sb.Width, sb.Height).Transform(sm.Value);
-        float sLeft = (float)Math.Min(sp0.X, sp1.X);
-        float sRight = (float)Math.Max(sp0.X, sp1.X);
-        float sTop = (float)Math.Min(sp0.Y, sp1.Y);
-        float sBottom = (float)Math.Max(sp0.Y, sp1.Y);
+        if (!FrameClipBounds.TryGetValue(scp, out var sharedBounds))
+        {
+            if (scp.IsAttachedToVisualTree() && scp.IsEffectivelyVisible &&
+                scp.Bounds.Width > 0 && scp.Bounds.Height > 0 &&
+                scp.TransformToVisual(overlayRoot) is { } sm)
+            {
+                var sp0 = new Point(0, 0).Transform(sm);
+                var sp1 = new Point(scp.Bounds.Width, scp.Bounds.Height).Transform(sm);
+                sharedBounds = new Rect(Math.Min(sp0.X, sp1.X), Math.Min(sp0.Y, sp1.Y),
+                    Math.Abs(sp1.X - sp0.X), Math.Abs(sp1.Y - sp0.Y));
+            }
+            FrameClipBounds[scp] = sharedBounds;
+        }
+        if (sharedBounds is not { } sb) return;
+        float sLeft = (float)sb.Left;
+        float sRight = (float)sb.Right;
+        float sTop = (float)sb.Top;
+        float sBottom = (float)sb.Bottom;
 
         double offY = sv?.Offset.Y ?? 0.0;
         double offX = sv?.Offset.X ?? 0.0;
         // Allow slight headroom at top when scroll is at rest (Offset.Y < 1) so snow sits above first-row buttons inside ScrollViewer.
-        if (offY < 1.0)
+        if (allowHeadroom && offY < 1.0)
             sTop -= 12f;
 
         if (!hasClip)

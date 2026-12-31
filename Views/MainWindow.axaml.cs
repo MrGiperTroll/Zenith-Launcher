@@ -267,7 +267,7 @@ public partial class MainWindow : Window
         {
             _launchBarVisible = vm.IsLaunchBarVisible;
             ZenithMotion.AnimateSlidePanel(BottomBarHost, _launchBarVisible, slideX: 0,
-                slideY: BottomBarHost.Height, enterMs: 240, exitMs: 180);
+                slideY: BottomBarHost.Height, enterMs: 165, exitMs: 125);
         }
         if (e.PropertyName is nameof(MainWindowViewModel.CurrentPage)
             or nameof(MainWindowViewModel.CurrentEditInstanceVm)

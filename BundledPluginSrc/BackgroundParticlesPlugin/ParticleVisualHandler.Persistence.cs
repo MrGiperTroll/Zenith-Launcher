@@ -290,13 +290,14 @@ public partial class ParticleOverlayControl
                 foreach (var (surfaceId, s) in pageDict)
                 {
                     float[]? packed = null;
-                    if (s.Heights != null && s.MaxHeight > 0.25f && s.CellCount > 0)
+                    if (s.Heights is { Length: > 0 } heights && s.MaxHeight > 0.25f)
                     {
-                        packed = new float[s.CellCount];
+                        // Persist the actual owned array, never stale shape metadata.
+                        packed = new float[heights.Length];
                         bool anyNonZero = false;
-                        for (int i = 0; i < s.CellCount; i++)
+                        for (int i = 0; i < heights.Length; i++)
                         {
-                            float v = MathF.Round(MathF.Max(0f, s.Heights[i]), 2);
+                            float v = MathF.Round(MathF.Max(0f, heights[i]), 2);
                             packed[i] = v;
                             if (v > 0.05f) anyNonZero = true;
                         }
@@ -394,6 +395,7 @@ public partial class ParticleOverlayControl
 
         private void ClearAllDrifts()
         {
+            ReleaseRidgeCache();
             WeatherAccumulationStore.AdvanceGeneration();
             ClearStore(_snowStore);
             ClearStore(_leavesStore);
@@ -438,6 +440,7 @@ public partial class ParticleOverlayControl
 
         private void ReleaseActiveVisibleState(bool releaseStores)
         {
+            ReleaseRidgeCache();
             _visibleSurfaces.Clear();
             _prevVisibleSurfaces.Clear();
             _localSnapshotCount = 0;

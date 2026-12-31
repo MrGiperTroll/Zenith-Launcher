@@ -16,9 +16,13 @@ public sealed class TabIndicator : Decorator
     public IBrush? Fill { get => GetValue(FillProperty); set => SetValue(FillProperty, value); }
     public double Radius { get; set; } = 14;
     public MotionCategory Category { get; set; } = MotionCategory.InternalTabs;
-    private Rect _drawn, _from, _target;
-    private long _start;
+    private Rect _drawn, _target;
+    // Each degree of freedom follows a spring; no label geometry or layout is animated.
+    private MotionSpring _centerX, _centerY, _width, _height;
+    private MotionFrameClock _clock;
     private bool _scheduled;
+    private Action<TimeSpan>? _frame;
+    internal Rect DrawnBounds => _drawn;
 
     static TabIndicator() => AffectsRender<TabIndicator>(FillProperty);
 
@@ -36,6 +40,8 @@ public sealed class TabIndicator : Decorator
         if (Child is Panel panel)
             foreach (var child in panel.Children) child.Classes.CollectionChanged -= Changed;
         ZenithMotion.MotionConfigChanged -= Resolve;
+        _frame = null;
+        _scheduled = false;
         _drawn = _target = default;
         base.OnDetachedFromVisualTree(e);
     }
@@ -59,39 +65,84 @@ public sealed class TabIndicator : Decorator
             if (_drawn.Width == 0 || !IsEffectivelyVisible || !ZenithMotion.IsCategoryEnabled(Category)
                 || TopLevel.GetTopLevel(this) is not { } root)
             {
-                _drawn = _target = bounds;
-                InvalidateVisual();
+                Snap(bounds);
             }
             else if (bounds != _target)
             {
-                _from = _drawn;
                 _target = bounds;
-                _start = Stopwatch.GetTimestamp();
+                _centerX.Retarget(bounds.Center.X);
+                _centerY.Retarget(bounds.Center.Y);
+                _width.Retarget(bounds.Width);
+                _height.Retarget(bounds.Height);
                 if (!_scheduled)
                 {
+                    _clock.Start(Stopwatch.GetTimestamp());
                     _scheduled = true;
-                    root.RequestAnimationFrame(Step);
+                    Action<TimeSpan>? tick = null;
+                    tick = _ => { if (_frame == tick) Step(); };
+                    _frame = tick;
+                    root.RequestAnimationFrame(_frame);
                 }
             }
             return;
         }
     }
 
-    private void Step(TimeSpan _)
+    private void Snap(Rect bounds)
+    {
+        _drawn = _target = bounds;
+        _frame = null;
+        _scheduled = false;
+        _centerX.Reset(bounds.Center.X);
+        _centerY.Reset(bounds.Center.Y);
+        _width.Reset(bounds.Width);
+        _height.Reset(bounds.Height);
+        InvalidateVisual();
+    }
+
+    private void Step()
     {
         _scheduled = false;
         if (_drawn == _target) return;
-        double t = Math.Min(1, Stopwatch.GetElapsedTime(_start).TotalMilliseconds / 245);
-        if (t < 1 && TopLevel.GetTopLevel(this) is { } root)
+        if (!IsEffectivelyVisible || !ZenithMotion.IsCategoryEnabled(Category) ||
+            TopLevel.GetTopLevel(this) is not { } root)
         {
-            double p = 1 - Math.Pow(1 - t, 3);
-            _drawn = new Rect(_from.TopLeft + (_target.TopLeft - _from.TopLeft) * p,
-                _from.BottomRight + (_target.BottomRight - _from.BottomRight) * p);
-            _scheduled = true;
-            root.RequestAnimationFrame(Step);
+            Snap(_target);
+            return;
         }
-        else _drawn = _target;
-        InvalidateVisual();
+        Advance(_clock.Tick(Stopwatch.GetTimestamp()));
+        if (_drawn != _target)
+        {
+            _scheduled = true;
+            root.RequestAnimationFrame(_frame!);
+        }
+    }
+
+    internal void Advance(double seconds)
+    {
+        if (_drawn == _target) return;
+        const double frequency = 49;
+        _centerX.Step(seconds, frequency);
+        _centerY.Step(seconds, frequency);
+        _width.Step(seconds, frequency);
+        _height.Step(seconds, frequency);
+
+        // Size is independent of position: a sharp reversal cannot invert the pill.
+        _width.Clamp(1, double.PositiveInfinity);
+        _height.Clamp(1, double.PositiveInfinity);
+        if (_centerX.IsSettled(0.4, 16) && _centerY.IsSettled(0.4, 16)
+            && _width.IsSettled(0.4, 16) && _height.IsSettled(0.4, 16))
+        {
+            Snap(_target);
+            return;
+        }
+        var next = new Rect(_centerX.Value - _width.Value / 2, _centerY.Value - _height.Value / 2,
+            _width.Value, _height.Value);
+        if (next != _drawn)
+        {
+            _drawn = next;
+            InvalidateVisual();
+        }
     }
 
     public override void Render(DrawingContext context)

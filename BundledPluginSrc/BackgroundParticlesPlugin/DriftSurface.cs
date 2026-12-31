@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 
 namespace ZenithLauncher.Plugins.BackgroundParticles;
 
@@ -56,31 +55,14 @@ public partial class ParticleOverlayControl
 
     internal sealed partial class ParticleVisualHandler
     {
-        private void SyncSurfacesFromBridge()
+        internal IReadOnlyList<DriftSurface> VisibleSurfaces => _visibleSurfaces;
+
+        internal void SyncSurfacesFromBridge(string activePageKey)
         {
             if (!_bridge.TryCopySnapshots(ref _localSnapshots, out int newCount, ref _lastSnapshotVersion))
                 return;
 
             _localSnapshotCount = newCount;
-
-            if (_awaitingAtomicSwap)
-            {
-                bool hasTargetVisible = false;
-                for (int i = 0; i < newCount; i++)
-                {
-                    ref readonly var snap = ref _localSnapshots[i];
-                    if (snap.IsVisible && string.Equals(snap.PageKey, _activePageKey, StringComparison.Ordinal))
-                    {
-                        hasTargetVisible = true;
-                        break;
-                    }
-                }
-
-                if (hasTargetVisible || Stopwatch.GetElapsedTime(_pageSwitchTicks).TotalMilliseconds >= 95.0)
-                {
-                    _awaitingAtomicSwap = false;
-                }
-            }
 
             // Swap visible tracking lists
             _prevVisibleSurfaces.Clear();
@@ -95,7 +77,12 @@ public partial class ParticleOverlayControl
             for (int i = 0; i < _localSnapshotCount; i++)
             {
                 ref readonly var snap = ref _localSnapshots[i];
+                // Accept both live catalog panels until retirement actually hides
+                // them. This follows the visual seam, not the selected tab event.
+                if (!IsSurfaceVisibleOnPage(snap.PageKey, activePageKey)) continue;
+                if (!snap.IsVisible && snap.PageKey.StartsWith("Catalog:", StringComparison.Ordinal)) continue;
                 var s = GetOrCreateSurface(snap.PageKey, snap.SurfaceId);
+                if (s.VisitedThisFrame && s.IsVisibleInFrame) continue;
 
                 if (!snap.IsVisible)
                 {
@@ -149,7 +136,7 @@ public partial class ParticleOverlayControl
 
                     // Violent layout shift inside the active tab sheds part of pile (never during scroll or tab swap)
                     float layoutJump = MathF.Max(MathF.Abs(layoutDx), MathF.Abs(layoutDy));
-                    if (!isScrolling && s.HasSnow && (layoutJump > 22.0f || MathF.Abs(dy) > 60.0f))
+                    if (!isScrolling && s.HasSnow && !s.PageKey.StartsWith("Catalog:", StringComparison.Ordinal) && (layoutJump > 22.0f || MathF.Abs(dy) > 60.0f))
                     {
                         float shakeFraction = Math.Clamp((MathF.Max(layoutJump, MathF.Abs(dy)) - 18f) / 65f, 0.25f, 0.72f);
                         float shedVx = Math.Clamp(-dx * 0.55f, -110f, 110f);
@@ -175,7 +162,12 @@ public partial class ParticleOverlayControl
                 s.HasClipRect = snap.HasClipRect;
                 s.CornerRadiusLeft = snap.CornerRadiusLeft;
                 s.CornerRadiusRight = snap.CornerRadiusRight;
-                if (!s.IsVisibleInFrame && !s.IsSynthetic)
+                if (s.PageKey.StartsWith("Catalog:", StringComparison.Ordinal))
+                    // Previously settled snow is part of the live, moving card.
+                    // Its visibility is driven by the same viewport clip, not a
+                    // second fade that restarts on reversals and list recycling.
+                    s.FadeOpacity = 1f;
+                else if (!s.IsVisibleInFrame && !s.IsSynthetic)
                     s.FadeOpacity = 0.0f;
                 s.IsVisibleInFrame = true;
                 s.HasBeenPositioned = true;
@@ -276,6 +268,8 @@ public partial class ParticleOverlayControl
 
         private bool IsPageKeyActiveForShedding(string pageKey)
         {
+            // Catalog cards are recycled on every query, including cache hits.
+            if (pageKey.StartsWith("Catalog:", StringComparison.Ordinal)) return false;
             if (string.Equals(pageKey, "Chrome", StringComparison.Ordinal))
                 return true;
             if (string.Equals(pageKey, "LaunchBar", StringComparison.Ordinal))
@@ -328,9 +322,12 @@ public partial class ParticleOverlayControl
         internal static void EnsureSurfaceWidth(DriftSurface s, float width)
         {
             int newCells = Math.Max(2, (int)MathF.Ceiling(width / CellWidthPx));
-            if (s.CellCount == newCells && MathF.Abs(s.Width - width) < 2f)
+            var previousHeights = s.Heights;
+            bool metadataMismatch = s.CellCount != newCells;
+            bool needsResample = previousHeights != null && previousHeights.Length != newCells;
+            if (!needsResample && s.CellCount == newCells && MathF.Abs(s.Width - width) < 2f)
             {
-                if (s.HeightCaps == null
+                if (s.HeightCaps == null || s.HeightCaps.Length != newCells
                     || s.HeightCapsSeed != s.CapSeed
                     || s.HeightCapsIsSynthetic != s.IsSynthetic
                     || MathF.Abs(s.HeightCapsMaxHeightPx - s.TargetMaxHeightPx) > 0.05f)
@@ -339,22 +336,20 @@ public partial class ParticleOverlayControl
             }
 
             float oldWidth = s.Width;
-            if (s.Heights != null && s.CellCount > 0 && s.CellCount != newCells)
+            // Derive the source length from its actual buffer, not the metadata:
+            // a prior interrupted resize may have left them inconsistent.
+            var nextHeights = needsResample ? ResampleHeights(previousHeights!, newCells) : previousHeights;
+
+            // Commit the matching shape metadata and storage before any consumer
+            // (peak recomputation, caps, collision, persistence or rendering) reads them.
+            // In particular, shrinking previously recomputed with the old cell count.
+            s.Width = width;
+            s.CellCount = newCells;
+            s.Heights = nextHeights;
+            if (nextHeights != null && (needsResample || metadataMismatch))
             {
-                var resampled = new float[newCells];
-                int oldLen = s.CellCount;
-                for (int i = 0; i < newCells; i++)
-                {
-                    float srcPos = oldLen > 1 && newCells > 1
-                        ? (float)i / (newCells - 1) * (oldLen - 1)
-                        : 0f;
-                    int lo = Math.Clamp((int)MathF.Floor(srcPos), 0, oldLen - 1);
-                    int hi = Math.Clamp(lo + 1, 0, oldLen - 1);
-                    float t = srcPos - lo;
-                    resampled[i] = s.Heights[lo] * (1f - t) + s.Heights[hi] * t;
-                }
-                s.Heights = resampled;
                 RecomputeMaxHeight(s);
+                s.NeedsRelaxation = s.MaxHeight > 0.25f;
             }
 
             if (s.Leaves is { Count: > 0 } && oldWidth > 8f)
@@ -367,18 +362,44 @@ public partial class ParticleOverlayControl
                     s.Leaves[i] = leaf;
                 }
             }
-
-            s.Width = width;
-            s.CellCount = newCells;
             EnsureHeightCapsAllocated(s);
+        }
+
+        // Area-weight the old cells over the new normalized width rather than
+        // sampling isolated points. This keeps narrow peaks from disappearing
+        // and preserves mean accumulation height on both shrink and expansion.
+        private static float[] ResampleHeights(float[] source, int newCells)
+        {
+            var result = new float[newCells];
+            if (source.Length == 0) return result;
+            double scale = source.Length / (double)newCells;
+            for (int i = 0; i < newCells; i++)
+            {
+                double start = i * scale, end = (i + 1) * scale;
+                int first = Math.Clamp((int)Math.Floor(start), 0, source.Length - 1);
+                int last = Math.Clamp((int)Math.Ceiling(end) - 1, first, source.Length - 1);
+                double sum = 0;
+                for (int cell = first; cell <= last; cell++)
+                {
+                    double weight = Math.Max(0d, Math.Min(end, cell + 1d) - Math.Max(start, cell));
+                    sum += source[cell] * weight;
+                }
+                result[i] = (float)(sum / scale);
+            }
+            return result;
         }
 
         internal static void EnsureHeightsAllocated(DriftSurface s)
         {
-            if (s.Heights == null || s.Heights.Length != s.CellCount)
+            int count = Math.Max(2, s.CellCount);
+            if (s.Heights == null)
+                s.Heights = new float[count];
+            else if (s.Heights.Length != count)
             {
-                s.Heights = new float[Math.Max(2, s.CellCount)];
+                s.Heights = ResampleHeights(s.Heights, count);
+                RecomputeMaxHeight(s);
             }
+            s.CellCount = count;
         }
 
         private static float NextCapUnitFloat(ref uint state)
@@ -476,7 +497,7 @@ public partial class ParticleOverlayControl
                 return;
             }
             float max = 0f;
-            for (int i = 0; i < s.CellCount; i++)
+            for (int i = 0; i < h.Length; i++)
             {
                 if (h[i] > max) max = h[i];
             }

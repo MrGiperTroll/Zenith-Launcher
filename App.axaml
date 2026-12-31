@@ -222,6 +222,20 @@
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="#39445C"/>
         </Style>
+        <!-- Hide moving thumbs in place; only restore them softly after the seam settles.
+             The fixed measured gutter and keyboard scrolling remain unchanged. -->
+        <Style Selector=":is(Panel).swipeRestoring ScrollBar">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.09" Easing="QuadraticEaseOut"/>
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector=":is(Panel).swiping ScrollBar">
+            <Setter Property="Transitions" Value="{x:Null}"/>
+            <Setter Property="Opacity" Value="0"/>
+            <Setter Property="IsHitTestVisible" Value="False"/>
+        </Style>
         <Style Selector="ScrollBar:vertical">
             <Setter Property="Width" Value="9"/>
             <Setter Property="MinWidth" Value="9"/>

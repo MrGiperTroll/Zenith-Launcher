@@ -27,6 +27,9 @@ public partial class ParticleOverlayControl
         public float SwayAmp;
         public float Angle;
         public float SpinRate;
+        public float Occlusion;
+        public uint LandingSeed;
+        public DriftSurface? LandingTarget;
         public float AlphaScale;
         public float FadeRate;
         public float Cooldown;
@@ -185,8 +188,6 @@ public partial class ParticleOverlayControl
         private bool _isRmbClearing;
         private string _activePageKey = "Profiles";
         private float _tabTransitionGraceSec;
-        private bool _awaitingAtomicSwap;
-        private long _pageSwitchTicks;
         private long _lastTicks;
         private float _elapsedSec;
 
@@ -220,8 +221,7 @@ public partial class ParticleOverlayControl
 
         private SKPaint? _spritePaint;
         private SKPaint? _driftPaint;
-        private SKPath? _driftPath;
-        private SKPath? _driftInnerPath;
+
         private SKImage? _snowPuffImage;
         private SKImage[]? _spriteImages;
         private SKBitmap[]? _spriteBitmaps;
@@ -316,6 +316,12 @@ public partial class ParticleOverlayControl
             _isPaused = cfg.Paused;
             _snowPhysicsEnabled = cfg.SnowPhysicsEnabled;
             _snowBottomAccumulationEnabled = cfg.SnowBottomAccumulationEnabled;
+            if (_snowEvenSettlingEnabled != cfg.SnowEvenSettlingEnabled || kindChanged ||
+                wasPhysicsActive != nowPhysicsActive || _activePageKey != cfg.ActivePageKey)
+            {
+                for (int i = 0; i < MaxParticles; i++)
+                    _items[i].LandingTarget = null;
+            }
             _snowEvenSettlingEnabled = cfg.SnowEvenSettlingEnabled;
             _snowCursorInteractionEnabled = cfg.SnowCursorInteractionEnabled;
             _snowCursorWakeEnabled = cfg.SnowCursorWakeEnabled;
@@ -344,8 +350,8 @@ public partial class ParticleOverlayControl
             if (!string.Equals(_activePageKey, cfg.ActivePageKey, StringComparison.Ordinal))
             {
                 _tabTransitionGraceSec = 0.42f;
-                _awaitingAtomicSwap = true;
-                _pageSwitchTicks = Stopwatch.GetTimestamp();
+                // Config and the collider bridge can arrive in either order.
+                _lastSnapshotVersion = -1;
             }
             _activePageKey = cfg.ActivePageKey;
             _isModalOccluded = cfg.IsModalOccluded;
@@ -403,7 +409,6 @@ public partial class ParticleOverlayControl
             }
 
             _isRunning = true;
-            _lastTicks = Stopwatch.GetTimestamp();
             if (!_isPaused)
                 EnsureAnimationScheduled();
             Invalidate();
@@ -559,7 +564,10 @@ public partial class ParticleOverlayControl
                 p.Vy = 0f;
                 p.SpeedScale = 0.65f + (float)_rng.NextDouble() * 0.7f;
                 p.SizeScale = 0.70f + (float)_rng.NextDouble() * 0.65f;
+                p.Occlusion = 0;
                 p.Phase = (float)(_rng.NextDouble() * Math.PI * 2.0);
+                p.LandingSeed = BitConverter.SingleToUInt32Bits(p.Phase);
+                p.LandingTarget = null;
                 p.SwayFreq = 0.8f + (float)_rng.NextDouble() * 1.4f;
                 p.SwayAmp = 12.0f + (float)_rng.NextDouble() * 22.0f;
                 p.Angle = (float)(_rng.NextDouble() * Math.PI * 2.0);
@@ -665,17 +673,7 @@ public partial class ParticleOverlayControl
                 _driftPaint = null;
             }
 
-            if (_driftPath != null)
-            {
-                try { _driftPath.Dispose(); } catch { }
-                _driftPath = null;
-            }
-
-            if (_driftInnerPath != null)
-            {
-                try { _driftInnerPath.Dispose(); } catch { }
-                _driftInnerPath = null;
-            }
+            ReleaseRidgeCache();
 
             if (_snowPuffImage != null)
             {
